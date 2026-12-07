@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="036" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard preview endpoint (FR-19, NFR-02)</title>
+    <phase>1 Patents end to end (wizard)</phase>
+    <gate>022, 024, 025, 026, 035 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds BFF endpoints and services (.cs); depends on 5 tasks.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor depending on 3+ tasks; composes every IP rule into one preview with a performance target.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022, 024, 025, 026, 035</deps>
+    <tags>bff-api, api, endpoints, minimal-api, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add POST /api/ip/family-wizard/preview: given a basis right, an action (Paris filings, PCT national or regional phase, EP validations and unitary effect, divisional, continuation; Madrid and Hague come in task 053) and a set of offices with per-member facts, return the members with their automatic filing type and parent, links, inventor and ownership rows, copied fields (by purpose key) and "cannot create / cannot evaluate yet" members, without writing anything. Map the commit route to IpFamilyWizardService.CommitAsync, which task 037 implements.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and Decision closures.</role>
+  <goal>Api/Ip/IpFamilyWizardEndpoints.cs maps preview and commit routes behind auth and a family access filter; IpFamilyWizardService.PreviewAsync returns a deterministic preview using the existing rule functions; the commit method returns 501 ProblemDetails until task 037; a 20-office preview runs within 3 s.</goal>
+
+  <context>
+    <background>spec.md FR-19 (steps; filing types and parents set automatically; only offices where the resulting filing type is valid; idempotency key (parent, purpose, office[, class]); the wizard only previews, the BFF writes), FR-20, FR-28 (optional existing matter chosen in the wizard), NFR-02 (preview of 20 members ≤ 3 s); design.md §8, §11.1 (a member whose filing type is not valid at its office shows "cannot create"). Action to filing type per office: e.g. PCT national phase gives XX-PAT-NP, or US-PAT-NS for US, or EP-PAT-EPCT for EP. The preview returns each member's idempotency key. Fixture: tests/fixtures/ip-module/pct-national-phase-20.json.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpFamilyWizardEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardPreviewTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionCommitService.cs (~:339 preview-then-commit)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs (idempotency key pattern only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Classification check callable without writing.</dependency>
+      <dependency task="024" status="pending">Number preview.</dependency>
+      <dependency task="025" status="pending">Link rules.</dependency>
+      <dependency task="026" status="pending">Effective parties.</dependency>
+      <dependency task="035" status="pending">Purpose-keyed field copy and ownership.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-001">Scope: both routes. Minimal API, .RequireAuthorization().</constraint>
+    <constraint source="ADR-008">Scope: both routes. An endpoint filter confirms the caller can read the basis right's family and fails closed.</constraint>
+    <constraint source="ADR-002">Scope: preview. Writes nothing; reuses the rule functions of tasks 022, 025, 026 (no second copy of a rule).</constraint>
+    <constraint source="ADR-019">Scope: errors. ProblemDetails with errorCode.</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers, counts and timings only.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above using the fixtures.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≥ +5 MB needs justification; total ≤ 60 MB); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Define request and response contracts (members, keys, statuses, links, parties, copied fields, matter id optional).</step>
+    <step order="2">Write IpWizardActionMap (action plus office to filing type and purpose key).</step>
+    <step order="3">Implement PreviewAsync with batched reads; map both routes; commit returns 501 until task 037.</step>
+    <step order="4">Unit tests incl. the 20-office fixture timing; build; publish size.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the 20-office preview cannot meet 3 s without caching reference data across requests, STOP and propose the cache (ADR-009) rather than adding one silently.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 6 and 9: DecisionCommitService.cs:339 (preview-then-commit decision), McpIdempotency.cs (pattern only); no batch-create preview exists. Verdict: extend DecisionCommitService; the endpoints are new surface.</existing>
+    <extension>Partly: the commit (task 037) extends DecisionCommitService; the preview composes existing IP rules and needs its own route because no existing endpoint previews N rights.</extension>
+    <cost-of-doing-nothing>Users create child applications one by one with no preview of invalid members, which is the error-prone flow the module exists to replace (FR-19).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpFamilyWizardEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardPreviewTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">PCT national phase for US, EP, CN and JP previews filing types US-PAT-NS, EP-PAT-EPCT, XX-PAT-NP and XX-PAT-NP with the PCT right as parent.</criterion>
+    <criterion testable="true">Each member lists its links, inventor and ownership rows (inherited from the family), copied fields for the action's purpose key and its idempotency key (parent, purpose, office).</criterion>
+    <criterion testable="true">An office where the resulting filing type is not valid appears as cannot create; a member missing a required fact appears as cannot evaluate yet and can be created Planned.</criterion>
+    <criterion testable="true">The preview writes nothing (no Dataverse create or update call in the test).</criterion>
+    <criterion testable="true">The 20-office fixture preview completes in ≤ 3 s in the unit timing test with realistic read latency stubs.</criterion>
+    <criterion testable="true">Negative: a caller without read access to the basis right's family gets 403; unauthenticated gets 401; an unknown action gets 400.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

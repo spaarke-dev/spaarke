@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: filing type, stage and closed-reason reference tables</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>001 complete with every FR-01 item passed</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new schema scripts and data-model docs; Dataverse schema with ADR constraints; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Column list fully specified by design §5.5.2 and §5.5.5; follows an existing schema-script pattern.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the reference tables sprk_ipfilingtype_ref, sprk_ipstage_ref and sprk_ipclosedreason_ref in dev through a schema script, with the columns design §5.5.2 and §5.5.5 name, and write their data-model docs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema through the Web API and PowerShell.</role>
+  <goal>scripts/Set-IpReferenceSchema.ps1 creates (idempotently) the three tables and their columns in dev; a -Verify switch reports every column present; docs/data-model/sprk_ipfilingtype_ref.md and docs/data-model/sprk_ipstage_ref.md (covering closed reasons) exist.</goal>
+
+  <context>
+    <background>spec.md FR-04, FR-06, NFR-08; design.md §5.5.2 (filing-type columns), §5.5.5 (stages, lifecycle, ST.27 state and stage, closed reasons). Filing-type columns: code (alternate key), name, IP type (Patent, Utility model, Design, Trademark, SPC), offices where valid (text list of office ST.3 codes; codes, not N:N rows, so Export-ReferenceData.ps1 can carry them and rules name codes, never labels), treaty group (choice: any PCT national office, any EPC state, any Madrid member, any Hague member, any EU member state, none), route, filing kind and subtype (choices from design §5.5.2), parent rule (none, optional, required), allowed parent filing-type codes (text list), parent must be at the same office (yes/no), required link-type codes (text list; the codes are seeded by task 017), required facts (text list of fact codes), expected child rows (none, classes, design items), form sections (text list of section names), number suffix, content version, source note. Firm-editable values sit in separate columns so a reference-data release never overwrites them: firm name override, hidden flag, firm suffix override. Stage: name, IP type, lifecycle (Planned, Pending, In force, Closed), ST.27 state, ST.27 stage, order, content version, source note. Closed reason: name, code, non-routine flag (close needs a Decision), content version, source note.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpReferenceSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_ipfilingtype_ref.md</file>
+      <file role="new">docs/data-model/sprk_ipstage_ref.md</file>
+      <file role="canonical-reference">scripts/Set-AccessInheritanceSchema.ps1</file>
+      <file role="canonical-reference">scripts/Set-RecordNumberingSchema.ps1 (alternate key creation)</file>
+      <file role="canonical-reference">docs/data-model/sprk_servicerequest.md (data-model doc shape)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/phase0-spike.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Spike report must pass every item.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: every table in this task. No plugin, plugin-backed Custom API or low-code plugin; validation lives in the BFF (tasks 021, 022).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Schema is created in dev by the script; the unpacked SpaarkeMaster source is synchronised and version-bumped once in task 046; never commit a solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. Running the script against dev is a live Dataverse write: get the owner's OK in chat first.</constraint>
+    <constraint source="project">Scope: reference columns. Every reference table carries content version and source note columns (NFR-08); no column holds annuity or renewal rules (FR-21).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Table and column naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read notes/phase0-spike.md; confirm every item passed.</step>
+    <step order="2">Write scripts/Set-IpReferenceSchema.ps1 (idempotent, -Verify switch) for the three tables, their choices and the alternate key on filing-type code and closed-reason code.</step>
+    <step order="3">Get the owner's OK; run it against dev; run -Verify.</step>
+    <step order="4">Write the two data-model docs with /docs-data-model.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the spike report shows any failed item, STOP; do not create schema.</trigger>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 3: sprk_MatterType_Ref / sprk_MatterSubtype_Ref hold matter classification only, with no combination validation (verdict: none found for combination data). CAPABILITY-INDEX: no row for IP classification.</existing>
+    <extension>No. Matter type lists describe engagements and cannot carry offices, a parent rule, required links and facts or form sections (design §12.1).</extension>
+    <cost-of-doing-nothing>A right cannot be classified by one filing type, so FR-08 validation, the wizard's automatic filing types and the engine's filing-type facts have nothing to read; users assemble combinations wrongly (design §5.5.1).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpReferenceSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_ipfilingtype_ref.md</output>
+    <output type="docs">docs/data-model/sprk_ipstage_ref.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Set-IpReferenceSchema.ps1 -Verify reports every column listed in background present in dev for the three tables.</criterion>
+    <criterion testable="true">Filing-type code and closed-reason code each have an alternate key.</criterion>
+    <criterion testable="true">Firm name override, hidden flag and firm suffix override are separate columns from the Spaarke-maintained name and suffix.</criterion>
+    <criterion testable="true">Running the script a second time changes nothing and reports no error.</criterion>
+    <criterion testable="true">Negative: no plugin, no renewal or annuity rule column, no solution ZIP in git.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeds come in tasks 016 (filing types) and 017 (stages, closed reasons, link types).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

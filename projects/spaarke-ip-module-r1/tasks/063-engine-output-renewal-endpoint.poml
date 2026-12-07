@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="063" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Engine-output renewal endpoint: next-period row, its tasks and next renewal date in one operation; completion Action on record (FR-21)</title>
+    <phase>3 Renewals (write path)</phase>
+    <gate>060 and 062 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF endpoint accepting writes from a machine caller; auth and security tags.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive machine-caller endpoint, atomic multi-table write and a cross-project contract.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W16</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>060, 062</deps>
+    <tags>bff-api, backend, auth, security, unit-test, integration-test</tags>
+    <estimated-effort>5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the BFF endpoint through which the rules engine writes CycleSchedule output: it creates or updates the renewal row for the next period, writes its instruction-deadline and due-date sprk_event tasks and the right's next renewal date in one operation, and refuses a second open period on the same right (and design item). Add the renewal update rule that lets users change only decision, payer, money and pipeline columns. When a renewal is recorded (pipeline reaches the recorded state through the BFF), raise the renewal task's completion Action through the gateway so the engine writes the next period through this same endpoint.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF write paths and service-to-service auth.</role>
+  <goal>POST /api/ip/engine/renewals writes renewal + two tasks + next renewal date atomically; only the next period ever exists as a row; users edit only the allowed columns; recording a renewal raises the completion Action and the stub engine's answer creates the following period anchored on the asset date.</goal>
+
+  <context>
+    <background>spec.md FR-21 (rows and dates only from CycleSchedule through a BFF endpoint; users edit decision, payer, money and pipeline only; instruction deadline and due date as sprk_event tasks in the same operation; next renewal date is engine output; only the next period exists as a row, later periods projected; recording runs the completion Action, e.g. TM.RENEWAL → TM.RENEWAL.FILED; the engine then writes the next period through the same endpoint anchored on the asset date (term expiry); stub test: one row after creation, a second only after the first is recorded). design.md v0.4.1 §9.2, §9.3, the §11 "Unchanged" line (sprk_iprenewal for the next period only) and §14 D-IP-04. Engine writes are idempotent on right + design item + period number (task 060 key). Renewal rows and tasks regard the right; the family stamp follows (child of the right, IpFamilyInvariant). Error codes from IpErrorCodes: ip_renewal_column_not_user_editable, ip_renewal_period_not_open.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpRenewalEngineEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalWriter.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalRules.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs (renewal entry)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (stamp renewals)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRenewalWriterTests.cs</file>
+      <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRenewalEngineEndpointTests.cs</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.2, §9.3, §11 Unchanged line, §14 D-IP-04)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="060" status="pending">sprk_iprenewal table.</dependency>
+      <dependency task="062" status="pending">Gateway and stub engine.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-21">Scope: rows. At most one open (not closed, abandoned or lapsed) renewal per right and design item; an engine write for a later period while one is open is refused with ip_renewal_period_not_open.</constraint>
+    <constraint source="FR-21">Scope: dates and anchor. Dates come only from the engine payload; the module computes no renewal date; the next period's basis is the asset date the engine sends (term expiry), never the completion date.</constraint>
+    <constraint source="ADR-002">Scope: the operation. Renewal, both tasks and the next renewal date commit together or not at all.</constraint>
+    <constraint source="ADR-008">Scope: the endpoint. Auth required; an endpoint filter admits only the engine caller identity.</constraint>
+    <constraint source="ADR-028">Scope: caller auth. The engine caller's identity and token flow follow ADR-028; no new secret.</constraint>
+    <constraint source="ADR-019">Scope: refusals. Codes from IpErrorCodes; do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+      <file>projects/spaarke-ip-module-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read design.md v0.4.1 §9.3, the §11 Unchanged line and D-IP-04, and FR-21.</step>
+    <step order="2">Write IpRenewalWriter (atomic renewal + tasks + next date; idempotent on the key; one open period).</step>
+    <step order="3">Add the endpoint with the engine-caller filter; register; add the renewal table entry and IpRenewalRules.</step>
+    <step order="4">Raise the completion Action through the gateway when a renewal is recorded.</step>
+    <step order="5">Unit and integration tests with the stub engine; build; publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The engine caller identity (app-only token, managed identity or OBO) is security-sensitive (root CLAUDE.md §6): STOP and ask the owner before implementing the filter.</trigger>
+    <trigger>If the recorded state that triggers the completion Action is not clear from the pipeline values, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No notes/reuse-scan.md row covers engine output; sprk_event task creation exists in the BFF and is reused for the two tasks. Verdict: new endpoint, existing task writes.</existing>
+    <extension>No. ChildRecordEndpoints serves users; engine writes need a different caller filter and an atomic three-part write.</extension>
+    <cost-of-doing-nothing>Renewal rows, their docket tasks and the next renewal date have no lawful writer, so FR-21 fails.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpRenewalEngineEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalWriter.cs</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRenewalEngineEndpointTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">One engine write creates the renewal row, its instruction-deadline and due-date sprk_event tasks and the right's next renewal date; a failure in any part leaves none of them.</criterion>
+    <criterion testable="true">With the stub engine: after creating a right there is exactly one renewal row; a second row appears only after the first is recorded, and its basis date is the asset date (term expiry), not the completion date.</criterion>
+    <criterion testable="true">Recording a renewal raises the completion Action (TM.RENEWAL → TM.RENEWAL.FILED) through the gateway exactly once.</criterion>
+    <criterion testable="true">Negative: an engine write for a later period while one is open is refused with ip_renewal_period_not_open; a repeated write of the same period changes nothing.</criterion>
+    <criterion testable="true">Negative: a user update of a date, period or basis column is refused with ip_renewal_column_not_user_editable; decision, payer, money and pipeline updates succeed.</criterion>
+    <criterion testable="true">Negative (authorization): a user token calling the engine endpoint gets 403; no token gets 401.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

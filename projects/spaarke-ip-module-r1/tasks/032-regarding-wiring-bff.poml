@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17)</title>
+    <phase>1 Patents end to end (regarding)</phase>
+    <gate>015 and 030 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF communication and resolver code (.cs) with tests.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change across 3+ existing files with two duplicated maps and other projects' active work (intake, MCP).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>015, 030</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Wire sprk_ipfamily and sprk_ipright as ADR-024 regarding targets in the BFF: add both to RegardingLookupMap in CommunicationService.cs and in EmailDraftToolHandler.cs, to IncomingAssociationResolver's regarding targets, and to TodoRegardingBuilder if it enumerates targets, so all five resolver fields are populated and only one typed lookup is set.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the ADR-024 regarding pattern and the communication pipeline.</role>
+  <goal>A task, a document and an email can each regard a right and a family through the BFF, with the typed lookup and all five resolver fields set, and appear in that right's lists; both RegardingLookupMap copies list the two targets.</goal>
+
+  <context>
+    <background>spec.md FR-17 (typed lookups, sprk_RecordType_Ref rows, all five resolver fields, both RegardingLookupMap copies and IncomingAssociationResolver updated); notes/reuse-scan.md row 14 and "Watch item" (the map exists twice; update both or consolidate first; consolidation is optional). Do NOT consolidate the two maps in this task; update both. Active projects touching Services/Communication/** (spaarke-intake-pipeline-r1, spaarkeai-mcp-bff-api) must be checked with /conflict-check (project CLAUDE.md §4).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (~:3688 RegardingLookupMap)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/EmailDraftToolHandler.cs (~:137 the mirrored map)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs (~:35 regarding targets)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/TodoRegardingBuilder.cs (only if it lists regarding targets)</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/IpRegardingTargetTests.cs</file>
+      <file role="canonical-reference">docs/data-model/sprk_servicerequest.md (§4 new regarding target worked example)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="015" status="pending">Typed lookups and record-type rows.</dependency>
+      <dependency task="030" status="pending">Family stamp derivation.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-024">Scope: every regarding write for IP targets. Entity-specific lookup plus all five resolver fields; only one entity-specific lookup set; sprk_recordtype_ref referenced; resolver fields populated through IncomingAssociationResolver server-side.</constraint>
+    <constraint source="ADR-044">Scope: GUIDs in resolver fields. Bare lowercase.</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers only.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/data-model/sprk_servicerequest.md</file>
+      <file>docs/data-model/sprk_communication.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="polymorphic-resolver" location=".claude/patterns/dataverse/polymorphic-resolver.md">Regarding target wiring.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check on the four files; coordinate with active owners if overlapping.</step>
+    <step order="2">Add both targets to both maps, the resolver and (if applicable) the todo builder.</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If /conflict-check shows an open PR from another project on CommunicationService.cs, EmailDraftToolHandler.cs or IncomingAssociationResolver.cs, STOP and coordinate before editing.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/EmailDraftToolHandler.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/IpRegardingTargetTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both RegardingLookupMap copies contain sprk_ipfamily and sprk_ipright with the lookup field and entity set name; a unit test fails if the two maps differ for these keys.</criterion>
+    <criterion testable="true">A task, a document and a communication created regarding a right get the right lookup, all five resolver fields (type, id, name, number, URL as the pattern defines) and the family stamp.</criterion>
+    <criterion testable="true">Negative: a regarding payload naming both a right and a family lookup is refused (only one entity-specific lookup).</criterion>
+    <criterion testable="true">Existing regarding tests for matter, project and service request pass unchanged.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Console IP section with a grid filterable by type (FR-25)</title>
+    <phase>1 Patents end to end (UI)</phase>
+    <gate>021 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds a .ts section registration in the Console; frontend tags.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies an existing section registration (matters.registration.ts) one-for-one.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add one IP section to the Console (sections/ip.registration.ts) showing sprk_ipright in the shared Dataverse entity-view widget with a type filter, and register it in sectionRegistry.ts; its "New" action opens the IP create wizard code page (task 042) by name.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Console section registry and the DataGrid framework.</role>
+  <goal>src/solutions/LegalWorkspace/src/sections/ip.registration.ts exists and is registered; a sprk_gridconfiguration row for the IP grid exists in dev and in scripts/seed-data/reference/sprk_gridconfiguration.json; the grid filters by IP type.</goal>
+
+  <context>
+    <background>spec.md FR-25 (one IP section with a grid filterable by type); design.md §10.5; notes/reuse-scan.md row 11. Copy matters.registration.ts: same widget (DataverseEntityViewWidget), a new sprk_gridconfiguration GUID, an icon from @fluentui/react-icons, Pattern D dual-use as the matters section does. The New action calls openCreateWizard("sprk_createiprightwizard", ...) the way WorkspaceGrid.tsx opens sprk_creatematterwizard; the code page arrives in task 042.</background>
+    <relevant-files>
+      <file role="new">src/solutions/LegalWorkspace/src/sections/ip.registration.ts</file>
+      <file role="modify">src/solutions/LegalWorkspace/src/sectionRegistry.ts</file>
+      <file role="modify">scripts/seed-data/reference/sprk_gridconfiguration.json (export the IP grid row)</file>
+      <file role="canonical-reference">src/solutions/LegalWorkspace/src/sections/matters.registration.ts</file>
+      <file role="canonical-reference">src/solutions/LegalWorkspace/src/components/Shell/WorkspaceGrid.tsx (~:314 openCreateWizard)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">IP tables writable through the BFF.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-021">Scope: the section. Fluent v9 semantic tokens only; no hard-coded colours.</constraint>
+    <constraint source="ADR-012">Scope: imports. Use @spaarke/ui-components exports; do not copy widget code.</constraint>
+    <constraint source="ADR-002">Scope: the grid. Read-only; creates go through the wizard and the BFF.</constraint>
+    <constraint source="project">Scope: live writes. Creating the grid configuration row in dev needs the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>docs/guides/BUILD-A-NEW-WORKSPACE-WIDGET.md</file>
+      <file>docs/architecture/SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md</file>
+      <file>docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+    </files>
+    <patterns>
+      <pattern name="matters section" location="src/solutions/LegalWorkspace/src/sections/matters.registration.ts">Copy its structure, sizing and widget wiring.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Get the owner's OK; create the IP grid configuration row in dev with a type filter; export it.</step>
+    <step order="2">Write ip.registration.ts from matters.registration.ts; register it; wire New to the wizard name.</step>
+    <step order="3">Build the Console (npm install --legacy-peer-deps --no-audit --no-fund if needed; npm run build); run its tests.</step>
+    <step order="4">Run the ui-tests after deployment (task 048) or on a local harness.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 11: sectionRegistry.ts and matters.registration.ts with DataverseEntityViewWidget. Verdict: extend with one registration.</existing>
+    <extension>Yes: a registration file is how the registry is extended; no new widget.</extension>
+    <cost-of-doing-nothing>The Console has no IP entry, so users cannot find or create IP records there (FR-25).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="IP section renders">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={console-app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps>
+        <step>Add the IP section to a workspace layout</step>
+        <step>Verify the grid lists rights and the type filter shows Patent, Utility model, Design, Trademark, SPC</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Grid renders, filter narrows rows by type, no console errors</expected>
+    </test>
+    <test name="New opens the create wizard">
+      <steps>
+        <step>Click New in the IP section</step>
+        <step>Verify the IP create wizard opens (after task 042 is deployed)</step>
+      </steps>
+      <expected>Wizard opens in the canonical modal shell</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode</step>
+        <step>Verify background and text adapt; icons use currentColor</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/solutions/LegalWorkspace/src/sections/ip.registration.ts</output>
+    <output type="code">src/solutions/LegalWorkspace/src/sectionRegistry.ts</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The IP section is registered and renders the IP grid in the Console.</criterion>
+    <criterion testable="true">Filtering by Trademark shows only trademark rights.</criterion>
+    <criterion testable="true">New calls openCreateWizard with sprk_createiprightwizard.</criterion>
+    <criterion testable="true">Negative: no hard-coded colour; no Xrm.WebApi write; the Console build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: typed regarding lookups for family and right on event, document, communication (FR-17)</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>012 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New lookup columns on existing tables and reference rows via script; ADR-024 constraint; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>The ADR-024 worked example (docs/data-model/sprk_servicerequest.md §4) gives the exact recipe.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add typed lookups to sprk_ipfamily and sprk_ipright on sprk_event, sprk_document and sprk_communication (and email where it has typed lookups), and add the two sprk_RecordType_Ref rows, following the sprk_servicerequest worked example.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the ADR-024 polymorphic regarding pattern.</role>
+  <goal>scripts/Set-IpRegardingSchema.ps1 adds the lookups idempotently in dev; sprk_RecordType_Ref rows for sprk_ipfamily and sprk_ipright exist in dev and in the seeder's list; docs/data-model/sprk_ipright.md gains a regarding section.</goal>
+
+  <context>
+    <background>spec.md FR-17, spec Assumptions (email follows the existing sprk_communication / email wiring, ADR-045); design.md §10.1. docs/data-model/sprk_servicerequest.md §4 is the worked example. Lookup names: sprk_regardingipfamily and sprk_regardingipright on each child table (sprk_regardingipfamily on child tables is also the core-ancestor stamp column; confirm the naming against how sprk_regardingmatter serves both roles, and record the decision). BFF wiring (RegardingLookupMap copies, resolver) is task 032.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpRegardingSchema.ps1</file>
+      <file role="modify">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiRecordTypeSeeder.cs (add sprk_ipfamily and sprk_ipright to its record-type list)</file>
+      <file role="modify">docs/data-model/sprk_ipright.md (regarding section)</file>
+      <file role="canonical-reference">docs/data-model/sprk_servicerequest.md (§4 new regarding target)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml (existing typed lookups, read only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Target tables exist.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-024">Scope: every child table changed. Add the entity-specific lookups; the five resolver fields already exist on these tables and stay the only polymorphic carrier; only one entity-specific lookup is set at a time (enforced by the BFF, task 032).</constraint>
+    <constraint source="ADR-002">Scope: child tables. No plugin.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; source sync is task 046; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. The dev run needs the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>docs/data-model/sprk_servicerequest.md</file>
+    </files>
+    <patterns>
+      <pattern name="polymorphic-resolver" location=".claude/patterns/dataverse/polymorphic-resolver.md">Typed lookups plus five resolver fields plus record type row.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read sprk_servicerequest.md §4 and the existing typed lookups on the four child tables; check whether email has typed lookups.</step>
+    <step order="2">Write scripts/Set-IpRegardingSchema.ps1 (idempotent, -Verify).</step>
+    <step order="3">Add the two tables to DataverseWebApiRecordTypeSeeder.cs; build the provisioning project and run its tests.</step>
+    <step order="4">Get the owner's OK; run the script against dev and create the two record-type rows; run -Verify.</step>
+    <step order="5">Update docs/data-model/sprk_ipright.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If email has neither typed lookups nor a sprk_communication path for regarding, STOP and ask which surface email regarding uses (spec Assumption on email typed lookups).</trigger>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 14: the ADR-024 pattern, RegardingLookupMap (CommunicationService.cs:3688) and DataverseWebApiRecordTypeSeeder.cs. Verdict: extend.</existing>
+    <extension>Yes, extends existing child tables with lookups and the existing seeder with two rows; no new mechanism.</extension>
+    <cost-of-doing-nothing>Tasks, documents and email cannot regard an IP family or right, so the docket and filings have no home (FR-17).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the provisioning project</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/Set-IpRegardingSchema.ps1</output>
+    <output type="code">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiRecordTypeSeeder.cs</output>
+    <output type="docs">docs/data-model/sprk_ipright.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports the family and right lookups on sprk_event, sprk_document, sprk_communication (and email if applicable) in dev.</criterion>
+    <criterion testable="true">sprk_RecordType_Ref has rows for sprk_ipfamily and sprk_ipright in dev, and the seeder lists both; provisioning tests pass.</criterion>
+    <criterion testable="true">Negative: no resolver field is added or renamed; no plugin; no solution ZIP.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

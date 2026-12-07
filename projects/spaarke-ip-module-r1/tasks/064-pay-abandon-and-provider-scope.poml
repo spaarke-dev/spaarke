@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="064" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Pay/abandon decision closure and provider-managed renewal scope (FR-22)</title>
+    <phase>3 Renewals (write path)</phase>
+    <gate>063 and 023 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>BFF decision code with Decision Record writes and tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Reuses DecisionRecordWriter and the status rules; behaviour stated by FR-22.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W17</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>063, 023</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the pay/abandon decision as a decision closure on the renewal's instruction task, recorded through DecisionRecordWriter: pay moves the renewal pipeline to instructed pay; abandon moves it to abandoned and, once the office confirms, moves the right to Closed with closed reason lapsed. Implement provider-managed scope: when the right's renewal scope is off, engine renewal writes are refused with an outcome code; when it is monitor only, the renewal row is written without the instruction-deadline task.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Decision Record and the BFF write path.</role>
+  <goal>Pay and abandon are recorded as Decision Record entries; abandon plus office confirmation lapses the right through the status rules; renewal scope off and monitor only behave as stated, tested with the stub engine.</goal>
+
+  <context>
+    <background>spec.md FR-22 (pay/abandon is a decision closure recorded through DecisionRecordWriter; abandon → renewal abandoned, right Closed (lapsed) once the office confirms; provider-managed scope via the right's annuity-provider lookup so creation can be off or monitor only, rules engine §14.1), FR-14 (lifecycle derived from stage; a non-routine close is a Decision); design.md §9.3. The renewal scope column is on the right (task 012). Status changes go through IpStatusRules (task 023). Decision entries: copy DecisionCommitService's use of DecisionRecordWriter.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalDecisionService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalWriter.cs (scope check)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs (decision route)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRenewalDecisionServiceTests.cs</file>
+      <file role="modify">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRenewalEngineEndpointTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionCommitService.cs (~:339)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (~:576)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="063" status="pending">Renewal writer.</dependency>
+      <dependency task="023" status="pending">Status rules.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: decisions. Server-side; the Decision Record entry and the renewal change commit together.</constraint>
+    <constraint source="ADR-008">Scope: the decision route. Auth required; resource authorization on the right's family.</constraint>
+    <constraint source="FR-14">Scope: lapse. The right moves to Closed only through a stage change with closed reason lapsed; lifecycle is never written directly.</constraint>
+    <constraint source="ADR-019">Scope: refusals. Codes from IpErrorCodes; do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write IpRenewalDecisionService using DecisionRecordWriter; add the decision route.</step>
+    <step order="2">Add the scope check to IpRenewalWriter.</step>
+    <step order="3">Unit and integration tests with the stub engine; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If rules engine §14.1 defines off or monitor only differently from this task's reading, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 9: DecisionRecordWriter and DecisionCommitService. Verdict: reuse the writer; a thin renewal decision service calls it.</existing>
+    <extension>DecisionCommitService closes Decide-lane items, not renewal tasks with a renewal pipeline; the new service only maps the outcome and calls the writer.</extension>
+    <cost-of-doing-nothing>Abandon decisions have no Decision Record and provider-managed clients get duplicate renewals (FR-22).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalDecisionService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRenewalDecisionServiceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Pay records a Decision Record entry and moves the renewal to instructed pay.</criterion>
+    <criterion testable="true">Abandon records a Decision Record entry with reason and moves the renewal to abandoned; office confirmation moves the right to Closed with closed reason lapsed.</criterion>
+    <criterion testable="true">With scope off, an engine renewal write is refused with an outcome code and no row; with monitor only, the row is written without the instruction-deadline task.</criterion>
+    <criterion testable="true">Negative: abandon without a reason is refused; a user without access to the family gets 403.</criterion>
+    <criterion testable="true">BFF builds; tests pass with the stub engine; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

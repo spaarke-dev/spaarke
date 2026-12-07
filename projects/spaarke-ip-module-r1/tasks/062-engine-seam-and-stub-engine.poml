@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="062" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Rules engine seam: gateway, creating-Action raise, no-engine default, stub engine (FR-23)</title>
+    <phase>3 Renewals (engine seam)</phase>
+    <gate>061 and 037 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF interface, DI registration and a test stub; integration contract with another project.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project seam whose raise mechanism is an open contract question; judgment on where the raise sits.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>061, 037</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the rules engine seam: an IIpRulesEngineGateway that the BFF calls to raise a right's creating Action (single create and each wizard member) and a renewal task's completion Action; a no-engine default registered when no engine is configured, under which records work and nothing errors; and a stub engine in the test project that returns canned outcomes, including CycleSchedule output for the next renewal period only.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF seams and test doubles.</role>
+  <goal>Creating a right raises its creating Action through the gateway; with the no-engine default a right is created, no tasks appear and nothing errors; the stub engine answers a creating Action with canned tasks and one CycleSchedule renewal (the next period only), and answers a renewal completion Action (e.g. TM.RENEWAL → TM.RENEWAL.FILED) with the next period anchored on the asset date (term expiry).</goal>
+
+  <context>
+    <background>spec.md FR-23 (raise each new or confirmed right's creating Action; accept engine writes only through the BFF; tested end to end against a stub engine; records work with no engine), FR-21 bullet "only the next period exists as a row" (rules engine §8.8, D-DK-27 revised, 2026-12-07); design.md v0.4.1 §8 step 6, §9.3, §11 Unchanged line, §14 D-IP-04; notes/ip-fact-contract-v1.md (task 003: creating Action, completion Action and asset-date anchor). Task 037 left a no-op creating-Action call point in IpFamilyWizardService; this task replaces it with the gateway call. The gateway call happens after the write commits and must not fail the create: a failed raise is logged with an outcome code and retried later (state the mechanism in the PR). The stub engine lives in the test project only; it writes back through the BFF endpoints, never directly to Dataverse.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IIpRulesEngineGateway.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/NoEngineGateway.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs (replace the no-op call point)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (after-write raise for single creates, if that is where the create completes)</file>
+      <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/StubRulesEngine.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRulesEngineGatewayTests.cs</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.3, §11 Unchanged line, §14 D-IP-04)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="061" status="pending">Fact read model.</dependency>
+      <dependency task="037" status="pending">Wizard call point.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-23">Scope: the no-engine default. A right is created, no tasks appear, and no error or warning reaches the user.</constraint>
+    <constraint source="FR-21">Scope: the stub engine. Its CycleSchedule answer to a creating Action contains only the next period; its answer to a renewal completion Action contains the following period anchored on the asset date (term expiry), never the completion date.</constraint>
+    <constraint source="ADR-002">Scope: engine writes. The stub writes back only through BFF endpoints.</constraint>
+    <constraint source="ADR-010">Scope: DI. One interface with the no-engine default; register in IpModule; justify the interface (it is the seam the real engine will implement).</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers and outcome codes only.</constraint>
+    <constraint source="project">Scope: the rules engine worktree. Do not edit C:\code_files\spaarke-wt-spaarke-rules-engine-r1.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+      <file>projects/spaarke-ip-module-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the contract note and design §9.3; check the rules engine session's shared notes for any change to how Actions are raised.</step>
+    <step order="2">Define the gateway and the no-engine default; register in IpModule.</step>
+    <step order="3">Raise creating Actions after single creates and wizard commits; handle a failed raise without failing the create.</step>
+    <step order="4">Write the stub engine in the integration test project with the canned next-period-only behaviour.</step>
+    <step order="5">Unit tests; build; publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The raise mechanism (in-process call, queue message, or Decision Record event) is an open contract question. If the rules engine session has not named it, STOP and ask the owner before choosing; any queue follows ADR-004 and ADR-052.</trigger>
+    <trigger>If the retry of a failed raise needs new background work, STOP and ask before adding it (root CLAUDE.md §17).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No notes/reuse-scan.md row covers an engine seam; the rules engine is not live (owner, 2026-12-07). Verdict: none found.</existing>
+    <extension>No existing interface raises IP Actions; the seam is the point the real engine implements later.</extension>
+    <cost-of-doing-nothing>Without it the BFF cannot raise creating Actions and FR-23's no-engine behaviour cannot be tested.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/StubRulesEngine.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRulesEngineGatewayTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A single create and each wizard member raise exactly one creating Action through the gateway.</criterion>
+    <criterion testable="true">With the no-engine default, a right is created, no task appears and no error is returned or logged as an error.</criterion>
+    <criterion testable="true">The stub answers a creating Action with canned tasks and a CycleSchedule output for the next renewal period only.</criterion>
+    <criterion testable="true">The stub answers a renewal completion Action (TM.RENEWAL → TM.RENEWAL.FILED) with the following period, whose basis is the asset date (term expiry), not the completion date.</criterion>
+    <criterion testable="true">Negative: a gateway failure does not fail the create; the right exists and the failure is logged with an outcome code.</criterion>
+    <criterion testable="true">Negative: the stub never writes to Dataverse directly.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

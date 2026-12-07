@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP admin UI: filing types, numbering pattern, renumber (FR-27)</title>
+    <phase>1 Patents end to end (UI)</phase>
+    <gate>027 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds React/TypeScript admin UI and a code page; frontend tags.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Three small admin forms over finished endpoints.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>027</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build an IP administration code page (src/solutions/IpAdministration) for IP administrators: a filing-type list where firm name, hidden and firm suffix can be edited, a numbering pattern and scope editor with a live example, and a renumber dialog that shows the old number becoming an alias; add it to the Spaarke Administration app.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 admin surfaces.</role>
+  <goal>The code page calls only /api/ip/admin routes, shows non-administrators a refusal message (403 from the BFF), and is reachable from the Spaarke Administration app sitemap.</goal>
+
+  <context>
+    <background>spec.md FR-27 (rename, hide, suffix; numbering pattern and scope; audited renumber with alias; non-administrators refused), FR-04; endpoints from task 027. Use the DataGrid framework for the filing-type list and SprkModal for the renumber confirmation. App: src/dataverse/solutions/SpaarkeMaster/AppModules/sprk_SpaarkeAdministration.</background>
+    <relevant-files>
+      <file role="new">src/solutions/IpAdministration/ (index.html, package.json, vite.config.ts, src/main.tsx, src/App.tsx)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_SpaarkeAdministration (authored in dev; source sync in task 046)</file>
+      <file role="canonical-reference">src/solutions/SpeAdminApp/ (admin code page precedent)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="027" status="pending">Admin endpoints.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-050">Scope: dialogs. Renumber confirmation is a SprkModal config; Cancel on the left.</constraint>
+    <constraint source="ADR-021">Scope: styling. Fluent v9 semantic tokens only; dark mode works.</constraint>
+    <constraint source="ADR-002">Scope: writes. Only through /api/ip/admin; no Xrm.WebApi write.</constraint>
+    <constraint source="ADR-028">Scope: BFF calls. @spaarke/auth as SpeAdminApp does.</constraint>
+    <constraint source="project">Scope: live writes. Sitemap change in dev needs the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md</file>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+    </files>
+    <patterns>
+      <pattern name="SpeAdminApp" location="src/solutions/SpeAdminApp">Admin code page layout, auth and build.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Scaffold the code page from SpeAdminApp's structure.</step>
+    <step order="2">Build the three panels; wire to the admin endpoints.</step>
+    <step order="3">Build (npm run build); unit tests; get the owner's OK; add the sitemap entry in dev.</step>
+    <step order="4">Run ui-tests after deployment (task 048).</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>SpeAdminApp is the admin code-page precedent; CAPABILITY-INDEX has no IP admin row; endpoints from task 027.</existing>
+    <extension>No: the SPE admin app manages containers, not IP reference rows; a separate page keeps IP admin behind its own role.</extension>
+    <cost-of-doing-nothing>IP administrators can only change filing types, patterns and numbers by calling the API by hand (FR-27).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Filing-type firm edits">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={admin-app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_ipadministration</url>
+      <steps>
+        <step>As an IP Administrator, rename US-PAT-CON's firm name and change its firm suffix</step>
+        <step>Verify code, offices and parent rule are not editable</step>
+        <step>Check the console for errors</step>
+      </steps>
+      <expected>Only firm columns change</expected>
+    </test>
+    <test name="Renumber with alias">
+      <steps>
+        <step>Renumber a right; confirm in the modal</step>
+        <step>Verify the new number shows and the old number appears as an alias</step>
+      </steps>
+      <expected>Alias kept</expected>
+    </test>
+    <test name="Non-administrator refused">
+      <steps>
+        <step>Open the page as an IP User without the admin role</step>
+        <step>Verify a refusal message and no editable controls</step>
+      </steps>
+      <expected>403 surfaced as a message</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode</step>
+        <step>Verify colours adapt</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/solutions/IpAdministration/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An IP Administrator can edit firm name, hidden and firm suffix of a filing type; other columns are display-only.</criterion>
+    <criterion testable="true">The pattern editor shows a rendered example and rejects an invalid pattern with the BFF's message.</criterion>
+    <criterion testable="true">Renumber shows old and new numbers, requires confirmation and then shows the alias.</criterion>
+    <criterion testable="true">Negative: a non-administrator sees the refusal and no edit controls; no Xrm.WebApi write in the code.</criterion>
+    <criterion testable="true">Builds with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

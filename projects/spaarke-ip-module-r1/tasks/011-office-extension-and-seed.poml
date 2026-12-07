@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Extend sprk_CountryRegion_Ref as offices and seed office rows (FR-03)</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>001 complete with every FR-01 item passed</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New columns on an existing table plus a reference seed file; Dataverse schema with ADR constraints; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Columns and seed list fully specified by spec FR-03 and design §5.4; follows the schema and export script pattern.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the office columns to sprk_CountryRegion_Ref in dev, author the US, WO, EP, EM, BX, EA, AP, OA and top-10 office rows in dev, and export them to scripts/seed-data/reference/sprk_countryregion_ref.json with a source note and content version per row.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema and reference-data seeding.</role>
+  <goal>scripts/Set-IpOfficeSchema.ps1 adds the office columns idempotently; the seeded office rows exist in dev; scripts/seed-data/reference/sprk_countryregion_ref.json holds them with primary keys kept; Export-ReferenceData.ps1 lists the table; docs/data-model/sprk_countryregion_ref.md exists.</goal>
+
+  <context>
+    <background>spec.md FR-03, NFR-08; design.md §5.4, §5.5.6; project CLAUDE.md §6 gotcha: on dev the table has only sprk_countryregionname and no relationships, so every office column is new and no ISO code exists. Columns: ST.3 code (alternate key), kind (national, regional, international), treaty flags (PCT, EPC, Unitary Patent, Madrid, Hague, Paris, EU), one class per trademark application (yes/no), maximum classes (whole number, optional), one design per design application (yes/no), regional office (lookup to sprk_countryregion_ref), default agent (lookup to sprk_organization), content version, source note. The top-10 working list is in the rules engine design D-DK-07 (C:\code_files\spaarke-wt-spaarke-rules-engine-r1\projects\spaarke-rules-engine-r1\design.md, read only). Existing rows keep their ids and names.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpOfficeSchema.ps1</file>
+      <file role="new">scripts/seed-data/reference/sprk_countryregion_ref.json</file>
+      <file role="new">docs/data-model/sprk_countryregion_ref.md</file>
+      <file role="modify">scripts/seed-data/reference/Export-ReferenceData.ps1 (add the table entry; regional office and default agent exported by key, see KeyLookups)</file>
+      <file role="canonical-reference">scripts/Set-AccessInheritanceSchema.ps1</file>
+      <file role="canonical-reference">scripts/seed-data/reference/sprk_eventtype_ref.json (seed file shape)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_CountryRegion_Ref/Entity.xml (read only; source sync is task 046)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Spike report must pass every item.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: the office table. No plugin; filing limits are read by BFF validators (tasks 022, 051).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Changes are made in dev; the unpacked source sync and version bump are task 046; no solution ZIP in git.</constraint>
+    <constraint source="project">Scope: existing rows. No existing row's primary key or name changes; existing rows get blank office columns unless they are one of the seeded offices.</constraint>
+    <constraint source="project">Scope: live writes. Schema changes and row creation in dev need the owner's OK in chat first.</constraint>
+    <constraint source="project">Scope: office columns. No annuity or renewal rule column is added (FR-21, design §9.1).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Column naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Query dev: confirm the table's current columns and rows; record the row count.</step>
+    <step order="2">Write scripts/Set-IpOfficeSchema.ps1 (idempotent, -Verify) for the columns and the ST.3 alternate key.</step>
+    <step order="3">Get the owner's OK; run it against dev; run -Verify.</step>
+    <step order="4">Read the top-10 list from rules engine D-DK-07 (read only). Get the owner's OK; create or update the office rows in dev with flags, limits, regional office links, content version 1.0.0 and a source note per row.</step>
+    <step order="5">Add the table to Export-ReferenceData.ps1 (regional office and default agent as key lookups or excluded with a reason); run the export; review the diff.</step>
+    <step order="6">Write docs/data-model/sprk_countryregion_ref.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If D-DK-07 does not name the ten offices, STOP and ask the owner for the list rather than choosing one.</trigger>
+    <trigger>If dev shows a table now referring to sprk_countryregion_ref or columns other than the name, STOP and report before changing it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 8: src/dataverse/solutions/SpaarkeMaster/Entities/sprk_CountryRegion_Ref/Entity.xml (name only). Verdict: extend (D-IP-07).</existing>
+    <extension>Yes, this task extends the existing table with columns; no new table is created.</extension>
+    <cost-of-doing-nothing>No ST.3 codes, treaty flags or filing limits exist, so filing-type validity at an office (FR-08), wizard office proposals (FR-19) and the single-class refusal (FR-12) cannot be computed.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpOfficeSchema.ps1</output>
+    <output type="code">scripts/seed-data/reference/sprk_countryregion_ref.json</output>
+    <output type="docs">docs/data-model/sprk_countryregion_ref.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every office column present in dev, with an alternate key on the ST.3 code.</criterion>
+    <criterion testable="true">US, WO, EP, EM, BX, EA, AP, OA and the ten D-DK-07 offices exist with kind, treaty flags, filing limits, content version and source note.</criterion>
+    <criterion testable="true">A national office row references its regional office (e.g. DE references EP where applicable).</criterion>
+    <criterion testable="true">sprk_countryregion_ref.json contains the seeded rows with primary keys; a second export with no dev change is byte-identical.</criterion>
+    <criterion testable="true">Negative: no pre-existing row's id or name changed (row count and names compared with step 1).</criterion>
+  </acceptance-criteria>
+
+  <notes>Export-ReferenceData.ps1 is also edited by tasks 016 and 017; they run in later waves.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

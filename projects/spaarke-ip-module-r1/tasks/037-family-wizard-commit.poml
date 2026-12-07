@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="037" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02)</title>
+    <phase>1 Patents end to end (wizard)</phase>
+    <gate>036 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements a BFF commit path (.cs) with integration tests.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Idempotent multi-record commit through DecisionCommitService with a performance target; high-risk write path.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>036</deps>
+    <tags>bff-api, api, backend, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement IpFamilyWizardService.CommitAsync as a decision closure through DecisionCommitService: create the previewed rights (filing type, parent, links, inventor and ownership rows, purpose-keyed field copy, optional matter) in one change set, write a Decision Record entry, and make a retried commit create no duplicates per (parent, purpose, office).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in DecisionCommitService and the BFF write path.</role>
+  <goal>The commit route creates all creatable members through RecordCreationService in one change set with a Decision Record entry; a retry with the same keys returns the existing members; members can be created Planned; the 20-office fixture commits within 5 s server time on dev.</goal>
+
+  <context>
+    <background>spec.md FR-19 (commit one change set through DecisionCommitService with a Decision Record entry; idempotent per (parent, purpose, office[, class]); members Planned then confirmed to Pending later; the wizard only previews, the BFF writes), FR-28 (an existing matter chosen in the wizard is set on each member; no matter works too), NFR-02 (commit of 20 members ≤ 5 s server time); design.md §8. Raising each right's creating Action is task 062; leave a call point (no-op) where it goes. Idempotency: before creating, look up existing rights with the same parent, purpose and office (class added in task 052) and return them.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpFamilyWizardEndpoints.cs (commit handler body only; route already mapped)</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardCommitTests.cs</file>
+      <file role="output">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardCommitIntegrationTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionCommitService.cs (~:339)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (~:576)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">Preview contract, routes and service.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: commit. Every record goes through RecordCreationService with the IP rules; a member the rules refuse is reported, never written around the rules.</constraint>
+    <constraint source="ADR-008">Scope: the commit route. The family access filter from task 036 stays; the caller needs create privilege on IP tables.</constraint>
+    <constraint source="ADR-019">Scope: errors. ProblemDetails with errorCode; partial refusals are listed per member.</constraint>
+    <constraint source="ADR-015">Scope: Decision Record and logs. Identifiers, counts and outcome codes; no titles.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests and one integration test with retry; one timing run on dev recorded in notes.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Read DecisionCommitService and DecisionRecordWriter.</step>
+    <step order="2">Implement CommitAsync: idempotency lookup, batched creates through RecordCreationService, Decision Record entry, creating-Action call point (no-op).</step>
+    <step order="3">Unit and integration tests (retry creates nothing new; Planned members; with and without matter).</step>
+    <step order="4">Build; publish size; timing on dev when deployed (task 047) or with the integration host; record.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If DecisionCommitService cannot carry a multi-record change set without changing its contract for existing decision kinds, STOP and escalate (root CLAUDE.md §6).</trigger>
+    <trigger>If 20 members cannot commit within 5 s without a background job, STOP; do not move the commit to a queue (ADR-052) without owner agreement.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardCommitTests.cs</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardCommitIntegrationTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Committing the 20-office fixture creates 20 rights with filing types and parent set automatically, their links, inventor and ownership rows and copied fields, and one Decision Record entry.</criterion>
+    <criterion testable="true">A retried commit with the same request creates no new right and returns the existing ones (idempotent per parent, purpose, office).</criterion>
+    <criterion testable="true">Members can be created Planned and later confirmed to Pending through the normal update path.</criterion>
+    <criterion testable="true">With a matter chosen, every member carries it; with none, every member has no matter and nothing fails.</criterion>
+    <criterion testable="true">Negative: a member the IP rules refuse is reported with its errorCode and not written; the others commit.</criterion>
+    <criterion testable="true">Negative: a caller without family access gets 403; unauthenticated gets 401.</criterion>
+    <criterion testable="true">Commit of 20 members ≤ 5 s server time, recorded in notes.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Ethical walls on the family, external grants and per-child revocation on rights (FR-16)</title>
+    <phase>1 Patents end to end (access)</phase>
+    <gate>030 complete; agreed with unified-access-control-r2</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies access enforcement code (.cs); tags include auth and security.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security and tenant-isolation enforcement in code owned with unified-access-control-r2.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>030</deps>
+    <tags>bff-api, auth, security, tenant-isolation, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add sprk_ipfamily to the ethical-wall roots (sprk_noaccessentry enforcement) next to project, matter and work assignment, and make external grants (sprk_externalrecordaccess) and per-child revocation work on a single right so a grant on one right exposes only that right and its children.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke external access and ethical walls.</role>
+  <goal>An ethical wall on a family blocks its rights and children; an external grant on one right exposes that right and its children only; per-child revocation on a right withholds it from the named users; the unified-access-control-r2 access harness passes with IP cases added.</goal>
+
+  <context>
+    <background>spec.md FR-16 (sprk_issecure, sprk_accesspermission, sprk_securitybu, assigned and external access, per-child revocation; ethical walls set on the family, which joins the ethical-wall roots; owner yes, 2026-12-07); design.md §10.2. Enforcement code: Infrastructure/ExternalAccess/ (NoAccessListReader.cs, NoAccessShareEnforcer.cs, NoAccessEnforcementStore.cs, AccessibleRecordSetService.cs with root entity constants ~:408, CallerPrincipalResolver.cs ~:873, ExternalParticipationService.cs). The access harness lives under tests/integration/auth/UnifiedAccessControl/.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/AccessibleRecordSetService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/NoAccessListReader.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/NoAccessShareEnforcer.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/CallerPrincipalResolver.cs</file>
+      <file role="new">tests/integration/auth/UnifiedAccessControl/IpFamilyAccessTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/NoAccessEnforcementStore.cs (~:12)</file>
+      <file role="canonical-reference">tests/integration/auth/UnifiedAccessControl/CoreAncestorStampTopologyLockstepTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Family is a core record; rights stamped.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: every access decision changed. Fails closed: unknown or unreadable wall state denies.</constraint>
+    <constraint source="ADR-034">Scope: derivation. One hop through the family stamp.</constraint>
+    <constraint source="ADR-028">Scope: auth. Standard OBO; no new auth path.</constraint>
+    <constraint source="ADR-038">Scope: tests. Integration tests in the uac-r2 harness; one seeding proof for the ethical-wall guard on a right (break, fail, restore).</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="project">Scope: coordination. unified-access-control-r2 owns these files; agree the change before the PR. Two adversarial-verifier passes (root CLAUDE.md §8.5).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/adr/ADR-034-user-record-membership.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/guides/UAC-ACCESS-MODEL-GUIDE.md</file>
+      <file>docs/guides/EXTERNAL-ACCESS-ADMIN-SETUP.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; agree the root list change with unified-access-control-r2 (through the operator).</step>
+    <step order="2">Add the family as an ethical-wall root and the right as a grantable and revocable child wherever matter is handled; keep one hop.</step>
+    <step order="3">Integration tests in the access harness; seeding proof; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document the agreement and deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If unified-access-control-r2 does not confirm the family as an ethical-wall root, or has open PRs on these files, STOP and coordinate.</trigger>
+    <trigger>If an external grant on a right would need access to the family record itself to work, STOP and escalate rather than granting family read.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 10: NoAccessEnforcementStore.cs:12 and the ethical-wall roots (project, matter, work assignment). Verdict: extend.</existing>
+    <extension>Yes, adds the family to existing root lists and the right to existing grant and revocation handling; no new mechanism.</extension>
+    <cost-of-doing-nothing>Conflicts cannot be walled on IP families and foreign associates cannot be given a single right, so firms either over-share or cannot use the module (FR-16).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ (modified files above)</output>
+    <output type="test">tests/integration/auth/UnifiedAccessControl/IpFamilyAccessTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An ethical wall on a family denies the walled user its rights, their events, documents and communications.</criterion>
+    <criterion testable="true">An external grant on the CN right of a family exposes that right and its children and no other right of the family.</criterion>
+    <criterion testable="true">Per-child revocation on one right withholds it from the named user while the user keeps the family's other rights.</criterion>
+    <criterion testable="true">Negative: when the wall list cannot be read, access is denied (fail closed); the seeding proof shows the ethical-wall test fails when the guard is broken.</criterion>
+    <criterion testable="true">The existing uac-r2 access harness passes unchanged plus the IP cases.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

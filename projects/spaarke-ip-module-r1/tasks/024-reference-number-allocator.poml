@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Reference-number allocator for families and rights (FR-15, NFR-01)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies the BFF numbered create (.cs); concurrency-sensitive with unit and integration tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Complete spec and a canonical allocator to copy (TrackingNumberAllocator); race handling needs depth, not ambiguity.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W5</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpReferenceNumberAllocator and hook it into the RecordCreationService numbered create: family numbers from the firm token pattern and scope, right numbers as {family}-{office}{seq:2}{suffix}, a unique manual family number allowed, imported legacy numbers kept, collisions refused, retry only on a duplicate-key refusal.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in concurrent number allocation on Dataverse alternate keys.</role>
+  <goal>Every IP family and right gets its reference number in the create write; 10 parallel creates in one scope get 10 distinct consecutive numbers; a manual or imported number that collides is refused with ip_number_collision.</goal>
+
+  <context>
+    <background>spec.md FR-15 and NFR-01; design.md §5.7 (tokens {client}, {type}, {yy}, {yyyy}, {seq:n}, literals; scope firm, client or type; right number per family and office with the filing type's suffix; per-class rights take consecutive numbers; never changes automatically; alias on renumber; imports keep numbers; key on a normalised copy). Pattern and scope storage: read them from a configuration the IP administrator edits (task 027). Choose an existing configuration mechanism (environment variable definitions in SpaarkeMaster, or an existing settings table) and record the choice; a new table is an escalation. Until configured, the default pattern is {type}{yyyy}-{seq:4} with firm scope. Project CLAUDE.md §6: RecordCreationService refuses a caller-named number on autonumber tables; IP tables use this computed allocator, which allows a unique manual family number.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (~:226 retriesTheNumber; computed allocator branch for IP tables)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberPattern.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpReferenceNumberAllocatorTests.cs</file>
+      <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpNumberingConcurrencyTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Submission/TrackingNumberAllocator.cs (~:72; computed sequence, key settles races, previous-number column)</file>
+      <file role="canonical-reference">scripts/Set-RecordNumberingSchema.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Allocator seam and error codes.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: numbers. Assigned by the BFF in the create write; one owner; no plugin; never changed automatically by any other write (filing-type change, family move, client change).</constraint>
+    <constraint source="ADR-019">Scope: refusals. ip_number_collision as ProblemDetails 409.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests for pattern parsing and sequence; one integration test for 10 parallel creates.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≤ 60 MB total); /conflict-check before the PR (RecordCreationService.cs is a hot file).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Read TrackingNumberAllocator and the numbered create (~:226).</step>
+    <step order="2">Write IpNumberPattern (parse and render tokens; scope).</step>
+    <step order="3">Implement the allocator: family (pattern or manual unique), right ({family}-{office}{seq:2}{suffix} per family and office), import path keeps a supplied legacy number; normalised key copy; retry only on duplicate-key refusal, bounded.</step>
+    <step order="4">Hook it into RecordCreationService for IP tables.</step>
+    <step order="5">Unit tests; integration test with 10 parallel creates; build; publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record the configuration-storage choice in projects/spaarke-ip-module-r1/notes/decisions.md and deviations in notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If storing the pattern and scope needs a new Dataverse table or column outside the IP tables, STOP and ask the owner (spec does not name the storage).</trigger>
+    <trigger>If retrying on any error other than a duplicate key seems needed, STOP and escalate; the rule is retry only on duplicate key.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 4: TrackingNumberAllocator.cs:72, RecordTableRules.cs:199-201 AutonumberColumn, RecordCreationService.cs:226 retriesTheNumber. Verdict: extend the numbered create with a computed allocator.</existing>
+    <extension>Yes, extends the numbered create; IpNumberPattern is new because no token-pattern renderer exists and platform autonumber cannot count per client, type or family.</extension>
+    <cost-of-doing-nothing>Families and rights have no firm docket number, which is how firms file, bill and refer to them; parallel creates would collide.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberPattern.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpReferenceNumberAllocatorTests.cs</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpNumberingConcurrencyTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Pattern {client}-{type}{yyyy}-{seq:4} renders ACME-P2027-0012 for the twelfth patent family of client ACME in 2027 with client scope.</criterion>
+    <criterion testable="true">The first US continuation in family ACME-P2027-0012 gets ACME-P2027-0012-US01C.</criterion>
+    <criterion testable="true">10 parallel creates in one scope get 10 distinct consecutive numbers and no failure (integration test).</criterion>
+    <criterion testable="true">Changing a right's filing type or family does not change its number.</criterion>
+    <criterion testable="true">A unique manual family number is accepted; an imported right keeps its legacy number.</criterion>
+    <criterion testable="true">Negative: a duplicate manual or imported number is refused with ip_number_collision; a number containing a slash is stored for display and keyed on its normalised copy.</criterion>
+    <criterion testable="true">Negative: a non-duplicate-key failure is not retried.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="026" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Inventor and ownership write rules with inheritance flags (FR-13)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 and 014 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rules stated by FR-13 and design §5.6; seam fixed by task 021.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W5</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 014</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpPartyRules: inventor links and ownership rows sit on a right or a family (exactly one), family rows are inherited by the family's rights unless a local row overrides, inventor order is unique per right or family, shares are within 0-100, and ownership dates are consistent.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path.</role>
+  <goal>IpPartyRules refuses invalid inventor-link and ownership rows with ip_ codes and exposes a pure function returning a right's effective inventors and current owners (local rows override inherited family rows) for the wizard (task 036) and the fact read model (task 061).</goal>
+
+  <context>
+    <background>spec.md FR-13 (inventor links and ownership rows on a family are inherited by its rights unless overridden locally; a divisional with fewer inventors keeps its local list when the family changes); design.md §5.6. A right with any local inventor link uses only its local list; otherwise it uses the family list. Same for ownership by role. Current owners are rows with no to-date or a to-date in the future. The inventor match (offering existing inventors by employer and name) is task 028.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpPartyRules.cs</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpPartyRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs (task 022; rule shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Seam.</dependency>
+      <dependency task="014" status="pending">Party tables.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: party rows. Rules server-side; fail closed.</constraint>
+    <constraint source="ADR-015">Scope: logs. Never log inventor names, addresses, nationality or HR id; identifiers only.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ProblemDetails with ip_party_target_invalid, ip_inventor_order_duplicate, ip_share_out_of_range and ip_date_range_invalid from IpErrorCodes (task 021); do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement the row rules and the effective-party function.</step>
+    <step order="2">Unit tests; build; publish size.</step>
+    <step order="3">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="4">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpPartyRules.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpPartyRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A right with no local inventor links returns the family's inventors in order; a divisional with two local links returns only those two, also after a third inventor is added to the family.</criterion>
+    <criterion testable="true">Current owners exclude rows whose to-date has passed.</criterion>
+    <criterion testable="true">Negative: a row naming both a right and a family, or neither, is refused.</criterion>
+    <criterion testable="true">Negative: a duplicate inventor order on one right or family, a share outside 0-100, and a to-date before the from-date are refused.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

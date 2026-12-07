@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Link rules: one parent, many links, outside targets, type applicability (FR-05, FR-11)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 and 017 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rules fully stated by FR-05, FR-11 and design §6; seam fixed by task 021.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 017</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpLinkRules: a link targets another right or an outside filing (office, number, date), cross-type links are allowed, a link whose type does not apply to the from-right's IP type is refused, the outside number is normalised, and a right can never get a second procedural parent.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path.</role>
+  <goal>IpLinkRules admits several priority claims on one right, an outside-target claim and a cross-type link, and refuses an inapplicable link type and an incomplete outside target; the parent lookup stays single by construction and a payload attempting a second parent is refused.</goal>
+
+  <context>
+    <background>spec.md FR-05 (cross-type links allowed; links of a type not applicable to the right's type refused), FR-11 (at most one procedural parent; any number of link rows to a right or an outside filing); design.md §6.1-§6.3. A link needs either a to-right or an outside office plus number plus date. The outside number is normalised with IpNumberNormalizer. A self-link (from equals to) is refused.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpLinkRules.cs</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpLinkRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs (task 022; rule shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Seam.</dependency>
+      <dependency task="017" status="pending">Link-type rows and applicability flags.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: link rules. Server-side, fail closed when the link type cannot be read.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ip_linktype_not_applicable, ip_second_parent, ip_link_target_incomplete and ip_self_link from IpErrorCodes (task 021); do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above, using tests/fixtures/ip-module/.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement the link rules on the link table and the second-parent refusal on the right.</step>
+    <step order="2">Unit tests from the fixtures; build; publish size.</step>
+    <step order="3">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="4">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpLinkRules.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpLinkRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Two priority-claim links on one right, an outside-target priority claim (office, number, date, no to-right) and a cross-type link (design claiming priority from a utility model) are all admitted.</criterion>
+    <criterion testable="true">Negative: a link type whose applicable right types exclude the from-right's type is refused with ip_linktype_not_applicable.</criterion>
+    <criterion testable="true">Negative: a link with neither a to-right nor a complete outside target, and a self-link, are refused.</criterion>
+    <criterion testable="true">Negative: a payload that sets a second parent on a right with a parent, other than an explicit parent change, is refused with ip_second_parent.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="034" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23)</title>
+    <phase>1 Patents end to end (wizard)</phase>
+    <gate>021 complete; purpose key agreed with Field Mapping owners and the rules engine</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies the shared Field Mapping Framework (.cs) and its schema.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project shared contract (Field Mapping owners, rules engine D-DK-23) on a framework with many consumers.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W5</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021</deps>
+    <tags>bff-api, backend, dataverse, fields, unit-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a purpose key to sprk_FieldMappingProfile so profiles for one (source, target) pair can differ by purpose (pct-national-entry, divisional, madrid-designation, ep-validation, and the others the wizard needs), and let the creating flow name the purpose so CreateTimeFieldMapping selects the matching profile; flows that name no purpose keep today's behaviour.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke Field Mapping Framework.</role>
+  <goal>sprk_FieldMappingProfile has a purpose key column in dev (script); CreateTimeFieldMapping and the create request accept an optional purpose; profile selection prefers an exact purpose match and falls back to the no-purpose profile; existing mapping tests pass unchanged; the framework doc and reference describe the key.</goal>
+
+  <context>
+    <background>spec.md FR-20 (creation copies fields through the Field Mapping Framework with a purpose key agreed with the framework owners and the rules engine, D-DK-23), spec Owner Clarifications (purpose key on sprk_FieldMappingProfile, selected by the creating flow); design.md §7.2, §8. notes/reuse-scan.md row 7. Profile identity today: (source, target). The rules engine's CreateFamilyMembers names the same purposes. IP purposes for R1: paris-filing, pct-national-entry, pct-regional-entry, ep-validation, unitary-effect, madrid-designation, hague-designation, divisional, continuation. Seed IP mapping profiles (family to right copy) are authored in dev and exported if the framework seeds profiles that way; otherwise they are listed in task notes.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-FieldMappingPurposeSchema.ps1</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs (pass the purpose)</file>
+      <file role="modify">docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file role="modify">docs/data-model/field-mapping-reference.md</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Dataverse/FieldMapping/FieldMappingPurposeKeyTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/FieldMappings/PushRuleSelection.cs (rule selection)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">IP creates go through RecordCreationService.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: field copy. Server-side only; the wizard never copies fields itself.</constraint>
+    <constraint source="ADR-027">Scope: the new column. Created in dev by script; source sync in task 046; no solution ZIP.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests at the path above; existing Field Mapping tests must pass unchanged.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="project">Scope: live writes. The dev column needs the owner's OK in chat.</constraint>
+    <constraint source="project">Scope: compatibility. A profile with no purpose is selected exactly as today when the flow names no purpose.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file>docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md</file>
+      <file>docs/data-model/field-mapping-reference.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write a one-page purpose-key proposal in notes/drafts/purpose-key-proposal.md (column, values, selection and fallback rule); ask the operator to get agreement from the Field Mapping owners and the rules engine session (D-DK-23).</step>
+    <step order="2">After agreement: run /conflict-check; write the schema script; get the owner's OK; create the column in dev.</step>
+    <step order="3">Implement purpose selection in CreateTimeFieldMapping and pass the purpose from the create request.</step>
+    <step order="4">Unit tests; build; publish size; update the framework doc and reference.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Record the agreement in notes/decisions.md and deviations in notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Until the Field Mapping owners and the rules engine session agree the purpose-key shape and values (D-DK-23), STOP after step 1; do not change the framework.</trigger>
+    <trigger>If a selection rule change would alter any existing consumer's profile choice, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 7: FieldMappingPushFamily.cs:32, PushLookups, PushSourceGate, PushValues, FieldMappingEndpoints.cs; profiles keyed by (source, target). Verdict: extend with a purpose key.</existing>
+    <extension>Yes, extends sprk_FieldMappingProfile with a column and the existing selection with a purpose match; no new framework.</extension>
+    <cost-of-doing-nothing>National entry, divisional and designation copy rules cannot differ for the same right-to-right pair, so the wizard copies the wrong fields (FR-20).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF</tool>
+    <tool name="pwsh">Run the schema script against dev</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/Set-FieldMappingPurposeSchema.ps1</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Dataverse/FieldMapping/FieldMappingPurposeKeyTests.cs</output>
+    <output type="docs">docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With profiles for (sprk_ipright, sprk_ipright) purposes pct-national-entry and divisional, a create naming divisional applies only the divisional profile.</criterion>
+    <criterion testable="true">A create naming a purpose with no matching profile falls back to the no-purpose profile; a create naming no purpose behaves exactly as before.</criterion>
+    <criterion testable="true">Negative: an unknown purpose value is refused with 400 ProblemDetails, not silently ignored.</criterion>
+    <criterion testable="true">All existing Field Mapping unit tests pass unchanged.</criterion>
+    <criterion testable="true">The agreement of the Field Mapping owners and the rules engine is recorded in notes/decisions.md.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

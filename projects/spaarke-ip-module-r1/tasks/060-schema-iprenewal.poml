@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="060" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: sprk_iprenewal (next period only, no rule columns), renewal form, subgrid and views (FR-21)</title>
+    <phase>3 Renewals (schema)</phase>
+    <gate>050 and 040 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New Dataverse table via script, MDA form and docs; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Columns fully specified by design §9.2; copies the schema script of task 012.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>050, 040</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create sprk_iprenewal in dev through a schema script with the fields of design §9.2 and no renewal or annuity rule columns, add the renewal main form, a renewals subgrid on the right form and renewal views in Matter Management, and write its data-model doc.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema.</role>
+  <goal>scripts/Set-IpRenewalSchema.ps1 creates sprk_iprenewal idempotently in dev; -Verify passes; the table holds one row per period that the engine has written (the next period only) and no column for projected later periods or schedule rules; docs/data-model/sprk_iprenewal.md documents both facts.</goal>
+
+  <context>
+    <background>spec.md FR-21, including its bullet "only the next period exists as a row" (rules engine §8.8, D-DK-27 revised, 2026-12-07): later periods are projected (computed on read, no row) until the current renewal is recorded; recording runs the renewal task's completion Action (e.g. TM.RENEWAL → TM.RENEWAL.FILED); the engine then writes the next period through the same BFF endpoint, anchored on the asset date (term expiry). design.md v0.4.1 §9.2 (fields), §9.3 (who creates renewals: only the next period), §11 "Unchanged" line (sprk_iprenewal for the next period only) and the D-IP-04 row in §14. Fields: right (required); design item (nullable, per-design renewals); classes renewed (text list of class numbers); period number; basis date and basis kind (filing, grant, registration, IR date); due date; grace-period end; instruction deadline; decision (pay, abandon, hold, undecided) with decided by, decided on and reason; payer kind (provider, agent, in-house) and payer reference; official fee, service fee, surcharge, currency, estimate or actual; quote, order and invoice links; pipeline (unprocessed, reminder, instructed pay, instructed abandon, paid awaiting receipt, receipt received, closed, abandoned, lapsed); basis facts (entity size applied, count of claims, classes or designs); engine output reference (schedule rule id and version for traceability); family stamp sprk_regardingipfamily. Alternate key: right + design item + period number.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpRenewalSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_iprenewal.md</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement (authored in dev; source sync in task 067)</file>
+      <file role="canonical-reference">scripts/Set-IpRecordSchema.ps1 (task 012 output)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.2, §9.3, §11 Unchanged line, §14 D-IP-04)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="050" status="pending">Design item table for the per-design lookup.</dependency>
+      <dependency task="040" status="pending">Right form for the subgrid.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-21">Scope: the whole schema. No annuity or renewal rule columns or tables anywhere (no term lengths, fee tables, period counts, schedule definitions or future-period columns).</constraint>
+    <constraint source="FR-21">Scope: rows. The table stores only periods the engine has written; projected later periods have no row and no placeholder column.</constraint>
+    <constraint source="ADR-002">Scope: the table. No plugin; the engine-output endpoint and the editable-column rule are BFF code (task 063).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; source sync in task 067; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. The dev run, form and view changes need the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+      <file>projects/spaarke-ip-module-r1/spec.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read design.md v0.4.1 §9.2, §9.3, the §11 Unchanged line and D-IP-04, and spec FR-21.</step>
+    <step order="2">Write scripts/Set-IpRenewalSchema.ps1 (idempotent, -Verify) with the columns and key above.</step>
+    <step order="3">Get the owner's OK; run it against dev; run -Verify; author the form, subgrid and views.</step>
+    <step order="4">Write docs/data-model/sprk_iprenewal.md, stating that only the next period is a row and later periods are projected by the engine.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+    <trigger>If a column looks needed that would hold a rule or a future period, STOP and ask; it belongs to the rules engine.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No notes/reuse-scan.md row covers renewals; design §9.1 and §12.1: sprk_event holds deadline tasks but no money, decision or pipeline, and Helios renewal tables are draft input only. Verdict: none found (D-IP-04).</existing>
+    <extension>No. sprk_event would need renewal-only columns, the phpIP mistake design §9.1 records.</extension>
+    <cost-of-doing-nothing>Renewal decisions, payers, money and pipeline have no record, so FR-21 and FR-22 cannot be met.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpRenewalSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_iprenewal.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every §9.2 column present in dev and the alternate key right + design item + period number.</criterion>
+    <criterion testable="true">The renewal form, the renewals subgrid on the right form and the renewal views exist in Matter Management.</criterion>
+    <criterion testable="true">The data-model doc states that only the next period exists as a row and later periods are projected (FR-21, design §9.3).</criterion>
+    <criterion testable="true">Negative (schema review): no annuity or renewal rule column or table, and no column for a later or projected period, exists on sprk_iprenewal, sprk_ipright or the office table.</criterion>
+    <criterion testable="true">Negative: no plugin; no solution ZIP; re-running the script changes nothing.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

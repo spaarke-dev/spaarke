@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="027" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>024 and 016 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds BFF endpoints (.cs) with an authorization filter and tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Three narrow endpoints with an existing administrator filter to copy.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>024, 016</deps>
+    <tags>bff-api, api, endpoints, minimal-api, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add IP administrator endpoints under /api/ip/admin: change a filing type's firm name, hidden flag or firm suffix (nothing else), read and set the family numbering pattern and scope, and renumber a family or right with an audit entry and the old number kept as an alias.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs and endpoint filters.</role>
+  <goal>Api/Ip/IpAdminEndpoints.cs maps the routes behind an IP Administrator endpoint filter; non-administrators get 403; protected filing-type columns cannot be changed; renumber keeps the alias and writes an audit entry.</goal>
+
+  <context>
+    <background>spec.md FR-04 (firm may rename, hide or change suffix; BFF refuses changes to code, offices, codes, parent rule, required links and facts, or the creation of rows), FR-15 (admin renumber audited; old number kept as alias for search and intake matching), FR-27 (IP administrator role; changes audited; non-administrators refused). The pattern storage is the one task 024 chose (notes/decisions.md). The audit: use Dataverse auditing on the changed columns if enabled for IP tables, or an existing audit/event record type; record the choice. The alias column is on family and right (task 012).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpAdminEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpAdminService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/ExternalAccessAdministratorAuthorizationFilter.cs (role-gated filter)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Finance/FinanceEndpoints.cs (route group shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="024" status="pending">Allocator and pattern storage.</dependency>
+      <dependency task="016" status="pending">Filing-type rows.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-001">Scope: every route in IpAdminEndpoints. Minimal API, .RequireAuthorization().</constraint>
+    <constraint source="ADR-008">Scope: every route in IpAdminEndpoints. IpAdministratorAuthorizationFilter checks the IP Administrator role and fails closed (no role read means 403).</constraint>
+    <constraint source="ADR-028">Scope: Dataverse calls. Standard OBO as the caller where the write path requires it.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ProblemDetails with ip_ codes; a protected column change is ip_reference_row_protected.</constraint>
+    <constraint source="ADR-044">Scope: route ids. Bare lowercase GUIDs.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≥ +5 MB needs justification; total ≤ 60 MB); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Copy the administrator filter shape.</step>
+    <step order="2">Implement the three operations in IpAdminService and map the routes.</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Record the audit mechanism chosen in notes/decisions.md; deviations in notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing audit mechanism records who renumbered what and when, STOP and ask the owner before adding an audit table.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for IP administration; grep "MapGroup(\"/api/ip" finds nothing. ExternalAccessAdministratorAuthorizationFilter.cs is the role-filter precedent; notes/reuse-scan.md row 4 (numbering) for renumber.</existing>
+    <extension>No. Filing types are BFF-protected reference rows (task 021), so firm edits need a BFF route that admits only the three firm columns; no existing admin route covers IP.</extension>
+    <cost-of-doing-nothing>Firms cannot rename, hide or re-suffix filing types or set their numbering pattern, and a wrong number can never be corrected with an alias (FR-04, FR-15, FR-27).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpAdminEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpAdminService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An IP Administrator can set a filing type's firm name, hidden flag and firm suffix.</criterion>
+    <criterion testable="true">Negative: a request changing code, offices, route, kind, subtype, parent rule, required links or required facts is refused with ip_reference_row_protected; no filing-type row can be created through these routes.</criterion>
+    <criterion testable="true">An IP Administrator can read and set the numbering pattern and scope; an invalid pattern (unknown token, no {seq:n}) is refused with 400.</criterion>
+    <criterion testable="true">Renumbering a right writes the new number, appends the old number to the alias column and records an audit entry; a renumber to a colliding number is refused with ip_number_collision.</criterion>
+    <criterion testable="true">Negative: an authenticated user without the IP Administrator role gets 403 on every route; an unauthenticated call gets 401.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

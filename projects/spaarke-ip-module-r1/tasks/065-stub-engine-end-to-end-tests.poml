@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="065" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Stub-engine end-to-end tests: no engine, next-period renewals, pay/abandon, schema review (FR-21, FR-22, FR-23)</title>
+    <phase>3 Renewals (verification)</phase>
+    <gate>064 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds integration tests (tests/**); code-review and adr-check run regardless.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Test scenarios fully stated by FR-21-FR-23.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W18</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>064</deps>
+    <tags>testing, integration-test, bff-api</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the end-to-end seam tests against the stub engine: records work with no engine; a right gets exactly one renewal row after creation and a second only after the first is recorded, anchored on the asset date; pay and abandon close correctly; and record a schema review showing no renewal rule columns or tables.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in integration testing.</role>
+  <goal>tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRulesEngineSeamTests.cs covers FR-21, FR-22 and FR-23 end to end and passes; notes/phase3-schema-review.md records the schema review.</goal>
+
+  <context>
+    <background>spec.md FR-21 (including "only the next period exists as a row": later periods are projected until the current renewal is recorded; recording runs the completion Action, e.g. TM.RENEWAL → TM.RENEWAL.FILED; the engine writes the next period through the same endpoint anchored on the asset date (term expiry); stub test: one row after creation, a second only after the first is recorded), FR-22, FR-23, Success Criteria for renewals; design.md v0.4.1 §9.3, §11 "Unchanged" line, §14 D-IP-04. Stub engine from task 062; endpoints from 063 and 064.</background>
+    <relevant-files>
+      <file role="output">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRulesEngineSeamTests.cs</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase3-schema-review.md</file>
+      <file role="canonical-reference">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/StubRulesEngine.cs (task 062)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.3, §11 Unchanged line, §14 D-IP-04)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="064" status="pending">Decisions and scope.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Scope: tests. One file at the path above; each test proves one FR clause; no duplicate of the unit tests of 062-064.</constraint>
+    <constraint source="project">Scope: test data. Created and removed by the tests; no shared dev records left behind.</constraint>
+    <constraint source="FR-21">Scope: the schema review. Lists every IP table and confirms no renewal or annuity rule column or table and no future-period column.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+      <file>projects/spaarke-ip-module-r1/spec.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the scenarios below against the stub engine.</step>
+    <step order="2">Run them; write notes/phase3-schema-review.md.</step>
+    <step order="3">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="4">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <outputs>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRulesEngineSeamTests.cs</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase3-schema-review.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">No engine: a right is created, no task or renewal appears, nothing errors (FR-23).</criterion>
+    <criterion testable="true">Stub engine: after creating a trademark right there is exactly one renewal row with its two tasks and the right's next renewal date (FR-21).</criterion>
+    <criterion testable="true">Stub engine: a second renewal row appears only after the first is recorded; the completion Action TM.RENEWAL → TM.RENEWAL.FILED is raised once; the second row's basis date is the asset date (term expiry), not the completion date (FR-21).</criterion>
+    <criterion testable="true">Pay and abandon produce Decision Record entries; abandon plus office confirmation lapses the right (FR-22).</criterion>
+    <criterion testable="true">Negative: a user edit of a renewal date is refused; an engine write of a later period while one is open is refused.</criterion>
+    <criterion testable="true">The schema review lists no renewal or annuity rule column or table and no future-period column.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

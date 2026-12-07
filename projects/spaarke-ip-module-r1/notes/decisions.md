@@ -1,0 +1,19 @@
+# Decisions — spaarke-ip-module-r1
+
+> Full decision log. The project `CLAUDE.md` §3 keeps one binding line per live decision. Rationale for D-IP-01…D-IP-14 is in `design.md` §4 and §14; owner answers to the spec are in `spec.md` "Owner Clarifications".
+
+| Date | Id | Decision | Source |
+|---|---|---|---|
+| 2026-12-07 | D-IP-01 | One `sprk_ipright` per office with a type | design §4, §14 |
+| 2026-12-07 | D-IP-02 | Not a matter type; optional matter link | design §4.1 |
+| 2026-12-07 | D-IP-03 | Family always present | design §14 |
+| 2026-12-07 | D-IP-04 | One `sprk_iprenewal`; calculated only by the rules engine | design §9.1 |
+| 2026-12-07 | D-IP-05 | Family is the core record; right carries the family stamp | design §10.2 |
+| 2026-12-07 | D-IP-06 | No generic party table; inventor record + links, ownership rows, organisation lookups | design §5.6 |
+| 2026-12-07 | D-IP-07 | Extend `sprk_CountryRegion_Ref` as offices | design §5.4 |
+| 2026-12-07 | D-IP-08…11 | Requests (r2), proceedings as matters, UM/SPC as types, fees separate | design §14 |
+| 2026-12-07 | D-IP-12 | One filing type per right with hidden codes | design §5.5 |
+| 2026-12-07 | D-IP-13 | Reference numbering pattern, fixed, alias on renumber, imports keep legacy | design §5.7 |
+| 2026-12-07 | D-IP-14 | Single-class offices: one right per class + "filed together" | design §5.5.6 |
+| 2026-12-07 | Spec Q1–Q6 | Ethical walls yes; purpose key as recommended; stub engine; no per-type isolation; no counsel gate; office-status research | spec "Owner Clarifications" |
+| 2026-12-07 | Pipeline | Merge master; push + register under Epic #535; stop after task creation | owner answers to project-pipeline |

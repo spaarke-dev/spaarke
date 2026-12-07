@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="046" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import</title>
+    <phase>1 Patents end to end (deploy)</phase>
+    <gate>010-017, 034, 035, 040, 044 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and solution source sync; phase 2.x-style integration step with ADR-027 constraints.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural deployment with an existing skill.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 011, 012, 013, 014, 015, 016, 017, 034, 035, 040, 044</deps>
+    <tags>deploy, dataverse, solution</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Bring the SpaarkeMaster unpacked source in line with the IP schema, roles, field security profile, forms, views, sitemap and web resources created in dev by the Phase 1 tasks, bump the solution version, and verify the solution imports cleanly into dev.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution management and PAC CLI.</role>
+  <goal>src/dataverse/solutions/SpaarkeMaster contains every Phase 1 IP component (tables, columns, keys, relationships, roles, profile, forms, views, sitemap areas, web resources) with a bumped version; a managed or unmanaged import into dev succeeds; no ZIP is committed.</goal>
+
+  <context>
+    <background>spec.md FR-02 (the solution imports into dev; no plugin added); ADR-027 (unpacked source, version bump, managed to customers, no ZIPs in git); project CLAUDE.md §5 (dev only; every live write needs owner OK). Phase 2 schema (task 050) may already exist in dev; if it is in the solution in dev, include it and note it. Ribbon commands added by tasks 042 and 043 (W8, W10) are synced later by task 048. Use the dataverse-deploy skill's export-unpack-import flow.</background>
+    <relevant-files>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/ (Entities, Other, Roles, AppModuleSiteMaps, WebResources)</file>
+      <file role="canonical-reference">.claude/skills/dataverse-deploy/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Forms, views and sitemap in dev.</dependency>
+      <dependency task="034" status="pending">Purpose-key column.</dependency>
+      <dependency task="035" status="pending">Field ownership column.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Unpacked source only; version bumped; no solution ZIP in git.</constraint>
+    <constraint source="ADR-002">Scope: the solution diff. No plugin assembly, plugin step, plugin-backed Custom API or low-code plugin appears in the diff.</constraint>
+    <constraint source="project">Scope: live writes. The export is a read; the verification import into dev is a live write and needs the owner's OK in chat.</constraint>
+    <constraint source="project">Scope: scope of diff. Only IP components and the sprk_FieldMappingProfile purpose column change; any other drift found in dev is reported, not committed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm every dependency task is ✅ in TASK-INDEX.md.</step>
+    <step order="2">Export SpaarkeMaster from dev; unpack over the source folder; review the diff file by file.</step>
+    <step order="3">Revert any non-IP drift from the working tree and list it in notes; bump the solution version.</step>
+    <step order="4">Get the owner's OK; pack and import into dev; record the result.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the export contains non-IP changes made by other sessions in dev, STOP and report them to the owner before committing anything.</trigger>
+    <trigger>If the import fails, STOP and report; do not retry with changed options.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/ (IP components, version bump)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The unpacked source contains the IP tables of tasks 010-015, the office columns, roles, field security profile, forms, views, sitemap areas and web resources.</criterion>
+    <criterion testable="true">Solution.xml version is bumped.</criterion>
+    <criterion testable="true">The import into dev succeeds.</criterion>
+    <criterion testable="true">Negative: no plugin, no solution ZIP in git, no non-IP drift committed.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

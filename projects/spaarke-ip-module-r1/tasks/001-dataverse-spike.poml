@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 0 Dataverse spike: hierarchy, keys, family stamp, sections (FR-01)</title>
+    <phase>0 Prove</phase>
+    <gate>startable (owner go on execution; live dev writes need owner OK)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new files (spike script, spike report) and throwaway dev schema; no product code; has explicit ADR constraints.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Exploratory gate for the whole schema (plan Risk R4): results need judgment on pass/fail and on design fallbacks (design §15).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W1</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, solution, fields, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Prove in the dev Dataverse environment the five mechanics the IP schema depends on (spec FR-01 a-e) using throwaway spike tables, record pass or fail per item in notes/phase0-spike.md, then delete the spike tables.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema via the Web API and PowerShell, hierarchical relationships and alternate keys.</role>
+  <goal>notes/phase0-spike.md exists with a pass/fail verdict and evidence for FR-01 items a, b, c, d and e; every spike table, relationship, key and form created by this task is deleted from dev afterwards, and the deletion is recorded in the report.</goal>
+
+  <context>
+    <background>spec.md FR-01; design.md §5.2, §5.3, §5.5.2, §5.5.4 (worked examples), §6.1, §10.2; plan.md Phase 0. The Phase 1 schema tasks (010 onward) wait for this report. Any fail is escalated before schema continues. Spike tables use the prefix sprk_ipspike so they cannot be mistaken for product tables.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase0-spike.md</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/spikes/Set-IpSpikeSchema.ps1</file>
+      <file role="canonical-reference">scripts/Set-AccessInheritanceSchema.ps1 (Web API schema script shape)</file>
+      <file role="canonical-reference">scripts/Set-RecordNumberingSchema.ps1 (alternate key creation)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs (intermediate-target single hop, read only)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/phase0-helios-column-inventory.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">First task of the project.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: everything this task creates. No plugin assembly, plugin-backed Custom API or low-code plugin, even for the spike.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Spike tables are created directly in dev, never added to SpaarkeMaster unpacked source, and no solution ZIP is committed.</constraint>
+    <constraint source="project">Scope: live writes. Creating and deleting the spike tables in dev are live Dataverse writes: get the owner's OK in chat before the first create and before the delete (project CLAUDE.md §5).</constraint>
+    <constraint source="project">Scope: item (c). Prove the family stamp by reading CoreAncestorResolver's intermediate-target logic and stamping a spike event in dev through the same rule; do not change CoreAncestorResolver in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/adr/ADR-034-user-record-membership.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="relationship-navigation" location=".claude/patterns/dataverse/relationship-navigation.md">Hierarchy and lookup navigation queries.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write notes/spikes/Set-IpSpikeSchema.ps1: spike tables sprk_ipspikefamily and sprk_ipspikeright (lookup to family, one hierarchical self-relationship as procedural parent, printed and normalised application number columns, alternate key on office + normalised number + type), a spike filing-type choice, and one main form with three sections.</step>
+    <step order="2">Get the owner's OK; run the script against dev.</step>
+    <step order="3">Item (a): create the PCT to national-phase tree and the EP to validation tree from design §5.5.4; query them with FetchXML under/above hierarchy operators; record results.</step>
+    <step order="4">Item (b): retrieve and upsert by alternate key for a number whose printed form contains a slash (e.g. US 17/123,456 normalised 17123456); record that the printed form cannot be keyed and the normalised one can.</step>
+    <step order="5">Item (c): create a spike event regarding a spike right; show the family stamp comes from the right's stamp in one hop, per CoreAncestorResolver's intermediate rule; record evidence.</step>
+    <step order="6">Item (d): add a form script (in the spike only) that shows and hides the three sections by filing type; record screenshots or descriptions.</step>
+    <step order="7">Item (e): enter the patent family, trademark and design worked examples of design §5.5.4 with one filing type per row and no free text; record any row that cannot be represented.</step>
+    <step order="8">Write notes/phase0-spike.md: one row per item with pass/fail, evidence and the consequence for the Phase 1 schema.</step>
+    <step order="9">Get the owner's OK; delete every spike artefact from dev; record the deletion in the report.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="11">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any FR-01 item fails, STOP after writing the report and escalate per root CLAUDE.md §6 with the design §15 fallback options; do not start or adapt the schema tasks.</trigger>
+    <trigger>If the owner has not given OK for a live dev write, STOP and ask; never create or delete in dev without it.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Run the spike schema script against dev</tool>
+    <tool name="terminal">Web API queries</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase0-spike.md</output>
+    <output type="code">projects/spaarke-ip-module-r1/notes/spikes/Set-IpSpikeSchema.ps1</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/phase0-spike.md lists items a, b, c, d and e, each with pass or fail and evidence.</criterion>
+    <criterion testable="true">Item (a): a hierarchy query returns the PCT to national-phase and EP to validation trees.</criterion>
+    <criterion testable="true">Item (b): retrieve and upsert by alternate key succeed on the normalised number of a number printed with a slash.</criterion>
+    <criterion testable="true">Item (c): a spike event regarding a spike right carries the right's family stamp after one hop.</criterion>
+    <criterion testable="true">Item (d): one main form shows and hides sections by filing type.</criterion>
+    <criterion testable="true">Item (e): every worked-example row of design §5.5.4 is entered with exactly one filing type and no free-text classification, or the failing row is named.</criterion>
+    <criterion testable="true">Negative: no spike table, key, relationship or form remains in dev after the task; nothing was added to SpaarkeMaster source; no plugin was created.</criterion>
+  </acceptance-criteria>
+
+  <notes>The report gates tasks 010-017. Spike scripts live under notes/spikes/ and are removed at wrap-up by /repo-cleanup.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

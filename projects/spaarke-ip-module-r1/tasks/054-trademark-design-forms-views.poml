@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="054" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Matter Management: Trademarks and Designs forms, views, class and design subgrids (FR-24)</title>
+    <phase>2 Trademarks and designs (UI)</phase>
+    <gate>040 and 050 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Forms and a form script (JavaScript); frontend tag.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Repeats the patent form pattern of task 040 for two more types.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>040, 050</deps>
+    <tags>dataverse, solution, frontend, javascript</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the Trademark and Design main forms of sprk_ipright with sections switched by filing type, class and design item subgrids and quick-create-free read-only grids, and the Trademarks and Designs area views, in the Matter Management app.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in model-driven app forms and form scripts.</role>
+  <goal>The Trademarks area lists only trademark rights and its form shows no patent sections; the Designs area likewise; class rows and design items appear as subgrids; Madrid and Hague designations appear under their IR.</goal>
+
+  <context>
+    <background>spec.md FR-24 (areas Patents, Trademarks, Designs, All IP; per-type main forms with sections switched by filing type); design.md §5.5.3. Task 040 built the patent form, the All IP area and sprk_ipright_form.js; extend that script for the trademark and design filing types rather than adding a second script. Class rows and design items are created through the BFF (task 051), so subgrids have no New button that writes through Xrm.WebApi; their add command opens the create wizard or is hidden.</background>
+    <relevant-files>
+      <file role="modify">src/client/webresources/js/sprk_ipright_form.js</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement (authored in dev; source sync in task 056)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_ipright_form.js (patent sections, task 040)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Patent form pattern and script.</dependency>
+      <dependency task="050" status="pending">Class and design tables.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: forms. No Xrm.WebApi writes to IP tables from the form script or subgrid commands.</constraint>
+    <constraint source="ADR-021">Scope: any custom styling. Fluent tokens; dark mode works.</constraint>
+    <constraint source="project">Scope: live writes. Form, view and sitemap changes in dev need the owner's OK in chat.</constraint>
+    <constraint source="NFR-03">Scope: views. Filter on indexed columns (type, office, lifecycle, family).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Extend sprk_ipright_form.js with the trademark and design filing-type sections.</step>
+    <step order="2">Get the owner's OK; author the forms, subgrids, views and the two areas in dev.</step>
+    <step order="3">Run the ui-tests below.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given OK for the dev changes, STOP and ask.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Trademarks area">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}</url>
+      <steps>
+        <step>Open Trademarks; verify only trademark rights are listed</step>
+        <step>Open the Madrid fixture IR; verify designations appear under it and the class subgrid shows per-class basis</step>
+        <step>Verify no patent sections are visible</step>
+        <step>Check the console for errors</step>
+      </steps>
+      <expected>Trademark form only; no console errors</expected>
+    </test>
+    <test name="Designs area">
+      <steps>
+        <step>Open Designs; open the EU multi-design fixture</step>
+        <step>Verify the design item subgrid shows number, Locarno class and status</step>
+      </steps>
+      <expected>Design form with design items</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode</step>
+        <step>Verify custom elements adapt</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/webresources/js/sprk_ipright_form.js</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Trademarks and Designs areas list only their type; their forms show sections for the right's filing type only.</criterion>
+    <criterion testable="true">Class and design item subgrids are shown; designations appear under the IR.</criterion>
+    <criterion testable="true">Negative: no patent section on a trademark or design form; no Xrm.WebApi write in the script or subgrid commands.</criterion>
+    <criterion testable="true">ui-tests pass, including dark mode.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Worked-example fixtures for patents, trademarks and designs</title>
+    <phase>0 Prove</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new fixture files consumed by tests in later tasks; no product code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Transcription of design §5.5.4 tables into JSON with an explicit structure; low ambiguity.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W1</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, integration-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the design §5.5.4 worked examples and the scale fixtures as JSON fixture files that later unit, integration and stub-engine tests load, so every validation and wizard test uses the same data.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in test fixture design and IP filing practice terminology.</role>
+  <goal>tests/fixtures/ip-module/ holds one JSON file per fixture listed in the acceptance criteria, plus a README.md naming each file's purpose and the FR it serves; every right row names exactly one filing-type code from design §5.5.4.</goal>
+
+  <context>
+    <background>spec.md FR-01(e), FR-08 (tests use the worked-example fixtures), FR-12, FR-19, NFR-02; design.md §5.5.4 (codes and worked examples), §5.5.6 (single-class offices), §6.3, §8. Fixtures are data only: family, rights (type, office ST.3 code, filing-type code, parent reference by fixture key, printed numbers, dates, stage), links (type code, target fixture key or outside office/number/date), classes with filing basis, design items, inventors, ownership rows. Fixture keys are stable strings (e.g. "pat-us-prov"), not GUIDs.</background>
+    <relevant-files>
+      <file role="output">tests/fixtures/ip-module/README.md</file>
+      <file role="output">tests/fixtures/ip-module/patent-family.json</file>
+      <file role="output">tests/fixtures/ip-module/trademark-madrid.json</file>
+      <file role="output">tests/fixtures/ip-module/design-hague-eu.json</file>
+      <file role="output">tests/fixtures/ip-module/single-class-office.json</file>
+      <file role="output">tests/fixtures/ip-module/pct-national-phase-20.json</file>
+      <file role="output">tests/fixtures/ip-module/hague-100-designations.json</file>
+      <file role="output">tests/fixtures/ip-module/eu-50-designs.json</file>
+      <file role="output">tests/fixtures/ip-module/negative-cases.json</file>
+      <file role="canonical-reference">tests/fixtures/compose-citation-parity/cases.json (fixture-file shape precedent)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Design §5.5.4 is the source.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Scope: the fixture files. Fixtures are shared test data under tests/fixtures/; no test code is written in this task.</constraint>
+    <constraint source="ADR-015">Scope: fixture content. Titles, claims and abstracts are synthetic placeholders (e.g. "Fixture patent 1"); no real unpublished application data.</constraint>
+    <constraint source="project">Scope: classification. Every right uses one filing-type code from design §5.5.4 and no free-text classification field.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Define the fixture shape in README.md (keys, field names matching the planned column names of design §5.2, §5.5.2, §9.2).</step>
+    <step order="2">patent-family.json: US provisional, PCT, US national stage, US continuation, Euro-PCT, Unitary Patent, GB validation, CN national phase, CN divisional, with parents, priority links and inventors.</step>
+    <step order="3">trademark-madrid.json: US application with per-class basis (1(a) and 1(b) in different classes), Madrid IR with basic-mark link, EM, CN, JP designations, US transformation.</step>
+    <step order="4">design-hague-eu.json: EU design with several design items, Hague IR, US and JP designations.</step>
+    <step order="5">single-class-office.json: a filing in classes 9 and 42 at an office flagged one class per application, as two rights joined by a filed-together link.</step>
+    <step order="6">Scale fixtures: pct-national-phase-20.json (20 offices), hague-100-designations.json, eu-50-designs.json.</step>
+    <step order="7">negative-cases.json: one invalid case per FR-08 rule, the FR-10 duplicate identity, the FR-12 second class at a single-class office, the FR-11 second parent, and a link type not applicable to the right type.</step>
+    <step order="8">Validate every file parses as JSON.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a worked-example row cannot be expressed with one design §5.5.4 filing-type code, STOP and record it for the owner rather than inventing a code.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="test">tests/fixtures/ip-module/*.json</output>
+    <output type="docs">tests/fixtures/ip-module/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The eight JSON files listed in relevant-files exist and parse.</criterion>
+    <criterion testable="true">Every right row in every file has exactly one filing-type code that appears in design §5.5.4, and its office is valid for that code.</criterion>
+    <criterion testable="true">patent-family.json, trademark-madrid.json and design-hague-eu.json contain every row named in design §5.5.4 "The v0.2 worked examples, re-expressed".</criterion>
+    <criterion testable="true">pct-national-phase-20.json has 20 distinct offices; hague-100-designations.json has 100 designations; eu-50-designs.json has 50 design items.</criterion>
+    <criterion testable="true">negative-cases.json has at least one case per FR-08 rule (office, IP type, parent missing, parent wrong type, required link, required fact on a non-Planned right) plus the FR-10, FR-11 and FR-12 cases, each naming the expected errorCode placeholder.</criterion>
+    <criterion testable="true">Negative: no fixture contains real application titles, claims or abstracts.</criterion>
+  </acceptance-criteria>
+
+  <notes>Fixture keys are referenced by tasks 022, 025, 026, 036, 037, 051, 053, 061, 065. The negative errorCode values are placeholders until task 021 fixes the error-code list; task 021 updates them.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

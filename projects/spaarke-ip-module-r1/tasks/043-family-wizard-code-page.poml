@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard code page on SprkModal (FR-19, FR-26, NFR-07)</title>
+    <phase>1 Patents end to end (UI)</phase>
+    <gate>037 and 028 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds React/TypeScript wizard code and a code page; frontend tags.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Multi-step UI over a finished BFF contract, with the Decision wizard and modal standards to copy.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>037, 028</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the family wizard as a code page (src/solutions/IpFamilyWizard) on the canonical modal shell: start from a family, right or task; choose basis right and action; choose offices (only valid ones); confirm per-member facts; show the preview from the BFF; commit through the BFF and show the result; optional existing matter.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9, SprkModal and multi-step wizards.</role>
+  <goal>The code page renders the six steps of design §8 as a SprkModal-based wizard, calls /api/ip/family-wizard/preview and /commit, shows cannot-create and cannot-evaluate members, and meets the modal standards and --sprk-ui-scale at 1280×720 to 2560×1440.</goal>
+
+  <context>
+    <background>spec.md FR-19 (flow and acceptance), FR-26 (code page on SprkModal, ADR-050; Fluent v9 tokens only; modal standards for the multi-step flow; Cancel left; scales per --sprk-ui-scale), FR-28 (choose an existing matter), NFR-07 (keyboard-operable; 1280×720 to 2560×1440); design.md §8. Launch points: a command on the family and right forms (ribbon-edit) and a task's action (the task case passes the right id). The Madrid, Hague and per-class steps arrive in task 055. Reference: DecisionWizard (src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/) for a decision closure UI; SprkModal for the shell; vite.wizard.shared.ts for the build.</background>
+    <relevant-files>
+      <file role="new">src/solutions/IpFamilyWizard/ (index.html, package.json, vite.config.ts, src/main.tsx)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/IpFamilyWizard.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/ipFamilyWizardService.ts</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/index.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/index.ts</file>
+      <file role="modify">src/client/webresources/js/sprk_ip_ribbon.js (launch command)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx</file>
+      <file role="canonical-reference">src/solutions/vite.wizard.shared.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="037" status="pending">Commit endpoint.</dependency>
+      <dependency task="028" status="pending">Valid-office lookup.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-050">Scope: the wizard. A SprkModal config; Cancel on the left; modal decision criteria followed.</constraint>
+    <constraint source="ADR-021">Scope: all styling. Fluent v9 semantic tokens only; dark mode works.</constraint>
+    <constraint source="ADR-012">Scope: shared code. Wizard component in @spaarke/ui-components; code page is a thin host.</constraint>
+    <constraint source="ADR-002">Scope: writes. Preview and commit through the BFF only; no Xrm.WebApi write.</constraint>
+    <constraint source="ADR-044">Scope: GUIDs sent to the BFF. Bare lowercase.</constraint>
+    <constraint source="project">Scope: live writes. Ribbon changes in dev need the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>.claude/patterns/webresource/code-page-wizard-wrapper.md</file>
+      <file>docs/standards/MODAL-DECISION-CRITERIA.md</file>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+      <file>docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+    </files>
+    <patterns>
+      <pattern name="DecisionWizard" location="src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx">Step layout and decision summary for a decision closure.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Define the steps and state; build the component on SprkModal.</step>
+    <step order="2">Wire preview and commit; render member statuses and the commit result.</step>
+    <step order="3">Code page host with Navigator registration; build (npm run build).</step>
+    <step order="4">Get the owner's OK; add launch commands with the ribbon-edit skill.</step>
+    <step order="5">Unit tests for step state; ui-tests after deployment (task 048).</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 6 and 11: DecisionCommitService (server), CreateRecordWizard, vite.wizard.shared.ts; DecisionWizard is the decision-closure UI precedent. Verdict: the family wizard page is new.</existing>
+    <extension>No: CreateRecordWizard creates one record and DecisionWizard closes one decision item; neither previews N members across offices.</extension>
+    <cost-of-doing-nothing>The BFF wizard endpoints have no UI, so child applications are created one at a time (FR-19, FR-26).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="PCT national phase run">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_ipfamilywizard</url>
+      <steps>
+        <step>Open the wizard from the patent fixture family; choose the PCT right and PCT national phase</step>
+        <step>Verify only offices where the resulting filing type is valid are offered</step>
+        <step>Choose four offices; open the preview; verify filing types and parents are set and members missing facts show cannot evaluate yet</step>
+        <step>Commit; verify the result lists the created rights</step>
+        <step>Check the console for errors</step>
+      </steps>
+      <expected>Rights created; no console errors</expected>
+    </test>
+    <test name="Modal standards and scaling">
+      <steps>
+        <step>Verify Cancel is on the left and every step is keyboard-operable</step>
+        <step>Resize to 1280x720 and 2560x1440; verify layout scales per --sprk-ui-scale</step>
+      </steps>
+      <expected>Canonical modal behaviour at both sizes</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode</step>
+        <step>Verify background, text and icons adapt</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/solutions/IpFamilyWizard/</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Starting from a family, a right, or a task (right id passed) opens the wizard at the right step.</criterion>
+    <criterion testable="true">Office choices are only those valid for the resulting filing type.</criterion>
+    <criterion testable="true">The preview shows each member's filing type, parent, links, parties, copied fields and status (creatable, cannot create, cannot evaluate yet).</criterion>
+    <criterion testable="true">Commit calls the BFF once and shows created and refused members; Cancel left; keyboard-operable; scales from 1280×720 to 2560×1440.</criterion>
+    <criterion testable="true">Negative: no Xrm.WebApi write in the code; a BFF error is shown and the wizard stays on the step.</criterion>
+    <criterion testable="true">Builds with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

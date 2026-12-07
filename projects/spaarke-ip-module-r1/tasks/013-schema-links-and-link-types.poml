@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: sprk_iprightlink and sprk_iplinktype_ref (FR-05, FR-11)</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>012 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New Dataverse tables via script plus docs; ADR constraints; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Columns fully specified by design §5.2 and §6; copies the schema script of task 012.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the link table sprk_iprightlink and the link-type reference table sprk_iplinktype_ref in dev through a schema script, and write their data-model docs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema.</role>
+  <goal>scripts/Set-IpLinkSchema.ps1 creates both tables idempotently in dev; -Verify passes; docs/data-model/sprk_iprightlink.md and docs/data-model/sprk_iplinktype_ref.md exist.</goal>
+
+  <context>
+    <background>spec.md FR-05, FR-11, NFR-08; design.md §5.2 (link row), §6.1-§6.3. Link: from right (required), to right (nullable), link type (required), outside target office (sprk_countryregion_ref), outside number printed and normalised, outside date, claimed (yes/no), family stamp sprk_regardingipfamily (a child of the right, task 030 stamps it). Link type: code (alternate key), name, flags affects term, affects filing deadline, inherits dates from parent, renewal handled at parent, applicable right types (multi-select: Patent, Utility model, Design, Trademark, SPC), content version, source note.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpLinkSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_iprightlink.md</file>
+      <file role="new">docs/data-model/sprk_iplinktype_ref.md</file>
+      <file role="canonical-reference">scripts/Set-IpRecordSchema.ps1 (task 012 output)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">sprk_ipright exists.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: both tables. No plugin; link rules are BFF validators (task 025).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; source sync is task 046; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. The dev run needs the owner's OK in chat.</constraint>
+    <constraint source="project">Scope: relationships. Links are rows, never a second hierarchical relationship on sprk_ipright (CLAUDE.md §6).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write scripts/Set-IpLinkSchema.ps1 (idempotent, -Verify) for both tables and the link-type code key.</step>
+    <step order="2">Get the owner's OK; run it against dev; run -Verify.</step>
+    <step order="3">Write both data-model docs.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 2: no record-to-record link table exists (only ADR-024 typed lookups, docs/data-model/child-access-permission.md:31). Verdict: none found.</existing>
+    <extension>No. A parent lookup cannot hold several priority claims or outside targets, and Dataverse connections are untyped for the BFF (design §12.1).</extension>
+    <cost-of-doing-nothing>Priority claims, cross-type links and the filed-together link cannot be stored, so deadlines depending on them cannot be computed (FR-11).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpLinkSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_iprightlink.md</output>
+    <output type="docs">docs/data-model/sprk_iplinktype_ref.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every column of both tables present in dev; link-type code has an alternate key.</criterion>
+    <criterion testable="true">A link row can be saved in dev with a to-right, and another with no to-right and an outside office, number and date.</criterion>
+    <criterion testable="true">Re-running the script changes nothing.</criterion>
+    <criterion testable="true">Negative: no second hierarchical relationship on sprk_ipright; no plugin; no solution ZIP.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

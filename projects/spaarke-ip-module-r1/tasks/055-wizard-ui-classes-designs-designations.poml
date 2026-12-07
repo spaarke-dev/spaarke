@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="055" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard UI: classes, designs and designations steps (FR-19, FR-26)</title>
+    <phase>2 Trademarks and designs (UI)</phase>
+    <gate>053 and 043 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>React/TypeScript wizard changes; frontend tags.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Adds steps to the wizard of task 043 over the finished BFF actions of task 053.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>053, 043</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend the IpFamilyWizard component with the Madrid, Hague and EU multi-design actions: a class picker with per-class filing basis, a design-item list, a designation office picker for an IR, and a preview that groups per-class (per-design) rights joined by filed-together.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 and multi-step wizards.</role>
+  <goal>A user can run the Madrid, Hague and EU multi-design worked examples through the wizard; the preview shows split members at single-class offices as one group; 100 designations render without the page freezing.</goal>
+
+  <context>
+    <background>spec.md FR-19, FR-26, FR-12, NFR-07 (keyboard-operable; 1280×720 to 2560×1440); design.md §5.5.6, §8. BFF actions from task 053; the preview response already lists members with their class or design and filed-together group.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/IpFamilyWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/ipFamilyWizardService.ts</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/IpClassDesignStep.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/IpFamilyWizard.tsx (task 043 step layout)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="053" status="pending">BFF actions.</dependency>
+      <dependency task="043" status="pending">Wizard component.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-050">Scope: the wizard. Stays a SprkModal config; Cancel on the left.</constraint>
+    <constraint source="ADR-021">Scope: styling. Fluent v9 semantic tokens only; dark mode works.</constraint>
+    <constraint source="ADR-002">Scope: writes. Preview and commit through the BFF only.</constraint>
+    <constraint source="NFR-07">Scope: new steps. Keyboard-operable; long lists virtualised.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the class and design step and the designation picker.</step>
+    <step order="2">Group split members in the preview.</step>
+    <step order="3">Unit tests for step state; build the code page (npm run build).</step>
+    <step order="4">Run ui-tests after deployment (task 056).</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>IpFamilyWizard (task 043) and notes/reuse-scan.md row 11. Verdict: extend the existing wizard with one new step component.</existing>
+    <extension>Yes, the wizard is extended; the new file is a step inside it.</extension>
+    <cost-of-doing-nothing>Madrid, Hague and EU multi-design instructions have BFF support but no UI (FR-19).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Madrid run">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_ipfamilywizard</url>
+      <steps>
+        <step>From the Madrid fixture IR choose Madrid designations; pick offices including a single-class office; choose classes 9 and 42 with bases</step>
+        <step>Verify the preview groups the single-class office's two rights as one filing</step>
+        <step>Commit; check the console for errors</step>
+      </steps>
+      <expected>Designations created; grouped preview; no console errors</expected>
+    </test>
+    <test name="Hague 100 designations">
+      <steps>
+        <step>Run the 100-designation fixture</step>
+        <step>Verify the list scrolls smoothly and the preview appears</step>
+      </steps>
+      <expected>No freeze; preview within NFR-02</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode</step>
+        <step>Verify the new steps adapt</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/IpFamilyWizard/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Madrid, Hague and EU multi-design worked examples run through the wizard to commit.</criterion>
+    <criterion testable="true">Each class picks its own filing basis; split members at single-class offices show as one group.</criterion>
+    <criterion testable="true">Negative: a basis is not offered for non-US offices; a BFF refusal is shown and the wizard stays on the step.</criterion>
+    <criterion testable="true">Builds with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Class and design item write rules; single-class and single-design refusal (FR-12)</title>
+    <phase>2 Trademarks and designs (write path)</phase>
+    <gate>050 and 022 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rules fully stated by FR-12 and design §5.5.6; seam and rule shape fixed by tasks 021 and 022.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>050, 022</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add sprk_iptrademarkclass and sprk_ipdesignitem to the IP write path: creates through ChildRecordEndpoints, table rules that refuse a class row on a non-trademark right and a design item on a non-design right, and the refusal of a second class row (design item) on a right whose office is flagged one class (one design) per application.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path.</role>
+  <goal>Class rows and design items are created and updated only through the BFF with IpClassDesignRules applied; a second row at a single-class or single-design office is refused with ip_single_class_exceeded or ip_single_design_exceeded; both tables get the family stamp.</goal>
+
+  <context>
+    <background>spec.md FR-12 (single-class and single-design refusal; per-class basis differs within one US right), FR-07, FR-09 (family stamp on child rows); design.md §5.5.6. The office row carries the flags (task 011). The filing basis must be valid at the right's office: 1(a), 1(b), 44(d), 44(e) and 66(a) only at the US office; elsewhere basis stays empty. Rule shape: copy IpClassificationRules (task 022). The family stamp for child rows is set where task 030 set it for links (IpFamilyInvariant).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassDesignRules.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs (two table entries)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (CreateTables)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (stamp the two tables)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassDesignRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs (task 022)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="050" status="pending">Tables exist.</dependency>
+      <dependency task="022" status="pending">Rule shape and office reads.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: both tables. Server-side, fail closed when the office flags cannot be read.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ip_single_class_exceeded, ip_single_design_exceeded, the IP type mismatch code and the other codes from IpErrorCodes (task 021); do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="ADR-010">Scope: DI. Static rule class, no new registration unless a reader is needed; if one is, register it in IpModule and say so in the PR.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above, using tests/fixtures/ip-module/ (single-class-office.json).</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the two table entries and CreateTables entries; write IpClassDesignRules.</step>
+    <step order="2">Stamp the family on both tables in IpFamilyInvariant.</step>
+    <step order="3">Unit tests from the fixtures; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a refusal needs an error code that IpErrorCodes does not have, STOP and ask; do not edit IpErrorCodes.cs.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>RecordTableRules (Services/RecordCreation) and the IP rule classes of tasks 021-026; notes/reuse-scan.md row 1 (write path). Verdict: extend the existing write path with one new rule class.</existing>
+    <extension>Yes, the write path is extended: two table entries and one rule class; no new endpoint.</extension>
+    <cost-of-doing-nothing>A single-class office would accept a multi-class right and class rows could be written outside the BFF (FR-12, FR-07).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassDesignRules.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassDesignRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A US trademark right accepts two class rows with different filing bases (1(a) and 44(e)).</criterion>
+    <criterion testable="true">Negative: at an office flagged one class per application, a second class row is refused with ip_single_class_exceeded; at an office flagged one design, a second design item is refused with ip_single_design_exceeded.</criterion>
+    <criterion testable="true">Negative: a class row on a patent right, or a design item on a trademark right, is refused; a US filing basis on a non-US right is refused.</criterion>
+    <criterion testable="true">Negative: when the office row cannot be read the write is refused (fail closed).</criterion>
+    <criterion testable="true">Both tables carry the right's family stamp after create.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Project wrap-up: quality gates, test diet, IP records architecture doc, cleanup, archive</title>
+    <phase>Wrap-up</phase>
+    <gate>067 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Project close: runs code-review, adr-check and /test-diet, which may modify tests/**.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural close-out with existing skills.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W20</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Last task; reads the whole project state.</parallel-reason>
+    <deps>067</deps>
+    <tags>testing, documentation, deploy</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: run the final quality gates and the project-close /test-diet, write the IP records architecture document, confirm the fact contract is agreed with the rules engine, clean up, update README and plan, record lessons learned, and archive.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in project close-out.</role>
+  <goal>No F-class finding remains; /test-diet has run; docs/architecture/SPAARKE-IP-RECORDS-ARCHITECTURE.md exists; the fact contract agreement is recorded; spike scripts are deleted; README and plan show Complete; the project is archived.</goal>
+
+  <context>
+    <background>task-create Step 3.7 (mandatory wrap-up); root CLAUDE.md §7 (/test-diet for 090-wrapup tasks); spec.md Success Criteria (criterion 9: the fact contract is a versioned document agreed with the rules engine session). The architecture doc covers record shape (one right table, family, links, classes, design items, renewals), classification by filing type, the write path and its invariants, numbering, access through the family core record, regarding, the engine seam and the next-period-only renewal rule. The Phase 0 spike script (notes/spikes/Set-IpSpikeSchema.ps1) is deleted (owner rule: remove unused artefacts).</background>
+    <relevant-files>
+      <file role="output">docs/architecture/SPAARKE-IP-RECORDS-ARCHITECTURE.md</file>
+      <file role="modify">projects/spaarke-ip-module-r1/README.md</file>
+      <file role="modify">projects/spaarke-ip-module-r1/plan.md</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/lessons-learned.md</file>
+      <file role="canonical-reference">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md (architecture doc shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="067" status="pending">All phases deployed and verified.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="CLAUDE.md §8.5">Scope: quality gates. Every F-class finding fixed before archive; known limits filed.</constraint>
+    <constraint source="ADR-038">Scope: /test-diet. Scaffolding tests deleted; maintained tests kept at their KEEP paths.</constraint>
+    <constraint source="project">Scope: the rules engine. Record its agreement to the contract version; never edit its worktree.</constraint>
+    <constraint source="project">Scope: cleanup. Delete obsolete artefacts (owner rule); do not rename or move the project folder.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/docs-architecture/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run /code-review and /adr-check on all project code; classify per task-execute Step 9.5; fix every F-class finding.</step>
+    <step order="2">Run /test-diet for the project.</step>
+    <step order="3">Write docs/architecture/SPAARKE-IP-RECORDS-ARCHITECTURE.md with the docs-architecture skill.</step>
+    <step order="4">Confirm with the rules engine session (through the operator) that the fact contract version is agreed; record it in notes.</step>
+    <step order="5">Run /repo-cleanup projects/spaarke-ip-module-r1; delete notes/spikes/ scripts, notes/debug/ and notes/drafts/; archive notes/handoffs/.</step>
+    <step order="6">Update README.md (Status Complete, dates, graduation criteria, changelog) and plan.md (Complete; milestones ✅).</step>
+    <step order="7">Append lessons to notes/lessons-learned.md.</step>
+    <step order="8">Verify every task in TASK-INDEX.md is ✅; update this task's status cell to `✅ [done]`.</step>
+    <step order="9">Run /devops-project-archive.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rules engine session has not agreed the contract, STOP and report; do not archive.</trigger>
+    <trigger>If F-class findings are not converging, STOP and escalate (root CLAUDE.md §8.5).</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">docs/architecture/SPAARKE-IP-RECORDS-ARCHITECTURE.md</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">/code-review and /adr-check ran with findings shown; no F-class finding remains.</criterion>
+    <criterion testable="true">/test-diet ran and its classifications are applied.</criterion>
+    <criterion testable="true">The architecture doc exists and covers record shape, classification, write path, numbering, access, regarding, the engine seam and next-period-only renewals.</criterion>
+    <criterion testable="true">The fact contract agreement with the rules engine is recorded with its version.</criterion>
+    <criterion testable="true">Negative: no spike script, debug or draft file remains; the project folder is not renamed.</criterion>
+    <criterion testable="true">README and plan show Complete; every task is ✅; the project is archived.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

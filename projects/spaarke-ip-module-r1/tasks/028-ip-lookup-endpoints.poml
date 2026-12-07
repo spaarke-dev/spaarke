@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="028" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>022 and 026 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds BFF read endpoints (.cs) with authorization and tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Read-only endpoints over existing rule functions; name matching follows TimekeeperMatcher.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022, 026</deps>
+    <tags>bff-api, api, endpoints, minimal-api, unit-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add read endpoints the create wizard and the family wizard use: offices valid for an IP type, filing types valid for a type and office (firm names, hidden ones excluded), rights allowed as parent for a filing type within a family, and existing inventors matching an employer and name.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs.</role>
+  <goal>Api/Ip/IpLookupEndpoints.cs maps four GET routes under /api/ip/lookups that reuse IpClassificationRules and IpFilingTypeReader logic (no second copy of the rules) and an IpInventorMatcher modelled on TimekeeperMatcher.</goal>
+
+  <context>
+    <background>spec.md FR-25 (filing-type list shows only valid types for the chosen type and office; parent list only allowed parents), FR-13 (creating an inventor offers existing matches by employer and name), FR-19 step 3 (only offices where the resulting filing type is valid). Client-side reads of reference data could use Xrm.WebApi, but the filtering rules are the BFF's, so the filtered lists come from the BFF (docs/standards/DATA-ACCESS-DECISION-CRITERIA.md). Parent candidates are rights the caller can read.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpLookupEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpInventorMatcher.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpLookupEndpointsTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Resolution/TimekeeperMatcher.cs (~:62 name matching)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordRouteAccessAuthorizationFilter.cs (record access check)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Filing-type reader and rules.</dependency>
+      <dependency task="026" status="pending">Party rules.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-001">Scope: every route here. Minimal API, .RequireAuthorization().</constraint>
+    <constraint source="ADR-008">Scope: the allowed-parents route. A family-scoped endpoint filter confirms the caller can read the family; the inventor route returns only inventors the caller can read.</constraint>
+    <constraint source="ADR-015">Scope: logs. No inventor names or titles in logs.</constraint>
+    <constraint source="ADR-019">Scope: errors. ProblemDetails with errorCode.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Implement the four routes over the existing rule functions.</step>
+    <step order="2">Implement IpInventorMatcher (employer plus normalised name, ranked).</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 5 (TimekeeperMatcher.cs:62 is the matching pattern) and row 11 (CreateRecordWizard needs filtered options); no IP lookup route exists.</existing>
+    <extension>No. TimekeeperMatcher matches billing roster people with rate-card semantics; the filing-type and parent filters must reuse the BFF's classification rules, which only the BFF holds.</extension>
+    <cost-of-doing-nothing>The wizards would show invalid filing types and parents (FR-25) and duplicate inventors would be created (FR-13).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpLookupEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpInventorMatcher.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpLookupEndpointsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Filing types for Patent at US return the nine US patent types of design §5.5.3 (firm names applied, hidden ones excluded) and no trademark or design type.</criterion>
+    <criterion testable="true">Allowed parents for US-PAT-CON in a family return only US patent rights of that family.</criterion>
+    <criterion testable="true">Inventor match by employer and name returns the existing inventor for a differently cased or spaced name.</criterion>
+    <criterion testable="true">Negative: a caller without read access to the family gets 403 on allowed parents; unauthenticated calls get 401; an unknown office code returns an empty list, not an error.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

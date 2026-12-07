@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 and 017 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rules fully stated in FR-06, FR-14 and design §5.5.5; DecisionRecordWriter is an existing reference.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 017</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpStatusRules: the BFF derives lifecycle and the ST.27 state and stage from the right's stage, refuses a direct lifecycle write, refuses a closing stage without a closed reason, and records a non-routine close (abandon, withdraw, surrender) as a Decision Record entry.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and the Decision Record.</role>
+  <goal>IpStatusRules sets lifecycle and ST.27 columns from the stage row on every stage change; refusals use ip_ errorCodes; a close with a non-routine closed reason writes a Decision Record entry through DecisionRecordWriter in the same operation.</goal>
+
+  <context>
+    <background>spec.md FR-06 (lifecycle derived from stage, never written directly), FR-14 (users and Confirm-gated rule outcomes set the stage; closing needs a closed reason; non-routine close is a Decision), spec Unresolved Questions (office status mapping content is out of scope; manual stage entry works without it); design.md §5.5.5. Stage rows (task 017) carry lifecycle and ST.27 values; closed-reason rows carry the non-routine flag.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpStatusRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (~:576)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (PreWriteRule shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Seam and error codes.</dependency>
+      <dependency task="017" status="pending">Stage and closed-reason rows.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: lifecycle. One owner (this rule); fail closed if the stage row cannot be read.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ProblemDetails with ip_lifecycle_written_directly and ip_close_without_reason.</constraint>
+    <constraint source="ADR-015">Scope: Decision Record and logs. The Decision Record entry carries identifiers, codes and the closed reason, not the right's title.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement lifecycle and ST.27 derivation from the stage row on create and on stage change.</step>
+    <step order="2">Implement the two refusals and the Decision Record write for non-routine closes.</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If DecisionRecordWriter cannot write an entry inside the same write operation as the right update, STOP and escalate rather than writing it afterwards.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpStatusRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Setting stage Filed on a patent right sets lifecycle Pending and its ST.27 state and stage from the stage row.</criterion>
+    <criterion testable="true">Negative: a payload that writes lifecycle directly, or lifecycle inconsistent with stage, is refused with ip_lifecycle_written_directly.</criterion>
+    <criterion testable="true">Negative: moving to a Closed stage without a closed reason is refused with ip_close_without_reason.</criterion>
+    <criterion testable="true">Closing with reason Abandoned writes one Decision Record entry; closing with Expired writes none.</criterion>
+    <criterion testable="true">Negative: if the stage row cannot be read, the write is refused (fail closed).</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives above; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

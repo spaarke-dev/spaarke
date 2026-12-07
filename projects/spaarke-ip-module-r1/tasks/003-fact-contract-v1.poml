@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Draft IP fact contract v1 for the rules engine (FR-23)</title>
+    <phase>0 Prove</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation deliverable with explicit cross-project constraints; creates a new versioned contract file.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project contract design with judgment about field shape and versioning, consumed by a sibling project.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W1</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>ai, integration-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write version 1 of the IP fact contract (design §11 and §11.1) as a document in this project's notes, for the rules engine session to take in, without editing the rules engine worktree.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in contract-first API design between two Spaarke subsystems.</role>
+  <goal>notes/ip-fact-contract-v1.md defines every fact the BFF exposes for one right, the creating-Action raise, the engine-write shapes (tasks, renewal CycleSchedule output, Confirm-gated stage change), a version field and a change log; a short hand-over note for the rules engine session exists.</goal>
+
+  <context>
+    <background>spec.md FR-23 (fact read model, creating Action, engine writes only through the BFF; contract versioned and agreed); FR-21 (only the next renewal period is a row; later periods projected; completion Action such as TM.RENEWAL to TM.RENEWAL.FILED starts the next period, anchored on the asset date); design.md v0.4.1 §9.3, §11, §11.1. The rules engine owns the consumer side and its own design; this task never edits C:\code_files\spaarke-wt-spaarke-rules-engine-r1. The hand-over goes through the shared side-session notes folder named in project CLAUDE.md §4.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/handoffs/fact-contract-v1-for-rules-engine.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (§11, §11.1, §9.3)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/research-ip-record-architecture-2026-12.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Design v0.4.1 is the source.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: other worktrees. Do not read-modify-write any file in C:\code_files\spaarke-wt-spaarke-rules-engine-r1; the contract lives in this project's notes and a hand-over note is written for that session.</constraint>
+    <constraint source="ADR-002">Scope: engine writes in the contract. Every engine write is a BFF call through the IP write path; the contract defines no direct Dataverse write by the engine.</constraint>
+    <constraint source="ADR-015">Scope: facts in the contract. Facts carry identifiers, codes, dates, counts and flags only; no titles, claims or abstracts.</constraint>
+    <constraint source="ADR-044">Scope: identifiers in the contract. Every GUID is bare and lowercase.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">List the right's facts from design §11 with the §11.1 changes: filing-type code plus hidden route, kind and subtype codes; office ST.3 code and treaty flags; lifecycle, stage, closed reason; dates incl. designation date; entity size, mark form, kind of mark, language, claims count; classes with per-class basis; design items; parent with its filing type and dates; links with flags; current applicants and owners; annuity provider (for provider-managed scope).</step>
+    <step order="2">Define the creating-Action raise (when: a right is created or confirmed Planned to Pending; payload: right id, family id, filing-type code, purpose) and the no-engine behaviour (nothing raised externally, nothing errors).</step>
+    <step order="3">Define engine writes: task creation regarding the right, Confirm-gated stage change, CycleSchedule renewal output for the next period only (later periods projected, no row), the completion Action that starts the next period, anchored on the asset date.</step>
+    <step order="4">Add contract version (1.0.0), change-log section and an "agreed by" line left open for the rules engine session.</step>
+    <step order="5">Write the hand-over note in notes/handoffs/ naming the contract file and the open questions; tell the operator to relay it to the rules engine session.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the contract needs a decision that design §11 or §11.1 does not make (e.g. how the engine is called), STOP and list it as an open question for the owner instead of deciding it.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/handoffs/fact-contract-v1-for-rules-engine.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The contract lists every fact named in design §11 and every change in §11.1, each with type and source column or table.</criterion>
+    <criterion testable="true">The contract states that only the next renewal period exists as a row, that later periods are projected, and that the completion Action writes the next period through the same BFF endpoint anchored on the asset date.</criterion>
+    <criterion testable="true">The contract carries version 1.0.0, a change log and an open "agreed by rules engine" line.</criterion>
+    <criterion testable="true">Negative: no file under C:\code_files\spaarke-wt-spaarke-rules-engine-r1 is modified (git status there is unchanged by this task).</criterion>
+    <criterion testable="true">Negative: the contract contains no title, claim or abstract field.</criterion>
+  </acceptance-criteria>
+
+  <notes>Consumed by task 061 (fact read model) and 062 (seam and stub). Spec Success Criterion 9 is met only when the rules engine session confirms; track that in the wrap-up.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

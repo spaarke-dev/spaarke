@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="067" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 3 deploy: renewal schema source sync, BFF through the uac-r2 gate, verification</title>
+    <phase>3 Renewals (deploy)</phase>
+    <gate>065 complete; 056 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and post-deploy verification.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural deployment with existing skills.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W19</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deploys the BFF and imports the solution; runs alone.</parallel-reason>
+    <deps>065, 060, 056</deps>
+    <tags>deploy, dataverse, solution, bff-api</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy Phase 3 to dev: sync SpaarkeMaster source for sprk_iprenewal, its form, subgrid and views; request the BFF deploy from the uac-r2 gate session; run the seam tests of task 065 against dev with the stub engine configured for the test run only.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution management and deployment.</role>
+  <goal>Phase 3 runs on dev with the no-engine default; the task 065 scenarios pass on dev; results in notes/phase3-verification.md.</goal>
+
+  <context>
+    <background>spec.md FR-21-FR-23; project CLAUDE.md §5 (BFF deploys via /bff-deploy requested from the uac-r2 gate session only; every live write needs owner OK). Repeat the procedures of tasks 046 and 047. Dev runs with the no-engine default; the stub engine is used only by the test run.</background>
+    <relevant-files>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/ (sprk_iprenewal, form, views, version bump)</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase3-verification.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/tasks/046-deploy-phase1-schema.poml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="065" status="pending">Seam tests.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: BFF deployment. Request from the uac-r2 gate session; never run az webapp deploy from this session.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Unpacked source, version bump, no ZIP in git.</constraint>
+    <constraint source="project">Scope: live writes. Each import needs the owner's OK; test records removed afterwards with the owner's OK.</constraint>
+    <constraint source="FR-23">Scope: dev configuration. The no-engine default stays registered on dev; the stub is never deployed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Export, unpack and review the diff; bump the version; owner OK; verify import into dev.</step>
+    <step order="2">/conflict-check; build and measure; write the deploy request for the uac-r2 gate session; wait for confirmation.</step>
+    <step order="3">Run the task 065 scenarios against dev; record results in notes/phase3-verification.md.</step>
+    <step order="4">Owner OK; remove the test records.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the gate session declines or defers the deploy, STOP and report; do not deploy another way.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase3-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The solution source holds sprk_iprenewal and its form and views with a bumped version; the import into dev succeeds.</criterion>
+    <criterion testable="true">The gate session confirms the BFF deploy of the named commit.</criterion>
+    <criterion testable="true">The task 065 scenarios pass against dev.</criterion>
+    <criterion testable="true">Negative: no az webapp deploy from this session; the stub engine is not deployed; no ZIP in git.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

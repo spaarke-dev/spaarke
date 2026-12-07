@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Matter Management: IP areas, patent and family forms with filing-type sections, views (FR-24)</title>
+    <phase>1 Patents end to end (UI)</phase>
+    <gate>012, 013, 014 and 016 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds a form script (.js web resource) and model-driven UI; frontend tag.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Model-driven configuration with explicit areas, sections and views; one small form script.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012, 013, 014, 016</deps>
+    <tags>dataverse, solution, frontend</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In the existing Matter Management app (sprk_MatterManagement), add the areas Patents, Trademarks, Designs and All IP; build the family main form and the patent main form for sprk_ipright with sections shown or hidden by the right's filing type (form sections list); add views for portfolio (all rights by owner, office, status), per-type lists and family members (tree by parent).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in model-driven apps, form scripts and Fluent-aligned Dataverse forms.</role>
+  <goal>The four areas exist in dev; the family form and the patent right form show only the sections the filing type lists; classification, number, family, parent and lifecycle fields are read-only on forms; the views exist and use indexed columns; the form script is a web resource under src/client/webresources/js/.</goal>
+
+  <context>
+    <background>spec.md FR-24 (areas; per-type main forms with sections switched by filing type; portfolio, per-type and family-member views; a trademark user in the Trademarks area sees no patent sections; All IP lists every type in one view), FR-07 (BFF-managed fields), NFR-03 (indexed columns); design.md §5.5.3, §10.4. Spike item (d) proved section switching. Trademark and design forms are task 054; renewal subgrid is task 060. The form script reads the filing type's form-sections list with Xrm.WebApi (a read; writes are never made from the script). The New command is redirected to the create wizard in task 042.</background>
+    <relevant-files>
+      <file role="new">src/client/webresources/js/sprk_ipright_form.js</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement (authored in dev; source synced in task 046)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_event_sidepane_form.js (form script shape)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_accesspermission_inherited.js (read-only field handling)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/phase0-spike.md (item d)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Family and right tables.</dependency>
+      <dependency task="013" status="pending">Link table for related-rights subgrid.</dependency>
+      <dependency task="014" status="pending">Inventor and ownership subgrids.</dependency>
+      <dependency task="016" status="pending">Filing types with form sections.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: forms and script. No invariant is enforced only in the form; the script hides sections and makes BFF-managed fields read-only, it never writes.</constraint>
+    <constraint source="ADR-021">Scope: any custom styling. None beyond platform form styling; no hard-coded colours.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Forms, views, sitemap and web resource are authored in dev and synced to source in task 046; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. Every dev customisation and publish needs the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+    </files>
+    <patterns>
+      <pattern name="matter form" location="src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter">Mirror the matter main form's tab and header layout for the family and right forms.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the matter form layout and the write-path doc's guidance on BFF-managed form fields.</step>
+    <step order="2">Get the owner's OK; in dev build the sitemap areas, family form, patent right form (sections per design §5.5.2 form sections), and the views.</step>
+    <step order="3">Write and register sprk_ipright_form.js (OnLoad and OnChange of filing type: show listed sections; set BFF-managed fields read-only).</step>
+    <step order="4">Publish in dev; run the ui-tests.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the write-path architecture requires a different pattern for model-driven form saves on BFF-owned tables than read-only fields, STOP and escalate before building forms.</trigger>
+    <trigger>If the owner has not given OK for the dev customisation, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>App sprk_MatterManagement (src/dataverse/solutions/SpaarkeMaster/AppModules/sprk_MatterManagement) and its sitemap; no IP forms or views exist. CAPABILITY-INDEX: no IP UI row.</existing>
+    <extension>Yes, extends the existing app with areas; the form script is new because no script switches sections by a reference row's list.</extension>
+    <cost-of-doing-nothing>Users cannot see or work IP records in the model-driven app, and patent users would see every type's sections (FR-24).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Areas and patent form sections">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}</url>
+      <steps>
+        <step>Open the Patents area; open a US continuation right</step>
+        <step>Verify only the sections listed for US-PAT-CON are visible and the parent field is read-only</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Sections match the filing type; no console errors</expected>
+    </test>
+    <test name="All IP view">
+      <steps>
+        <step>Open All IP; open the portfolio view</step>
+        <step>Verify rights of patent, trademark and design types are listed together with owner, office and status columns</step>
+      </steps>
+      <expected>One view lists every type</expected>
+    </test>
+    <test name="Family members tree">
+      <steps>
+        <step>Open the family form of the patent fixture family; open the family members view</step>
+        <step>Verify the PCT right shows its national-phase children beneath it</step>
+      </steps>
+      <expected>Tree by parent</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the app to dark theme</step>
+        <step>Verify forms and views render with platform theme colours and no hard-coded white or black</step>
+      </steps>
+      <expected>Platform theme applies; no custom colours</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/webresources/js/sprk_ipright_form.js</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Matter Management app has areas Patents, Trademarks, Designs and All IP in dev.</criterion>
+    <criterion testable="true">The patent right form shows only the sections its filing type lists, and changes them when another right with a different filing type is opened.</criterion>
+    <criterion testable="true">All IP has a portfolio view listing rights of every type with owner, office and status; per-type views list only their type; a family-members view shows the tree by parent.</criterion>
+    <criterion testable="true">Negative: type, office, filing type, parent, family, reference number, office numbers and lifecycle are read-only on the forms; the form script makes no Xrm.WebApi write call.</criterion>
+    <criterion testable="true">The ui-tests pass with no console errors.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

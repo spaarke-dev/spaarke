@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: sprk_ipfamily and sprk_ipright with keys and hierarchy (FR-02, FR-10)</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>010 and 011 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New Dataverse tables, keys and relationships via script plus docs; ADR constraints; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Wide but fully specified column set (design §5.2, §5.3, §5.5.5, §5.7, §10.2) with a script pattern to copy.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W3</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 011</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create sprk_ipfamily and sprk_ipright in dev through a schema script: every column of design §5.2 for the two tables, the one hierarchical self-relationship on the right, a required family lookup, the identity and reference-number alternate keys on normalised columns, the access columns and the family stamp, and write both data-model docs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema, hierarchical relationships and alternate keys.</role>
+  <goal>scripts/Set-IpRecordSchema.ps1 creates both tables idempotently in dev; -Verify reports every column, key and relationship; docs/data-model/sprk_ipfamily.md and docs/data-model/sprk_ipright.md exist.</goal>
+
+  <context>
+    <background>spec.md FR-02, FR-09, FR-10, FR-14, FR-15, FR-16, FR-28, NFR-03, NFR-05; design.md §5.2 (columns), §5.3 (printed and normalised numbers), §5.5.5 (lifecycle, stage, closed reason, ST.27, office status), §5.6 (organisation lookups with reference columns), §5.7 (reference number, alias), §10.2 (sprk_regardingipfamily stamp, access columns), §10.3 (optional matter lookup); notes/phase0-helios-column-inventory.md and notes/phase0-spike.md for widths and key behaviour. Family: title or mark, IP type, first-filing right lookup, earliest priority date, client (sprk_organization), optional matter, business unit, reference number (display) + normalised reference number (alternate key) + reference-number alias, renewal scope (engine-managed, monitor only, off). Right: family (required lookup), parent right (the one hierarchical self-relationship), office, IP type, filing type, numbers printed and normalised (application, publication, registration or patent with kind code, international), DOCDB and INPADOC family ids, dates (filing, earliest priority, publication, grant or registration, expiry, next renewal, designation), lifecycle (choice, written only by the BFF), stage and closed reason lookups, office status code, text and date, ST.27 state and stage, mark form, kind of mark, register, entity size, language, claims count, receiving office, ISA, agent, annuity provider and billing party (sprk_organization lookups) each with a reference column, optional matter, sprk_regardingipfamily, reference number + normalised alternate key + alias, renewal scope. Both tables get sprk_issecure, sprk_accesspermission and sprk_securitybu as Set-AccessInheritanceSchema.ps1 defines them. Right identity key: office + normalised application number + IP type.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpRecordSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_ipfamily.md</file>
+      <file role="new">docs/data-model/sprk_ipright.md</file>
+      <file role="canonical-reference">scripts/Set-AccessInheritanceSchema.ps1 (access columns)</file>
+      <file role="canonical-reference">scripts/Set-RecordNumberingSchema.ps1 (number columns and keys)</file>
+      <file role="canonical-reference">scripts/Set-ChildRecordCreatorPersonSchema.ps1 (run -Verify before BFF-stamped tables)</file>
+      <file role="canonical-reference">docs/data-model/sprk_servicerequest.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/phase0-spike.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Filing type and stage tables to look up.</dependency>
+      <dependency task="011" status="pending">Office columns on sprk_countryregion_ref.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: both tables. No plugin, plugin-backed Custom API or low-code plugin; lifecycle, numbers and the family invariant are set by the BFF (tasks 021, 023, 024).</constraint>
+    <constraint source="ADR-024">Scope: sprk_ipright. sprk_regardingipfamily is the family core-ancestor stamp; the right's own regarding fields come in task 015.</constraint>
+    <constraint source="ADR-034">Scope: access derivation. The right carries the family stamp so its children resolve the family in one hop.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; source sync and version bump are task 046; no solution ZIP.</constraint>
+    <constraint source="project">Scope: keys. Alternate keys sit on normalised columns only, never on printed values containing slashes (CLAUDE.md §6); exactly one hierarchical self-relationship on sprk_ipright.</constraint>
+    <constraint source="project">Scope: live writes. Running the script against dev needs the owner's OK in chat. Run Set-ChildRecordCreatorPersonSchema.ps1 -Verify before and record the result.</constraint>
+    <constraint source="project">Scope: columns. No annuity or renewal rule column (FR-21); the next renewal date column is engine output only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>docs/data-model/access-inheritance.md</file>
+      <file>docs/data-model/schema-additions-alternate-keys.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/adr/ADR-034-user-record-membership.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Table and column naming.</pattern>
+      <pattern name="relationship-navigation" location=".claude/patterns/dataverse/relationship-navigation.md">Hierarchical relationship.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read the spike report and Helios inventory; list the final columns in task notes.</step>
+    <step order="2">Write scripts/Set-IpRecordSchema.ps1 (idempotent, -Verify): tables, columns, choices, lookups, the hierarchical self-relationship, the required family lookup, alternate keys (identity; normalised reference number per table), and indexes needed by portfolio views (type, office, lifecycle, family; NFR-03).</step>
+    <step order="3">Run Set-ChildRecordCreatorPersonSchema.ps1 -Verify; get the owner's OK; run the script against dev; run -Verify.</step>
+    <step order="4">Write both data-model docs with /docs-data-model.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If Dataverse refuses an alternate key or the hierarchy as the spike proved it, STOP and escalate; do not change the key design.</trigger>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 1 and design §12.1: sprk_matter is an engagement record (Services/RecordCreation/RecordTableRules.cs:190 rule); no IP table exists in dev (plan §2 schema findings).</existing>
+    <extension>No. Matter has no per-office multiplicity, parent link, relationship or party tables, and IP as a matter type was rejected (D-IP-02).</extension>
+    <cost-of-doing-nothing>No IP records exist, so the rules engine, IP intake, the wizard and the onboarding import have nothing to write to or read from.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpRecordSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_ipfamily.md</output>
+    <output type="docs">docs/data-model/sprk_ipright.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every column listed in background present in dev for both tables.</criterion>
+    <criterion testable="true">sprk_ipright has exactly one hierarchical self-relationship (parent right) and a required family lookup.</criterion>
+    <criterion testable="true">Alternate keys exist on office + normalised application number + IP type (right) and on the normalised reference number (each table); a retrieve by key works in dev for a number printed with a slash.</criterion>
+    <criterion testable="true">sprk_regardingipfamily, sprk_issecure, sprk_accesspermission and sprk_securitybu exist on the tables as background states.</criterion>
+    <criterion testable="true">Re-running the script changes nothing and reports no error.</criterion>
+    <criterion testable="true">Negative: no plugin, no renewal or annuity rule column, no key on a printed number column, no solution ZIP in git.</criterion>
+  </acceptance-criteria>
+
+  <notes>Forms and views are task 040; regarding lookups on child tables are task 015.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

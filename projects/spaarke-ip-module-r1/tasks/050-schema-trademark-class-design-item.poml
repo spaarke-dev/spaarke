@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="050" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12)</title>
+    <phase>2 Trademarks and designs (schema)</phase>
+    <gate>012 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New Dataverse tables via script plus docs; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Columns fully specified by FR-12 and design §5.2; copies the schema script of task 012.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the trademark class table sprk_iptrademarkclass and the design item table sprk_ipdesignitem in dev through a schema script, and write their data-model docs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema.</role>
+  <goal>scripts/Set-IpClassDesignSchema.ps1 creates both tables idempotently in dev; -Verify passes; docs/data-model/sprk_iptrademarkclass.md and docs/data-model/sprk_ipdesignitem.md exist.</goal>
+
+  <context>
+    <background>spec.md FR-12 (each class row carries a filing basis US 1(a), 1(b), 44(d), 44(e), 66(a) and use dates; design items carry their own number, Locarno class, status and representation document); design.md §5.2, §5.5.6, §11 (classes with filing basis per class and design items are engine facts). Trademark class: right (required), class number (Nice 1-45), goods and services text, filing basis (choice), first use date, first use in commerce date, status, family stamp sprk_regardingipfamily. Design item: right (required), item number within the filing, design number printed and normalised, Locarno class, product indication, status, representation document (sprk_document lookup), family stamp. Alternate keys: right + class number; right + item number. The office "one class / one design per application" flag is on the office row (task 011); this task adds no limit columns.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpClassDesignSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_iptrademarkclass.md</file>
+      <file role="new">docs/data-model/sprk_ipdesignitem.md</file>
+      <file role="canonical-reference">scripts/Set-IpRecordSchema.ps1 (task 012 output)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">sprk_ipright exists.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: both tables. No plugin; the single-class and single-design refusals are BFF rules (task 051).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; source sync in task 056; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. The dev run needs the owner's OK in chat.</constraint>
+    <constraint source="project">Scope: columns. No renewal, fee or rule columns on either table (FR-21).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write scripts/Set-IpClassDesignSchema.ps1 (idempotent, -Verify) for both tables and their alternate keys.</step>
+    <step order="2">Get the owner's OK; run it against dev; run -Verify.</step>
+    <step order="3">Write both data-model docs.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 1: no IP record tables exist; Helios class and design tables are draft input only (notes/phase0-helios-column-inventory.md). Verdict: none found.</existing>
+    <extension>No. Classes and designs are many per right with their own basis, dates and numbers; columns on sprk_ipright cannot hold them (design §5.2).</extension>
+    <cost-of-doing-nothing>Per-class filing basis and per-design numbers cannot be stored, so FR-12 and the engine's class and design facts fail.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpClassDesignSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_iptrademarkclass.md</output>
+    <output type="docs">docs/data-model/sprk_ipdesignitem.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every column of both tables present in dev; both alternate keys exist.</criterion>
+    <criterion testable="true">Two class rows on one right can carry different filing bases (1(a) and 44(e)).</criterion>
+    <criterion testable="true">Re-running the script changes nothing.</criterion>
+    <criterion testable="true">Negative: a second class row with the same right and class number is refused by the key; no renewal or rule columns; no plugin; no solution ZIP.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

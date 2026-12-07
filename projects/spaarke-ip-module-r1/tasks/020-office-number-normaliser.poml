@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>One shared office-number normaliser with unit tests (FR-10)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>001 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds a .cs file to Sprk.Bff.Api with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Pure function with a stated rule and a precedent to copy.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the single office-number normalisation function the write path, the identity key, the inbound-mail rung and the import use: upper case, separators and spaces removed, for application, publication, registration/patent and international numbers.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 and WIPO number formats.</role>
+  <goal>src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs exposes one static normalise function (and a kind-code split where the printed form carries one); unit tests cover US, PCT, EP, Madrid and Hague formats and the edge cases below.</goal>
+
+  <context>
+    <background>spec.md FR-10 (normalisation is one shared function with unit tests over US, PCT, EP, Madrid and Hague formats), FR-18 (US 17/123,456 normalises to 17123456); design.md §5.3. notes/reuse-scan.md row 13: the sprk_externalidentifier normalisation rule (docs/data-model/sprk_externalidentifier.md; DataverseCreateRecordHandler.cs ~:148) is the pattern to follow. Examples to cover: US 17/123,456; PCT/US2023/012345; WO 2023/123456; EP 23 123 456.7; EP1234567B1 (kind code); Madrid IR 1 234 567; Hague DM/123 456.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpNumberNormalizerTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseCreateRecordHandler.cs (~:148 external identifier normalisation)</file>
+      <file role="canonical-reference">docs/data-model/sprk_externalidentifier.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Spike item (b) confirms the normalised form is keyable.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-010">Scope: this file. A static pure function; no DI registration, no interface.</constraint>
+    <constraint source="ADR-038">Scope: tests in this task. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Ip/; no mocks needed.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. State a Placement Justification in the PR (.claude/constraints/bff-extensions.md); measure the publish-size delta against a fresh master build (≥ +5 MB needs justification; total ≤ 60 MB) and record it in task notes; no new package; run /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the external-identifier normalisation precedent.</step>
+    <step order="2">Implement the normaliser: trim, upper-case, remove spaces, slashes, commas, dots, hyphens and other separators; keep letters that are part of the number (country prefix, DM, PCT); return null for null or whitespace input.</step>
+    <step order="3">Write unit tests for the examples in background and the edge cases in acceptance criteria.</step>
+    <step order="4">Build, test, measure publish size.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If two office formats would normalise to the same string for different rights (a real collision), STOP and escalate; identity also includes office and IP type, so record the case before changing the rule.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 13: sprk_externalidentifier normalisation (DataverseCreateRecordHandler.cs:148) is a pattern; no office-number normaliser exists (grep Normali[sz]e over Services/).</existing>
+    <extension>No. The external-identifier rule is inline in an AI handler for a different identifier type; FR-10 requires one shared function for IP numbers that the write path, the rung and imports call.</extension>
+    <cost-of-doing-nothing>The identity key, duplicate refusal (FR-10) and the inbound-mail match (FR-18) would each normalise differently, so a duplicate right can be saved and office mail is not filed.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpNumberNormalizerTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">US 17/123,456 normalises to 17123456.</criterion>
+    <criterion testable="true">Each of the PCT, WO, EP, Madrid and Hague examples in background normalises to upper case with no separators or spaces; an EP number with a kind code yields the number and the kind code separately.</criterion>
+    <criterion testable="true">Negative: null, empty and whitespace input return null without throwing; already-normalised input is unchanged.</criterion>
+    <criterion testable="true">Test scope: the stated examples and edge cases above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">BFF builds with 0 errors; unit tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

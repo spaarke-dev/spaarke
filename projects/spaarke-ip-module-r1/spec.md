@@ -2,7 +2,7 @@
 
 > **Status**: Ready for Implementation
 > **Created**: 2026-12-07
-> **Source**: design.md (v0.4)
+> **Source**: design.md (v0.4.1)
 
 ## Executive Summary
 
@@ -64,7 +64,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
 
 - `src/dataverse/solutions/SpaarkeMaster/Entities/` - new IP tables; `sprk_CountryRegion_Ref` extension; new typed lookups on `sprk_Event`, `sprk_Document`, `sprk_Communication` (and email where applicable)
 - `src/dataverse/solutions/SpaarkeMaster/Other/Relationships/` - relationships, including the one hierarchical self-relationship on `sprk_ipright`
-- `scripts/` - `Set-*Schema.ps1` / `Deploy-*Entity.ps1` pattern for schema; `scripts/seed-data/reference/` JSON + `manifest.yaml` for filing types, link types, stages, offices
+- `scripts/` - `Set-*Schema.ps1` / `Deploy-*Entity.ps1` pattern for schema; `scripts/seed-data/reference/<table>.json` (authored in dev, exported by `Export-ReferenceData.ps1`, seeded by the provisioning `ReferenceDataSeeder`) for filing types, link types, stages, offices
 - `src/server/api/Sprk.Bff.Api/Services/RecordCreation/` - `RecordTableRules.cs` entries and validators; `RecordCreationService` numbered create with a computed allocator
 - `src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs` + `src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts` (`CORE_RECORD_ENTITIES`) - family as a core record, right as an intermediate record
 - `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` (`RegardingLookupMap`), `EmailDraftToolHandler.cs`, `IncomingAssociationResolver.cs` - regarding targets and the office-number match rung
@@ -105,7 +105,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
    - filing limits (one class per trademark application, a maximum number of classes, one design per application);
    - a default agent.
 
-   Seed the US, WO, EP, EM, BX, EA, AP and OA offices and the top-10 working list. Acceptance: matters' existing use of the table is unaffected (regression check); a country can reference its regional office.
+   Seed the US, WO, EP, EM, BX, EA, AP and OA offices and the top-10 working list. Acceptance: existing rows keep their ids and names (on dev the table has only a name column and no table refers to it, checked 2026-12-07); a country can reference its regional office.
 4. **FR-04**: Create `sprk_ipfilingtype_ref` and seed the 47 filing types of design §5.5.4. Each row carries:
    - code, name, IP type;
    - offices where valid: a list, **or** a treaty group read from office flags;
@@ -217,7 +217,8 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - renewal rows are created and their dates updated **only** by the rules engine's `CycleSchedule` output, received by a BFF endpoint. Users edit decision, payer, money and pipeline fields only (negative test);
     - the module contains **no renewal or annuity rule columns or tables** (checked by schema review);
     - each renewal's instruction deadline and due date exist as `sprk_event` tasks written in the same operation;
-    - the right's next renewal date is the engine's output.
+    - the right's next renewal date is the engine's output;
+    - **only the next period exists as a row** (rules engine §8.8, D-DK-27 revised, 2026-12-07). Later periods are projected (computed on read, no row) until the current renewal is recorded; recording it runs the renewal task's completion Action (e.g. `TM.RENEWAL` → `TM.RENEWAL.FILED`), and the engine then writes the next period through the same endpoint, anchored on the asset date (term expiry), not the completion date. Tested with the stub engine: one row after creation, a second only after the first is recorded.
 22. **FR-22**: Pay/abandon is a `decision` closure on the renewal's instruction task, recorded through `DecisionRecordWriter`. Abandon moves the renewal to abandoned, and the right to Closed (lapsed) once the office confirms. Provider-managed scope uses the right's annuity-provider lookup, so renewal creation can be "off" or "monitor only" per client (rules engine §14.1). Acceptance: tested with the stub engine.
 
 **Rules engine seam**
@@ -313,7 +314,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
 - Decisions: `Services/Signals/DecisionCommitService.cs`, `DecisionRecordWriter.cs`
 - Name matching (inventor de-duplication): `Services/Finance/Resolution/TimekeeperMatcher.cs`
 - Console: `src/solutions/LegalWorkspace/src/sectionRegistry.ts`; `CreateRecordWizard`; `docs/guides/BUILD-A-NEW-WORKSPACE-WIDGET.md`
-- Reference seed data: `scripts/seed-data/reference/`, `manifest.yaml`, `Invoke-SeedManifest.ps1`, `DataverseWebApiRecordTypeSeeder.cs`
+- Reference seed data: `scripts/seed-data/reference/*.json` + `Export-ReferenceData.ps1` (keeps primary keys; provisioning H12b `ReferenceDataSeeder` creates rows by id); `DataverseWebApiRecordTypeSeeder.cs` for `sprk_RecordType_Ref` rows
 - Schema scripts: `scripts/Set-*Schema.ps1`, `Deploy-*Entity.ps1`; `Set-ChildRecordCreatorPersonSchema.ps1 -Verify` before BFF-stamped tables
 
 ## Placement & New Components (per CLAUDE.md §10 / §11)
@@ -445,7 +446,7 @@ Notes:
 ## Unresolved Questions
 
 The six questions of the first spec draft were answered by the owner on 2026-12-07 (see Owner Clarifications). One follow-up remains:
-- [ ] Office status mapping: a recommendation from the Fable research (`notes/research-office-status-mapping-2026-12.md`, in progress) for the owner to review. - Blocks: the office-status → stage mapping content of FR-14 (manual stage entry works without it).
+- [ ] Office status mapping: the research report has landed (`notes/research-office-status-mapping-2026-12.md`, 2026-12-07). It recommends a hybrid model (office code → stage, with the ST.27/ST.61/ST.87 code on the same row and an ST fallback for uncurated offices), fail-safe rules (unmapped codes never change a right; moves into In force or Closed and backwards always need Confirm), and an R1 seed of USPTO patents, USPTO trademarks, the EP Register and the Unitary Patent. Its §9 lists 7 owner decisions. - Blocks: the office-status columns and mapping table under FR-14 (manual stage entry works without them).
 
 ---
 

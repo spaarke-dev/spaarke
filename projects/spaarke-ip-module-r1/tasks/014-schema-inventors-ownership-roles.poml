@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Schema: inventors, inventor links, ownership, IP roles and column security (FR-13, NFR-04)</title>
+    <phase>1 Patents end to end (schema)</phase>
+    <gate>012 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>New Dataverse tables, security roles and a field security profile via script plus docs; ADR constraints; no BFF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Columns specified by design §5.2 and §5.6; roles and profile follow existing solution role files.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>dataverse, solution, fields</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create sprk_ipinventor, sprk_ipinventorlink and sprk_ipownership in dev, the IP User and IP Administrator security roles, and a field security profile that secures inventor personal data to IP roles; write the data-model docs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema, security roles and column security.</role>
+  <goal>scripts/Set-IpPartySchema.ps1 creates the three tables idempotently; the two roles and the field security profile exist in dev; docs/data-model/sprk_ipinventor.md and docs/data-model/sprk_ipownership.md (covering inventor links) exist.</goal>
+
+  <context>
+    <background>spec.md FR-13, FR-27, NFR-04; spec Assumptions (two roles: IP User, IP Administrator); design.md §5.2 and §5.6. Inventor: name, name in original script, nationality, residence, mailing address, employer (sprk_organization), employee or HR id, status (active, left, deceased with legal representative), optional contact, privacy flags. Inventor link: inventor, right or family (one of the two), order, as-filed name, address and nationality, share of contribution, remuneration facts, inherited-from-family flag, family stamp. Ownership: organisation or contact, role (applicant, owner), share, from date, to date, recorded-at-office date, right or family, inherited-from-family flag, family stamp. Secured columns: inventor nationality, residence, mailing address, employee or HR id, as-filed address and nationality on the link. Role privileges: IP User read/write on IP tables; IP Administrator adds filing-type admin, numbering pattern and renumber (enforced in the BFF, task 027).</background>
+    <relevant-files>
+      <file role="new">scripts/Set-IpPartySchema.ps1</file>
+      <file role="new">docs/data-model/sprk_ipinventor.md</file>
+      <file role="new">docs/data-model/sprk_ipownership.md</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Billing Administrator.xml (role shape)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Other/FieldSecurityProfiles.xml (profile shape)</file>
+      <file role="canonical-reference">scripts/Set-IpRecordSchema.ps1 (task 012 output)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Family and right tables exist.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: the three tables. No plugin; inheritance and propagation are BFF rules (tasks 026, 035).</constraint>
+    <constraint source="ADR-015">Scope: inventor personal data. Nationality, residence, address and HR id are column-secured to IP roles (NFR-04).</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Created in dev; roles and profile sync to source in task 046; no solution ZIP.</constraint>
+    <constraint source="project">Scope: live writes. Every dev change needs the owner's OK in chat.</constraint>
+    <constraint source="project">Scope: inventors. An inventor is not a contact (design §5.6); the contact lookup is optional.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="entity-operations" location=".claude/patterns/dataverse/entity-operations.md">Naming.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write scripts/Set-IpPartySchema.ps1 (idempotent, -Verify) for the three tables, column security flags, the two roles and the field security profile.</step>
+    <step order="2">Get the owner's OK; run it against dev; run -Verify.</step>
+    <step order="3">Check with a user who has neither IP role that secured columns read as empty.</step>
+    <step order="4">Write the data-model docs.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an existing Spaarke role already grants the IP privileges or a role naming convention conflicts, STOP and ask the owner before creating new roles.</trigger>
+    <trigger>If the owner has not given OK for the dev write, STOP and ask.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 5: sprk_timekeeper (billing roster) and contact; sprk_ContactOrganization for contact-organisation over time. Verdict: no viable extend target; TimekeeperMatcher is a pattern only.</existing>
+    <extension>No. Lookups cannot hold ordered, many-valued, dated lists, and inventors as contacts were rejected by the owner (design §5.6).</extension>
+    <cost-of-doing-nothing>No inventor order, as-filed details, remuneration facts or ownership chain; applicant and owner facts for the engine (design §11) have no source.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">scripts/Set-IpPartySchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_ipinventor.md</output>
+    <output type="docs">docs/data-model/sprk_ipownership.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">-Verify reports every column of the three tables, the two roles and the field security profile present in dev.</criterion>
+    <criterion testable="true">A user without an IP role cannot read inventor nationality, residence, address or HR id; an IP User can.</criterion>
+    <criterion testable="true">Inventor links and ownership rows carry the inherited-from-family flag and the family stamp column.</criterion>
+    <criterion testable="true">Negative: no plugin; inventor has no required contact lookup; no solution ZIP.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

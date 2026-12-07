@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="052" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard: one right per class (design) at single-class offices, member key office + class, filed-together link (D-IP-14)</title>
+    <phase>2 Trademarks and designs (wizard)</phase>
+    <gate>051 and 037 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes BFF wizard service code with unit and integration tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Bounded change to the wizard service of tasks 036-037, rules stated by design §5.5.6.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W10</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>051, 037</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Change the family wizard so that at an office flagged one class (one design) per application, a multi-class (multi-design) instruction becomes one right per class (design), each with one class row (design item), keyed office + class (office + design) for idempotency, and joined by filed-together links.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and idempotent change sets.</role>
+  <goal>Preview and commit split members at single-class offices; a retry creates nothing new; the per-class rights are joined by FILED_TOGETHER links that affect no deadline.</goal>
+
+  <context>
+    <background>spec.md FR-12, FR-19 (idempotent per parent, purpose, office); design.md §5.5.6, §8, §11.1 (member key office + class; filed-together link affects no deadline). The link type FILED_TOGETHER is seeded by task 017 (scripts/seed-data/reference/sprk_iplinktype_ref.json) with all date flags off. The member key is extended from (parent, purpose, office) to (parent, purpose, office, class or design item number) only at flagged offices.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardSingleClassTests.cs</file>
+      <file role="modify">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardCommitIntegrationTests.cs</file>
+      <file role="canonical-reference">tests/fixtures/ip-module/single-class-office.json (task 002)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="051" status="pending">Single-class refusal on the write path.</dependency>
+      <dependency task="037" status="pending">Wizard commit.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: the wizard. The BFF writes; the single-class rule of task 051 still runs on every member.</constraint>
+    <constraint source="project">Scope: idempotency. A retry with the same instruction creates no second right for the same office and class (design).</constraint>
+    <constraint source="ADR-019">Scope: refusals. Codes from IpErrorCodes only; do not edit IpErrorCodes.cs.</constraint>
+    <constraint source="ADR-038">Scope: tests at the paths above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Extend member building and the member key for flagged offices.</step>
+    <step order="2">Create FILED_TOGETHER links between the per-class (per-design) rights in the same change set.</step>
+    <step order="3">Unit and integration tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the FILED_TOGETHER row is missing from the link-type seed, STOP and ask; do not add it here.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardSingleClassTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A classes 9 and 42 instruction at a single-class office previews and commits two rights, each with one class row and its own reference number.</criterion>
+    <criterion testable="true">The two rights are joined by a FILED_TOGETHER link; the same instruction at a multi-class office gives one right with two class rows and no link.</criterion>
+    <criterion testable="true">A three-design instruction at a one-design office gives three rights with one design item each, joined the same way.</criterion>
+    <criterion testable="true">Negative: re-committing the same instruction creates no new right, class row or link.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28)</title>
+    <phase>1 Patents end to end (UI)</phase>
+    <gate>041 and 028 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds React/TypeScript wizard code and a code page; frontend tags.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Thin wrapper over CreateRecordWizard copying CreateMatterWizard, with BFF lookups ready.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>041, 028</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the IP create wizard as a thin CreateRecordWizard wrapper (CreateIpRightWizard in Spaarke.UI.Components) and its code page src/solutions/CreateIpRightWizard: type (preset by context), office, filing type (filtered), parent (filtered by the filing type's rule), family (new or existing), optional existing matter; it submits through the BFF create route; also point the New command of IP views in the model-driven app at this code page.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9, the Spaarke wizard shell and code pages.</role>
+  <goal>The wizard lists only filing types valid for the chosen type and office and only allowed parents (from /api/ip/lookups), creates the family and right in one BFF call, works with and without a matter, and opens from the Console IP section and from the New command on IP views.</goal>
+
+  <context>
+    <background>spec.md FR-25 (type preset by context, office, filing type filtered, parent filtered by the filing type's rule, family new or existing; acceptance: filing types only valid ones, parents only allowed ones), FR-28 (optional existing matter; no automatic matter creation), FR-07 (writes only through the BFF); design.md §5.5.3 mock-up; notes/reuse-scan.md row 11. Copy CreateMatterWizard (component) and src/solutions/CreateMatterWizard (code page, vite.wizard.shared.ts). Register the Navigator side pane per docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md. The New command override on sprk_ipright and sprk_ipfamily views uses the ribbon-edit skill.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateIpRightWizard/CreateIpRightWizard.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateIpRightWizard/ipRightService.ts</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateIpRightWizard/index.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/index.ts</file>
+      <file role="new">src/solutions/CreateIpRightWizard/ (index.html, package.json, vite.config.ts, src/main.tsx copied from CreateMatterWizard)</file>
+      <file role="new">src/client/webresources/js/sprk_ip_ribbon.js</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx</file>
+      <file role="canonical-reference">src/solutions/CreateMatterWizard/vite.config.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="041" status="pending">Console section launches the wizard.</dependency>
+      <dependency task="028" status="pending">Lookup endpoints.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-050">Scope: the wizard. A config of the canonical modal shell (SprkModal through the wizard shell); Cancel on the left.</constraint>
+    <constraint source="ADR-021">Scope: all styling. Fluent v9 semantic tokens only; no hard-coded colours; dark mode works.</constraint>
+    <constraint source="ADR-012">Scope: shared code. The wrapper lives in @spaarke/ui-components and reuses CreateRecordWizard; no forked wizard shell.</constraint>
+    <constraint source="ADR-002">Scope: writes. The wizard previews and calls the BFF; no Xrm.WebApi write.</constraint>
+    <constraint source="ADR-044">Scope: GUIDs sent to the BFF. Bare lowercase (cleanGuid).</constraint>
+    <constraint source="ADR-028">Scope: BFF calls. @spaarke/auth token acquisition as CreateMatterWizard does; no new auth code.</constraint>
+    <constraint source="project">Scope: live writes. Ribbon changes in dev need the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>.claude/patterns/webresource/code-page-wizard-wrapper.md</file>
+      <file>docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md</file>
+      <file>docs/standards/MODAL-DECISION-CRITERIA.md</file>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+    </files>
+    <patterns>
+      <pattern name="CreateMatterWizard" location="src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx">Mirror its steps, layout, service and submit flow.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Copy CreateMatterWizard's wrapper and code page structure; define the five steps plus optional matter.</step>
+    <step order="2">Wire the steps to /api/ip/lookups; submit family and right through the BFF create route.</step>
+    <step order="3">Add the Navigator registration; build the shared library and the code page (npm run build).</step>
+    <step order="4">Get the owner's OK; add the New command override on IP views with the ribbon-edit skill.</step>
+    <step order="5">Unit tests for the step filtering; run ui-tests after deployment (task 048).</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If CreateRecordWizard cannot express a step whose options depend on two earlier answers, STOP and escalate rather than forking the wizard shell.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 11: CreateRecordWizard.tsx (CAPABILITY-INDEX row 21), CreateMatterWizard, vite.wizard.shared.ts. Verdict: a thin CreateRecordWizard wrapper.</existing>
+    <extension>Yes: a thin wrapper plus a code page is how CreateRecordWizard is extended per record type; the ribbon script is new because no IP command exists.</extension>
+    <cost-of-doing-nothing>Users cannot create an IP right with a valid filing type and parent anywhere except raw forms, which FR-07 forbids (FR-25).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Filing types filtered">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={console-app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_createiprightwizard</url>
+      <steps>
+        <step>Open the wizard from the Patents context; choose office US</step>
+        <step>Verify the filing-type list shows only the US patent filing types</step>
+        <step>Change office to EP; verify the list changes to EP patent types</step>
+        <step>Check the console for errors</step>
+      </steps>
+      <expected>Only valid filing types; no console errors</expected>
+    </test>
+    <test name="Parents filtered">
+      <steps>
+        <step>Choose US-PAT-CON in an existing family</step>
+        <step>Verify the parent list shows only US patent rights of that family</step>
+      </steps>
+      <expected>Only allowed parents</expected>
+    </test>
+    <test name="Create with and without matter">
+      <steps>
+        <step>Create a right with an existing matter; create another with no matter</step>
+        <step>Verify both are created with a reference number and family</step>
+      </steps>
+      <expected>Both succeed</expected>
+    </test>
+    <test name="Modal standards and Dark Mode (ADR-050, ADR-021)">
+      <steps>
+        <step>Verify Cancel is on the left; keyboard Tab reaches every control</step>
+        <step>Toggle dark mode; verify colours adapt and icons use currentColor</step>
+      </steps>
+      <expected>Canonical modal shell; semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateIpRightWizard/</output>
+    <output type="code">src/solutions/CreateIpRightWizard/</output>
+    <output type="code">src/client/webresources/js/sprk_ip_ribbon.js</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The filing-type step lists only filing types valid for the chosen type and office.</criterion>
+    <criterion testable="true">The parent step lists only rights allowed by the filing type's parent rule; it is skipped when the rule is none.</criterion>
+    <criterion testable="true">Finishing creates the family (when new) and the right through one BFF call; with a matter chosen the right carries it, and with none it has no matter.</criterion>
+    <criterion testable="true">New on IP views in the model-driven app opens this wizard.</criterion>
+    <criterion testable="true">Negative: a BFF refusal is shown with its message and the wizard stays open; no Xrm.WebApi write exists in the code.</criterion>
+    <criterion testable="true">Shared library and code page build with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

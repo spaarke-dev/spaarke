@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Classification validation on create and update (FR-08)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 and 016 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rule set fully stated in spec FR-08 and design §5.5.2; seam and error codes fixed by task 021.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W5</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 016, 002</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpClassificationRules so a right is refused when its filing type is not valid at its office, its filing type's IP type differs from the right's, a required parent is missing or has a filing type the rule does not allow, a required link is missing, or a required fact is missing on a right that is not Planned.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF write path.</role>
+  <goal>IpClassificationRules refuses each FR-08 case with its ip_ errorCode on create and update and admits valid rows; a filing-type reader resolves offices from the code list or the treaty group against office flags; unit tests use tests/fixtures/ip-module/.</goal>
+
+  <context>
+    <background>spec.md FR-08 (one positive and at least one negative test per rule, using the worked-example fixtures); design.md §5.5.2 rules 1-7 (Planned rights may lack facts), §5.4 (treaty flags), §11.1 (a member whose filing type is not valid at its office is "cannot create" in the wizard preview, so the check must be callable without writing). Offices valid for a filing type = its office code list, or every office whose flags match its treaty group. Parent rule: none, optional, required; allowed parent filing-type codes; same-office flag (e.g. XX-PAT-DIV). Required links: link-type codes that must exist on the right (for a create, the payload's links; for the wizard, the planned links). Required facts: fact codes mapped to right columns.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFilingTypeReader.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassificationRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (InvoiceFamilyRule: PreWriteRule shape)</file>
+      <file role="canonical-reference">tests/fixtures/ip-module/negative-cases.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Seam and error codes.</dependency>
+      <dependency task="016" status="pending">Filing-type rows.</dependency>
+      <dependency task="002" status="pending">Fixtures.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: every rule in this task. Enforced server-side, fail closed: if the filing type or office cannot be read, the write is refused, never admitted.</constraint>
+    <constraint source="ADR-019">Scope: every refusal. ProblemDetails with the IpErrorCodes value.</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers and outcome codes only.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests at the path above; fixtures loaded from tests/fixtures/ip-module/.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≥ +5 MB needs justification; total ≤ 60 MB); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write IpFilingTypeReader (reads filing type and office rows; resolves valid offices).</step>
+    <step order="2">Implement the five rules in IpClassificationRules, exposed as the PreWriteRule and as a pure check the wizard preview can call.</step>
+    <step order="3">Unit tests: one positive and at least one negative per rule from the fixtures.</step>
+    <step order="4">Build; run tests; measure publish size.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a worked-example fixture fails a rule that design §5.5.4 says it satisfies, STOP and report the row rather than loosening the rule.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 3: RecordTableRule is the validation home; no combination validation exists. Seam created by task 021.</existing>
+    <extension>Yes, fills the task 021 seam inside the existing write path; IpFilingTypeReader is new because no reader of the new reference table exists.</extension>
+    <cost-of-doing-nothing>Rights with a filing type invalid at their office, a wrong parent or missing links are saved, and the engine computes wrong deadlines (FR-08).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFilingTypeReader.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassificationRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every worked-example right in patent-family.json is admitted.</criterion>
+    <criterion testable="true">Negative: a filing type not valid at the office is refused with ip_filingtype_invalid_at_office (one code-list case, one treaty-group case).</criterion>
+    <criterion testable="true">Negative: a filing type whose IP type differs from the right's is refused with ip_iptype_mismatch.</criterion>
+    <criterion testable="true">Negative: a required parent missing (ip_parent_missing) and a parent of a filing type the rule does not allow or at another office when same-office applies (ip_parent_not_allowed) are refused.</criterion>
+    <criterion testable="true">Negative: a missing required link is refused with ip_required_link_missing.</criterion>
+    <criterion testable="true">A missing required fact is refused with ip_required_fact_missing on a Pending right and admitted on a Planned right.</criterion>
+    <criterion testable="true">Negative: if the filing type row cannot be read, the write is refused (fail closed), not admitted.</criterion>
+    <criterion testable="true">The same rules run on update (changing a right's office to one where its filing type is invalid is refused).</criterion>
+    <criterion testable="true">Test scope: one positive and the negatives above per rule; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

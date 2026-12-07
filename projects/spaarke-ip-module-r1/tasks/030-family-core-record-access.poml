@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family as core record, right as intermediate, restamp on family move (FR-09, FR-16)</title>
+    <phase>1 Patents end to end (access)</phase>
+    <gate>021 and 015 complete; agreed with unified-access-control-r2</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies access derivation code (.cs, .ts) and pinned tests; tags include auth and security.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security and tenant-isolation-sensitive change to the shared access resolver owned with unified-access-control-r2 (plan Risk R3).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W5</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 015</deps>
+    <tags>bff-api, auth, security, tenant-isolation, typescript, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make sprk_ipfamily a core record and sprk_ipright an intermediate target: add the family to CoreAncestorResolver.CoreAncestorLookups and to CORE_RECORD_ENTITIES (pin test stays green), add the right to the intermediate-root and stamp-source maps so its children get the family stamp in one hop, stamp sprk_regardingipfamily on the right in the write path, and restamp a right's children when it moves to another family.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke access inheritance (core-ancestor stamps, ADR-034).</role>
+  <goal>The family is a core record on both sides, pinned equal; a right carries its family stamp; events, documents, communications, links, inventor links and ownership rows regarding a right get the family stamp in one hop; moving a right restamps its children through the existing restamper; access is denied to rights and children of a family the user cannot access.</goal>
+
+  <context>
+    <background>spec.md FR-09 (after a move, the right's events, documents and renewals carry the new family stamp), FR-16 (core record; intermediate target; children stamped in one hop; sprk_issecure, sprk_accesspermission, sprk_securitybu; pin test passes); design.md §10.2; ADR-034 one hop. CoreAncestorResolver.cs: CoreAncestorLookups (~:118), IntermediateRootColumns (~:171), StampSourceColumns (~:237), TypeScript pins (~:165). PolymorphicResolverService.ts CORE_RECORD_ENTITIES (~:880). Restamp: CoreAncestorRestamper, CoreAncestorAfterWriteRestamp, CoreAncestorRestampJobHandler (ADR-004 queue job; no new background host). Renewals are stamped once task 060 adds them; this task covers the Phase 1 child tables. Ethical walls and external grants are task 031.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorAfterWriteRestamp.cs (family move on a right)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (stamp sprk_regardingipfamily on create and family change; do not edit RecordCreationService.cs, which task 024 edits in the same wave)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts (~:880 CORE_RECORD_ENTITIES and the intermediate mirror)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Dataverse/CoreAncestorResolverTests.cs</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/services/__tests__/PolymorphicResolverService.coreAncestor.test.ts</file>
+      <file role="new">tests/integration/data-mutation/CoreAncestorStamping/IpFamilyStampTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorRestamper.cs (~:44)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorRestampJobHandler.cs</file>
+      <file role="canonical-reference">tests/integration/data-mutation/CoreAncestorStamping/CoreAncestorRestamperTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">IP write path.</dependency>
+      <dependency task="015" status="pending">Regarding lookups on child tables.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-034">Scope: every derivation this task adds. One hop: a child of a right reads the right's family stamp and stops; no multi-hop walk.</constraint>
+    <constraint source="ADR-002">Scope: stamps. Set by the BFF write path, fail closed (a stamp that cannot be derived refuses the write).</constraint>
+    <constraint source="ADR-052">Scope: restamp. Reuse CoreAncestorRestampJobHandler (ADR-004); no new background service.</constraint>
+    <constraint source="ADR-028">Scope: access checks. Standard Spaarke auth; no new auth path.</constraint>
+    <constraint source="ADR-038">Scope: tests. The pin tests stay the single equality check; add IP cases; integration tests under tests/integration/data-mutation/CoreAncestorStamping/; seeding proof for the "no family access, no right access" guard (break it, see the test fail, restore).</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="project">Scope: coordination. unified-access-control-r2 owns CoreAncestorResolver; agree the change with that session before the PR (project CLAUDE.md §4). Two adversarial-verifier passes (root CLAUDE.md §8.5: auth, security, tenant-isolation).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/adr/ADR-034-user-record-membership.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>docs/guides/UAC-ACCESS-MODEL-GUIDE.md</file>
+      <file>docs/guides/MEMBERSHIP-RESOLUTION-GUIDE.md</file>
+      <file>docs/data-model/access-inheritance.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="polymorphic-resolver" location=".claude/patterns/dataverse/polymorphic-resolver.md">Core-record list and intermediate targets.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; message the unified-access-control-r2 session (through the operator) with the planned list entries; wait for agreement.</step>
+    <step order="2">Add the family to CoreAncestorLookups and CORE_RECORD_ENTITIES; add sprk_ipright to IntermediateRootColumns and StampSourceColumns with sprk_regardingipfamily; mirror on the TypeScript side.</step>
+    <step order="3">Stamp sprk_regardingipfamily on right create and family change; route a family change on a right to the existing after-write restamp.</step>
+    <step order="4">Update both pin tests; add unit tests and integration tests; seeding proof for the access guard.</step>
+    <step order="5">Build BFF and the shared UI library; run unit, ArchTests and the shared library tests; publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations and the uac-r2 agreement in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If unified-access-control-r2 has not agreed the change, or has an open PR on CoreAncestorResolver.cs or PolymorphicResolverService.ts, STOP and coordinate; do not open the PR.</trigger>
+    <trigger>If the right cannot be an intermediate without a second hop (e.g. a link row whose to-right is in another family), STOP and escalate per root CLAUDE.md §6.5 (ADR-034).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 10: PolymorphicResolverService.ts:880 (pinned by PolymorphicResolverService.coreAncestor.test.ts:186), CoreAncestorResolver.cs:60, CoreAncestorRestamper.cs:44, CoreAncestorAfterWriteRestamp.cs:28, CoreAncestorRestampJobHandler.cs:11. Verdict: extend.</existing>
+    <extension>Yes, adds entries to the existing lists and maps and routes the family move through the existing restamper; no new component.</extension>
+    <cost-of-doing-nothing>IP records have no access anchor: a user without access to a family could read its rights and their documents, and a moved right keeps the old family's access (FR-09, FR-16).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF</tool>
+    <tool name="npm">Test the shared UI library</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts</output>
+    <output type="test">tests/integration/data-mutation/CoreAncestorStamping/IpFamilyStampTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The C# and TypeScript core-record lists both contain sprk_ipfamily and the pin tests pass.</criterion>
+    <criterion testable="true">A new right carries sprk_regardingipfamily equal to its family; an event, a document, a communication, a link, an inventor link and an ownership row regarding the right carry the same family stamp after one hop.</criterion>
+    <criterion testable="true">Moving a right to another family updates its stamp and, through the existing restamper, the stamps of its children.</criterion>
+    <criterion testable="true">Negative: a user without access to a family cannot read its rights or their children (integration test), and the seeding proof shows the test fails when the guard is broken.</criterion>
+    <criterion testable="true">Negative: a write whose family stamp cannot be derived is refused, not written unstamped.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF and shared library build; all named test suites pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

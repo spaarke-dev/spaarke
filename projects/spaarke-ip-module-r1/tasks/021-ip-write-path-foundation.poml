@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>012 and 020 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies the BFF write path (.cs) and adds the IP rule seams every later IP task builds on.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern authoring on a high-blast-radius write path (RecordCreationService, update path, child-records route); every IP validator depends on the seam shape.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012, 020</deps>
+    <tags>bff-api, api, backend, dataverse, unit-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Register every Phase 1 IP table with the BFF write path: RecordTableRules entries in a new partial file, IP creates through the existing child-records create route, the family invariant (a right created without a family gets a one-member family in the same change set), the identity refusal on office + normalised application number + IP type, a stable IP error-code list, and empty rule seams that tasks 022-026 fill.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF write path (RecordCreationService, RecordTableRules, PreWriteRule).</role>
+  <goal>IP family, right, link, inventor, inventor-link and ownership creates and updates go through RecordCreationService and the update path with IP rules; IP reference tables refuse creates and protected-column updates; a right without a family gets a one-member family atomically; duplicate identity is refused with a stable errorCode; IpModule and IpEndpoints exist and are wired.</goal>
+
+  <context>
+    <background>spec.md FR-07 (BFF only; every refusal returns ProblemDetails with a stable errorCode), FR-09 (exactly one family; one-member family created in the same change set), FR-10 (identity refusal), FR-04 (reference tables are Spaarke-maintained), NFR-01 (single create ≤ 1 s p95), NFR-05; design.md §5.2, §5.3, §11 ownership rule; docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md. RecordTableRules is a static partial class: add RecordTableRules.Ip.cs with the IP entries, each carrying PreWriteRules that reference static rule classes in Services/Ip/: IpClassificationRules (filled by 022), IpStatusRules (023), IpLinkRules (025), IpPartyRules (026). This task creates those four classes admitting every row, plus IpReferenceNumberAllocator as a static seam the numbered create calls (filled by 024). Lifecycle and the number columns are server-owned on IP tables. IP creates go through Api/ChildRecordEndpoints.cs (its CreateTables), not a new create endpoint. Updates go through Services/Dataverse/DataverseUpdateHandler.cs; read how RecordTableRules applies there and run the same IP rules on update.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpErrorCodes.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpLinkRules.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpPartyRules.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (one-member family in the same change set)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (CreateTables)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Program.cs (AddIpModule)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/EndpointMappingExtensions.cs (MapIpEndpoints)</file>
+      <file role="modify">tests/fixtures/ip-module/negative-cases.json (replace errorCode placeholders)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpWritePathFoundationTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (~:190 sprk_matter entry; ~:1213 PreWriteRule; InvoiceFamilyRule)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Events/EventsCapability.cs (refusal and reason-code shape)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs (feature module shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Family and right tables and keys.</dependency>
+      <dependency task="020" status="pending">IpNumberNormalizer.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: every IP table. Invariants are enforced in the BFF write path, fail closed, with one owner each; no plugin; nothing is enforced only by a form.</constraint>
+    <constraint source="ADR-019">Scope: every refusal this task adds. ProblemDetails with an errorCode from IpErrorCodes; codes are stable strings prefixed ip_.</constraint>
+    <constraint source="ADR-001">Scope: Api/Ip/IpEndpoints.cs. A Minimal API route group under /api/ip with .RequireAuthorization(); this task maps no routes in it.</constraint>
+    <constraint source="ADR-010">Scope: IpModule.cs. Registers only what the IP feature needs; the rule classes and the normaliser stay static.</constraint>
+    <constraint source="ADR-015">Scope: logging in every file this task adds. Identifiers, sizes, timings and outcome codes only; never titles, claims or abstracts.</constraint>
+    <constraint source="ADR-044">Scope: GUIDs at every boundary in this task. Bare and lowercase.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Ip/; no Mock of HttpMessageHandler.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR (.claude/constraints/bff-extensions.md); publish-size delta against a fresh master build recorded in task notes (≥ +5 MB needs justification; total ≤ 60 MB); no new package or HIGH CVE; /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Read RecordTableRules (sprk_matter entry, PreWriteRule), RecordCreationService's create pipeline, ChildRecordEndpoints CreateTables and DataverseUpdateHandler's use of RecordTableRules.</step>
+    <step order="2">Write IpErrorCodes (identity duplicate, family missing, filing type invalid at office, IP type mismatch, parent missing, parent not allowed, second parent, required link missing, required fact missing, link type not applicable, link target incomplete, self link, party row target invalid, inventor order duplicate, share out of range, date range invalid, lifecycle written directly, close without reason, reference row protected, single class exceeded, single design exceeded, number collision, renewal column not user-editable, renewal period not open). Later tasks use these codes and do not edit IpErrorCodes.cs, so parallel tasks never touch it; a task that needs a new code escalates.</step>
+    <step order="3">Add RecordTableRules.Ip.cs entries (server-owned lifecycle and number columns; reference tables refuse create and protected-column update) and the four rule seams plus the allocator seam.</step>
+    <step order="4">Implement the family invariant: a right create with no family creates the family and the right in one change set; a right update cannot clear the family.</step>
+    <step order="5">Implement the identity refusal using IpNumberNormalizer and the alternate key; map the duplicate-key result to ip_identity_duplicate.</step>
+    <step order="6">Wire IpModule and IpEndpoints; add IP tables to CreateTables; replace the placeholders in negative-cases.json.</step>
+    <step order="7">Unit tests for the acceptance criteria; build; run BFF tests and ArchTests; measure publish size.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the update path has no per-table pre-write hook equivalent to PreWriteRules, STOP and escalate with options rather than adding a second update pipeline.</trigger>
+    <trigger>If creating the family and the right in one change set needs a Dataverse batch shape RecordCreationService does not support, STOP and escalate before adding a new transaction mechanism.</trigger>
+    <trigger>If /conflict-check shows another open PR changing RecordCreationService.cs, ChildRecordEndpoints.cs or RecordTableRules.cs, STOP and coordinate before editing.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 1: RecordCreationService.cs:67 and RecordTableRules.cs:49 (RecordTableRule, PreWriteRule ~:1213). Verdict: extend with IP table entries and validators. CAPABILITY-INDEX row 4.</existing>
+    <extension>Yes, extends RecordTableRules (new partial file in the same class) and RecordCreationService; IpModule and IpEndpoints are new only because the feature needs a DI and route home under ADR-010.</extension>
+    <cost-of-doing-nothing>IP rows could only be written through Xrm.WebApi with no validation, so rights without a family, duplicate identities and invalid filing types would be saved (FR-07, FR-09, FR-10).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/ (IpErrorCodes, IpFamilyInvariant, four rule seams, allocator seam)</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpWritePathFoundationTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Creating a right with a family creates only the right; creating a right with no family creates a one-member family and the right in one change set, and the right's family lookup names it.</criterion>
+    <criterion testable="true">Negative: an update that clears a right's family is refused with ip_family_missing; no right exists without a family after any refused write.</criterion>
+    <criterion testable="true">Negative: a second right with the same office, normalised application number and IP type is refused with ip_identity_duplicate (ProblemDetails, 409).</criterion>
+    <criterion testable="true">Negative: a create on sprk_ipfilingtype_ref, sprk_iplinktype_ref, sprk_ipstage_ref or sprk_ipclosedreason_ref through the write path is refused with ip_reference_row_protected.</criterion>
+    <criterion testable="true">Negative: a payload that sets lifecycle or a reference-number column directly is refused (server-owned column).</criterion>
+    <criterion testable="true">Negative: an unauthenticated call to the create route for an IP table returns 401; a caller without create privilege on the table is refused, not written.</criterion>
+    <criterion testable="true">The four rule seams and the allocator seam are referenced by RecordTableRules.Ip.cs and admit every row.</criterion>
+    <criterion testable="true">Test scope: the stated contract and the negative cases above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">BFF builds with 0 errors; BFF unit tests and ArchTests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <notes>Shared registration files: IpModule.cs and Api/Ip/IpEndpoints.cs are later edited by tasks 027, 028, 036, 051, 061, 062, 063 and 064, which are scheduled in different waves.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

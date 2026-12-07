@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Inbound office-mail rung: match office + normalised number to a right (FR-18)</title>
+    <phase>1 Patents end to end (regarding)</phase>
+    <gate>032 and 020 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies IncomingAssociationResolver (.cs) with tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One scoped rung in an existing resolver with the normaliser ready.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>032, 020</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a rung to IncomingAssociationResolver that finds office numbers in an inbound email (application, registration or international), normalises them with IpNumberNormalizer, and associates the email with the one right whose office and normalised number match; an ambiguous match is not auto-associated.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the communication association pipeline.</role>
+  <goal>An email naming US 17/123,456 associates with the US right whose normalised application number is 17123456; two or more matching rights leave the email unassociated with an outcome code; the rung reads the right's normalised columns through the alternate key or an indexed query.</goal>
+
+  <context>
+    <background>spec.md FR-18; design.md §5.3, §10.1 (the rules engine's main intake channel); notes/reuse-scan.md row 13 (extend IncomingAssociationResolver; sprk_externalidentifier normalisation rule is the pattern). Office detection: from the sender domain or an office code next to the number (e.g. "US", "EP", "WO"); the office list comes from sprk_countryregion_ref. Rung order: after existing explicit-reference rungs, before fuzzy ones; record the chosen position in notes.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpOfficeNumberExtractor.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/IpOfficeNumberRungTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs (task 020)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="032" status="pending">IP regarding targets in the resolver.</dependency>
+      <dependency task="020" status="pending">Normaliser.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-024">Scope: the association this rung writes. Through IncomingAssociationResolver with the typed lookup and five resolver fields.</constraint>
+    <constraint source="ADR-015">Scope: logs. Never log email bodies or subjects; identifiers and outcome codes only.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="project">Scope: coordination. Agree the rung position with the communication owners (project CLAUDE.md §4).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/data-model/sprk_externalidentifier.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; agree the rung position with the communication owners.</step>
+    <step order="2">Write IpOfficeNumberExtractor (number patterns with office codes) and the rung.</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the communication owners object to the rung position or an open PR changes the rung list, STOP and coordinate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 13: IncomingAssociationResolver.cs:35 (no sprk_externalidentifier use in Communication). Verdict: extend with an office + normalised number rung.</existing>
+    <extension>Yes, extends the resolver with one rung; IpOfficeNumberExtractor is new because no extractor of office numbers from text exists.</extension>
+    <cost-of-doing-nothing>Office mail is not filed to the right, so the rules engine's main intake channel fails and docketing staff file every letter by hand (FR-18).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpOfficeNumberExtractor.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/IpOfficeNumberRungTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An email naming US 17/123,456 associates with the US right whose normalised number is 17123456.</criterion>
+    <criterion testable="true">A registration number and an international (WO or Madrid) number each associate with their right.</criterion>
+    <criterion testable="true">Negative: when two rights match (e.g. same number, office ambiguous), the email is not auto-associated and an ambiguous outcome code is recorded.</criterion>
+    <criterion testable="true">Negative: an email with no office number falls through to the next rung unchanged; existing rung tests pass.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

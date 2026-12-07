@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="053" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Family wizard actions: Madrid and Hague designations, subsequent designations, EU multi-design (FR-19, NFR-02)</title>
+    <phase>2 Trademarks and designs (wizard)</phase>
+    <gate>052 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes BFF wizard code with unit, integration and timing tests.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Bulk change sets (100 designations, 50 designs) with idempotency and timing targets.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>052, 002</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the trademark and design actions to the family wizard: Madrid IR designations and subsequent designations (child rights of the IR, filing type XX-TM-MD, with a designation date), Hague IR designations (XX-DS-HG), and an EU multi-design filing (one right with N design items, or N rights at one-design offices), meeting NFR-02 on the 100-designation and 50-design fixtures.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and bulk Dataverse change sets.</role>
+  <goal>The wizard previews and commits Madrid, Hague and EU multi-design instructions from the worked examples; the 100-designation Hague and 50-design EU fixtures complete without timeout; preview and commit times are recorded.</goal>
+
+  <context>
+    <background>spec.md FR-19 (Madrid or Hague designations among the actions), FR-12, NFR-02 (20-member preview ≤ 3 s, commit ≤ 5 s; 100-designation Hague and 50-design EU fixtures complete without timeout); design.md §5.5.4 (filing types), §8, §11.1 (a subsequent Madrid designation is a Madrid designation with a later designation date, no separate filing kind). Designations are child rights whose procedural parent is the IR. Fixtures: tests/fixtures/ip-module/trademark-madrid.json, design-hague-eu.json, hague-100-designations.json, eu-50-designs.json (task 002).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
+      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardTrademarkDesignTests.cs</file>
+      <file role="output">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardBulkTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs (PCT national phase path, task 036)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="052" status="pending">Per-class and per-design members.</dependency>
+      <dependency task="002" status="pending">Bulk fixtures.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: the wizard. The BFF writes; every member passes the classification and class/design rules.</constraint>
+    <constraint source="project">Scope: idempotency. Member key (parent, purpose, office) plus class or design where task 052 applies; a retry of a partly failed 100-member commit creates only the missing members.</constraint>
+    <constraint source="ADR-015">Scope: logs. Counts, timings and outcome codes only; no mark text or goods descriptions.</constraint>
+    <constraint source="ADR-038">Scope: tests at the paths above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the Madrid, subsequent Madrid, Hague and EU multi-design actions to IpWizardActionMap.</step>
+    <step order="2">Extend the service for designations (designation date, IR as parent) and multi-design members; batch writes for bulk sizes.</step>
+    <step order="3">Unit tests; integration tests on the four fixtures with timings; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the 100-designation commit cannot finish without timeout in one request, STOP and propose a job-based commit (ADR-004) before building it.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardBulkTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Madrid worked example creates the IR and its designations as child rights with filing type XX-TM-MD and a designation date; a subsequent designation is the same filing type with a later date.</criterion>
+    <criterion testable="true">The Hague example creates designations under the IR; the EU multi-design example creates one right with N design items.</criterion>
+    <criterion testable="true">The 100-designation Hague and 50-design EU fixtures commit without timeout; 20-member preview ≤ 3 s and commit ≤ 5 s are recorded.</criterion>
+    <criterion testable="true">Negative: a designation at an office that is not a Madrid (Hague) member is shown as cannot create; a retry creates only missing members.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

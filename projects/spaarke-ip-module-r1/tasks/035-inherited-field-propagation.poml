@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="035" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Inherited vs local fields and family propagation with Confirm (FR-13, FR-20)</title>
+    <phase>1 Patents end to end (wizard)</phase>
+    <gate>034 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies Field Mapping push code (.cs) with tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Complete spec over an existing push family; multi-file with careful overwrite rules.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W7</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>034</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Record for each copied field on a right whether it is inherited or local, and make FieldMappingPushFamily propagate a family change (new applicant name, recorded assignment) to the family's rights: inherited values update, local values are never overwritten without a Confirm that shows old and new values.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Field Mapping push family.</role>
+  <goal>A family push updates inherited fields on its rights, skips local fields and returns them as Confirm items (field, right, old value, new value); a confirmed item overwrites and flips the field to inherited; inherited inventor links and ownership rows follow the same rule.</goal>
+
+  <context>
+    <background>spec.md FR-20 (each copied field is inherited or local; propagation through FieldMappingPushFamily never overwrites a local value without a Confirm showing old and new values; acceptance: a propagation, a kept local override and a Confirm path), FR-13 (inventor links and ownership on a family are inherited unless overridden locally); design.md §5.6, §8 Rules. Ownership storage: a per-right list of local field names (one text column on the right holding the list, added by script in this task) or per-field flags; choose the smaller and record it. Local is set when a user edits a copied field on the right through the BFF.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingPushFamily.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingPushValues.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFieldOwnership.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs (mark a copied field local when a user edits it on update)</file>
+      <file role="new">scripts/Set-IpFieldOwnershipSchema.ps1</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFieldOwnershipTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingPushSourceGate.cs (~:48)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="034" status="pending">Purpose key.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: propagation. Server-side; one owner; a local value is never overwritten silently.</constraint>
+    <constraint source="ADR-015">Scope: Confirm items and logs. Logs carry identifiers and field names, not values.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above; existing push tests pass unchanged.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="project">Scope: live writes. The ownership column in dev needs the owner's OK in chat.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file>docs/data-model/field-mapping-reference.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check. Choose and record the ownership storage; write the script; get the owner's OK; apply in dev.</step>
+    <step order="2">Implement IpFieldOwnership (mark local on user edit; read inherited set) and the push behaviour (update inherited, return Confirm items for local, apply confirmed items).</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document the storage choice in notes/decisions.md and deviations in notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the push family has no way to return Confirm items to its caller without changing its public contract for other consumers, STOP and escalate (breaking API change, root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 7: FieldMappingPushFamily.cs:32, PushValues.cs:31, PushSourceGate.cs:48. Verdict: extend for propagation.</existing>
+    <extension>Yes, extends the push family; IpFieldOwnership is new because no inherited/local ownership state exists for any record.</extension>
+    <cost-of-doing-nothing>A family change either never reaches its rights or overwrites a divisional's local values silently (FR-20 acceptance fails).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFieldOwnership.cs</output>
+    <output type="code">scripts/Set-IpFieldOwnershipSchema.ps1</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFieldOwnershipTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Propagation: a new applicant name on the family updates every right where the field is inherited.</criterion>
+    <criterion testable="true">Kept override: a right where the field is local keeps its value and the push returns a Confirm item with old and new values.</criterion>
+    <criterion testable="true">Confirm path: confirming the item overwrites the local value and marks the field inherited.</criterion>
+    <criterion testable="true">A divisional with fewer local inventors keeps its list when an inventor is added to the family.</criterion>
+    <criterion testable="true">Negative: existing push tests for matter and project consumers pass unchanged.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

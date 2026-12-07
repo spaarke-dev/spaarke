@@ -1,4 +1,4 @@
-# Spaarke IP Module R1 — Design (v0.4, owner review folded in)
+# Spaarke IP Module R1 — Design (v0.4.1, owner review folded in)
 
 > **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-14). Next: `/design-to-spec`.
 > **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12). · v0.3 (2026-12-07, owner decisions):
@@ -14,6 +14,7 @@
 >   - The comparison of candidate record shapes is cut to a short rationale, so it does not carry into the spec (§4.2).
 >   - **Single-class trademark offices**: one right per class, joined by a "filed together" link (§5.5.6, D-IP-14).
 >   - **Reference numbering**: a firm pattern for families, family + office + sequence + suffix for rights, numbers never change automatically, and imports keep legacy numbers (§5.7, D-IP-13).
+> · v0.4.1 (2026-12-07, rules engine v0.5.2, D-DK-27 revised): the engine creates **only the next renewal period**; later periods are projected and created when the current one is recorded, through the renewal task's completion Action, anchored on the asset date (§9.3, §11, D-IP-04).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -505,7 +506,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 
 ### 9.3 Who creates them, and how they reach the docket
 
-- **The rules engine computes the schedule** (`CycleSchedule` rules: annual, 3.5/7.5/11.5 years, 5- or 10-year terms, per design) from the right's facts: office, filing type, dates, entity size, classes or designs. It creates the **next one or two periods** as renewal records, and later periods are computed for forecasts, not stored `[Research §4.6]`.
+- **The rules engine computes the schedule** (`CycleSchedule` rules: annual, 3.5/7.5/11.5 years, 5- or 10-year terms, per design) from the right's facts: office, filing type, dates, entity size, classes or designs. It creates **only the next period** as a renewal record with its tasks. Later periods are **projected** (computed on read, no row) until the current period's renewal is recorded: the renewal task type declares a **completion Action** per outcome (for example `TM.RENEWAL` completed → `TM.RENEWAL.FILED`), and that Action starts the next period. The anchor is the asset date (term expiry), not the completion date (rules engine §8.8, D-DK-27 revised).
 - Each renewal's dates also appear as **tasks** in `sprk_event` (the instruction deadline and the due date), written by the same BFF operation, so the consolidated docket is complete and there is one owner of the dates.
 - The **pay / abandon decision** is a `decision` closure (rules engine §8.7) on the renewal's instruction task, recorded in the Decision Record. Abandoning closes the right's renewal block and, when the office confirms, moves the right to Closed.
 - **Administrator scope** (rules engine §14.1): a client whose renewals an annuity provider handles can have renewal creation switched off or set to "monitor only".
@@ -581,7 +582,7 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 | **Single-class offices** (v0.4, §5.5.6) | At an office with "one class per application", the `CreateFamilyMembers` member key is **office + class**, and each member gets one class row. Members of one filing are joined by the **filed together** link type, which affects no deadline |
 | **The family is the access anchor** (§10.2) | Tasks and renewals the engine creates regard the right, and the BFF stamps the family. No engine change beyond writing through the BFF |
 
-**Unchanged:** the office + normalised number identity (§5.3), the link-type flags, trademark class and design item rows, `sprk_iprenewal` for the next one or two periods, and the ownership rule above.
+**Unchanged:** the office + normalised number identity (§5.3), the link-type flags, trademark class and design item rows, `sprk_iprenewal` for the next period only (later periods are projected and created when the current one is recorded, rules engine §8.8), and the ownership rule above.
 
 ---
 
@@ -661,7 +662,7 @@ All decided by the owner on 2026-12-07. Nothing blocks `/design-to-spec`.
 | D-IP-01 | Record shape | **Decided: one `sprk_ipright` table per office with a type**, plus family, link and child tables; "separately" delivered through app areas, forms, views and access (§4.2). Width confirmed by the Phase 0 column inventory |
 | D-IP-02 | IP as a matter type | **Decided: no.** Rights and families are their own records with an optional matter link (§4.1) |
 | D-IP-03 | Family for every type, always present | **Decided: yes**, including one-member families (§5.2) |
-| D-IP-04 | Annuities and renewals | **Decided: one `sprk_iprenewal` table for all types**, next 1–2 periods stored, dates also in the docket, pay/abandon as a Decision (§9) |
+| D-IP-04 | Annuities and renewals | **Decided: one `sprk_iprenewal` table for all types**, only the next period stored (later periods projected until the current one is recorded), dates also in the docket, pay/abandon as a Decision (§9) |
 | D-IP-05 | Access anchor | **Decided: the family** is the core record; the right is an intermediate record carrying the family stamp; exceptions by per-record grants (§10.2) |
 | D-IP-06 | Parties | **Decided: no generic party table.** A dedicated inventor / designer record with inventor links, ownership rows for applicants and owners over time, organisation lookups for agents, annuity providers and billing parties (§5.6) |
 | D-IP-07 | Offices | **Decided:** extend the existing country / jurisdiction reference data with ST.3 codes, office kind and treaty flags (§5.4) |
