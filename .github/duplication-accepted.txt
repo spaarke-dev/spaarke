@@ -43,8 +43,6 @@ src/solutions/LegalWorkspace/src/App.tsx | src/solutions/SpeAdminApp/src/App.tsx
 src/solutions/Reporting/vite.config.ts | src/solutions/SpeAdminApp/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 src/solutions/sprk_invoicespage/src/main.tsx | src/solutions/sprk_kpiassessmentspage/src/main.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 
-# --- Tracked: PCF host boilerplate (#3095) ---
-
 # --- Deliberate: PCF ReactControl lifecycle skeleton (#3095, closed as a record) ---
 src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Theme wiring is shared (ui-components PcfThemeHost); what remains is the ReactControl class skeleton (fields, constructor, init/updateView signatures) of two unrelated controls. A shared base control would add ComponentFramework types to ui-components for no behaviour.
 
