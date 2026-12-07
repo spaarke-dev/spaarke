@@ -531,6 +531,8 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     /// <summary>
     /// The finance totals the model may see: spend, budget, variance, velocity, and the active signals' type and severity. The
     /// signal message and the recent invoice rows are left out, as <c>spaarke_get_matter_finance</c> leaves them out (ADR-015).
+    /// An empty signal list is passed as nothing (null, omitted from the operand), not as <c>[]</c>: the summary has no read of spend or
+    /// budget alerts yet (EB-D-277; task 201 adds one), so an empty list means "not known", and the narrator must not report "no alerts".
     /// </summary>
     internal static FinanceSection BuildFinance(FinanceSummaryDto? summary) =>
         summary is null
@@ -541,10 +543,12 @@ public class MatterSummaryWorkflow : ICodedWorkflow
                 summary.Budget,
                 summary.BudgetVariance,
                 summary.VelocityPct,
-                summary.ActiveSignals
-                    .Take(MaxSignals)
-                    .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
-                    .ToList());
+                summary.ActiveSignals.Count == 0
+                    ? null
+                    : summary.ActiveSignals
+                        .Take(MaxSignals)
+                        .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
+                        .ToList());
 
     /// <summary>The prompt operand: the collected facts as camelCase JSON, nulls omitted.</summary>
     internal static JsonElement ToOperand(MatterSummaryInput input) =>

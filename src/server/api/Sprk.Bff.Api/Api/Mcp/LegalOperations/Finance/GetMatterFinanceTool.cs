@@ -28,8 +28,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 // =====================================================================================================================
 
 /// <summary>
-/// <c>spaarke_get_matter_finance</c> (FR-11): one matter's finance position (current spend, budget, variance, velocity and the active
-/// spend signals) for a caller whom the REST summary route admits. Read-only, model-visible, no widget. The tool offers no invoice
+/// <c>spaarke_get_matter_finance</c> (FR-11): one matter's finance position (current spend, budget, variance and velocity; spend and budget
+/// alerts are not available here, EB-D-277, until task 201 adds a read) for a caller whom the REST summary route admits. Read-only, model-visible, no widget. The tool offers no invoice
 /// workflow: it reads one summary and nothing else (EB-D-194).
 /// </summary>
 /// <remarks>
@@ -68,9 +68,9 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, the spend velocity "
-        + "(this month so far vs last month), and the active spend signals (budget exceeded, budget warning, velocity spike) with their "
-        + "severity. Needs the matter's id. Available to internal Spaarke users who can read the matter. There is no data until the "
+        "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, and the spend velocity "
+        + "(this month so far vs last month). Spend and budget alerts are not included in this answer. "
+        + "Needs the matter's id. Available to internal Spaarke users who can read the matter. There is no data until the "
         + "matter has a budget or an approved invoice; until then the answer is not found. A matter with a budget and no approved invoice "
         + "has current spend 0. "
         + "Not for: invoices, invoice review or approval, or searching invoices; matters across a portfolio (use spaarke_get_portfolio); "
@@ -263,7 +263,11 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
             lines.Add($"Spend velocity (this month so far vs last month): {velocity.ToString("0.##", inv)}%");
         }
 
-        lines.Add($"Active spend signals: {s.ActiveSignals.Count.ToString(inv)}");
+        // EB-D-277 (owner, 2026-12-07): the summary has no read of spend or budget alerts yet (task 201 adds one), so its list is always
+        // empty. An empty list is "not available", never "0 alerts"; a non-empty list keeps the count.
+        lines.Add(s.ActiveSignals.Count == 0
+            ? "Spend and budget alerts: not available here."
+            : $"Active spend signals: {s.ActiveSignals.Count.ToString(inv)}");
         return string.Join("\n", lines);
     }
 

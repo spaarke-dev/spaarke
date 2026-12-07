@@ -439,6 +439,23 @@ public sealed class MatterSummaryWorkflowTests
         json.GetProperty("budget").GetDecimal().Should().Be(5000m);
         json.GetProperty("budgetVariance").GetDecimal().Should().Be(5000m);
         json.TryGetProperty("velocityPct", out _).Should().BeFalse("no velocity without prior-month spend; the null is omitted");
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alert list is read yet (EB-D-277); none is passed");
+    }
+
+    // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not available in the summary yet (task 201 adds the read). An empty signal
+    // list is passed as nothing, so the narrator cannot report an over-budget matter as having "no alerts". Before, the operand carried
+    // "activeSignals": [].
+    [Fact]
+    public void BuildFinance_OverBudgetWithNoSignals_PassesNoAlertListToTheNarrator()
+    {
+        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m, ActiveSignals = [] });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        finance.ActiveSignals.Should().BeNull();
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are not known here");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────

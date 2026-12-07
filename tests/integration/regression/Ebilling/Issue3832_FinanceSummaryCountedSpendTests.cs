@@ -246,4 +246,24 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
 
         (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("In Review spend is pending, not counted, and there is no budget");
     }
+
+    // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not read here yet (task 201 adds the read). A matter over its budget, from
+    // the real service, must not be told it has "0" alerts: the tool says alerts are not available, and the workflow passes no alert list.
+    [Fact]
+    public async Task GetSummary_OverBudgetWithNoSignalRead_NeverSaysZeroAlerts()
+    {
+        var world = new SpendWorld();
+        Dated(world.Approved(Matter, MatterId, 1500m), CurrentMonth);
+        world.Budget(Matter, MatterId, 1000m);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary!.BudgetVariance.Should().Be(-500m);
+        summary.ActiveSignals.Should().BeEmpty("the DTO shape is unchanged; the list stays empty until task 201");
+        var text = GetMatterFinanceTool.BuildText(summary);
+        text.Should().Contain("(over budget)").And.Contain("Spend and budget alerts: not available here.")
+            .And.NotContain("Active spend signals").And.NotMatchRegex(@"\b0\s+alerts?\b").And.NotContain("alerts: 0");
+        Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow.BuildFinance(summary).ActiveSignals
+            .Should().BeNull("the narrator gets no alert list, so it says nothing about alerts");
+    }
 }
