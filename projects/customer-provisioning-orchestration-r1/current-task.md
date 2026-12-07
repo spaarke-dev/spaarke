@@ -34,6 +34,8 @@
 
 **Dev BFF candidate 65 GATE PASS 2026-12-07** (uac-r2): `b841ac0897` (= 4ade5f9186 + master b531468657; contains 18c8aa0d1c and our merges), live since 05:36:57Z, then RecordRepair__Pass__GoLive set (owner go in uac-r2). It is the next candidate SHA for ACME, but it contains 18c8aa0d1c/154, so it goes to ACME ONLY in the same run that imports SpaarkeMaster ≥ 1.3.7.0 (expected 1.3.8.0). Until then ACME stays on 582fa06fa7. `RecordRepair__Pass__GoLive` is set on dev ONLY (restart done 06:22Z); ACME/stamps need their own owner decision, so do not set it on ACME. Before the ACME BFF move, re-run the #3722 unknown-access count, confirm uac-r2 passed the access gate too, and get the owner OK.
 
+**Pending (word-add-in-r1 task 158, not on master yet):** new BFF setting `EmailDocumentFilingAlignment__WritesEnabled`. It fails closed (#3876): absent = report only, and documents left behind after a re-file are never retried. When 158 merges, add it to the H4b app-settings catalog (Invoke-CatalogGenerator.ps1 → H4b + generated Configure script, like the eBilling keys). Recommendation for the owner: new stamps default it to true once dev has run with it through a uac-r2 gate (dev go is on candidate 66's checklist); ACME gets it only on its own owner go. word-add-in-r1 sends the merge SHA.
+
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
 - `Ebilling__StoredFileReconcileEnabled` is never true.
