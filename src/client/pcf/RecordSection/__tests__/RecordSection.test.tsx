@@ -68,6 +68,7 @@ import { CONTROL_VERSION } from '../control/version';
 import {
   REFRESH_DIRTY_TOOLTIP,
   REFRESH_FAILED_MESSAGE,
+  REFRESH_TIMEOUT_MS,
   REFRESH_FORBIDDEN_MESSAGE,
   buildCollapseStorageKey,
   buildRefreshPath,
@@ -470,9 +471,10 @@ describe('refresh', () => {
 
     expect(await screen.findByText('40.00%')).toBeInTheDocument();
     expect(mockInitAuth).toHaveBeenCalledTimes(1);
-    expect(mockAuthenticatedFetch).toHaveBeenCalledWith(`/api/finance/projects/${RECORD_ID}/recalculate`, {
-      method: 'POST',
-    });
+    expect(mockAuthenticatedFetch).toHaveBeenCalledWith(
+      `/api/finance/projects/${RECORD_ID}/recalculate`,
+      expect.objectContaining({ method: 'POST' })
+    );
     expect(retrieveRecord.mock.calls.length).toBeGreaterThan(readsBefore);
     expect(formRefresh).toHaveBeenCalledWith(false);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -515,6 +517,51 @@ describe('refresh', () => {
     expect(alert.textContent).not.toMatch(/\d{3}|fetch|tenant/i);
     expect(screen.getByText('12.50%')).toBeInTheDocument();
     expect(formRefresh).not.toHaveBeenCalled();
+  });
+
+  it('a successful Refresh after a failed first read shows the figures, not the failure line', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let failReads = true;
+    retrieveRecord.mockImplementation(() =>
+      failReads ? Promise.reject(new Error('HTTP 503')) : Promise.resolve({ ...record })
+    );
+    mockAuthenticatedFetch.mockResolvedValue({ ok: true, status: 204 });
+    renderHost(REFRESH);
+    await screen.findByTestId('record-section-load-failed');
+
+    failReads = false;
+    fireEvent.click(await refreshButton());
+
+    expect(await screen.findByText('12.50%')).toBeInTheDocument();
+    expect(screen.queryByTestId('record-section-load-failed')).toBeNull();
+  });
+
+  it('a refresh that never settles is aborted after the timeout: plain failure message, button usable again', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockAuthenticatedFetch.mockReturnValue(new Promise(() => undefined)); // hangs
+    renderHost(REFRESH);
+    await screen.findByText('12.50%');
+    const button = await refreshButton();
+
+    fireEvent.click(button);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    const init = mockAuthenticatedFetch.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeDefined();
+
+    await act(async () => {
+      jest.advanceTimersByTime(REFRESH_TIMEOUT_MS);
+      await flushMicrotasks();
+    });
+
+    expect(init.signal?.aborted).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent(REFRESH_FAILED_MESSAGE);
+    expect(button).not.toHaveAttribute('aria-disabled');
   });
 
   it('is unavailable (but focusable) with the save-first tooltip while the form is dirty', async () => {

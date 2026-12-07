@@ -22,6 +22,9 @@ export const DIRTY_POLL_MS = 1000;
 export const SUBGRID_ATTACH_ATTEMPTS = 10;
 export const SUBGRID_ATTACH_INTERVAL_MS = 500;
 
+/** A refresh call (auth plus POST) that has not settled by then is aborted and reported as a failure. */
+export const REFRESH_TIMEOUT_MS = 60000;
+
 /** Toolbar text. No status code or internal reason ever reaches the UI. */
 export const REFRESH_TOOLTIP = 'Refresh';
 export const REFRESH_DIRTY_TOOLTIP = 'Save your changes, then refresh';

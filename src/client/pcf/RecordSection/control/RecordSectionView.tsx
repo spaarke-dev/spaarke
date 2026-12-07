@@ -229,7 +229,9 @@ export const RecordSectionView: React.FC<IRecordSectionViewProps> = ({
     seenNonceRef.current = reloadNonce;
     void refreshValuesRef.current({ silent: true });
   }, [reloadNonce]);
-  const loadFailed = !!valuesApi.error && !valuesApi.loading;
+  // A later successful (silent) re-read sets values but leaves the hook error
+  // set, so values win: the failure line shows only while nothing was read.
+  const loadFailed = !!valuesApi.error && !valuesApi.loading && !valuesApi.values;
   React.useEffect(() => {
     if (valuesApi.error) console.warn('[RecordSection] record values could not be read', valuesApi.error);
   }, [valuesApi.error]);

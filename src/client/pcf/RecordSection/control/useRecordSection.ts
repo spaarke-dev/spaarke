@@ -24,6 +24,7 @@ import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
 import { ensureSectionAuth } from './authInit';
 import {
   DIRTY_POLL_MS,
+  REFRESH_TIMEOUT_MS,
   SUBGRID_ATTACH_ATTEMPTS,
   SUBGRID_ATTACH_INTERVAL_MS,
   SUBGRID_REFRESH_DEBOUNCE_MS,
@@ -110,9 +111,24 @@ export async function postSectionRefresh(
   webApi: ComponentFramework.WebApi,
   relativePath: string
 ): Promise<SectionRefreshOutcome> {
+  // A stalled network or auth step must not leave the button busy for ever:
+  // after REFRESH_TIMEOUT_MS the call is aborted and reported as a failure.
+  const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = window.setTimeout(() => {
+      controller?.abort();
+      reject(new Error(`refresh timed out after ${REFRESH_TIMEOUT_MS} ms`));
+    }, REFRESH_TIMEOUT_MS);
+  });
   try {
-    await ensureSectionAuth(webApi);
-    await authenticatedFetch(relativePath, { method: 'POST' });
+    await Promise.race([
+      (async (): Promise<void> => {
+        await ensureSectionAuth(webApi);
+        await authenticatedFetch(relativePath, { method: 'POST', signal: controller?.signal });
+      })(),
+      timeout,
+    ]);
     return 'ok';
   } catch (err) {
     if (isApiError(err) && (err.status === 403 || err.status === 404)) {
@@ -121,6 +137,8 @@ export async function postSectionRefresh(
     }
     console.warn('[RecordSection] refresh failed', err);
     return 'failed';
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
