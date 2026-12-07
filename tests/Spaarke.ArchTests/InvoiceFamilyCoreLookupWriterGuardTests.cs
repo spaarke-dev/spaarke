@@ -168,10 +168,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes sprk_communication triage, owner and review-log columns; the family tables are only regarding record types",
             ["AnnotateTriageSummaryAsync", "AssignOwningTeamAsync", "CreateReviewLogAsync", "PersistTriageResultAsync"]),
         ["Sprk.Bff.Api.Services.Communication.CommunicationService"] = new(
-            "(a) creates and updates sprk_communication and its attachment rows (CreateEmailDocumentAsync: the email's sprk_document " +
-            "rows, filed like the email through EmailDocumentFilingMirror.CreateFiling); the invoice is a regarding record type",
+            "(a) creates and updates sprk_communication and its attachment rows; the invoice is a regarding record type " +
+            "(the email's sprk_document rows are created by EmailDocumentFilingMirror.CreateFiling itself, task 158 round 5a)",
             [
-                "ArchiveExistingAttachmentsAsync", "CreateAttachmentRecordsAsync", "CreateEmailDocumentAsync", "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
+                "ArchiveExistingAttachmentsAsync", "CreateAttachmentRecordsAsync", "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
             ]),
         ["Sprk.Bff.Api.Services.Communication.EmailUploadCaptureService"] = new(
             "(a) creates sprk_communication; the invoice is only a regarding record type", ["CaptureWithOutcomeAsync"]),

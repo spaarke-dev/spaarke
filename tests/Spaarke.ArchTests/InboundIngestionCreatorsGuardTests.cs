@@ -102,9 +102,10 @@ public class InboundIngestionCreatorsGuardTests
         (IncomingProcessorFile, "sprk_communication rows", CommunicationLiteral, 1),
         (IncomingProcessorFile, "sprk_document rows", DocumentLiteral, 2),
         (IncomingProcessorFile, "sprk_communicationattachment rows", AttachmentRowLiteral, 1),
-        // Task 158 round 4b: the attachment row's create, plus the two document creates (attachment and .eml) now made once, in
-        // CreateEmailDocumentAsync, through the create-filing helper (its CreateAsync call and the plain create it is handed).
-        (IncomingProcessorFile, "generic creates", GenericCreateCall, 3),
+        // Task 158 round 5a: the attachment row's create, and the call into the create-filing helper (CreateEmailDocumentAsync),
+        // which makes the two document creates (attachment and .eml) through the app-only service itself: the processor hands it
+        // no create (round 4b handed it a plain create, which made this 3).
+        (IncomingProcessorFile, "generic creates", GenericCreateCall, 2),
         (IncomingProcessorFile, "race-proof creates", RaceProofCall, 1),
         (UploadCaptureFile, "sprk_communication rows", CommunicationLiteral, 1),
         (UploadCaptureFile, "generic creates", GenericCreateCall, 0),
