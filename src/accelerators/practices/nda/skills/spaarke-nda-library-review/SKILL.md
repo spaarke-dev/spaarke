@@ -27,7 +27,8 @@ is missing.
 1. Find the documents: the folder the user names (team site or OneDrive) or the attached files.
    List them with their count; `.docx` and `.pdf` only. Skip anything else and say so.
 2. Read the attorney profile if present (`Documents/Cowork/Profile/legal-profile.md`): side,
-   posture, playbook folder, house positions.
+   posture, playbook folder, house positions. No side from the user or the profile: mutual (protocol),
+   also under an automation.
 3. Standards: follow `references/standards-protocol.md`. One playbook applies to every document
    in the run; validate it with `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile>`
    (leave out `--profile` when there is no profile) and fix the provenance line. The profile's house

@@ -48,7 +48,8 @@ A whole clause with no topic, or a topic the playbook does not have, is listed i
 topic that has a house position is not held to the playbook's model language: its edits are listed in "skipped".
 Surgical find/replace edits are not checked.
 
-Baseline (--baseline, or automatically for a shipped references/baseline-*.md): the standards_line is the Spaarke
+Baseline (--baseline, or automatically for a shipped references/baseline-*.md or for a file whose text is one of
+them, such as the package's copy in Playbook master; line endings and a BOM are ignored): the standards_line is the Spaarke
 baseline line, "Spaarke baseline positions (not tailored) v<version>" for a mutual baseline and "Spaarke baseline
 positions, <side> (not tailored) v<version>" for a one-sided one (for example receiving or disclosing), + ", applied to
 a <side> review" when --side differs from the baseline's side, and the output carries "baseline": true.
@@ -116,6 +117,35 @@ def is_shipped_baseline(path):
     full = os.path.abspath(path)
     return bool(BASELINE_FILE_RE.match(os.path.basename(full))) and \
         os.path.basename(os.path.dirname(full)).lower() == "references"
+
+
+# The skill's own references/ folder: this script ships in <skill>/scripts/, the baselines in <skill>/references/.
+SHIPPED_REFERENCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references")
+
+
+def _same_text(text):
+    """Text as compared with a shipped baseline: no BOM, LF line endings, no trailing whitespace at the end."""
+    return text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n").rstrip()
+
+
+def matching_shipped_baseline(text, references=None):
+    """The file name of the shipped references/baseline-*.md whose text equals this playbook's (line endings, a BOM
+    and trailing whitespace at the end ignored), else None. A copy of a Spaarke baseline found elsewhere (the package's
+    Playbook master folder) is then still the baseline, not a customer playbook."""
+    folder = references or SHIPPED_REFERENCES
+    try:
+        names = sorted(n for n in os.listdir(folder) if BASELINE_FILE_RE.match(n))
+    except OSError:
+        return None
+    want = _same_text(text)
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8-sig") as f:
+                if _same_text(f.read()) == want:
+                    return name
+        except (OSError, UnicodeDecodeError):
+            continue
+    return None
 
 
 def baseline_standards_line(version, baseline_side=None, review_side=None):
@@ -464,7 +494,7 @@ def main(argv=None):
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
-    if a.baseline or is_shipped_baseline(a.playbook):
+    if a.baseline or is_shipped_baseline(a.playbook) or matching_shipped_baseline(text):
         result["baseline"] = True
         result["standards_line"] = baseline_standards_line(result["meta"].get("version"), result["meta"].get("side"),
                                                            a.side)

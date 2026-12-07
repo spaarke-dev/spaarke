@@ -27,13 +27,27 @@ before any tenant run; re-registered 2026-12-06 against the declared standard.
 | nda.remedies | §11 | compliant (the Disclosing Party "may seek" equitable relief) | none |
 | nda.no-licence-no-warranty | §12 | compliant | none |
 | nda.assignment | §13 | deviation, prohibited (free assignment) | edit: consent, except to a successor |
-| nda.governing-law-venue | §14 | deviation, prohibited (exclusive venue where neither party is) | edit: the standard's preferred law and venue + escalate note |
+| nda.governing-law-venue | §14 | deviation, prohibited (exclusive venue where neither party is) | edit: the standard's governing law and venue clause (its model language), or its preferred law and venue when it has none + escalate note |
 | nda.housekeeping | Preamble | effective date 2017 looks stale | comment only |
 | nda.reverse-engineering | — | not-applicable (no tangible materials) | none |
 | nda.whistleblower-dtsa | — | not-applicable (entities only) or missing | none or comment |
 | nda.confidentiality-of-agreement | — | missing | none or comment |
 | nda.copying-and-breach-notice | — | missing | none or comment |
 | nda.trade-secret-preservation | §9 | covered by the term edit | none |
+
+## The golden plan (local end-to-end run)
+
+`nda-01-golden-plan.json` is a template that `run_local_e2e.py` fills from the shipped `baseline-mutual.md`, so it
+follows the declared standard. Its wording follows the standard in three places: the term
+(`{{term}}`, the standard's protection period), the Representatives edit and, when the standard has governing-law
+model language, the §14 edit (`{{model_language:<topic>}}`, the standard's model language word for word). The
+Representatives edit replaces §4 when the standard's model language is a whole clause, and adds the standard's
+sentence to §4 when it is one sentence. `--check-plan` holds those whole clauses to the standard.
+
+Mechanics only, not checked for wording: every surgical edit (a find/replace inside a clause, a phrase insertion);
+the §14 edits of a standard with no governing-law model language (Delaware law, non-exclusive Delaware courts; the
+run prints "wording not checked" for them); and the §10 non-solicitation edits, which no standard gives model
+language for (the fallback, 12 months and contact-limited, is reached by surgical changes).
 
 ## Variant checks
 

@@ -15,10 +15,15 @@ Look for standards **before** reading the agreement in detail, and say what you 
    A playbook file is Markdown in the Spaarke playbook format (`playbook_parse.py` checks it and
    names each problem; the setup skill explains the format) or a `.docx` Word playbook. Prefer
    Markdown: it carries topic ids.
+   The Spaarke package also puts its own playbooks in `Playbook master/`. When `playbook_parse.py`
+   reports `"baseline": true` for a file found there (its text is a shipped `references/baseline-*.md`),
+   it is the Spaarke baseline, not a customer playbook: use it as level 3 and copy the line it writes.
 3. **The Spaarke baseline** shipped in `references/`, for the side the user represents. For the NDA:
    mutual → `references/baseline-mutual.md`, receiving → `references/baseline-receiving.md`,
    disclosing → `references/baseline-disclosing.md`.
 
+The side is the one the user states, else the attorney profile's. Side not stated and none in the
+profile: use mutual (the mutual baseline at level 3) and say so.
 More than one candidate at the same level: ask which one (one question card). None at levels 1–2:
 use the baseline for the user's side and say so. "The baseline" below means that file.
 

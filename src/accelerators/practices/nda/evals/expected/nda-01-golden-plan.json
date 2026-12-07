@@ -107,19 +107,48 @@
     },
 
     {
-      "para": "4. Representatives.",
-      "find": "*",
-      "replace": "The Recipient may disclose the Disclosing Party’s Confidential Information to its employees, agents, advisors, contractors and other representatives (“Representatives”) who have a reasonable need to know it for the Purpose, provided that those Representatives are bound by confidentiality obligations no less protective of the Disclosing Party than those in this Agreement. A provider of a third-party software tool or service is a Representative only if it is bound in that way. The Recipient remains responsible for its Representatives’ compliance with this Agreement. Each party is responsible for any breach of this Agreement by its Representatives.",
-      "topic": "nda.representatives",
-      "comment": "Replaced with the standard Representatives clause: need to know, bound by obligations no less protective, and responsibility for Representatives' breaches.",
-      "summary": {
-        "n": 5,
-        "section": "§4 Representatives",
-        "bookmark": "NDA_Sec4",
-        "issue": "No responsibility for Representatives",
-        "revision": "Bound + responsible",
-        "priority": "High"
-      }
+      "choose": [
+        {
+          "when_model_language": "nda.representatives",
+          "containing": "(\"Representatives\")",
+          "edits": [
+            {
+              "para": "4. Representatives.",
+              "find": "*",
+              "replace": "{{model_language:nda.representatives}}",
+              "topic": "nda.representatives",
+              "comment": "Replaced with the standard's Representatives clause: need to know, bound by obligations no less protective, and responsibility for Representatives.",
+              "summary": {
+                "n": 5,
+                "section": "§4 Representatives",
+                "bookmark": "NDA_Sec4",
+                "issue": "No responsibility for Representatives",
+                "revision": "The standard's clause",
+                "priority": "High"
+              }
+            }
+          ]
+        },
+        {
+          "edits": [
+            {
+              "para": "4. Representatives.",
+              "after": "(“Representatives”).",
+              "insert": " {{model_language:nda.representatives}}",
+              "topic": "nda.representatives",
+              "comment": "Added the standard's sentence making each party responsible for its Representatives.",
+              "summary": {
+                "n": 5,
+                "section": "§4 Representatives",
+                "bookmark": "NDA_Sec4",
+                "issue": "No responsibility for Representatives",
+                "revision": "The standard's responsibility sentence",
+                "priority": "High"
+              }
+            }
+          ]
+        }
+      ]
     },
 
     {
@@ -249,33 +278,62 @@
     },
 
     {
-      "para": "14. Governing Law",
-      "find": "exclusive jurisdiction",
-      "old": "exclusive",
-      "replace": "non-exclusive",
-      "topic": "nda.governing-law-venue"
-    },
-    {
-      "para": "14. Governing Law",
-      "find": "Travis County, Texas",
-      "replace": "the State of Delaware",
-      "topic": "nda.governing-law-venue"
-    },
-    {
-      "para": "14. Governing Law",
-      "find": "State of Texas.",
-      "old": "Texas",
-      "replace": "Delaware",
-      "topic": "nda.governing-law-venue",
-      "comment": "Escalate: exclusive venue in Texas, where neither party is based. Proposed Delaware law with non-exclusive Delaware courts; confirm the business preference.",
-      "summary": {
-        "n": 13,
-        "section": "§14 Governing Law",
-        "bookmark": "NDA_Sec14",
-        "issue": "Exclusive venue where neither party is based",
-        "revision": "Delaware; non-exclusive",
-        "priority": "Medium"
-      }
+      "choose": [
+        {
+          "when_model_language": "nda.governing-law-venue",
+          "edits": [
+            {
+              "para": "14. Governing Law",
+              "find": "*",
+              "replace": "{{model_language:nda.governing-law-venue}}",
+              "topic": "nda.governing-law-venue",
+              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Replaced with the standard's governing law and venue clause; confirm the business preference.",
+              "summary": {
+                "n": 13,
+                "section": "§14 Governing Law",
+                "bookmark": "NDA_Sec14",
+                "issue": "Exclusive venue where neither party is based",
+                "revision": "The standard's clause",
+                "priority": "Medium"
+              }
+            }
+          ]
+        },
+        {
+          "wording_not_checked": "nda.governing-law-venue: the standard has no model language for it, so the plan reaches its Preferred position (Delaware law, non-exclusive Delaware courts) by surgical edits",
+          "edits": [
+            {
+              "para": "14. Governing Law",
+              "find": "exclusive jurisdiction",
+              "old": "exclusive",
+              "replace": "non-exclusive",
+              "topic": "nda.governing-law-venue"
+            },
+            {
+              "para": "14. Governing Law",
+              "find": "Travis County, Texas",
+              "replace": "the State of Delaware",
+              "topic": "nda.governing-law-venue"
+            },
+            {
+              "para": "14. Governing Law",
+              "find": "State of Texas.",
+              "old": "Texas",
+              "replace": "Delaware",
+              "topic": "nda.governing-law-venue",
+              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Proposed Delaware law with non-exclusive Delaware courts; confirm the business preference.",
+              "summary": {
+                "n": 13,
+                "section": "§14 Governing Law",
+                "bookmark": "NDA_Sec14",
+                "issue": "Exclusive venue where neither party is based",
+                "revision": "Delaware; non-exclusive",
+                "priority": "Medium"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

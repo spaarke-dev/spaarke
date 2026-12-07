@@ -6,9 +6,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -203,19 +205,67 @@ ACC = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 GOLDEN = os.path.join(ACC, "practices", "nda", "evals", "expected", "nda-01-golden-plan.json")
 
 
-def nda_playbook(as_name=None):
-    """A playbook named in practices/nda/accelerator.yaml (stdlib only): the declared standard (top-level
-    `standard: { source: ... }`), or the file a skill reference ships as as_name (for example baseline-receiving.md)."""
-    with open(os.path.join(ACC, "practices", "nda", "accelerator.yaml"), encoding="utf-8") as f:
-        text = f.read()
+def _e2e_module():
+    """practices/nda/evals/run_local_e2e.py: it fills the golden plan template from a standard."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "run_local_e2e", os.path.join(ACC, "practices", "nda", "evals", "run_local_e2e.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+E2E = _e2e_module()
+
+
+def nda_playbook(as_name=None, text=None):
+    """A playbook named in practices/nda/accelerator.yaml (or in text, a version of that file), read the way the build
+    reads it (YAML, build_accelerator's resolver), so any YAML spelling of the key works: the declared standard (the
+    top-level `standard:` key), or the file a skill reference ships as as_name (for example baseline-receiving.md)."""
+    import yaml  # the build's own dependencies: these tests run under the build's Python
+    sys.path.insert(0, os.path.join(ACC, "build"))
+    import build_accelerator as ba
+    if text is None:
+        text = ba.accelerator_text(os.path.join(ACC, "practices", "nda"))
+    acc = yaml.safe_load(text)
     if as_name is None:
-        m = re.search(r"^standard:\s*\{\s*source:\s*'([^']+)'", text, re.M)
+        rel = ba.standard_source(acc)
     else:
-        m = re.search(r"from:\s*'([^']+)',\s*as:\s*" + re.escape(as_name), text)
-    return os.path.join(ACC, *m.group(1).split("/"))
+        rel = next(r["from"] for s in ba.resolve_standard(acc)["skills"] for r in s.get("references", [])
+                   if isinstance(r, dict) and r.get("as") == as_name)
+    return os.path.join(ACC, *rel.split("/"))
 
 
 STANDARD = nda_playbook()  # the declared NDA standard: the skills' baseline-mutual.md
+
+
+class StandardKeyFormTests(unittest.TestCase):
+    """Review F4: the key was read with a regex that took single quotes only. Every YAML spelling of it resolves."""
+
+    PATH = "practices/nda/positions/Spaarke NDA – Mutual v1.2.md"
+
+    def forms(self):
+        with open(os.path.join(ACC, "practices", "nda", "accelerator.yaml"), encoding="utf-8") as f:
+            base = f.read()
+        line = next(ln for ln in base.splitlines() if ln.startswith("standard:"))
+        return {
+            "single quotes": f"standard: {{ source: '{self.PATH}' }}",
+            "double quotes": f'standard: {{ source: "{self.PATH}" }}',
+            "no quotes": f"standard: {{ source: {self.PATH} }}",
+            "block": f"standard:\n  source: {self.PATH}",
+            "block, quoted": f'standard:\n  source: "{self.PATH}"',
+            "escaped dash": 'standard: { source: "practices/nda/positions/Spaarke NDA \\u2013 Mutual v1.2.md" }',
+        }, base, line
+
+    def test_every_spelling_of_the_key_resolves(self):
+        forms, base, line = self.forms()
+        want = os.path.join(ACC, *self.PATH.split("/"))
+        for name, spelled in forms.items():
+            with self.subTest(form=name):
+                text = base.replace(line, spelled)
+                self.assertEqual(nda_playbook(text=text), want)
+                self.assertEqual(nda_playbook("baseline-mutual.md", text=text), want)
+                self.assertTrue(os.path.isfile(nda_playbook(text=text)))
 
 
 def header_version(path):
@@ -251,23 +301,83 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
         self.topics = os.path.join(self.tmp, "topics.json")
         with open(self.topics, "w", encoding="utf-8") as f:
             f.write(nda_catalogue_json())
-        with open(GOLDEN, encoding="utf-8") as f:
-            self.plan = json.load(f)
+        self.plan = self.golden(STANDARD)
 
-    def run_cli(self, plan):
+    def golden(self, standard):
+        """The golden plan filled for a standard, as run_local_e2e.py fills it from the shipped baseline."""
+        with open(GOLDEN, encoding="utf-8") as f:
+            template = json.load(f)
+        with open(standard, encoding="utf-8") as f:
+            topics = pp.parse(f.read(), pp.load_catalogue(self.topics))["topics"]
+        term = E2E.term_position(next(t["preferred"] for t in topics if t["id"] == "nda.term"))
+        return E2E.golden_plan(template, topics, term)[0]
+
+    def run_cli(self, plan, standard=STANDARD):
         path = os.path.join(self.tmp, "plan.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(plan, f, ensure_ascii=False)
         out, err = Capture(), Capture()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = pp.main([STANDARD, "--topics", self.topics, "--side", "mutual", "--check-plan", path])
+            code = pp.main([standard, "--topics", self.topics, "--side", "mutual", "--check-plan", path])
         return code, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue()
 
     def test_must_not_fire_the_golden_plan_passes(self):
         code, rep, err = self.run_cli(self.plan)
         self.assertEqual(code, 0, err)
         self.assertEqual((rep["violations"], rep["unchecked"]), ([], []))
-        self.assertGreaterEqual(rep["checked"], 1)  # the Representatives sentence is held to the model language
+        self.assertGreaterEqual(rep["checked"], 1)  # the Representatives edit is held to the model language
+
+    def test_the_plan_follows_each_mutual_standard(self):
+        """Review F3: the whole-clause edits are the standard's own model language, filled in for each mutual
+        standard in positions/, and --check-plan holds them to it (warnings none: the wording is the standard's)."""
+        positions = os.path.join(ACC, "practices", "nda", "positions")
+        known = {"Spaarke NDA – Mutual v1.2.md": 1, "Spaarke NDA – Mutual v1.3.md": 2}  # whole clauses checked
+        seen = 0
+        for name in sorted(os.listdir(positions)):
+            path = os.path.join(positions, name)
+            with open(path, encoding="utf-8") as f:
+                if not re.search(r"^Version:.*\bSide:\s*mutual\b", f.read(), re.M):
+                    continue
+            with self.subTest(standard=name):
+                seen += 1
+                plan = self.golden(path)
+                code, rep, err = self.run_cli(plan, path)
+                self.assertEqual(code, 0, err)
+                self.assertEqual((rep["violations"], rep["warnings"], rep["unchecked"]), ([], [], []))
+                with open(path, encoding="utf-8") as f:
+                    topics = {t["id"]: t for t in pp.parse(f.read(), pp.load_catalogue(self.topics))["topics"]}
+                reps = [e for e in plan["edits"] if e.get("topic") == "nda.representatives"]
+                self.assertEqual(len(reps), 1)
+                self.assertEqual(pp.whole_clause_text(reps[0]).strip(), topics["nda.representatives"]["model_language"])
+                law = [e for e in plan["edits"] if e.get("topic") == "nda.governing-law-venue"]
+                if topics["nda.governing-law-venue"].get("model_language"):
+                    self.assertEqual([e.get("replace") for e in law], [topics["nda.governing-law-venue"]["model_language"]])
+                else:
+                    self.assertTrue(law and all(pp.whole_clause_text(e) is None for e in law))
+                if name in known:
+                    self.assertEqual(rep["checked"], known[name])
+                text = json.dumps(plan, ensure_ascii=False)
+                self.assertNotIn("{{", text)
+                self.assertNotIn("choose", plan["edits"][0])
+        self.assertGreaterEqual(seen, 1)
+
+    def test_the_representatives_sentence_is_not_said_twice(self):
+        """Review F3: the plan appended the v1.2 responsibility sentence to the v1.3 clause, saying the point twice."""
+        with open(GOLDEN, encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn("Each party is responsible for any breach", raw)
+        self.assertNotIn("remains responsible for its Representatives", raw)
+
+    def test_a_topic_without_model_language_fails_loudly(self):
+        with open(STANDARD, encoding="utf-8") as f:
+            topics = pp.parse(f.read(), pp.load_catalogue(self.topics))["topics"]
+        none = next(t["id"] for t in topics if not t.get("model_language"))
+        template = {"edits": [{"para": "x", "find": "*", "replace": "{{model_language:%s}}" % none, "topic": none}]}
+        with self.assertRaises(ValueError) as cm:
+            E2E.golden_plan(template, topics, "two (2) years")
+        self.assertIn(none, str(cm.exception))
+        with self.assertRaises(ValueError):  # a choose with no alternative that holds
+            E2E.golden_plan({"edits": [{"choose": [{"when_model_language": none, "edits": []}]}]}, topics, "t")
 
     def test_must_fire_a_whole_clause_that_paraphrases_fails(self):
         reps = next(i for i, e in enumerate(self.plan["edits"]) if e.get("topic") == "nda.representatives")
@@ -413,11 +523,62 @@ class BaselineStandardsLineTests(unittest.TestCase):
                                  f"Spaarke baseline positions, {side} (not tailored) v{version}, applied to a mutual review")
 
     def test_must_not_fire_a_customer_playbook_keeps_its_own_line(self):
+        """No shipped baseline beside the script (this source tree has no references/ next to core/engines): a copy of
+        the standard is read as a customer playbook, whatever its name or folder."""
         for rel in (("Playbook master", os.path.basename(STANDARD)), ("Playbook master", "baseline-mutual.md"),
                     ("references", "acme-mutual.md")):
             r = self.run_cli(self.place(*rel), "--side", "mutual")
             self.assertEqual(r["standards_line"], f"{self.stem} (customer playbook)", rel)
             self.assertNotIn("baseline", r)
+
+    def shipped(self):
+        """A skill's references/ folder holding the three NDA baselines, as the build ships them."""
+        refs = os.path.join(self.tmp, "skill", "references")
+        for side in ("mutual", "receiving", "disclosing"):
+            self.place("skill", "references", f"baseline-{side}.md", source=nda_playbook(f"baseline-{side}.md"))
+        return refs
+
+    def test_a_spaarke_playbook_in_playbook_master_is_the_baseline(self):
+        """Review F1: the package's own playbooks in Playbook master were labelled '(customer playbook)'. A file whose
+        text is a shipped baseline (line endings and a BOM ignored) is the baseline."""
+        refs = self.shipped()
+        master = self.place("Playbook master", os.path.basename(STANDARD))
+        with open(master, encoding="utf-8") as f:
+            text = f.read()
+        crlf = os.path.join(self.tmp, "Playbook master", "crlf-bom.md")
+        with open(crlf, "w", encoding="utf-8-sig", newline="\r\n") as f:
+            f.write(text)
+        with mock.patch.object(pp, "SHIPPED_REFERENCES", refs):
+            for path in (master, crlf):
+                r = self.run_cli(path, "--side", "mutual")
+                self.assertEqual((r["standards_line"], r["baseline"]),
+                                 (f"Spaarke baseline positions (not tailored) v{self.version}", True), path)
+            receiving = self.place("Playbook master", "Spaarke NDA – Receiving.md",
+                                   source=nda_playbook("baseline-receiving.md"))
+            r = self.run_cli(receiving, "--side", "receiving")
+            self.assertEqual(r["standards_line"],
+                             f"Spaarke baseline positions, receiving (not tailored) v{header_version(receiving)}")
+            # must not fire: one changed word makes it the user's own playbook
+            edited = os.path.join(self.tmp, "Playbook master", "edited.md")
+            with open(edited, "w", encoding="utf-8") as f:
+                f.write(text.replace("Priority: High", "Priority: Medium", 1))
+            r = self.run_cli(edited, "--side", "mutual")
+            self.assertEqual(r["standards_line"], f"{self.stem} (customer playbook)")
+            self.assertNotIn("baseline", r)
+
+    def test_the_script_finds_the_references_beside_it(self):
+        """In a built skill, scripts/playbook_parse.py compares with <skill>/references/, found from its own path."""
+        self.shipped()
+        scripts = os.path.join(self.tmp, "skill", "scripts")
+        os.makedirs(scripts)
+        shutil.copy2(os.path.join(os.path.dirname(HERE), "playbook_parse.py"), scripts)
+        master = self.place("Playbook master", os.path.basename(STANDARD))
+        p = subprocess.run([sys.executable, "-B", os.path.join(scripts, "playbook_parse.py"), master, "--topics",
+                            self.topics, "--side", "mutual"], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = json.loads(p.stdout)
+        self.assertEqual((r["standards_line"], r.get("baseline")),
+                         (f"Spaarke baseline positions (not tailored) v{self.version}", True))
 
 
 if __name__ == "__main__":
