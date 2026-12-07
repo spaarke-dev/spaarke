@@ -16,24 +16,31 @@ Stored shapes, from `FinanceRollupService` and `FinanceBaseValues`:
 - The timeline is `[{"month":"2026-10","spend":12500.00}, …]`.
 - `docs/data-model/json-field-schemas.md` still says `{period, amount}`. Task 200 corrects it.
 
-## 2. Reuse decision: (a) extend the RecordHeader PCF
+## 2. Reuse decision: (b) a separate RecordSection PCF on the shared components
 
-**Chosen: (a).** Add opt-in section options to `Spaarke.Records.RecordHeader`, all off by default, and add new renderers to the shared RecordHeader family.
+**Chosen: (b)**, by the owner on 2026-12-07: "Yes, separate control. The record header is just an example, nothing should be changed in it." This replaces the first decision, (a) extend RecordHeader, which was built (0cc1c30407) and reverted (7c392a7b0e).
 
-**Why not (b), a sibling PCF on the shared components:**
-- The parts a section needs are PCF-local in RecordHeader: `HeaderFieldCell` (the renderer switch) and `useHeaderFormMetadata` (606 lines: labels, types, precision and currency from form metadata).
-- A sibling control would have to copy them, which the task forbids, or first hoist both into `@spaarke/ui-components`. Hoisting is a larger change to another project's shared surface, made only so that a second PCF can exist.
-- RecordHeader already gives the configurable `layoutJson`, the field grid, read-only cells, the AI summary (`sprk_recordsummary`), the Notepad and to-do slots, the theme and the version footer.
-- The only things missing are collapse, refresh, a percent renderer and a timeline renderer. Each is additive.
-
-**Rule that keeps existing hosts unchanged:** every new manifest property defaults to today's behaviour. A RecordHeader with no section properties renders exactly as it does today, and render tests pin this (acceptance criterion 6).
+- **New control:** `Spaarke.Records.RecordSection` v1.0.0 in `src/client/pcf/RecordSection/`, virtual, with platform-library React 16.14.0 and Fluent 9.46.2. Solution `RecordSectionPcf`.
+- **RecordHeader is unchanged.** `git diff 3c611e76a2 -- src/client/pcf/RecordHeader src/dataverse` is empty, and its `RecordHeaderConfiguration` contract is unchanged.
+- **Why the copy problem from (a) does not arise:** a section is read-only, so it needs neither RecordHeader's form-buffer staging (`useRecordHeaderFields`) nor its form-metadata walk (`useHeaderFormMetadata`).
+  - The control reads values with the shared `useRecordFieldValues`.
+  - Labels and attribute types come from the shared `XrmDataverseClient` (page-session cache).
+  - The cells are the shared renderers in read-only mode (no `onSave`).
+  - Its code imports nothing from `src/client/pcf/RecordHeader/**`, and a source-guard test enforces this.
+- **Shared additions kept** (all additive; the default markup is unchanged, and tests pin it):
+  - the `HeaderToolbar` `collapse` prop and the collapsed body in `RecordHeaderShell`;
+  - the `NumberField` `suffix` prop;
+  - `utils/timelineSeries.ts`.
 
 ## 3. Configuration contract
 
-### 3.1 New manifest properties (RecordHeader, all optional)
+### 3.1 RecordSection manifest properties
 
 | Property | Type | Default | Meaning |
 |---|---|---|---|
+| `boundField` | SingleLine.Text, bound, required | — | Any text column. Required only so the control appears in the form designer; its value is never read |
+| `title` | SingleLine.Text | (layout title) | Section title in the toolbar |
+| `layoutJson` | Multiple | (none) | The RecordSectionConfiguration v1.0 (section 3.2). Blank or invalid shows "This section is not configured correctly." |
 | `collapsible` | TwoOptions | false | Turns the toolbar title into a collapse button |
 | `initiallyCollapsed` | TwoOptions | false | Starting state when the user has no stored choice |
 | `sectionKey` | SingleLine.Text | (title) | Instance part of the stored collapse key |
@@ -42,34 +49,59 @@ Stored shapes, from `FinanceRollupService` and `FinanceBaseValues`:
 | `refreshOnSubgrids` | SingleLine.Text | (none) | Comma-separated subgrid control names. When a subgrid's row count changes, refresh runs, debounced 2 s. This replaces the SubgridRollup form handlers |
 | `showAiSummary`, `showTodos`, `showNotepad` | TwoOptions | true | Toolbar slot toggles. They map to `useRecordHeaderToolbarActions({ enabled })` |
 
-### 3.2 `layoutJson` additions (validator still passes; `_version` stays `'1.0'`)
+### 3.2 `layoutJson`: RecordSectionConfiguration v1.0 (the control's own contract)
 
-- **`renderer: 'percent'`**: `NumberField` read-only with a `%` suffix. The value is shown as stored (0–100 scale), with the column's precision.
-- **`renderer: 'timeline'`**: parses a JSON array and draws a bar chart. Optional `timeline: { labelKey, valueKey, valueKind }`, default `month` / `spend` / `money`.
-  - The chart is `BarChart` from `@spaarke/visuals` (ADR-012). The PCF's `HeaderFieldCell` maps the rows to `IAggregatedDataPoint`.
+```ts
+{ _version: '1.0'; title?: string; columns?: 2 | 3;
+  fields: { name: string; label?: string;
+            renderer?: 'text'|'number'|'currency'|'percent'|'date'|'datetime'|'boolean'|'optionset'|'lookup'|'timeline';
+            span?: number; timeline?: { labelKey?; valueKey?; valueKind? } }[] }
+```
+
+- **Read-only by design.** There is no `readOnly` or `required` key, and nothing is staged or written.
+- **Invalid** (shows "This section is not configured correctly."; the details go to the console):
+  - blank, or not JSON;
+  - `_version` is not `'1.0'`;
+  - `fields` is missing or empty;
+  - a field has no non-blank `name`;
+  - a non-string `label` or `title`.
+- **Tolerated with a console warning:**
+  - an unknown `renderer` falls back to the attribute type;
+  - `columns` other than 2 or 3 becomes 3;
+  - a bad `span` becomes 1, and `span` is clamped to `columns`.
+- **Label:** the layout `label`, else the metadata display name, else the logical name.
+- **Renderer when the layout names none:**
+  - Money → currency;
+  - Integer, BigInt, Decimal, Double → number;
+  - DateTime → date (DateOnly) or datetime;
+  - Boolean → boolean;
+  - Picklist, State, Status → optionset;
+  - Lookup, Customer, Owner → lookup;
+  - anything else → text.
+- **Currency:** the symbol comes from the record's formatted value.
+- **`percent`:** `NumberField`, read-only, with a `%` suffix. The value is shown as stored (0–100 scale).
+- **`timeline`:** parses a JSON array and draws `BarChart` from `@spaarke/visuals` (ADR-012). The optional `timeline: { labelKey, valueKey, valueKind }` defaults to `month` / `spend` / `money`.
   - A value that is empty, not an array, or has rows without a string label and a finite number shows "No timeline". It never throws.
-  - The parser is a pure shared helper (`utils/timelineSeries.ts`) and is unit-tested. It names no table or field.
-- `RecordHeaderFieldRenderer` gains `'percent' | 'timeline'`.
-- `isValidRecordHeaderConfiguration` is unchanged: it does not check renderer names, so old hosts still validate.
+  - The parser is the pure shared helper `utils/timelineSeries.ts`, unit-tested. It names no table or field.
 
 ### 3.3 Matter and Project `layoutJson`, for task 200 or 153
 
 ```json
 { "_version": "1.0", "title": "Financials", "columns": 3,
   "fields": [
-    { "name": "sprk_totalspendtodate", "renderer": "currency", "readOnly": true },
-    { "name": "sprk_monthlyspendcurrent", "renderer": "currency", "readOnly": true },
-    { "name": "sprk_invoicecount", "renderer": "number", "readOnly": true },
-    { "name": "sprk_totalbudget", "renderer": "currency", "readOnly": true },
-    { "name": "sprk_remainingbudget", "renderer": "currency", "readOnly": true },
-    { "name": "sprk_budgetutilizationpercent", "renderer": "percent", "readOnly": true },
-    { "name": "sprk_averageinvoiceamount", "renderer": "currency", "readOnly": true },
-    { "name": "sprk_monthovermonthvelocity", "renderer": "percent", "readOnly": true },
-    { "name": "sprk_monthlyspendtimeline", "renderer": "timeline", "span": 3, "readOnly": true }
+    { "name": "sprk_totalspendtodate", "renderer": "currency" },
+    { "name": "sprk_monthlyspendcurrent", "renderer": "currency" },
+    { "name": "sprk_invoicecount", "renderer": "number" },
+    { "name": "sprk_totalbudget", "renderer": "currency" },
+    { "name": "sprk_remainingbudget", "renderer": "currency" },
+    { "name": "sprk_budgetutilizationpercent", "renderer": "percent" },
+    { "name": "sprk_averageinvoiceamount", "renderer": "currency" },
+    { "name": "sprk_monthovermonthvelocity", "renderer": "percent" },
+    { "name": "sprk_monthlyspendtimeline", "renderer": "timeline", "span": 3 }
   ] }
 ```
 
-The labels come from form metadata, as they do today. Table names appear only in configuration, never in code (acceptance criterion 5).
+This is the RecordSection `layoutJson`. Labels come from the attribute display names in entity metadata. Table names appear only in configuration, never in code (acceptance criterion 5).
 
 ## 4. Collapse
 
@@ -98,18 +130,21 @@ The labels come from form metadata, as they do today. Table names appear only in
 
 | New surface | Existing | Extension | Cost of doing nothing |
 |---|---|---|---|
-| RecordHeader manifest properties (collapse, refresh, slot toggles) | RecordHeader PCF (CAPABILITY-INDEX record-header row) | Is the extension | The Financials section stays plain controls with raw JSON, no collapse and no Refresh. The owner asked for a configurable section |
-| `'percent'` and `'timeline'` renderers, `NumberField` suffix | `NumberField`, `@spaarke/visuals` `BarChart` | Extends both: `percent` is `NumberField` plus a suffix; `timeline` reuses `BarChart` | Utilization and velocity read as bare decimals ("12.5"), and the timeline shows as a JSON string |
+| `Spaarke.Records.RecordSection` PCF (new control) | RecordHeader PCF (CAPABILITY-INDEX record-header row) | Extending RecordHeader was built and reverted: the owner ruled RecordHeader is an example and must not change (2026-12-07). The new control reuses RecordHeader's shared parts, not its PCF code | The Financials section stays plain controls with raw JSON, no collapse and no Refresh. The owner asked for a configurable section |
+| RecordSectionConfiguration v1.0 (own `layoutJson` contract and validator) | `RecordHeaderConfiguration` | Extending it would change RecordHeader's contract, which the owner ruled out. A section is read-only, so it has no `readOnly` or `required` keys and adds `percent` / `timeline` | No layout contract for the section, and so no configurable section |
+| `percent` and `timeline` cells, `NumberField` `suffix` | `NumberField`, `@spaarke/visuals` `BarChart` | Extends both: `percent` is `NumberField` plus a suffix; `timeline` reuses `BarChart` | Utilization and velocity read as bare decimals ("12.5"), and the timeline shows as a JSON string |
 | `utils/timelineSeries.ts` (pure parser) | None for `[{label, value}]` JSON memo fields (Grep `timeline` in `src/utils`) | Too small to fold into `BarChart`, which is data-agnostic by design | Without it the parse is inline in the PCF, where it cannot be unit-tested for malformed input |
 | `collapse` prop on `HeaderToolbar` / `RecordHeaderShell` | `HeaderToolbar` (FR-01, "one shared toolbar") | Is the extension | A hand-rolled title bar, which the HeaderToolbar invariants forbid |
-| `@spaarke/auth` and `@spaarke/visuals` dependencies in RecordHeader | Used by the Communication* PCFs and VisualHost | — | Refresh cannot call the BFF; no chart |
+| `@spaarke/auth` and `@spaarke/visuals` dependencies in RecordSection | Used by the Communication* PCFs and VisualHost | — | Refresh cannot call the BFF; no chart |
 
 ## 7. Risks and checks
 
-1. **Bundle size.** RecordHeader is 122 KB today. `@spaarke/visuals` brings `@fluentui/react-charting` (VisualHost is 770 KB), and `@spaarke/auth` brings MSAL. Every RecordHeader instance pays this, because a PCF has one chunk.
-   - Measure after `build:prod`. The cap is 5 MB (ADR-021).
-   - If the increase is more than about 1 MB, stop and offer the owner a lighter token-only column chart in `@spaarke/visuals` as the alternative.
-2. **Shared files are another project's.** record-header-and-notepad-r2 had no live session on 2026-12-07 (ListAgents), so no hand-off wait. Open PR #1293 (stale jest repair) touches the shared lib but not these files.
-3. **Existing hosts.** Render tests for the default path: no collapse button and no Refresh slot without configuration. The current 14 RecordHeader test files must pass unchanged.
+1. **Bundle size.** RecordSection's `bundle.js` is 867,050 bytes (`build:prod`, 2026-12-07). The chart (`@fluentui/react-charting` through `@spaarke/visuals`) is about 350 KB of it, and `@spaarke/auth` brings MSAL. RecordHeader does not pay this: its bundle is unchanged.
+   - This is well under the 5 MB cap (ADR-021).
+   - `Solution/pack.ps1` uses RecordSection's own budget (87f79d040f): it warns above 1 MB and fails above the 5 MB ADR-021 cap. RecordHeader's 250 KB ceiling (its NFR-02) stays with RecordHeader. A lighter token-only column chart (about 350 KB less) remains an option if the owner wants it.
+2. **Shared files are another project's.** record-header-and-notepad-r2 had no live session on 2026-12-07 (ListAgents), so no hand-off wait. Open PR #1293 (stale jest repair) touches the shared lib but not these files. Only additive shared changes remain (section 2).
+3. **Existing hosts.**
+   - RecordHeader's PCF folder is byte-identical to master 3c611e76a2, and its jest suite passes (99 tests).
+   - The shared RecordHeader and HeaderToolbar suites pass (582 tests), including the tests that the default markup is unchanged without `collapse` or `suffix`.
 4. **React 16/17.** No React 18 APIs. RTL 12 in the PCF; the shared lib's own test setup.
 5. **Form placement.** No open PR edits the Matter or Project form XML (checked 2026-12-07). Placement is a live Dataverse change: it needs the owner's go and solution import via `scripts/Import-SolutionScoped.ps1`. Without the go, the form XML goes to task 153 (acceptance criterion 7).
