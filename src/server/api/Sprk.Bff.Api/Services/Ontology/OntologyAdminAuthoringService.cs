@@ -357,7 +357,7 @@ public sealed partial class OntologyAdminAuthoringService
     {
         static OntologyCatalogAction ActionOf(DecisionActionDefinition a) => new(a.Code, a.Label,
             a.Excludes.Where(code => !(DecisionActionCatalog.TryGet(code, out var excluded) && excluded.SubstitutionOnly)).ToList());
-        static IReadOnlyList<OntologyCatalogOption> OptionsOf(IReadOnlyDictionary<int, string> labels) =>
+        static IReadOnlyList<OntologyCatalogOption> OptionsOf(IEnumerable<KeyValuePair<int, string>> labels) =>
             labels.OrderBy(kv => kv.Key).Select(kv => new OntologyCatalogOption(kv.Key, kv.Value)).ToList();
 
         return new OntologyCatalogLane(
@@ -366,7 +366,8 @@ public sealed partial class OntologyAdminAuthoringService
             DecisionActionCatalog.All.Where(a => a.IsNextStep).Select(ActionOf).ToList(),
             DecisionActionCatalog.DismissalReasons(lane).Select(r => new OntologyCatalogChoice(r.Code, r.Label)).ToList(),
             OptionsOf(OntologyAdminRulesService.SeverityLabels),
-            OptionsOf(OntologyAdminRulesService.WorkTypeLabels));
+            // A reserved work type (#3451) is not offered: the picker never shows a choice the save refuses.
+            OptionsOf(OntologyAdminRulesService.WorkTypeLabels.Where(kv => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(kv.Key))));
     }
 
     private async Task<Read<IReadOnlyList<OntologyCatalogCategory>>> ReadTriageCategoriesAsync(CancellationToken ct)
@@ -940,6 +941,12 @@ public sealed partial class OntologyAdminAuthoringService
             if (request.WorkType is { } workType && !SignalReadService.WorkTypeKeys.ContainsKey(workType))
             {
                 errors["workType"] = ["The work type is not one of the worklist's work types."];
+            }
+            else if (request.WorkType is { } reserved
+                && OntologyAdminRulesService.ReservedWorkTypeRefusal(reserved, code) is { } reservedRefusal)
+            {
+                // Create is the only path that writes sprk_worktype today; any future edit path must apply this same check (#3451).
+                errors["workType"] = [reservedRefusal];
             }
 
             var priority = request.Priority ?? DefaultPriority;

@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -102,9 +103,8 @@ public class IntakeRequestSubmitService
     private readonly RecordContainerResolver _containers;
     private readonly ISpeFileOperations _files;
     private readonly IDocumentDataverseService _documents;
-    private readonly IPostUploadIndexingEnqueuer _indexing;
+    private readonly IRelocatedFileIndexing _indexing;
     private readonly JobSubmissionService _jobs;
-    private readonly IConfiguration _configuration;
     private readonly ILogger<IntakeRequestSubmitService> _logger;
 
     public IntakeRequestSubmitService(
@@ -115,9 +115,8 @@ public class IntakeRequestSubmitService
         RecordContainerResolver containers,
         ISpeFileOperations files,
         IDocumentDataverseService documents,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         ILogger<IntakeRequestSubmitService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -129,7 +128,6 @@ public class IntakeRequestSubmitService
         _documents = documents ?? throw new ArgumentNullException(nameof(documents));
         _indexing = indexing ?? throw new ArgumentNullException(nameof(indexing));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
-        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -433,7 +431,7 @@ public class IntakeRequestSubmitService
             await PostUploadFollowUp.QueueIndexingAndProfileAsync(
                 "ServiceRequest", requestId, documentId.ToString(),
                 new PostUploadFilePointers(containerId, handle.Id, file.FileName, file.Content.LongLength, handle.WebUrl),
-                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs, _configuration,
+                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs,
                 CorrelationFor(correlationId, documentId), _logger).ConfigureAwait(false);
         }
 

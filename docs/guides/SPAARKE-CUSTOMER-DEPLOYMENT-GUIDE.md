@@ -1474,6 +1474,14 @@ role loses a privilege the release removed only on a stage-and-upgrade, so a lef
 privilege added by hand. A leftover Signal Write or Decision Record Create lets callers bypass the BFF commit route. Add
 an expectations file for every release that changes roles (the owning project supplies the list).
 
+**eBilling stamps: after every SpaarkeMaster import**, run `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
+-EnvironmentUrl <stamp>` (ebilling-r1 task 121; unified-access-control-r2 agreement e0d6279d0a). Spaarke Core User's Read on
+the Procedure tables is not in the role source, so no release carries it; this script is the only thing that applies it, and
+a role import can reset it. The script first runs a placement pre-check and writes nothing if the check fails or cannot
+read (exit 2); outside dev a plain run also needs `-FlaggedUserPlacementConfirmed`, given only after confirming
+flagged-external user placement with unified-access-control-r2 (the script's help). On a managed SpaarkeMaster it leaves
+the role's creation and solution membership to the release. `-Verify` is read-only and reports the Read missing as drift.
+
 **Message-access columns: field security on every environment** (field-mapping-server-write-path-r1 task
 054b). Five columns decide who may read a message, and only the BFF writes them: `sprk_communicationthread.sprk_threadtype`
 and `.sprk_isdefaultthread`, and `sprk_communication.sprk_sentby`, `.sprk_directrecipient` and `.sprk_communicationthread`.

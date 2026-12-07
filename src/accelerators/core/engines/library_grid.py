@@ -116,7 +116,7 @@ def render_html(docs, catalogue, title, base_url, totals):
     checked = totals["verified"] + totals["NOT FOUND"]
     b = [f"<h1>{rv.esc(title)}</h1>",
          f"<p class='sub'>{len(docs)} documents x {len(topics)} playbook topics · {rv.esc('; '.join(standards))}</p>",
-         "<p class='note'>Draft for attorney review; not legal advice. Each cell is the model's classification of one "
+         "<p class='note'>Each cell is the model's classification of one "
          "document against one playbook position; quotes are checked against the document text by script.</p>",
          '<div class="tiles">' + rv.tile(len(docs), "documents") + rv.tile(by["RED"], "RED cells")
          + rv.tile(by["YELLOW"], "YELLOW cells") + rv.tile(by["GREEN"], "GREEN cells")
@@ -219,7 +219,7 @@ def render_xlsx(docs, catalogue, title, base_url, path):
     ab = wb.sheet("About")
     ab.append([{"v": title, "s": "title"}])
     ab.append(["Generated", datetime.datetime.now().strftime("%Y-%m-%d %H:%M") + f" by library_grid.py v{VERSION}"])
-    ab.append(["Note", "Draft for attorney review; not legal advice. Cells are model classifications against the playbook; "
+    ab.append(["Note", "Cells are model classifications against the playbook; "
                        "quotes checked against the document text by script ('unchecked' = no text available, e.g. PDF)."])
     ab.widths = [14, 120]
     wb.save(path)

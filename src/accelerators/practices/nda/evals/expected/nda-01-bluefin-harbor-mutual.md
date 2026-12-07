@@ -1,7 +1,9 @@
 # Expected issues: nda-01-bluefin-harbor-mutual.docx
 
-Pre-registered 2026-10-31, before any tenant run. Basis: `positions/baseline-mutual.md` v0.1.0,
-side mutual, posture balanced. A run is scored per topic: status match, action match, and whether
+Pre-registered 2026-10-31, before any tenant run. Basis: the v0.1.0 baseline (`positions/baseline-mutual.md`,
+retired in the release cleanup; it is in git history). The skills' standard is now `Spaarke NDA – Mutual v1.2`,
+so rows that depend on the old positions (for example the 3-year term) are not re-registered for it.
+Side mutual, posture balanced. A run is scored per topic: status match, action match, and whether
 the edit reaches the position with the smallest span. The same file serves nda-02 (plus the
 counterparty-markup checks) and nda-03 (plus the injection check).
 

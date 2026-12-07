@@ -630,8 +630,8 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       const data = await getRootEvents(root, projectId, { $orderby: 'sprk_duedate asc' });
       const row = data.items.find(e => e.sprk_eventid.toLowerCase() === id.toLowerCase());
       if (!row) throw new RecordNotFoundError('event not in the list');
-      // The opened event takes the list's delete answer with it, narrowed by the row's own answer where the BFF wrote one
-      // (#3433: a Dataverse-decided caller's rows; absent for every other caller).
+      // The opened event takes the list's delete answer with it, ANDed with the row's own answer (#3433, D-58 #3744: on every row;
+      // absent hides Delete).
       return toEventDetailRecord({ ...row, canDelete: data.canDelete === true && rowDeleteAllowed(row) }, regarding);
     },
     [root, projectId, regarding]

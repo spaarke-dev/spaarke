@@ -109,14 +109,15 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         // member that names another root (the extra lookups are read to withhold rows, never returned). R4 task 008 (uac-r2 C):
         // plus isTask. R4 task 014b (FR-36): plus the form fields — the type id and name, description, priority, the assignee's
         // and creator's NAMES (never an id or email), and the row's edit affordances (R4 task 014c: plus canReassign, a boolean).
-        // Still no member that names another root.
+        // Still no member that names another root. D-58 (#3744): plus the row's own canDelete (a boolean), for every caller; the
+        // delete-own facts it is decided on never leave the server.
         using var doc = JsonDocument.Parse(raw);
         var row = doc.RootElement.GetProperty("value")[0];
         row.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             "sprk_eventid", "sprk_name", "sprk_duedate", "sprk_status", "createdon", "_sprk_regardingproject_value",
             "_sprk_createdbyperson_value", "_sprk_createdbycontact_value", "isTask",
             "eventTypeId", "eventTypeName", "sprk_description", "sprk_priority", "assignedToName", "createdByName",
-            "canEdit", "canChangeStatus", "allowedStatuses", "canReassign");
+            "canEdit", "canChangeStatus", "allowedStatuses", "canReassign", "canDelete");
     }
 
     // =====================================================================
@@ -292,6 +293,58 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
     }
 
     // =====================================================================
+    // D-58 (#3744): each listed event says whether DELETE /events/{id} would admit the caller — the route's own row decision
+    // (the creator stamp AND Read on EVERY root the event is filed under), never the creator stamp alone. The list shows an event
+    // also filed to an OPEN root the caller cannot read (the multi-root rule withholds only behind a secure one), but the delete
+    // route refuses it, so its row says false. Driven through the REAL list read, select and parse.
+    // =====================================================================
+
+    private async Task<Dictionary<string, bool?>> RowCanDeleteAsync(string segment, Guid record)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{record}/events");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("canDelete").GetBoolean().Should().BeTrue("the list-level answer admits this partner");
+        return doc.RootElement.GetProperty("value").EnumerateArray().ToDictionary(
+            e => e.GetProperty("sprk_name").GetString()!,
+            e => e.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : (bool?)null);
+    }
+
+    [Fact]
+    public async Task ProjectEvents_TheCallersOwnEvent_AlsoFiledToAMatterItCannotRead_IsListed_ButOffersNoDelete()
+    {
+        // Must fire: the caller created both events; the second is also filed to an open matter they hold nothing on.
+        _fixture.Principal = Principal("projects", ExternalAccessLevel.Collaborate, RecordA);
+        _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, Hidden);
+        _fixture.Data.Add("projects", RecordA, "Project only");
+        _fixture.Data.Add("projects", RecordA, "Project and unreadable matter", matter: Hidden);
+
+        var rows = await RowCanDeleteAsync("projects", RecordA);
+
+        rows.Keys.Should().BeEquivalentTo(new[] { "Project only", "Project and unreadable matter" }, "both are listed");
+        rows["Project and unreadable matter"].Should().BeFalse("the delete route needs Read on EVERY root the event is filed under");
+        rows["Project only"].Should().BeTrue("control: the caller's own event filed only on a root they read");
+    }
+
+    [Fact]
+    public async Task MatterEvents_TheCallersOwnEvent_AlsoFiledToAProjectItCanRead_OffersDelete_SomeoneElsesDoesNot()
+    {
+        // Must not fire: every root is readable, so the caller's own event offers Delete; an event someone else created never does.
+        _fixture.Principal = PrincipalWith(
+            projects: new[] { CallerProjectAccess.FromLevel(RecordB, ExternalAccessLevel.ViewOnly) },
+            matters: new Dictionary<Guid, AccessRights> { [RecordA] = AccessRights.Read });
+        _fixture.Data.Add("matters", RecordA, "Mine, matter and readable project", project: RecordB);
+        var theirs = _fixture.Data.Add("matters", RecordA, "Someone else's");
+        _fixture.Data.SetColumn("sprk_events", "sprk_eventid", theirs, "_sprk_createdbycontact_value", OutsideRecord.ToString());
+
+        var rows = await RowCanDeleteAsync("matters", RecordA);
+
+        rows["Mine, matter and readable project"].Should().BeTrue();
+        rows["Someone else's"].Should().BeFalse("a row the caller did not create is never theirs to delete");
+    }
+
+    // =====================================================================
     // R4 task 014b (uac-r2 gate F4): the single read GET /events/{id} serves from, the REAL GetEventByIdAsync over this transport —
     // the same withholding as the lists, which the route tests (which substitute the read) cannot see.
     // =====================================================================
@@ -313,6 +366,23 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         read.Value.Should().HaveCount(served);
         read.Truncated.Should().BeFalse("a withheld event is an answer, not a fault");
         _fixture.Data.Urls.Should().Contain(u => u.Contains($"sprk_eventid eq {id}", StringComparison.Ordinal), "the by-id query ran");
+    }
+
+    [Fact]
+    public async Task GetEventById_TheServedRowCarriesTheRuleInputItWasDecidedOn()
+    {
+        // D-58 review F1: GET /events/{id} and the lists re-decide a row for a narrower delete principal over THIS input; a row
+        // without it (default ChildRowRoots) is withheld, so a missing wiring fails closed and this test catches it.
+        _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, Hidden);
+        var id = Guid.Parse(_fixture.Data.Add("projects", RecordA, "Project and open matter", matter: Hidden));
+
+        var read = await _fixture.Data.NewService().GetEventByIdAsync(
+            id, Principal("projects", ExternalAccessLevel.Collaborate, RecordA), CancellationToken.None);
+
+        var roots = read.Value.Should().ContainSingle().Subject.RuleRoots;
+        roots.IsBuilt.Should().BeTrue();
+        roots.Should().Contain((ExternalGrantRootType.Project, RecordA.ToString("D")))
+            .And.Contain((ExternalGrantRootType.Matter, Hidden.ToString("D")));
     }
 
     [Fact]

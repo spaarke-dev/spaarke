@@ -161,7 +161,13 @@ function installNet(): void {
     if (/\/assignable-people$/.test(path)) return PEOPLE;
     if (new RegExp(`/matters/${MATTER}/events$`).test(path)) {
       return {
-        value: rows,
+        // D-58 (#3744): the BFF answers every row's own canDelete (the delete route's row decision); this fake answers it as the
+        // list-level answer AND the caller's own stamp, filed nowhere else. A row that names its own (even undefined) is sent as is.
+        value: rows.map(row =>
+          'canDelete' in row
+            ? row
+            : { ...row, canDelete: listCanDelete === true && row._sprk_createdbycontact_value === ME }
+        ),
         canCreate: true,
         creatableEventTypes: EVENT_TYPES,
         ...(listCanDelete === undefined ? {} : { canDelete: listCanDelete }),
@@ -449,18 +455,17 @@ describe('an event row opens the event record over the record', () => {
   );
 
   it.each([
-    // must-not-fire: the row's own answer agrees, or the BFF wrote none (every caller but a Dataverse-decided one)
+    // must-not-fire: the row's own answer agrees
     [true, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
-    [undefined, ['Refresh', 'Edit', 'Change status', 'Copy link', 'Delete']],
-    // must-fire (#3433): the list says yes, but Dataverse's Delete on THIS row says no (the route would answer 403)
+    // must-fire (D-58, #3744): the row carries no answer (an older BFF): the creator stamp alone offers nothing
+    [undefined, ['Refresh', 'Edit', 'Change status', 'Copy link']],
+    // must-fire (#3433, D-58): the list says yes, but the route's own row decision says no (the route would answer 403)
     [false, ['Refresh', 'Edit', 'Change status', 'Copy link']],
   ] as Array<[boolean | undefined, string[]]>)(
-    "an event opened from a row takes the row's own canDelete (%s) with the list's: false hides Delete",
+    "an event opened from a row takes the row's own canDelete (%s) with the list's: only true offers Delete",
     async (rowAnswer, expected) => {
-      rows = [
-        eventDto({ ...COLLABORATE, ...MINE, ...(rowAnswer === undefined ? {} : { canDelete: rowAnswer }) }),
-        rows[1],
-      ];
+      // The key is always present, so the fake server sends exactly this answer (undefined: absent on the wire).
+      rows = [eventDto({ ...COLLABORATE, ...MINE, canDelete: rowAnswer }), rows[1]];
       const parent = await openMatter();
       const child = await openChildFromRow(parent, 'Hearing');
       expect(toolbarNames(child)).toEqual(expected);

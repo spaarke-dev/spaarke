@@ -610,55 +610,16 @@ internal sealed partial class RecordCreationService
         IReadOnlySet<string> defaultColumns = NoDefaultColumns;
         if (defaults.Count > 0 && user is not null)
         {
-            var unfilled = DefaultsToFill(table, item, defaults);
-            if (unfilled.Count > 0)
+            (defaultColumns, var withDefaults) = await FillDefaultsAsync(mappingClient!, table, item, defaults, mappingWarnings, ct)
+                .ConfigureAwait(false);
+            if (withDefaults is { Item: { } merged })
             {
-                defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var combined = new Dictionary<string, JsonElement>(mappedValues, StringComparer.Ordinal);
+                foreach (var (column, value) in withDefaults.Values)
+                    combined[column] = value;
 
-                // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
-                var fitting = await FittingDefaultsAsync(mappingClient!, table, unfilled, defaultColumns, mappingWarnings, ct)
-                    .ConfigureAwait(false);
-
-                // Fix round (K-4): mapped over the step-3 item, so a default that does not map costs only itself — the
-                // step-3 item and its mapped values stand whatever the defaults come to.
-                if (fitting.Count > 0)
-                {
-                    MappingStep withDefaults;
-                    var warningsBeforeMerge = mappingWarnings.Count;
-                    try
-                    {
-                        withDefaults = await MapMergedAsync(mappingClient!, table, item, fitting, mappingWarnings, ct, defaultColumns)
-                            .ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        // A fault costs the defaults only: none is written, each named; the step-3 row goes on (as a
-                        // mapping fault maps nothing, NFR-01 — a value that could not be checked is never written).
-                        _logger.LogWarning(ex, "[RECORD-CREATE] the post-mapping defaults of a {Table} could not be mapped; none is written",
-                            table);
-
-                        // Re-check K-2: what the faulted merge had already said about single defaults no longer applies —
-                        // each default is named once.
-                        mappingWarnings.RemoveRange(warningsBeforeMerge, mappingWarnings.Count - warningsBeforeMerge);
-                        foreach (var column in fitting.Keys)
-                            mappingWarnings.Add(Dropped(column, CouldNotBeChecked, defaultColumns));
-                        withDefaults = MappingStep.Unmapped(item);
-                    }
-
-                    if (withDefaults is { Item: { } merged, Values.Count: > 0 })
-                    {
-                        var combined = new Dictionary<string, JsonElement>(mappedValues, StringComparer.Ordinal);
-                        foreach (var (column, value) in withDefaults.Values)
-                            combined[column] = value;
-
-                        item = merged;
-                        mappedValues = combined;
-                    }
-                }
+                item = merged;
+                mappedValues = combined;
             }
         }
 
@@ -697,6 +658,8 @@ internal sealed partial class RecordCreationService
 
         // ── Step 5: the caller checks on the merged payload (CallerWriteAuthorization, ADR-008 path A) ──────────────────
         trace.Begin(RecordCreationStep.CallerChecks);
+        // DI-024: the lookups step 5 asks no AppendTo of, kept for the mapping-source strip's re-filled defaults (asked as here).
+        IReadOnlySet<string>? appendToSkip = null;
         if (user is null)
         {
             // Step 4½ for the system principal (task 045a fix round 1, K2): there is no caller to read the catalog as, so a
@@ -737,7 +700,7 @@ internal sealed partial class RecordCreationService
                 checking, callerSystemUserId!.Value, table, callerItem, item, request, ct).ConfigureAwait(false);
             if (routeAuthorized.Refusal is { } routeRefusal)
                 return Decision.Refuse(CallerCheckRefused(routeRefusal, noun));
-            var appendToSkip = routeAuthorized.SkipAppendTo;
+            appendToSkip = routeAuthorized.SkipAppendTo;
 
             if (mappedValues.Count == 0)
             {
@@ -922,16 +885,22 @@ internal sealed partial class RecordCreationService
         // Task 022 fix round 2 (the mapping-source rule, the invariant): values mapped from a secure source are written only into
         // a row owned by that source's secure owner. Asked here, with the owner decided and before anything is built from the
         // item, on every path that mapped a value; step 3's early answer only narrows it. Never changes the owner or the filing.
+        // DI-024 (#2648): either strip below fills the adapter's defaults again over the columns it removed (fill-only), each
+        // asked as step 5 asks an adapter default; a re-filled column is a default from then on.
+        var displacedDefaults = user is null
+            ? null
+            : new DisplacedDefaults(defaults, callerSystemUserId!.Value, appendToSkip);
         if (mappingGate is { } sourceGate && mappedValues.Count > 0 && user is not null)
         {
             var enforced = await EnforceMappingSourceOwnerAsync(
                     table, rule, user, sourceGate, owningTeam, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, SecureOwnerTeamOnce, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, SecureOwnerTeamOnce, mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (enforced.Refusal is { } ownerCheckRefusal)
                 return Decision.Refuse(ownerCheckRefusal);
             item = enforced.Item;
             mappedValues = enforced.Values;
+            defaultColumns = enforced.DefaultColumns;
         }
 
         // Task 022b (the Restricted-source rule): values mapped from a source whose Access Permission is Restricted, or from a
@@ -943,12 +912,13 @@ internal sealed partial class RecordCreationService
         {
             var restricted = await EnforceMappingSourceRestrictedAsync(
                     table, rule, user, restrictedGate, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, planned.Plan, rootFloor, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor, mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (restricted.Refusal is { } restrictedRefusal)
                 return Decision.Refuse(restrictedRefusal);
             item = restricted.Item;
             mappedValues = restricted.Values;
+            defaultColumns = restricted.DefaultColumns;
             decidedAccess = restricted.Access;
         }
 

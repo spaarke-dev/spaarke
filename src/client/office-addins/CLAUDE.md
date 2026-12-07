@@ -16,7 +16,7 @@ React 19 + Fluent UI v9 **task-pane add-ins** for **Outlook** and **Word**, host
 | To understand… | Read |
 |---|---|
 | The shell composition (tabs, auth gate, save→createTodo wiring) | `shared/taskpane/App.tsx` |
-| Host mounts | `outlook/taskpane/index.tsx` · `word/taskpane/index.tsx` |
+| Host mounts | `outlook/taskpane/index.tsx` · `word/taskpane/index.tsx` — each passes its adapter and extras to the one shared mount, `shared/taskpane/startTaskpane.tsx` (#3102) |
 | Host abstraction (Outlook vs Word) | `shared/adapters/IHostAdapter.ts` + `HostAdapterFactory.ts`; the two live adapters are `shared/adapters/WordAdapter.ts` and `shared/adapters/OutlookAdapter.ts`, each **registered with and constructed by the factory** at its task-pane entry point (task 010 / FR-04) |
 | **Auth** | `shared/services/AuthService.ts` (thin wrapper) → `@spaarke/auth` `OfficeNaaStrategy` (`src/client/shared/Spaarke.Auth/src/strategies/OfficeNaaStrategy.ts`) |
 | Save flow | `components/views/SaveView.tsx` + `hooks/useSaveFlow.ts` + `components/SaveFlow.tsx` + `components/RelatedToPicker.tsx` |

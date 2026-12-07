@@ -20,6 +20,9 @@ export * from './RichTextEditor';
 // Dialogs
 export * from './ChoiceDialog';
 
+// AI Summary dialog frame — shared by the to-do and activity-feed AI Summary dialogs (#3122)
+export * from './AISummaryDialog';
+
 // EventDueDateCard removed (VHVU-042): canonical copy now lives in @spaarke/visuals
 // (the only consumer, VisualHost, imports it from there). This copy was unused.
 

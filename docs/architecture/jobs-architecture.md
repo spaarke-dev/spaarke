@@ -39,7 +39,7 @@ The system was designed to replace in-process background queues with a durable, 
 | AttachmentClassificationJobHandler | `AttachmentClassification` | Finance | AI classification of email attachments as invoice candidates; multi-signal entity matching (reference, vendor, parent, keyword) |
 | InvoiceSubmissionProcessingJobHandler | `InvoiceSubmissionProcessing` | Finance | Reads the invoice (Content Understanding), evaluates it and persists the `sprk_invoice`; its after-steps enqueue InvoiceIndexing (ebilling-r1 049). The legacy `InvoiceExtraction` job and its handler were deleted by ebilling-r1 050b |
 | InvoiceIndexingJobHandler | `InvoiceIndexing` | Finance/Search | Indexes invoice into Azure AI Search with embeddings (text-embedding-3-large, 3072 dims) |
-| SpendSnapshotGenerationJobHandler | `SpendSnapshotGeneration` | Finance | Aggregates BillingEvents into snapshots, evaluates threshold signals, runs finance rollup |
+| (retired) | `SpendSnapshotGeneration` | Finance | Retired by ebilling-r1 task 197 (#2641): no handler is registered, so a message of this type dead-letters as NoHandler. Do not enqueue it |
 | IncomingCommunicationJobHandler | `IncomingCommunication` | Communication | Processes webhook notifications; delegates to IncomingCommunicationProcessor for message fetch, record creation, .eml archival |
 | UploadFinalizationWorker | (Office pipeline) | Office | Moves temp files to SPE, creates Dataverse records, queues profile/indexing stages |
 | ProfileSummaryWorker | (Office pipeline) | Office | AI profile generation for Office-uploaded documents |

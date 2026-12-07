@@ -90,6 +90,76 @@ public sealed class ExternalEventResolverFieldsContractTests
         payload["sprk_regardingrecordname"].Should().Be(string.Empty, "an absent root yields an empty name, as on the to-do path");
     }
 
+    // ── DI-058 (#3600): the fifth ADR-024 resolver field, sprk_regardingrecordnumber ──────────────────────────────
+
+    public static TheoryData<ExternalDataService.TodoRootKind, Guid, string> RootBinds() => new()
+    {
+        { ExternalDataService.TodoRootKind.Project, Project, "sprk_RegardingProject@odata.bind" },
+        { ExternalDataService.TodoRootKind.Matter, Matter, "sprk_RegardingMatter@odata.bind" },
+        { ExternalDataService.TodoRootKind.WorkAssignment, WorkAssignment, "sprk_RegardingWorkAssignment@odata.bind" },
+    };
+
+    public static TheoryData<ExternalDataService.TodoRootKind, Guid> RootIds() => new()
+    {
+        { ExternalDataService.TodoRootKind.Project, Project },
+        { ExternalDataService.TodoRootKind.Matter, Matter },
+        { ExternalDataService.TodoRootKind.WorkAssignment, WorkAssignment },
+    };
+
+    [Theory]
+    [MemberData(nameof(RootBinds))]
+    public void EventPayload_CarriesTheRootsReferenceNumber_ForEachSupportedRoot(
+        ExternalDataService.TodoRootKind kind, Guid rootId, string bindKey)
+    {
+        var payload = ExternalDataService.BuildEventCreatePayload(kind, rootId, Request(), Team, "The Root", TypeRef, "REF-0042");
+
+        payload["sprk_regardingrecordnumber"].Should().Be("REF-0042");
+        payload.Should().ContainKey(bindKey, "the number is in the same body as the one root bind");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootBinds))]
+    public void TodoPayload_CarriesTheRootsReferenceNumber_ForEachSupportedRoot(
+        ExternalDataService.TodoRootKind kind, Guid rootId, string bindKey)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(kind)!;
+
+        var payload = ExternalDataService.BuildTodoCreatePayload(
+            new CreateExternalTodoRequest { SprkName = "Respond" }, binding, rootId, "The Root", TypeRef, Team, Assignee, "REF-0042");
+
+        payload["sprk_regardingrecordnumber"].Should().Be("REF-0042");
+        payload.Should().ContainKey(bindKey);
+    }
+
+    [Theory]
+    [MemberData(nameof(RootIds))]
+    public void Payloads_WithNoRootNumber_LeaveTheNumberFieldOut_AndDoNotThrow(
+        ExternalDataService.TodoRootKind kind, Guid rootId)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(kind)!;
+        foreach (var number in new string?[] { null, string.Empty, "   " })
+        {
+            var @event = ExternalDataService.BuildEventCreatePayload(kind, rootId, Request(), Team, "The Root", TypeRef, number);
+            var todo = ExternalDataService.BuildTodoCreatePayload(
+                new CreateExternalTodoRequest { SprkName = "Respond" }, binding, rootId, "The Root", TypeRef, Team, Assignee, number);
+
+            @event.Should().NotContainKey("sprk_regardingrecordnumber", $"an empty number ('{number}') writes nothing");
+            todo.Should().NotContainKey("sprk_regardingrecordnumber");
+            @event.Should().ContainKeys("sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl");
+        }
+    }
+
+    [Fact]
+    public void TheNumber_IsNotAParentBind_AndTheOneParentGuardStillHolds()
+    {
+        var payload = ExternalDataService.BuildEventCreatePayload(
+            ExternalDataService.TodoRootKind.Matter, Matter, Request(), Team, "The Root", TypeRef, "REF-0042");
+
+        ParentBinds(payload).Should().Equal("sprk_RegardingMatter@odata.bind");
+        var act = () => ExternalDataService.AssertSingleRegardingLookup(payload);
+        act.Should().NotThrow();
+    }
+
     // ── A missing record-type row: three text fields, no type bind, no throw ───────────────────────────────────
 
     [Theory]
