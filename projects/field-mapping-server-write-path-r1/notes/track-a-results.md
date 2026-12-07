@@ -79,6 +79,19 @@ Note on the 06:15:00Z tick: the job reads go-live from `IConfiguration` on every
 
 Rows removed: 06:36:02–09Z, Dataverse Web API delete (owner token), each name checked first. Read-back: no "TEST fm-trackA" event or To Do remains.
 
+## 4. 021 — Matter wizard (2026-12-07 14:27–14:43Z)
+
+Profile "Project to Matter (Attorney Matrix)" (`227f3f93-…`): 8 active One-time rules, all `sprk_assigned*`. Dev BFF: candidate 65.
+
+| # | Row | Result |
+|---|---|---|
+| 4b | `sprk_matter` `d28ab691-ecdb-46fa-8d7f-ed0e7824a577` MAT-000117 "TEST fm-trackA 021-typed" (owner, in the wizard from PRJ-000044's Matters subgrid, 14:27:43Z) | **Pass.** Owner = team "Spaarke" (the caller's business unit team, FR-09); `createdby` = BFF identity; `sprk_createdbyperson` = the caller; number `MAT-000117` (autonumber); `sprk_searchindexname` empty. All 6 Assigned-To values set on PRJ-000044 copied; the 2 empty stay empty; 6 `sprk_assignedaccess` rows. PRJ-000044 was already filed under MAT-000032 and stays there (the wizard's default "Keep it filed"). |
+| 4b' | `sprk_matter` `c7605664-0e69-46e1-9610-703b2e37e7bc` MAT-000118 "TEST fm-trackA 021-files" (owner, from PROJ-12345.01, 14:31:36Z) | **Pass** as 4b, mapping from PROJ-12345.01 (4 set values copied; 4 access rows). The project was filed under MAT-000118 (`PATCH child-records/sprk_project/…` 204 at 14:31:37Z; regarding pair and access inheritance written), and its owner moved from team "Spaarke Business Unit 1" to the matter's team "Spaarke" at 14:35:14Z (record-first, Q9). No file was attached: the wizard's file step takes PDF, DOCX and XLSX for AI prefill and uploads them after the create; it does not copy a project's documents. No upload request reached the BFF. |
+| 4a + 4c | `sprk_matter` `1c526de2-68a8-4db6-b923-b0e5e5e792e9` MAT-000119 "TEST fm-trackA 021-typed-people 20261207-1443" (session, owner token, the wizard's own call: `POST /api/v1/child-records/sprk_matter?mappingSourceEntity=sprk_project&mappingSourceId=<PRJ-000044>` with attorney 1, paralegal 1 and law firm 1 chosen) | **Pass.** 201 in 9.0 s. Chosen values kept over the mapped ones: attorney 1 = Jessica Broyles (project: Test User 1), paralegal 1 = Ralph Schroeder (project: Eyal Iffergan), law firm 1 = Jones & Smith PC. Attorney 2, paralegal 2, internal and external copied from the project. 7 `sprk_assignedaccess` rows, one per set column. Owner, creator and number as 4b (MAT-000119). Run through the API because the wizard's Enter Info step on dev shows no attorney, paralegal or law firm field (the service still sends them when set, `matterService.ts:240-249`). |
+| 4d | none yet | Needs a PDF or DOCX attached in the wizard's first step (the browser pane cannot upload a file). |
+
+Observation (UI): on the Enter Info step, the "PRJ-000044 is filed under MAT-000032. Move it to the new matter?" banner and its two options overlap the "Enter Info" heading at 1440×900.
+
 ### Test rows removed (owner: "Yes, delete them", 2026-12-07)
 
 05:23:40–05:24:09Z. Each name was checked before delete. Analyses `8035ed8a-…` and `4c9323cb-…`, event `98f6de66-…` and To Dos `ef50bcdc-…`, `be10efd7-…`, `4028d9e4-…`: Dataverse Web API delete (owner token). Document `430c62cc-…`: `DELETE /api/documents/{id}` through the BFF (200), which removes the SPE file and the row. Read-back: no "TEST fm-trackA" event, To Do, analysis or that document remains. The 5 rows 053 will create after go-live are separate and will be removed the same way.
