@@ -14,9 +14,9 @@ and `MatterSummaryWorkflow` reported "no financial data" for matters with approv
 |---|---|---|
 | `MatterId` | The request | unchanged |
 | `CurrentSpend` | `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses Approved / Sent to AP / Paid, AND the writer's approve Decision Record under the approval's own key, EB-D-208 / 165b-4), summed by `FinanceRollupService.ComputeSpendFigures` (D-130 amount rule per row) | The rollup's `sprk_totalspendtodate`, the evaluator, the finance tool |
-| `Budget` | `FinanceRollupService.QueryBudgetTotalAsync` (sum of the matter's `sprk_budget.sprk_totalbudget`) | The rollup's `sprk_totalbudget` |
-| `BudgetVariance` | `Budget - CurrentSpend` | The rollup's `sprk_remainingbudget` |
-| `VelocityPct` | `FinanceBaseValues.VelocityPercent` over `ComputeSpendFigures`' current and prior month (invoice date, the summary's clock) | The rollup's formula. Null when the prior month has no counted spend (the DTO field is nullable; the rollup stores 0 for that case) |
+| `Budget` | `FinanceRollupService.QueryBudgetAsync` (sum of the matter's `sprk_budget.sprk_totalbudget`, with the row count) | The rollup's `sprk_totalbudget` |
+| `BudgetVariance` | `Budget - CurrentSpend`; 0 when the matter has no Budget row (review round 1 F1) | The rollup's `sprk_remainingbudget`, except with no Budget row (the rollup stores `-spend`) |
+| `VelocityPct` | `FinanceBaseValues.VelocityPercent` over `ComputeSpendFigures`' current and prior month (invoice date, the summary's clock), rounded with `FinanceBaseValues.AsStoredPercent` (2 places, as the column holds it; review round 1) | The rollup's formula. Null when the prior month has no counted spend (the DTO field is nullable; the rollup stores 0 for that case) |
 | `ActiveSignals` | Always empty (see below) | n/a |
 | `RecentInvoices` | Last 5 invoices of the matter, any status, by invoice date (unchanged query; now through `IGenericEntityService`) | unchanged |
 | `GeneratedAt` | `TimeProvider` (injected) | unchanged meaning |
@@ -82,9 +82,9 @@ spend. Contract test `Summary_Reader_Gets200_AndNoLogLineCarriesTheSpend` pins i
 
 Five more log sites wrote spend amounts: `FinanceRollupEndpoints.cs` (TotalSpend, utilization), `FinanceRollupService.cs` (TotalSpend, Budget,
 utilization) and `FinancialCalculationToolHandler.cs` (TotalSpend, Budget, RemainingBudget; TotalSpend; BudgetAmount). Found in passing; fixed in
-scope. They now log entity ids, invoice counts, budget-record counts and duration only. ArchTest `NoFinanceLogTemplate_NamesASpendAmount` fails on
-any `{TotalSpend`, `{Budget:C`, `{BudgetAmount`, `{RemainingBudget` or `{CurrentSpend` placeholder in `Services/Finance/**` and `Api/Finance/**`
-(non-comment lines); it fired on the three old files and passes on the fix; a control test proves it fires and stays quiet.
+scope. They now log entity ids, invoice counts, budget-record counts and duration only. ArchTest `NoFinanceLogTemplate_NamesASpendAmount` (widened
+in review round 1, below) fails on any money placeholder in a logger call in `Services/Finance/**` and `Api/Finance/**`; it fired on the three
+old files and passes on the fix; a control test proves it fires and stays quiet.
 
 ## Tests
 
@@ -111,3 +111,32 @@ Consumer tests unchanged and passing: `GetMatterFinanceTool*`, `MatterSummaryWor
 Release publish, uncompressed, against the base commit `b8e8c83389`: total 146,114,067 to 146,107,811 bytes (-6,256); `Sprk.Bff.Api.dll`
 31,319,552 to 31,313,920 (-5,632). Same file set; no package, endpoint or DI registration added (the summary's constructor takes
 `BillingDecisionRecorder` and `TimeProvider`, both already registered).
+
+After review round 1, against a fresh `origin/master` build (`f65b053081`, published from a `git archive` copy): total 146,225,219 to
+146,110,219 bytes (-115,000); `Sprk.Bff.Api.dll` 31,394,304 to 31,315,968 (-78,336); same file set. The branch is 67 commits behind master
+(merge base `54aee809e4`), so most of that difference is master work not on this branch, not task 198. Task 198's own change stays small: no
+package, endpoint or DI registration was added in round 1 either (one `internal` method and record struct on `FinanceRollupService`).
+
+## Review round 1 (Opus adversarial review)
+
+| Finding | Fix | Commit |
+|---|---|---|
+| F1: a matter with counted spend and no Budget row reported `BudgetVariance = -spend`, which the Copilot tool reads as "over budget" (its "no budget" branch needs Budget 0 and variance 0, and the tool comment wrongly said the service gave that) | `FinanceRollupService.QueryBudgetAsync` returns the sum and the Budget row count; the summary reports variance 0 when the count is 0 (`QueryBudgetTotalAsync` is now a private wrapper the rollup uses). Must-fire `GetSummary_CountedSpendAndNoBudgetRow_ReportsNoBudget_AndTheToolSaysSo` drives the real service into `GetMatterFinanceTool.BuildText` ("No budget is recorded for this matter."); `GetSummary_SpendAboveTheBudget_TheToolSaysOverBudget` covers the other side. Comments in the tool and `GetMatterFinanceToolContractTests` corrected | `407787240c` |
+| F2: the log guard matched five fixed placeholder spellings; `InvoiceTotalsService` logged `{Billed}` and `{LinesTotal}` (invoice amounts) | The warning now logs the invoice id and line count only. The scan reads every `.Log*(`/`.Log(` call in scope across lines, with the file's string constants it names, and fails on a placeholder whose name contains Spend, Amount, Budget, Total, Billed, Variance, Utilization or Velocity (any case) unless it ends in Count, Id, Ms or Mb. Control: must-fire `{TotalSpend:C}`, `{Budget}`, `{Spend:C}`, `{Billed}`, `{PendingSpend}`, `{BudgetVariance}` (via a const template); must-not-fire `{InvoiceCount}`, `{BudgetCount}`, `{BudgetId}`, `{BudgetMb}`, comments, `{{escaped}}` braces, interpolated non-log strings. Run against the old `InvoiceTotalsService`: fired with exactly `{Billed}` and `{LinesTotal}`; no other hit in scope | `e829c89660` |
+| Velocity returned unrounded (up to 28 places) | Rounded with `FinanceBaseValues.AsStoredPercent`, as the rollup's column holds it; `GetSummary_Velocity_IsRoundedAsTheRollupStoresIt` (400 vs 300: 33.33) | `407787240c` |
+| No pin for budget-only and In Review-only | `GetSummary_BudgetOnly_ReturnsNoData`, `GetSummary_InReviewOnly_ReturnsNoData` (pins of the current rule; they pass before and after) | `407787240c` |
+| Tool description said "first spend (an invoice)" | Now "its first approved invoice"; nothing else in the description changed | `407787240c` |
+| The summary route's catch logged an Error, with the exception, for a cancelled request | `catch (Exception ex) when (!cancellationToken.IsCancellationRequested)`, logging the exception type only (as the MCP tool, ADR-015); a real failure still answers 500. `Summary_CallerCancels_LogsNoError` | `6e8f71e93b` |
+| Docs: cache key and velocity text were wrong | `FinanceSummaryService` remarks and the architecture doc give the real key `tenant:{tenantId}:finance-summary:{matterId}:v2` (Redis adds its instance prefix); the doc says the rollup stores `velocity ?? 0` (0 when prior = 0) while the summary returns null, and that the summary's variance is 0 with no Budget row | docs commit |
+
+Fail-before for round 1: with the variance, velocity and catch lines put back as they were, the no-budget test, the velocity test and the
+cancel test fail; the other eight in the set pass. The widened scan failed on the unchanged `InvoiceTotalsService`.
+
+Known limits (K, not fixed):
+
+- **K1, 5-minute TTL.** The summary is cached for `FinanceSummaryCacheTtlMinutes` (default 5) with no invalidation, so an approval or a
+  budget edit can take up to 5 minutes to show. Accepted: the rollup's stored columns have the same kind of lag, and no caller has a tenant
+  claim and a trigger to invalidate on (see Cache).
+- **K2, fail closed when the writer identity is missing.** Counted invoices with no usable writer identity make the summary throw (route 500,
+  tool unavailable) rather than return a figure. Deliberate (EB-D-208): unknown spend must never read as "no financial data" or as a smaller
+  figure. A misconfigured writer setting shows as the shared reader's Warning naming the setting.

@@ -40,7 +40,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 
 3. **Extraction and persistence** (`InvoiceSubmissionProcessing` job, ebilling-r1 049): the submission job reads the invoice through `IInvoiceAi.ReadInvoiceAsync` (a Content Understanding custom analyzer; fail-closed), evaluates it, and its persister is the one writer that creates `sprk_invoice` and its lines. The legacy `InvoiceExtraction` job (`InvoiceExtractionJobHandler`, gpt-4o through a by-name playbook, `InvoiceAnalysisService.ExtractInvoiceFactsAsync`, `FinanceExtraction` / PB-013) was deleted by ebilling-r1 task 050b (D-71): nothing enqueues it, no handler is registered for it, and `FinanceOptions.ExtractionDeploymentName` / `InvoiceExtractionPlaybookId` are gone. A message of that type left on a queue now dead-letters as having no handler.
 
-4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceBaseValues.VelocityPercent` (`(current - prior) / prior * 100`; null when prior = 0). Called by the subgrid parent rollup web resource, the finance rollup routes and `SignalReevaluationJob`.
+4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceBaseValues.VelocityPercent` (`(current - prior) / prior * 100`), and the rollup stores `velocity ?? 0`: 0 when prior = 0. The finance summary computes the same figure, rounded to 2 places as the column holds it (`FinanceBaseValues.AsStoredPercent`), and returns null when prior = 0. Called by the subgrid parent rollup web resource, the finance rollup routes and `SignalReevaluationJob`.
 
 5. **Indexing** (`InvoiceIndexing` job): Embeds invoice content into `spaarke-invoices-dev` index (3072-dim `text-embedding-3-large` vectors) with contextual metadata header prepended to each chunk.
 
@@ -84,8 +84,8 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 - **sprk_spendsnapshot**: pre-computed aggregation; 5-field composite alternate key (no writer since task 197; see "Spend Snapshots and Spend Signals (retired)")
 - **sprk_spendsignal**: threshold alerts (no writer since task 197; no reader since task 198)
 
-**Budget variance**: positive = under budget; negative = over budget.
-**Velocity**: `(current month - prior month) / prior month * 100`. Null when prior = 0.
+**Budget variance**: positive = under budget; negative = over budget. The finance summary reports 0 when the matter has no Budget row (no budget is recorded, not over budget; task 198 review F1), while the rollup stores `budget - spend` (negative spend) there.
+**Velocity**: `(current month - prior month) / prior month * 100`. Null when prior = 0 (the rollup stores 0; the finance summary returns null).
 
 ---
 
@@ -109,7 +109,7 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 
 | Cache | Key Pattern | TTL | Invalidation |
 |-------|-------------|-----|-------------|
-| Finance summary (Redis) | `finance:summary:{matterId}` | 5 min (configurable via `FinanceOptions.FinanceSummaryCacheTtlMinutes`) | TTL only (`InvalidateSummaryAsync` has no caller). The summary reads base rows, not the rollup's stored columns, so the rollup path does not invalidate it (task 198). Key version 2 since task 198 |
+| Finance summary (Redis, `ITenantCache`) | `tenant:{tenantId}:finance-summary:{matterId}:v2` (Redis stores it under the configured instance prefix, e.g. `spaarke:`) | 5 min (configurable via `FinanceOptions.FinanceSummaryCacheTtlMinutes`) | TTL only (`InvalidateSummaryAsync` has no caller). The summary reads base rows, not the rollup's stored columns, so the rollup path does not invalidate it (task 198). Key version 2 since task 198 |
 | Lookup services (IMemoryCache) | By code field | 1 hour | Manual (`ClearCache`) |
 
 Per ADR-009: Redis-first with graceful degradation — cache failures are logged as warnings, never break functionality.
