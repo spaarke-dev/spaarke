@@ -1257,7 +1257,7 @@
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
-              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Project Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1, "renderer": "date"},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
 </layoutJson>
             </parameters>
           </customControl>
@@ -1266,7 +1266,7 @@
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
-              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Project Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1, "renderer": "date"},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
 </layoutJson>
             </parameters>
           </customControl>
@@ -1275,7 +1275,7 @@
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
-              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Project Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1, "renderer": "date"},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
 </layoutJson>
             </parameters>
           </customControl>
