@@ -8,7 +8,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Rigor | Model / effort |
 |-----|-------|-------|--------|--------------|----------|-------|----------------|
-| 001 | Characterize the Message send and the email attachment read (tests first) | 1 | 🔲 [open] | none | Group A | STANDARD | sonnet / high |
+| 001 | Characterize the Message send and the email attachment read (tests first) | 1 | ✅ [done] | none | Group A | STANDARD | sonnet / high |
 | 002 | Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync | 1 | 🔲 [open] | 001 | — | FULL | opus / high |
 | 003 | Communication attachment allow-list: policy split, client + server lists, parity guard (FR-12) | 1 | 🔲 [open] | none | Group A | FULL | sonnet / high |
 | 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — MERGE GATE #3880 | 1 | 🔲 [open] | 001, 002, 003 | — | FULL | opus / xhigh |
@@ -17,7 +17,7 @@
 | 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
 | 012 | PCF ConversationModal: upload, picker, open attachment (zip for the owner) | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
 | 013 | sprk_communicationconversationpage: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
-| 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | 🔲 [open] | none | Group A | STANDARD | opus / high |
+| 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | 🔄 [wip] | none | Group A | STANDARD | opus / high |
 | 021 | ADR-046 amendment, concise + full (FR-14) — main session only | 3 | 🔲 [open] | 020 (+ owner confirmation) | — (.claude/) | STANDARD | opus / high |
 | 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | 🔲 [open] | 021, 004 (merged) | — | FULL | opus / xhigh |
 | 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |

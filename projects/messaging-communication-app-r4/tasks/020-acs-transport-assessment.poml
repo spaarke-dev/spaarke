@@ -4,7 +4,7 @@
     <title>ACS transport assessment (FR-13) — owner confirmation gate</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>startable; OWNER CONFIRMATION GATE: tasks 021–024 start only after the owner confirms this assessment in writing</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new notes file (assessment) that gates code removal; no code changes.</rigor-reason>
     <model-tier>opus</model-tier>

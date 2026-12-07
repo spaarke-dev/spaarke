@@ -4,7 +4,7 @@
     <title>Characterize the Message send and the email attachment read (tests first)</title>
     <phase>1 BFF attachment foundations</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Tests-only task (tags testing, unit-test): pins current behaviour of existing code; no production file changes. Modifies tests/** so code-review + adr-check run regardless (root CLAUDE.md §8).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -105,7 +105,16 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Line numbers are from origin/master 7639101098; re-locate by symbol. Seeding proofs are not requested (characterization of existing behaviour). /test-diet at 090 decides which characterization tests are maintain-class (the thread-targeting and call-order ones should be, because 022 relies on them).</notes>
+  <notes>Line numbers are from origin/master 7639101098; re-locate by symbol. Seeding proofs are not requested (characterization of existing behaviour). /test-diet at 090 decides which characterization tests are maintain-class (the thread-targeting and call-order ones should be, because 022 relies on them).
+
+COMPLETED 2026-12-07. Two new test classes, 36 tests (10 Message send, 26 email attachment read); Services.Communication folder 2270/2270 green; no change under src/. Detail: notes/task-001-notes.md.
+- Pinned send order (matches design.md §4.2; the acceptance-criterion wording above put OwnDirectAfterContentAsync before enrichment, the code and design run it after): prepare record, transport send, record create, thread join + grant, enrichment, participant index, OwnDirectAfterContentAsync, communication-arrived. Not an escalation: the order is unchanged from the design.
+- A regarding record lands in its default thread only when the transport returns no thread id; with ACS the thread is keyed by the ACS id (pinned in the Acs-named tests).
+- Not characterizable: "never calls MessageAttachmentMaterializer" (not a CommunicationService dependency today; consequences pinned instead); participant index position (no-op without an indexer).
+- Throw sites: 10 in DownloadAndBuildAttachmentsAsync, each for SharedMailbox and User modes; count (150) and total-size (36,700,160 bytes) boundaries.
+- Known limits: K1 files not under a KEEP path (decided at 090 /test-diet); K2 Message rig duplicates part of DirectMessageRecipientStampTests harness; K3 ownDirect order marker keys on the owner step's debug log text.
+- Environment note (not a defect): the 4 ComposeReadFidelityHarnessSeamTests NumberingCharacterization_* tests fail in this worktree because the compose-corpus .docx fixtures are un-smudged Git LFS pointers; `git lfs pull` fixes it.
+rework: none task 001</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

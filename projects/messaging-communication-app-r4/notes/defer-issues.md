@@ -1,0 +1,9 @@
+# Deferred work and found issues — messaging-communication-app-r4
+
+Every row has a GitHub issue (label `messaging-communication-app-r4`). Rows are never removed; mark them resolved with the PR.
+
+| Id | Found | Issue | Summary | Failure scenario | Owner task | Status |
+|---|---|---|---|---|---|---|
+| D1 | 2026-12-07, task 020 | #3902 | Internal Message sends fail with 500 where ACS is not deployed (ACME) | A user on ACME replies in a conversation → `AcsServiceCollectionExtensions.cs:36-42` throws → 500 `CHANNEL_SEND_FAILED`, message not saved | 022 | open |
+| D2 | 2026-12-07, task 020 | #3903 | Send failure returns raw `ex.Message` in ProblemDetails (`CommunicationService.cs:1134`, `MessagingChannelSender.cs:105,123`) | Client sees the config key name or an upstream 401 message (information disclosure, ADR-019) | 004 or 022 (service catch); 023 (sender sites) | open |
+| D3 | 2026-12-07, task 020 | #3904 | Stale thread-key comments; deployment guide missing ACS settings; form timeline anchored on `sprk_acsthreadid` | After the native channel ships, new messages have no `sprk_acsthreadid` → empty form anchor | 022/023 | open |
