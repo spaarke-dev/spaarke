@@ -90,9 +90,10 @@ public class CachedAccessDataSource : IAccessDataSource
     internal static readonly TimeSpan ResourceAccessTtl = TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// The oldest a batch miss's Dataverse read (its <see cref="AccessSnapshot.CachedAt"/>) may be when the batch ends for
-    /// the answer to be STORED (#3730 review pass 2, K1). An older answer is still returned to its request; it is only not
-    /// cached. See the remarks on <see cref="GetUserAccessManyAsync"/>.
+    /// The oldest a batch miss's Dataverse read (its <see cref="AccessSnapshot.CachedAt"/>) may be when its answer is
+    /// reported for the answer to be STORED (#3730 review pass 2, K1): as each read completes for a source that streams its
+    /// answers (so about zero), when the batch ends for one that does not. An older answer is still returned to its
+    /// request; it is only not cached. See the remarks on <see cref="GetUserAccessManyAsync"/>.
     /// </summary>
     internal static readonly TimeSpan MaxBatchMissAgeToCache = TimeSpan.FromSeconds(1);
 

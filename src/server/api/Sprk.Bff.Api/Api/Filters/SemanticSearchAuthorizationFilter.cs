@@ -1132,8 +1132,16 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// fault become a denial or an unhandled error. The caller's own cancellation still propagates. Answered = false for both a
     /// timeout and a fault.
     /// </summary>
-    private async Task<(bool Answered, T? Answer)> ReadOrNoAnswerAsync<T>(
-        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, CancellationToken cancellationToken)
+    private Task<(bool Answered, T? Answer)> ReadOrNoAnswerAsync<T>(
+        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, CancellationToken cancellationToken) =>
+        ReadOrNoAnswerAsync(read, limit, clock, _logger, cancellationToken);
+
+    /// <summary>
+    /// The instance <c>ReadOrNoAnswerAsync</c> for a caller with no filter instance (the record search's page check, GitHub #3701):
+    /// a fault of the read is "no answer", the caller's own cancellation propagates.
+    /// </summary>
+    internal static async Task<(bool Answered, T? Answer)> ReadOrNoAnswerAsync<T>(
+        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, ILogger? logger, CancellationToken cancellationToken)
     {
         try
         {
@@ -1145,7 +1153,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Semantic search: an access check faulted; treated as unanswered (fail closed)");
+            logger?.LogWarning(ex, "Semantic search: an access check faulted; treated as unanswered (fail closed)");
             return (false, default);
         }
     }

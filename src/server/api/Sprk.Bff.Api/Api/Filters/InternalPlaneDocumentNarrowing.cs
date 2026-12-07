@@ -286,10 +286,10 @@ internal static class InternalPlaneDocumentNarrowing
     /// <summary>
     /// True unless the request's caller is a resolved INTERNAL systemuser: the externality rule of
     /// <c>ExternalCallerCommunicationGuard.IsExternalCallerAsync</c> (flagged <c>sprk_isexternal</c>, unresolved, or no
-    /// principal is external), applied over the same two resolvers. It is not called from here because non-AI code may not
-    /// depend on <c>Services.Ai.Handlers.Dataverse</c> (ArchTest D-66). Under this helper's fault policy the guard's
-    /// "lookup-failed throws" and "unresolved is external" give the same answer, so a lookup that fails (an unresolved
-    /// <c>lookup-failed</c>, a throw, or a resolver that cannot be resolved) counts as external and the narrowing applies.
+    /// principal is external), taken from <see cref="CallerExternality.ClassifyCallerAsync"/>, the one definition of it. Under
+    /// this helper's fault policy that definition's "lookup-failed throws" and "unresolved is external" give the same
+    /// answer, so a lookup that fails (an unresolved <c>lookup-failed</c>, a throw, or a resolver that cannot be resolved)
+    /// counts as external and the narrowing applies.
     /// </summary>
     internal static async Task<bool> IsExternalOrUnknownCallerAsync(
         HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct) =>
@@ -303,18 +303,21 @@ internal static class InternalPlaneDocumentNarrowing
     /// applies to both of the last two, so nothing a failed lookup could have shown is served; only a caller that reports
     /// "could not check" separately from "hidden" reads the difference.
     /// </summary>
-    /// <remarks>Both resolvers are taken from the request's services before the first await, so a lookup abandoned at a time
-    /// limit never reaches back into a request scope that may have ended.</remarks>
+    /// <remarks>Both resolvers and the principal are taken from the request before the first await, so a lookup abandoned at a
+    /// time limit never reaches back into a request scope that may have ended. The rule itself is
+    /// <see cref="CallerExternality.ClassifyCallerAsync"/>; a throw from it (a failed lookup, a resolver fault) is
+    /// <see cref="CallerExternalityState.Unknown"/> here. The narrowing sits outside the AI namespace but may use
+    /// <c>Services.Ai.Context</c>: ArchTest D-66 forbids only <c>Services.Ai.Handlers.Dataverse</c> from non-AI code.</remarks>
     internal static async Task<CallerExternalityState> ClassifyCallerAsync(
         HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct)
     {
-        ICallerSystemUserResolver callers;
-        ISystemUserIdentityResolver identities;
+        Task<CallerExternalityVerdict> classifying;
         try
         {
             var services = httpContext.RequestServices;
-            callers = services.GetRequiredService<ICallerSystemUserResolver>();
-            identities = services.GetRequiredService<ISystemUserIdentityResolver>();
+            var callers = services.GetRequiredService<ICallerSystemUserResolver>();
+            var identities = services.GetRequiredService<ISystemUserIdentityResolver>();
+            classifying = CallerExternality.ClassifyCallerAsync(httpContext.User, callers, identities, ct);
         }
         catch (Exception ex)
         {
@@ -324,23 +327,8 @@ internal static class InternalPlaneDocumentNarrowing
 
         try
         {
-            var resolution = await callers.ResolveAsync(httpContext.User, ct).ConfigureAwait(false);
-            if (!resolution.IsResolved
-                && string.Equals(resolution.UnresolvedReason, CallerExternality.LookupFailedReason, StringComparison.Ordinal))
-            {
-                // The resolver swallowed a fault: the caller was not found because the lookup failed, not because no row exists.
-                LogExternalityUnknown(logger, null, surface);
-                return CallerExternalityState.Unknown;
-            }
-
-            if (!resolution.IsResolved || !Guid.TryParse(resolution.SystemUserId, out var systemUserId))
-            {
-                return CallerExternalityState.External;
-            }
-
-            return await identities.IsExternalAsync(systemUserId, ct).ConfigureAwait(false)
-                ? CallerExternalityState.External
-                : CallerExternalityState.Internal;
+            var verdict = await classifying.ConfigureAwait(false);
+            return verdict.IsExternal ? CallerExternalityState.External : CallerExternalityState.Internal;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

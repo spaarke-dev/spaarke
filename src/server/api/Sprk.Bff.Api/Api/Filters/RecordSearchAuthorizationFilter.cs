@@ -709,11 +709,12 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
 
                 checksSpent++;
 
-                var (inTime, snapshot) = await SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(
+                // A check that throws is "no answer", as for the document search: the row is withheld and announced, not a 500.
+                var (inTime, snapshot) = await SemanticSearchAuthorizationFilter.ReadOrNoAnswerAsync(
                     token => authorizationService.GetCallerRecordAccessAsync(
                         callerObjectId, entitySetName, recordId, callerToken, token),
                     SemanticSearchAuthorizationFilter.DocumentIdsCheckTimeLimit - clock.GetElapsedTime(checksStarted),
-                    clock, cancellationToken);
+                    clock, logger, cancellationToken);
 
                 if (!inTime || snapshot is null)
                 {

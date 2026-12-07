@@ -128,6 +128,39 @@ public sealed class Issue3701_RecordSearchAccessTimeLimitTests
     }
 
     [Fact]
+    public async Task RestRecordSearch_WhenACheckThrows_IsStillA200_WithNoRowsAndTheAccessCheckUnavailableWarning()
+    {
+        // Second review: a check that THROWS (rather than answering with a faulted snapshot) used to end the whole request in a 500.
+        // It is "no answer", as for the document search: the row is withheld and announced, and the fault's text is never sent.
+        await using var host = await SearchToolsHost.StartAsync();
+        host.Access.ThrowOnRecordCalls = new HttpRequestException("dataverse unreachable");
+        host.RecordIndex.Returns(Record(Guid.NewGuid(), "SECRET-ONE"));
+
+        var rest = await host.RestRecordsAsync(RecordsBody()).WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0, "fail closed: a record whose check threw is not served");
+        rest.Body.GetProperty("metadata").GetProperty("totalCount").GetInt32().Should().Be(0);
+        WarningCodes(rest.Body).Should().Equal([SearchWarningCode.AccessCheckUnavailable]);
+        rest.Body.GetRawText().Should().NotContain("SECRET").And.NotContain("dataverse unreachable");
+    }
+
+    [Fact]
+    public async Task McpFindRecords_WhenEveryCheckThrows_IsA503ErrorThatSaysTheCheckDidNotRun()
+    {
+        await using var host = await SearchToolsHost.StartAsync();
+        host.Access.ThrowOnRecordCalls = new HttpRequestException("dataverse unreachable");
+        host.RecordIndex.Returns(Record(Guid.NewGuid(), "SECRET-ONE"));
+
+        var result = await host.CallToolAsync(RecordsTool, new { query = "acme" }).WaitAsync(Guard);
+
+        IsError(result).Should().BeTrue(result.GetRawText());
+        Code(result).Should().Be(SearchWarningCode.AccessCheckUnavailable);
+        Status(result).Should().Be(503);
+        result.GetRawText().Should().NotContain("SECRET");
+    }
+
+    [Fact]
     public async Task RestRecordSearch_WhenAFaultedCheckStillGrantsRead_ServesTheRow_WithNoWarning()
     {
         var (host, _, held) = await StartAsync();
