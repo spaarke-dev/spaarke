@@ -57,6 +57,15 @@ jest.mock('@spaarke/ui-components', () => {
       catalog.find(c => c.entityType === entityType),
     nullRecordNumberWhenTargetHasNone: jest.fn(),
     updateChildRecordViaBff: jest.fn().mockResolvedValue(undefined),
+    // Task 158 fix round 1 (finding 3): the status change the Confirm goes through, and the real 409 refile_unfinished
+    // test and error type (from TS source).
+    changeCommunicationStatusViaBff: jest.fn().mockResolvedValue({ documentsLeftBehind: 0 }),
+    isRefileUnfinished: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter'
+    ).isRefileUnfinished,
+    ChildRecordWriteError: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter'
+    ).ChildRecordWriteError,
     // spaarke-modal-system P7 task 090 (FR-11/FR-18): CommunicationConnectionsApp.tsx
     // imports OOB_MODAL_SIZES from `@spaarke/ui-components` for its
     // navigateTo calls (handleCreateType / handleRecordNumberClick). Mirror
@@ -78,7 +87,7 @@ jest.mock('@spaarke/ui-components', () => {
   };
 });
 
-import { applyResolverFields } from '@spaarke/ui-components';
+import { applyResolverFields, changeCommunicationStatusViaBff, ChildRecordWriteError } from '@spaarke/ui-components';
 import { CommunicationConnectionsApp } from '../CommunicationConnections/CommunicationConnectionsApp';
 
 // -----------------------------------------------------------------------------
@@ -735,5 +744,59 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       entityId: MATTER_ID,
     });
     expect(navOptions).toMatchObject({ target: 2 });
+  });
+
+  // ---------------------------------------------------------------------------
+  // spaarkeai-word-add-in-r1 task 158 fix round 1 (finding 3): the Confirm's status change, as the review panel has it.
+  // ---------------------------------------------------------------------------
+  describe("the Confirm's status change (task 158 fix round 1, finding 3)", () => {
+    const statusChange = changeCommunicationStatusViaBff as unknown as jest.Mock;
+
+    async function confirmTheSuggestedMatter(matterId: string): Promise<void> {
+      const { context } = buildContext({ provenance: suggestedMatterProvenance(matterId), readable: {} });
+      renderApp(context);
+      fireEvent.click(await screen.findByTestId('cc-lookup'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await waitFor(() => expect(statusChange).toHaveBeenCalledTimes(1));
+    }
+
+    beforeEach(() => {
+      statusChange.mockReset();
+    });
+
+    it("shows the documents the Confirm left behind, in the review panel's words", async () => {
+      statusChange.mockResolvedValue({ documentsLeftBehind: 2 });
+
+      await confirmTheSuggestedMatter('dddddddd-dddd-4ddd-8ddd-ddddddddddd1');
+
+      expect(await screen.findByTestId('cc-left-behind-notice')).toHaveTextContent(
+        'Confirmed. 2 documents from this email stayed where they were, because you cannot change them.'
+      );
+      expect(statusChange.mock.calls[0][3]).toBe(100000000);
+    });
+
+    it('a 409 refile_unfinished is no refusal: the slot stands confirmed, with the still-filing warning', async () => {
+      statusChange.mockResolvedValue({ documentsLeftBehind: null, documentsStillFiling: true });
+
+      await confirmTheSuggestedMatter('dddddddd-dddd-4ddd-8ddd-ddddddddddd2');
+
+      expect(await screen.findByTestId('cc-still-filing-warning')).toHaveTextContent(
+        'Confirmed. Some documents from this email are still being filed.'
+      );
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+    });
+
+    it.each([
+      [403, 'child_record.denied', 'dddddddd-dddd-4ddd-8ddd-ddddddddd403'],
+      [409, 'record_owner.unsettled', 'dddddddd-dddd-4ddd-8ddd-ddddddddd409'],
+    ])('a refusal (%i %s) shows the error and rolls the slot back to unconfirmed', async (status, reasonCode, id) => {
+      statusChange.mockRejectedValue(new ChildRecordWriteError('The status was refused.', status, reasonCode));
+
+      await confirmTheSuggestedMatter(id);
+
+      expect(await screen.findByText('The status was refused.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+      expect(screen.queryByTestId('cc-still-filing-warning')).toBeNull();
+    });
   });
 });

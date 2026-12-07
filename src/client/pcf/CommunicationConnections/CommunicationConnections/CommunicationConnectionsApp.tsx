@@ -69,6 +69,8 @@ import {
   type Connection,
   applyRegardingSelection,
   advanceAssociationStatus,
+  leftBehindNotice,
+  STILL_FILING_WARNING,
   persistOverrideReason,
   unlinkRegarding,
   type IResolverWriteContext,
@@ -473,6 +475,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   const [primaryField, setPrimaryField] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Task 158 fix round 1 (finding 3): the Confirm's left-behind count and its "still being filed" warning.
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [warning, setWarning] = React.useState<string | null>(null);
 
   // ── Card source of truth: the PRIMARY FILED ASSOCIATION (task 132 / UAT R5) ──
   // The on-form card sources its Regarding Number + Name from the primary FILED
@@ -530,14 +535,27 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   const [overrideConn, setOverrideConn] = React.useState<Connection | null>(null);
   const [overrideReason, setOverrideReason] = React.useState('');
 
-  /** Advance status to Resolved when every review slot is now confirmed. */
+  /**
+   * Advance status to Resolved when every review slot is now confirmed. Answers whether the slots stand confirmed: false
+   * when the BFF refused the status (the error is shown). Task 158 fix round 1 (finding 3): the documents the reviewer
+   * could not change are counted, and a 409 `refile_unfinished` (saved, some documents still being filed) is no refusal —
+   * the same copy as the review panel.
+   */
   const maybeAdvanceStatus = React.useCallback(
-    async (nextConfirmed: Set<string>): Promise<void> => {
-      if (reviewSlots.length === 0) return;
+    async (nextConfirmed: Set<string>): Promise<boolean> => {
+      if (reviewSlots.length === 0) return true;
       const allConfirmed = reviewSlots.every(c => nextConfirmed.has(c.field));
-      if (!allConfirmed) return;
+      if (!allConfirmed) return true;
       const res = await advanceAssociationStatus(writeCtx);
-      if (!res.success) setError(res.error ?? 'Could not update the association status.');
+      if (!res.success) {
+        setError(res.error ?? 'Could not update the association status.');
+        return false;
+      }
+      if (typeof res.documentsLeftBehind === 'number' && res.documentsLeftBehind > 0) {
+        setNotice(leftBehindNotice(res.documentsLeftBehind));
+      }
+      if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
+      return true;
     },
     [reviewSlots, writeCtx]
   );
@@ -546,6 +564,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     async (field: string, selection: IRegardingSelection): Promise<void> => {
       setBusy(true);
       setError(null);
+      setNotice(null);
+      setWarning(null);
       try {
         const res = await applyRegardingSelection(writeCtx, selection);
         if (!res.success) {
@@ -554,7 +574,11 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         }
         const next = new Set(confirmedFields).add(field);
         setConfirmedFields(next);
-        await maybeAdvanceStatus(next);
+        if (!(await maybeAdvanceStatus(next))) {
+          // Fix round 1 (finding 3): a refused status leaves the slot unconfirmed.
+          setConfirmedFields(confirmedFields);
+          return;
+        }
         await refreshForm();
         setReloadKey(k => k + 1);
       } catch (err) {
@@ -582,6 +606,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       void (async () => {
         setBusy(true);
         setError(null);
+        setNotice(null);
+        setWarning(null);
         const next = new Set(confirmedFields);
         // Writes are additive (all typed lookups survive), but the denormalized
         // primary follows the LAST write. `conns` arrive in SLOT_META priority
@@ -601,7 +627,11 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
             next.add(conn.field);
           }
           setConfirmedFields(next);
-          await maybeAdvanceStatus(next);
+          if (!(await maybeAdvanceStatus(next))) {
+            // Fix round 1 (finding 3): a refused status leaves the slots unconfirmed.
+            setConfirmedFields(confirmedFields);
+            return;
+          }
           await refreshForm();
           setReloadKey(k => k + 1);
         } catch (err) {
@@ -812,6 +842,20 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         <div className={s.errorWrap}>
           <MessageBar intent="error">
             <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+      {warning && (
+        <div className={s.errorWrap}>
+          <MessageBar intent="warning" data-testid="cc-still-filing-warning">
+            <MessageBarBody>{warning}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+      {notice && (
+        <div className={s.errorWrap}>
+          <MessageBar intent="info" data-testid="cc-left-behind-notice">
+            <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
         </div>
       )}
