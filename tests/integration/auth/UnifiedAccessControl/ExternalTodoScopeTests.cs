@@ -2181,6 +2181,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             return Task.FromResult(LiveParents);
         }
 
+        /// <summary>D-58 review F1: the roots known NOT to be secure, when a test sets them (every other root then counts as
+        /// secure). <see langword="null"/>: the real read (a test that sets nothing never reaches it).</summary>
+        public HashSet<(ExternalGrantRootType Root, Guid Id)>? NonSecureRoots { get; set; }
+
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            NonSecureRoots is { } open
+                ? Task.FromResult(new NonSecureRootsRead(roots.Where(open.Contains).ToHashSet()))
+                : base.GetNonSecureRootsAsync(roots, ct);
+
         /// <summary>uac-r2 task 191h fix round 1: what the external visibility write gate answers (Readable unless a test says so;
         /// the gate itself is pinned by <c>ExternalListVisibilityTests</c> over the real predicate).</summary>
         public ExternalDataService.LiveParentDecision ExternalVisibility { get; set; } = ExternalDataService.LiveParentDecision.Readable;
@@ -2306,6 +2316,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             ThrowOnLookup = false;
             LiveParents = ExternalDataService.LiveParentDecision.Readable;
             LiveParentChecks = 0;
+            NonSecureRoots = null;
             ExternalVisibility = ExternalDataService.LiveParentDecision.Readable;
             ExternalVisibilityChecks = 0;
             UpdateCallCount = 0;

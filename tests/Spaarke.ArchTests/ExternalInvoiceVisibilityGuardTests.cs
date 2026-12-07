@@ -217,6 +217,7 @@ public class ExternalInvoiceVisibilityGuardTests
         $"{typeof(ExternalModuleDataEndpoints).FullName}::ExecuteScopedFetchCoreAsync",       // (a) the invoices module fetch
         $"{typeof(ExternalMessageEndpoints).FullName}::EvaluateRecordGateAsync",              // (b) an invoice thread's gate
         $"{typeof(ExternalProjectDataEndpoints).FullName}::RightsForInvoiceAsync",            // (b′) delete-own of a document under an invoice
+        $"{typeof(ExternalProjectDataEndpoints).FullName}::InvoiceParentsReadableAsync",      // (b′) the same, for a list's invoice parents together (D-58 review F3)
         $"{typeof(ExternalInvoiceSubmissionEndpoints).FullName}::ListAsync",                   // (c) the submission list
         $"{typeof(ExternalInvoiceSubmissionAuthorizationFilter).FullName}::DecideReadOneAsync", // (c) the submission read
         $"{typeof(ExternalInvoiceSubmissionAuthorizationFilter).FullName}::DecideInvoiceFilesAsync", // task 093: the firm file gate
