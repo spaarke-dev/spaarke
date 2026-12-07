@@ -71,7 +71,7 @@ public sealed partial class AssignedAccessWriterTriggerTests : TypedToolHandlerT
         Mock<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>? identityOverride = null,
         bool queueFails = false, Action<ExternalGrantRootType, Guid>? alsoAssign = null,
         Microsoft.Extensions.Logging.ILoggerProvider? logs = null,
-        Func<Guid, string, Guid, Task<AccessRights?>>? makerRights = null)
+        Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>>? makerRights = null)
     {
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
@@ -132,7 +132,7 @@ public sealed partial class AssignedAccessWriterTriggerTests : TypedToolHandlerT
             // Create-latency item 4: the maker's effective-rights read (app-only). Unknown unless a test answers it, so the maker
             // is granted in the request as before.
             services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
-            services.AddSingleton(MakerRightsReads(makerRights ?? ((_, _, _) => Task.FromResult<AccessRights?>(null))).Object);
+            services.AddSingleton(MakerRightsReads(makerRights ?? ((_, _, _, _) => Task.FromResult<AccessRights?>(null))).Object);
         }));
     }
 

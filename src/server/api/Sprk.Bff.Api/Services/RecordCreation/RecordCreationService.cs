@@ -2534,12 +2534,18 @@ internal sealed partial class RecordCreationService
             onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact));
 
     /// <summary>
+    /// How long the create waits for the maker's rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The read
+    /// fails closed: when it outlasts this, the maker is granted in the request, so a slow read costs at most this much on top
+    /// of the grant it could have skipped.
+    /// </summary>
+    internal static readonly TimeSpan MakerRightsReadTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// Create-latency item 4: the maker's effective rights on the new row (one app-only
     /// <see cref="IDataverseRecordShareService.GetPrincipalRightsOrUnknownAsync"/>), returned only when they include every right
     /// of <see cref="AssignedAccessMaterializer.CollaborateMask"/>; otherwise <see langword="null"/>. Fails closed to
     /// <see langword="null"/> (the inline grant runs): no root type, no service in this host, an unknown answer, a refusal
-    /// (answered as no rights), a missing right, a fault, or a read that outlasts
-    /// <see cref="AssignedAccessCreateGrantJobHandler.EnqueueTimeout"/>.
+    /// (answered as no rights), a missing right, a fault, or a read that outlasts <see cref="MakerRightsReadTimeout"/>.
     /// </summary>
     private async Task<AccessRights?> MakerHoldsTheShareRightsAsync(string table, Guid id, Guid maker)
     {
@@ -2552,7 +2558,7 @@ internal sealed partial class RecordCreationService
             if (scope.ServiceProvider.GetService<IDataverseRecordShareService>() is not { } shares)
                 return null;
 
-            using var timeout = new CancellationTokenSource(AssignedAccessCreateGrantJobHandler.EnqueueTimeout);
+            using var timeout = new CancellationTokenSource(MakerRightsReadTimeout);
             var entitySet = ExternalGrantRoot.BindFor(rootType).EntitySet;
             if (await shares.GetPrincipalRightsOrUnknownAsync(maker, entitySet, id, timeout.Token).ConfigureAwait(false) is not { } rights)
                 return null;

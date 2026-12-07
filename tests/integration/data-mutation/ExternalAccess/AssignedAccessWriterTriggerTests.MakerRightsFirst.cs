@@ -21,7 +21,8 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 /// Every other answer grants inline, as before. Driven over the Office quick-create host and the REAL materializer.
 /// </summary>
 /// <remarks>The rights read is Dataverse's own evaluation (roles, teams, shares); here it is answered by a double. "The maker's rights
-/// at return" (the 049b promise) is modelled as the answered role rights plus Read when the harness holds the maker's share.</remarks>
+/// at return" (the 049b promise) is modelled as the answered role rights plus Read when the harness holds the maker's share; the skip
+/// test answers from a role table and the harness's shares (<see cref="RightsFromTheTables"/>) and re-derives them at return.</remarks>
 public sealed partial class AssignedAccessWriterTriggerTests
 {
     private const AccessRights ShareRights =
@@ -31,21 +32,42 @@ public sealed partial class AssignedAccessWriterTriggerTests
     private readonly List<(Guid Principal, string EntitySet, Guid RecordId)> _makerRightsReads = new();
 
     /// <summary>The app-only share service of the Office host: only the effective-rights read is answered; any other use fails.</summary>
-    private Mock<IDataverseRecordShareService> MakerRightsReads(Func<Guid, string, Guid, Task<AccessRights?>> answer)
+    private Mock<IDataverseRecordShareService> MakerRightsReads(Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>> answer)
     {
         var shares = new Mock<IDataverseRecordShareService>(MockBehavior.Strict);
         shares.Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .Returns((Guid principal, string set, Guid id, CancellationToken _) =>
+            .Returns((Guid principal, string set, Guid id, CancellationToken ct) =>
             {
                 lock (_makerRightsReads)
                     _makerRightsReads.Add((principal, set, id));
-                return answer(principal, set, id);
+                return answer(principal, set, id, ct);
             });
         return shares;
     }
 
-    private static Func<Guid, string, Guid, Task<AccessRights?>> Answers(AccessRights? rights) =>
-        (_, _, _) => Task.FromResult(rights);
+    private static Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>> Answers(AccessRights? rights) =>
+        (_, _, _, _) => Task.FromResult(rights);
+
+    /// <summary>The maker's role-depth rights on <c>sprk_matter</c>, by the systemuser the read asks about (Dataverse's role table).</summary>
+    private readonly Dictionary<Guid, AccessRights> _roleRights = new();
+
+    /// <summary>The Dataverse share-mask bits and the rights they carry.</summary>
+    private static readonly (string Name, AccessRights Right)[] ShareBits =
+    [
+        ("ReadAccess", AccessRights.Read), ("WriteAccess", AccessRights.Write), ("AppendAccess", AccessRights.Append),
+        ("AppendToAccess", AccessRights.AppendTo), ("ShareAccess", AccessRights.Share), ("DeleteAccess", AccessRights.Delete),
+    ];
+
+    /// <summary>
+    /// A principal's effective rights on a matter as the tables stand when called: the role table plus the rights of any share the
+    /// harness holds for <paramref name="linkedUser"/>. In this host the caller's systemuser (the read's principal) and the maker's
+    /// contact's linked user (the share's principal) are separate ids that stand for one person.
+    /// </summary>
+    private AccessRights RightsFromTheTables(Guid principal, Guid linkedUser, Guid id) =>
+        _roleRights.GetValueOrDefault(principal)
+        | ShareBits.Where(b => ((_h.Shares.MaskOf("sprk_matter", id, DataversePrincipalRef.User(linkedUser)) ?? 0)
+                & RecordShareLevels.MaskForRightsCsv(b.Name)) != 0)
+            .Aggregate(AccessRights.None, (rights, b) => rights | b.Right);
 
     /// <summary>The maker's rights when the create returns: the role rights Dataverse answered, plus Read when the maker holds a
     /// share of the new row (the harness's share table).</summary>
@@ -55,7 +77,7 @@ public sealed partial class AssignedAccessWriterTriggerTests
             : AccessRights.None);
 
     private async Task<(Guid CreatedId, int ShareWritesForMaker)> CreateMatterForItsMakerAsync(
-        Guid makersContact, Guid makerUser, Func<Guid, string, Guid, Task<AccessRights?>> rights, bool queueFails = false,
+        Guid makersContact, Guid makerUser, Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>> rights, bool queueFails = false,
         Microsoft.Extensions.Logging.ILoggerProvider? logs = null, Action<ExternalGrantRootType, Guid>? alsoAssign = null)
     {
         var created = new List<(string Table, Guid Id)>();
@@ -79,19 +101,21 @@ public sealed partial class AssignedAccessWriterTriggerTests
     {
         var (makersContact, makerUser) = _h.LinkedContact();
         var logs = new Sprk.Bff.Api.Tests.Auth.SpeAdmin.RecordingLoggerProvider();
+        var maker = OfficeQuickCreateWorld.FieldsCaller;
         var held = ShareRights | AccessRights.Delete;
+        _roleRights[maker] = held; // role depth: the maker's roles already give a superset of the share
 
-        var (createdId, makerWrites) = await CreateMatterForItsMakerAsync(makersContact, makerUser, Answers(held), logs: logs);
+        var (createdId, makerWrites) = await CreateMatterForItsMakerAsync(
+            makersContact, makerUser, (principal, _, id, _) => Task.FromResult<AccessRights?>(RightsFromTheTables(principal, makerUser, id)),
+            logs: logs);
 
         _makerRightsReads.Should().ContainSingle().Which.Should().Be(
-            (OfficeQuickCreateWorld.FieldsCaller, "sprk_matters", createdId), "one app-only read, for the maker, on the new row");
+            (maker, "sprk_matters", createdId), "one app-only read, for the maker, on the new row");
         _inlinePasses.Should().Be(0, "the maker already holds the share's rights and the full pass is queued");
         makerWrites.Should().Be(0);
         _h.Store.RowsOf(createdId, makersContact).Should().BeEmpty("the queued pass writes the maker's ledger row");
-        // 049b, not circular: a skip requires every right of the exact share mask, and Read is one of them; the rights Dataverse
-        // answered (nothing was added here) carry it.
-        RecordShareLevels.CanRead(AssignedAccessMaterializer.CollaborateMask).Should().BeTrue("the share mask a skip requires includes Read");
-        held.Should().HaveFlag(AccessRights.Read, "the maker can open the row on the rights Dataverse answered");
+        // 049b, derived from the tables as they stand at return (role table and written shares), not from the answer given.
+        RightsFromTheTables(maker, makerUser, createdId).Should().HaveFlag(AccessRights.Read, "the maker can open the row when the create returns");
 
         var skip = logs.Lines.Where(l => l.Message.Contains("MakerGrantSkipped", StringComparison.Ordinal)).Should().ContainSingle().Subject;
         skip.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
@@ -146,10 +170,10 @@ public sealed partial class AssignedAccessWriterTriggerTests
     public async Task MakerGrant_Runs_WhenTheRightsAreNotProven(UnprovenRights answer)
     {
         var (makersContact, makerUser) = _h.LinkedContact();
-        Func<Guid, string, Guid, Task<AccessRights?>> rights = answer switch
+        Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>> rights = answer switch
         {
             UnprovenRights.Unknown => Answers(null),
-            UnprovenRights.Faulted => (_, _, _) => Task.FromException<AccessRights?>(new HttpRequestException("Simulated fault.")),
+            UnprovenRights.Faulted => (_, _, _, _) => Task.FromException<AccessRights?>(new HttpRequestException("Simulated fault.")),
             _ => Answers(AccessRights.None),
         };
 
@@ -159,6 +183,40 @@ public sealed partial class AssignedAccessWriterTriggerTests
         _inlinePasses.Should().Be(1, "an unproven answer is not held: the maker is granted in the request");
         _h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser)).Should().NotBeNull();
         RightsAtReturn(AccessRights.None, "sprk_matter", createdId, makerUser).Should().HaveFlag(AccessRights.Read, "049b: the maker can open the row");
+    }
+
+    /// <summary>
+    /// Review K2: the rights read has its own short timeout (<see cref="Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.MakerRightsReadTimeout"/>,
+    /// 2 s) and fails closed: a read that does not answer in time is cancelled and the maker is granted in the request.
+    /// </summary>
+    [Fact]
+    public async Task MakerGrant_Runs_WhenTheRightsReadTimesOut()
+    {
+        var (makersContact, makerUser) = _h.LinkedContact();
+        TimeSpan? cancelledAfter = null;
+
+        var (createdId, makerWrites) = await CreateMatterForItsMakerAsync(makersContact, makerUser, async (_, _, _, ct) =>
+        {
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct); // Dataverse does not answer
+                return ShareRights;
+            }
+            catch (OperationCanceledException)
+            {
+                cancelledAfter = waited.Elapsed;
+                throw;
+            }
+        });
+
+        cancelledAfter.Should().NotBeNull("the read is cancelled, not waited out");
+        cancelledAfter!.Value.Should().BeGreaterThan(TimeSpan.FromSeconds(1.5)).And.BeLessThan(TimeSpan.FromSeconds(4.5),
+            "the read's own 2 s timeout, not the 5 s enqueue timeout");
+        _inlinePasses.Should().Be(1, "a timed-out read is not held: the maker is granted in the request");
+        makerWrites.Should().BeGreaterThan(0);
+        _h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser)).Should().NotBeNull();
+        _queued.Should().ContainSingle("the full pass is still queued");
     }
 
     /// <summary>
@@ -182,14 +240,15 @@ public sealed partial class AssignedAccessWriterTriggerTests
     }
 
     /// <summary>
-    /// A maker flagged external on a Restricted record: eligibility still decides. When the rights are not proven the inline pass
-    /// runs and the Restricted rule gives the external maker no share; when they are held the skip writes
-    /// nothing at all — a skip never grants.
+    /// Must not fire (uac-r2 ruling on 4e, option a: a skip never grants and eligibility still decides). A maker flagged external on a
+    /// Restricted record gets no share on either path: not from the inline pass when the rights are unproven, not from a skip when
+    /// they are held, and not from the queued pass afterwards. The BFF's own access check (the accessible-record composition for the
+    /// maker's contact) gives the maker nothing on the row.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task MakerGrant_ForAMakerFlaggedExternal_OnARestrictedRecord_EligibilityStillDecides(bool rightsHeld)
+    public async Task MakerGrant_ForAMakerFlaggedExternal_OnARestrictedRecord_NoShareOnEitherPath_AndTheBffAccessCheckGivesNothing(bool rightsHeld)
     {
         var (makersContact, makerUser) = _h.LinkedContact(isExternal: true);
         _h.SystemUser(isExternal: true, id: makerUser);
@@ -199,19 +258,19 @@ public sealed partial class AssignedAccessWriterTriggerTests
         var (createdId, makerWrites) = await CreateMatterForItsMakerAsync(
             makersContact, makerUser, Answers(rightsHeld ? ShareRights : null), alsoAssign: restricted);
 
-        makerWrites.Should().Be(0, "an external maker on a Restricted record is never shared, inline or skipped");
-        _h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser)).Should().BeNull();
-        _h.Grants.WriteCount.Should().Be(0);
+        makerWrites.Should().Be(0, "an external maker on a Restricted record is never shared in the request, inline or skipped");
+        _inlinePasses.Should().Be(rightsHeld ? 0 : 1, rightsHeld ? "the skip ran no pass" : "the unproven rights ran the inline pass");
         if (rightsHeld)
-        {
-            _inlinePasses.Should().Be(0);
             _h.Store.RowsOf(createdId, makersContact).Should().BeEmpty("a skip writes nothing");
-        }
-        else
-        {
-            _inlinePasses.Should().Be(1);
-            _h.Store.RowsOf(createdId, makersContact).Should().NotContain(r => r.State == AssignedAccessState.Shared,
-                "the inline pass ran and the Restricted rule decided: no share for an external maker");
-        }
+
+        await RunQueuedGrantAsync(_queued.Should().ContainSingle("the full pass is queued on both paths").Subject);
+
+        _h.Shares.WriteLog.Should().NotContain(w => w.Principal == DataversePrincipalRef.User(makerUser), "no share to the flagged maker on either path");
+        _h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser)).Should().BeNull();
+        _h.Grants.WriteCount.Should().Be(0, "no external grant either");
+        _h.Store.RowsOf(createdId, makersContact).Should().NotContain(r => r.State == AssignedAccessState.Shared,
+            "the Restricted rule decided: no share for an external maker");
+        var access = await _h.AccessibleRecords.ComposeForCiamContactAsync(makersContact, "sprk_matter", CancellationToken.None);
+        access.RightsFor(createdId).Should().Be(AccessRights.None, "the BFF's own access check gives the maker nothing on the row");
     }
 }
