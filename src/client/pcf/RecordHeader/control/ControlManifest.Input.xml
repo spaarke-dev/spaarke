@@ -3,7 +3,7 @@
   <!-- NOTE: no attribute VALUE in this file may contain an apostrophe.
        `pac solution import` rejects the solution with noAposStringType.
        Apostrophes inside XML comments (like this one's) are fine. -->
-  <control namespace="Spaarke.Records" constructor="RecordHeader" version="1.2.0"
+  <control namespace="Spaarke.Records" constructor="RecordHeader" version="1.1.16"
            display-name-key="Spaarke Record Header"
            description-key="Configuration-driven record header card plus toolbar for any Dataverse entity. Entity and record are self-detected from the form context. Field layout comes from the layoutJson property, or is derived from entity metadata when that property is blank."
            control-type="virtual">
@@ -48,38 +48,6 @@
     <property name="layoutJson" display-name-key="Layout JSON"
               description-key="RecordHeaderConfiguration v1.0 JSON describing title, columns, summaryField and the ordered field list. Leave blank to derive a default layout from entity metadata. A malformed value falls back to those defaults and logs a warning."
               of-type="Multiple" usage="input" required="false" />
-
-    <!-- Record-section options (ebilling-r1 task 200). ALL optional, and every
-         default reproduces today's header exactly: no collapse button, no Refresh
-         button, no auth bootstrap, all three toolbar slots shown.
-         See projects/ebilling-r1/notes/200-record-section-pcf.md section 3.1. -->
-    <property name="collapsible" display-name-key="Collapsible"
-              description-key="When enabled, the title becomes a button that shows or hides the fields. Place the control as the only content of a section with its label hidden to make that section collapsible."
-              of-type="TwoOptions" usage="input" required="false" default-value="false" />
-    <property name="initiallyCollapsed" display-name-key="Start collapsed"
-              description-key="Starting state when the user has no stored choice. Used only when Collapsible is enabled."
-              of-type="TwoOptions" usage="input" required="false" default-value="false" />
-    <property name="sectionKey" display-name-key="Section key"
-              description-key="Identifies this control instance in the stored collapse choice (per user and table). Defaults to the title. Set it when two instances on one form share a title."
-              of-type="SingleLine.Text" usage="input" required="false" />
-    <property name="refreshApiPath" display-name-key="Refresh API path"
-              description-key="BFF route the Refresh button calls with POST, for example /api/finance/{entityPath}/{entityId}/recalculate. Leave blank for no Refresh button."
-              of-type="SingleLine.Text" usage="input" required="false" />
-    <property name="refreshEntityPathMap" display-name-key="Refresh entity path map"
-              description-key="JSON object mapping a table logical name to the route segment for {entityPath}, for example sprk_matter to matters. An unmapped table uses its logical name."
-              of-type="Multiple" usage="input" required="false" />
-    <property name="refreshOnSubgrids" display-name-key="Refresh on subgrid change"
-              description-key="Comma-separated subgrid control names. When the row count of one changes, Refresh runs after 2 seconds. Requires Refresh API path."
-              of-type="SingleLine.Text" usage="input" required="false" />
-    <property name="showAiSummary" display-name-key="Show AI summary"
-              description-key="Show the AI summary button when the table has the summary column."
-              of-type="TwoOptions" usage="input" required="false" default-value="true" />
-    <property name="showTodos" display-name-key="Show to-dos"
-              description-key="Show the related to-dos button."
-              of-type="TwoOptions" usage="input" required="false" default-value="true" />
-    <property name="showNotepad" display-name-key="Show Notepad"
-              description-key="Show the Notepad button."
-              of-type="TwoOptions" usage="input" required="false" default-value="true" />
 
     <resources>
       <code path="index.ts" order="1"/>

@@ -52,7 +52,7 @@
  */
 
 import * as React from 'react';
-import { Spinner, makeStyles, tokens } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
 import {
   BooleanField,
   DateField,
@@ -97,20 +97,8 @@ import {
   RECORD_SUMMARY_EMPTY_TEXT,
 } from '@spaarke/ui-components/dist/hooks/toolbarLaunchDefaults';
 import { parseRecordSummary } from '@spaarke/ui-components/dist/utils/recordSummary';
-// The repo's one icon map for record actions; the PCF layer never imports
-// `@fluentui/react-icons` directly (pcf-build-scaffold gotcha 1).
-import { RECORD_ACTION_ICONS } from '@spaarke/ui-components/dist/components/RecordCommandBar/recordActionIcons';
-import type { IHeaderToolbarProps, IHeaderToolbarSlot } from '@spaarke/ui-components/dist/components/HeaderToolbar';
 import { CONTROL_VERSION } from './version';
 import { useHeaderFormMetadata } from './useHeaderFormMetadata';
-import { TimelineFieldCell } from './TimelineFieldCell';
-import { REFRESH_DIRTY_TOOLTIP, REFRESH_TOOLTIP } from './sectionOptions';
-import type { ISectionCollapse, ISectionRefresh } from './useRecordSection';
-
-const RefreshIcon = RECORD_ACTION_ICONS.refresh;
-
-/** Per-instance id for the collapsible body (no `useId` on React 16). */
-let sectionBodySeq = 0;
 
 /** The OData annotation carrying a formatted (display) value on a read payload. */
 const FORMATTED_VALUE_ANNOTATION = '@OData.Community.Display.V1.FormattedValue';
@@ -126,13 +114,6 @@ const useStyles = makeStyles({
     pointerEvents: 'none',
     userSelect: 'none',
   },
-  // Refresh failure text. Outside the shell body so it shows when collapsed.
-  refreshMessage: {
-    color: tokens.colorStatusDangerForeground1,
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: tokens.lineHeightBase200,
-    paddingTop: tokens.spacingVerticalXXS,
-  },
 });
 
 export interface IRecordHeaderViewProps {
@@ -146,48 +127,6 @@ export interface IRecordHeaderViewProps {
   showVersion?: boolean;
   /** RAW `layoutJson` manifest value — parsed by `resolveHeaderConfig`, not here. */
   layoutJson: string | null;
-  // ── Record-section options (ebilling-r1 task 200). All optional; omitted =
-  //    today's header exactly. State is owned by the host (see useRecordSection).
-  /** Collapse state when `collapsible` is set; `null`/omitted = no collapse button. */
-  collapse?: ISectionCollapse | null;
-  /** Refresh state when `refreshApiPath` is set; `null`/omitted = no Refresh slot. */
-  refresh?: ISectionRefresh | null;
-  /** `false` hides the AI summary sparkle. Default `true`. */
-  showAiSummary?: boolean;
-  /** `false` removes the to-do slot. Default `true`. */
-  showTodos?: boolean;
-  /** `false` removes the Notepad slot. Default `true`. */
-  showNotepad?: boolean;
-}
-
-/**
- * Add the section options to the composed toolbar props. With neither
- * `refresh` nor `collapse` the input object is returned untouched, so a
- * header without section options renders exactly as before.
- */
-export function composeSectionToolbar(
-  base: IHeaderToolbarProps,
-  refresh: ISectionRefresh | null | undefined,
-  collapse: ISectionCollapse | null | undefined,
-  bodyId: string
-): IHeaderToolbarProps {
-  if (!refresh && !collapse) return base;
-  const refreshSlot: IHeaderToolbarSlot | null = refresh
-    ? {
-        key: 'refresh',
-        icon: refresh.busy ? <Spinner size="tiny" aria-label="Refreshing" /> : <RefreshIcon />,
-        onClick: refresh.refresh,
-        tooltip: refresh.dirty ? REFRESH_DIRTY_TOOLTIP : REFRESH_TOOLTIP,
-        disabled: refresh.busy || refresh.dirty,
-      }
-    : null;
-  return {
-    ...base,
-    iconSlots: refreshSlot ? [...base.iconSlots, refreshSlot] : base.iconSlots,
-    ...(collapse
-      ? { collapse: { collapsed: collapse.collapsed, onToggle: collapse.onToggle, controlsId: bodyId } }
-      : {}),
-  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -331,15 +270,8 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
   title,
   showVersion = true,
   layoutJson,
-  collapse,
-  refresh,
-  showAiSummary = true,
-  showTodos = true,
-  showNotepad = true,
 }) => {
   const styles = useStyles();
-  const bodyIdRef = React.useRef<string>('');
-  if (!bodyIdRef.current) bodyIdRef.current = `record-section-body-${++sectionBodySeq}`;
 
   // ── 1. Metadata (page-session cached; zero-network form walk) ──────────────
   // The layout's attribute names are read from the RAW json BEFORE the metadata
@@ -388,8 +320,6 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
     entity: entityName,
     recordId,
     title: toolbarTitle,
-    // Both default true inside the hook too, so an unconfigured header is unchanged.
-    enabled: { checkmark: showTodos, annotation: showNotepad },
   });
 
   // The sparkle is composed by the CONSUMER and merged into `toolbarProps` —
@@ -415,15 +345,12 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
   // makes `HeaderToolbar` render no sparkle at all. Passing a fetch that
   // resolves to `null` would instead show a sparkle whose popover is
   // permanently empty, which is the dead affordance the spec rules out.
-  // `showAiSummary: false` (task 200) omits the prop the same way.
-  const toolbarPropsWithSparkle =
-    hasSummaryField && showAiSummary
-      ? {
-          ...toolbarProps,
-          aiSummary: { onFetchSummary: fetchSummary, emptyText: RECORD_SUMMARY_EMPTY_TEXT },
-        }
-      : toolbarProps;
-  const toolbarForShell = composeSectionToolbar(toolbarPropsWithSparkle, refresh, collapse, bodyIdRef.current);
+  const toolbarPropsWithSparkle = hasSummaryField
+    ? {
+        ...toolbarProps,
+        aiSummary: { onFetchSummary: fetchSummary, emptyText: RECORD_SUMMARY_EMPTY_TEXT },
+      }
+    : toolbarProps;
 
   const columns = resolved?.columns ?? 3;
 
@@ -467,7 +394,7 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
   return (
     <div className={styles.root}>
       <RecordHeaderShell
-        toolbar={toolbarForShell}
+        toolbar={toolbarPropsWithSparkle}
         loading={metadataLoading || fieldsApi.loading}
         columns={columns}
         borderless
@@ -478,11 +405,6 @@ export const RecordHeaderView: React.FC<IRecordHeaderViewProps> = ({
           ))}
         </FieldGrid>
       </RecordHeaderShell>
-      {refresh?.message ? (
-        <div className={styles.refreshMessage} role="alert" data-testid="record-section-refresh-message">
-          {refresh.message}
-        </div>
-      ) : null}
       {showVersion ? (
         <span className={styles.versionFooter} aria-hidden="true" data-testid="record-header-version">
           v{CONTROL_VERSION}
@@ -703,24 +625,6 @@ const HeaderFieldCell: React.FC<IHeaderFieldCellProps> = ({ field, fieldsApi, en
           onSave={readOnly ? undefined : handleSaveValue}
         />
       );
-
-    case 'percent':
-      // Task 200: the stored value as-is (0-100 scale) plus "%". Always
-      // read-only: these are server-computed figures, never edited here.
-      return (
-        <NumberField
-          label={label}
-          span={span}
-          required={required}
-          kind={toNumberKind('number', attribute?.attributeType)}
-          suffix="%"
-          value={displayValue(name) as number | string | null | undefined}
-        />
-      );
-
-    case 'timeline':
-      // Task 200: stored JSON drawn as a bar chart; malformed → "No timeline".
-      return <TimelineFieldCell label={label} span={span} value={displayValue(name)} timeline={field.timeline} />;
 
     case 'boolean': {
       // TwoOptions labels ship in the same `optionSet` projection as a picklist:

@@ -19,11 +19,8 @@ import { resolveEntityContext } from './entityContext';
  * - ADR-021: Fluent UI v9 semantic tokens
  * - ADR-022: React 16 APIs with platform-library React + Fluent v9 (control-type="virtual")
  *
- * All Dataverse I/O uses Xrm.WebApi / Xrm.Page via shared hooks — spec NFR-05 /
- * NFR-06. The one exception is OPT-IN: when a maker sets `refreshApiPath`
- * (ebilling-r1 task 200), the Refresh button POSTs that BFF route through
- * `@spaarke/auth` `authenticatedFetch`, initialising auth lazily on the first
- * click. Without that property there is no BFF call and no auth bootstrap.
+ * All Dataverse I/O uses Xrm.WebApi / Xrm.Page via shared hooks (no BFF, no
+ * `@spaarke/auth`) — spec NFR-05 / NFR-06.
  */
 
 // NOTE: this module must define EXACTLY ONE export — `pcf-scripts` rejects a
@@ -55,22 +52,6 @@ export class RecordHeader implements ComponentFramework.ReactControl<IInputs, IO
     // (task 031) so the malformed-config failure path lives in exactly one place.
     const layoutJson = context.parameters.layoutJson?.raw ?? null;
 
-    // Record-section options (ebilling-r1 task 200). Every one is optional and
-    // its default is today's header: TwoOptions surface as boolean | undefined,
-    // so only an explicit maker choice changes behaviour.
-    const p = context.parameters;
-    const section = {
-      collapsible: p.collapsible?.raw === true,
-      initiallyCollapsed: p.initiallyCollapsed?.raw === true,
-      sectionKey: p.sectionKey?.raw ?? null,
-      refreshApiPath: p.refreshApiPath?.raw ?? null,
-      refreshEntityPathMap: p.refreshEntityPathMap?.raw ?? null,
-      refreshOnSubgrids: p.refreshOnSubgrids?.raw ?? null,
-      showAiSummary: p.showAiSummary?.raw !== false,
-      showTodos: p.showTodos?.raw !== false,
-      showNotepad: p.showNotepad?.raw !== false,
-    };
-
     // The host mounts a <FluentProvider> so Fluent v9 CSS variables reach
     // portal-rendered surfaces (pcf-build-scaffold gotcha 6). `context` is
     // passed so the theme resolver can read `fluentDesignLanguage.isDarkTheme`.
@@ -81,9 +62,6 @@ export class RecordHeader implements ComponentFramework.ReactControl<IInputs, IO
       showVersion,
       layoutJson,
       context,
-      section,
-      userId: context.userSettings?.userId ?? '',
-      webApi: context.webAPI,
     });
   }
 
