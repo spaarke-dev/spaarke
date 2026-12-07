@@ -65,9 +65,21 @@ export function parseEntityPathMap(raw: string | null | undefined): Record<strin
 }
 
 /**
+ * `true` when the `refreshApiPath` template is a same-origin relative path: it
+ * starts with exactly one "/" (so not "//host", "/\host", "http:" or
+ * "https:"). Anything else counts as not configured: the bearer token must
+ * only ever go to the BFF host.
+ */
+export function isSafeRefreshPath(template: string | null | undefined): boolean {
+  return typeof template === 'string' && /^\/(?![/\\])/.test(template.trim()) && !/\s/.test(template.trim());
+}
+
+/**
  * Build the Refresh route from the template: `{entityPath}` from the map (or
  * the logical name when unmapped), `{entityId}` the record id without braces.
- * The result is RELATIVE; `authenticatedFetch` resolves it against the BFF host.
+ * Both substitutions are URL-encoded, so neither can add a path segment or a
+ * query. The result is RELATIVE; `authenticatedFetch` resolves it against the
+ * BFF host.
  */
 export function buildRefreshPath(
   template: string,

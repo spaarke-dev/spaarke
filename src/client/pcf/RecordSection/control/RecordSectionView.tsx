@@ -49,14 +49,20 @@ let sectionBodySeq = 0;
 
 const useStyles = makeStyles({
   root: { position: 'relative', width: '100%' },
+  // In normal flow, under the body, so it can never sit over the toolbar.
   versionFooter: {
-    position: 'absolute',
-    right: tokens.spacingHorizontalXS,
-    bottom: tokens.spacingVerticalXXS,
+    display: 'block',
+    textAlign: 'right',
+    paddingRight: tokens.spacingHorizontalXS,
     fontSize: tokens.fontSizeBase100,
     color: tokens.colorNeutralForeground4,
     pointerEvents: 'none',
     userSelect: 'none',
+  },
+  loadFailed: {
+    color: tokens.colorNeutralForeground3,
+    fontSize: tokens.fontSizeBase300,
+    lineHeight: tokens.lineHeightBase300,
   },
   notConfigured: {
     color: tokens.colorNeutralForeground3,
@@ -87,7 +93,15 @@ export interface IRecordSectionViewProps {
   showAiSummary?: boolean;
   showTodos?: boolean;
   showNotepad?: boolean;
+  /**
+   * Reload counter from the host. Each change after mount re-reads the values
+   * in place (`refresh({ silent: true })`): no remount, no skeleton, focus kept.
+   */
+  reloadNonce?: number;
 }
+
+/** Plain text shown instead of the fields when the record values cannot be read. */
+export const SECTION_LOAD_FAILED_TEXT = 'The figures could not be loaded.';
 
 /**
  * Add the Refresh slot and the collapse prop to the toolbar props. With
@@ -104,9 +118,13 @@ export function composeSectionToolbar(
     ? {
         key: 'refresh',
         icon: refresh.busy ? <Spinner size="tiny" aria-label="Refreshing" /> : <RefreshIcon />,
-        onClick: refresh.refresh,
+        // Busy or dirty: unavailable but still focusable, so focus is not lost
+        // while a refresh runs; the click is ignored in that state.
+        onClick: () => {
+          if (!refresh.busy && !refresh.dirty) refresh.refresh();
+        },
         tooltip: refresh.dirty ? REFRESH_DIRTY_TOOLTIP : REFRESH_TOOLTIP,
-        disabled: refresh.busy || refresh.dirty,
+        disabledFocusable: refresh.busy || refresh.dirty,
       }
     : null;
   return {
@@ -165,6 +183,7 @@ export const RecordSectionView: React.FC<IRecordSectionViewProps> = ({
   showAiSummary = true,
   showTodos = true,
   showNotepad = true,
+  reloadNonce = 0,
 }) => {
   const styles = useStyles();
   const bodyIdRef = React.useRef<string>('');
@@ -201,6 +220,16 @@ export const RecordSectionView: React.FC<IRecordSectionViewProps> = ({
     [resolved, hasSummaryField]
   );
   const valuesApi = useRecordFieldValues(entityName, resolved && recordId ? recordId : null, select);
+  // Re-read in place when the host asks (a successful Refresh).
+  const seenNonceRef = React.useRef(reloadNonce);
+  const refreshValuesRef = React.useRef(valuesApi.refresh);
+  refreshValuesRef.current = valuesApi.refresh;
+  React.useEffect(() => {
+    if (reloadNonce === seenNonceRef.current) return;
+    seenNonceRef.current = reloadNonce;
+    void refreshValuesRef.current({ silent: true });
+  }, [reloadNonce]);
+  const loadFailed = !!valuesApi.error && !valuesApi.loading;
   React.useEffect(() => {
     if (valuesApi.error) console.warn('[RecordSection] record values could not be read', valuesApi.error);
   }, [valuesApi.error]);
@@ -240,7 +269,11 @@ export const RecordSectionView: React.FC<IRecordSectionViewProps> = ({
         columns={columns}
         borderless
       >
-        {parsed.ok ? (
+        {parsed.ok && loadFailed ? (
+          <div className={styles.loadFailed} data-testid="record-section-load-failed">
+            {SECTION_LOAD_FAILED_TEXT}
+          </div>
+        ) : parsed.ok ? (
           <FieldGrid columns={columns}>
             {(resolved?.fields ?? []).map((field, index) => (
               <SectionFieldCell
@@ -262,9 +295,11 @@ export const RecordSectionView: React.FC<IRecordSectionViewProps> = ({
           {refresh.message}
         </div>
       ) : null}
-      <span className={styles.versionFooter} aria-hidden="true" data-testid="record-section-version">
-        v{CONTROL_VERSION}
-      </span>
+      {collapse?.collapsed ? null : (
+        <span className={styles.versionFooter} aria-hidden="true" data-testid="record-section-version">
+          v{CONTROL_VERSION}
+        </span>
+      )}
     </div>
   );
 };

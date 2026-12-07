@@ -6,9 +6,9 @@
  *   (pcf-build-scaffold gotcha 6).
  * - Resolves the theme through the shared `themeStorage` utility, with the OS
  *   high-contrast mode taking precedence.
- * - Owns the collapse and Refresh state ABOVE the re-keyed view, so a
- *   successful refresh re-reads the values (by remounting the view) without
- *   losing the collapse state, the busy state or a failure message.
+ * - Owns the collapse and Refresh state. A successful refresh bumps a reload
+ *   counter; the view re-reads its values in place, so nothing remounts and
+ *   focus, the toolbar and an open popover are kept.
  */
 
 import * as React from 'react';
@@ -72,8 +72,8 @@ export const RecordSectionHost: React.FC<IRecordSectionHostProps> = ({
   webApi,
   context,
 }) => {
-  const [reloadKey, setReloadKey] = React.useState(0);
-  const onReloaded = React.useCallback(() => setReloadKey(k => k + 1), []);
+  const [reloadNonce, setReloadNonce] = React.useState(0);
+  const onReloaded = React.useCallback(() => setReloadNonce(n => n + 1), []);
 
   const instanceKey = nonBlank(section?.sectionKey) ?? nonBlank(title) ?? layoutTitle(layoutJson) ?? 'section';
   const collapse = useSectionCollapse({
@@ -113,11 +113,11 @@ export const RecordSectionHost: React.FC<IRecordSectionHostProps> = ({
 
   return (
     <FluentProvider theme={theme} style={{ width: '100%' }}>
-      {/* Keyed on the record (no stale values from the previous record) and on
-          `reloadKey` (a successful Refresh remounts the view so the values are
-          re-read). */}
+      {/* Keyed on the record only, so values from the previous record never
+          show under the new one. A refresh re-reads in place (reloadNonce). */}
       <RecordSectionView
-        key={`${recordId}:${reloadKey}`}
+        key={recordId}
+        reloadNonce={reloadNonce}
         entityName={entityName}
         recordId={recordId}
         title={title}

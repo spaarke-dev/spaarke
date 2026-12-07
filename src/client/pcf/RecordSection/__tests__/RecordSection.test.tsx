@@ -58,7 +58,8 @@ jest.mock('../../shared/utils/environmentVariables', () => ({
 
 import { RecordSectionHost } from '../control/RecordSectionHost';
 import type { IRecordSectionOptions } from '../control/RecordSectionHost';
-import { composeSectionToolbar } from '../control/RecordSectionView';
+import { SECTION_LOAD_FAILED_TEXT, composeSectionToolbar } from '../control/RecordSectionView';
+import { useSectionRefresh } from '../control/useRecordSection';
 import { currencySymbolFrom } from '../control/SectionFieldCell';
 import { SECTION_NOT_CONFIGURED_TEXT } from '../control/recordSectionConfig';
 import { resetSectionAuthForTests } from '../control/authInit';
@@ -70,6 +71,7 @@ import {
   REFRESH_FORBIDDEN_MESSAGE,
   buildCollapseStorageKey,
   buildRefreshPath,
+  isSafeRefreshPath,
   parseEntityPathMap,
   parseSubgridNames,
 } from '../control/sectionOptions';
@@ -141,6 +143,21 @@ function installXrm(): void {
 }
 
 const webApi = {} as ComponentFramework.WebApi;
+
+/** Let the auth bootstrap and POST promise chain run (fake timers do not). */
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function renderHost(section?: IRecordSectionOptions, layoutJson: string | null = LAYOUT) {
   return render(
@@ -220,9 +237,13 @@ describe('cells', () => {
     expect(value.closest('[data-testid="record-header-number-field"]')).toHaveAttribute('data-editable', 'false');
   });
 
-  it('currencySymbolFrom reads the symbol text, including a negative amount', () => {
+  it('currencySymbolFrom reads the symbol on either side, including negative amounts', () => {
     expect(currencySymbolFrom('$12,500.00')).toBe('$');
     expect(currencySymbolFrom('-$5.00')).toBe('$');
+    expect(currencySymbolFrom('($5.00)')).toBe('$');
+    expect(currencySymbolFrom('12.500,00 €')).toBe('€');
+    expect(currencySymbolFrom('-12.500,00 €')).toBe('€');
+    expect(currencySymbolFrom("CHF 1'000.00")).toBe('CHF');
     expect(currencySymbolFrom('12.00')).toBeUndefined();
     expect(currencySymbolFrom(undefined)).toBeUndefined();
   });
@@ -265,6 +286,18 @@ describe('cells', () => {
     renderHost(undefined);
     expect(await screen.findByTestId('record-section-version')).toHaveTextContent(`v${CONTROL_VERSION}`);
     expect(CONTROL_VERSION).toBe('1.0.0');
+  });
+
+  it('a failed values read shows one plain line, not rows of dashes', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    retrieveRecord.mockImplementation(() => Promise.reject(new Error('HTTP 500 Internal Server Error')));
+    renderHost(undefined);
+    expect(await screen.findByTestId('record-section-load-failed')).toHaveTextContent(SECTION_LOAD_FAILED_TEXT);
+    expect(SECTION_LOAD_FAILED_TEXT).toBe('The figures could not be loaded.');
+    expect(screen.queryByText('—')).toBeNull();
+    expect(screen.queryByText('Project Number')).toBeNull();
+    expect(screen.queryByText(/500|Internal/)).toBeNull();
   });
 });
 
@@ -370,6 +403,16 @@ describe('collapse', () => {
     expect(screen.getByTestId('header-toolbar-slot-annotation')).toBeInTheDocument();
   });
 
+  it('the version footer shows only when expanded, so it never sits over the collapsed toolbar', async () => {
+    renderHost({ collapsible: true });
+    await screen.findByText('PRJ-0001');
+    expect(screen.getByTestId('record-section-version')).toHaveTextContent(`v${CONTROL_VERSION}`);
+    fireEvent.click(screen.getByTestId('header-toolbar-collapse'));
+    expect(screen.queryByTestId('record-section-version')).toBeNull();
+    fireEvent.click(screen.getByTestId('header-toolbar-collapse'));
+    expect(screen.getByTestId('record-section-version')).toBeInTheDocument();
+  });
+
   it('remembers the choice per user, table and instance across a remount', async () => {
     const { unmount } = renderHost({ collapsible: true });
     await screen.findByText('PRJ-0001');
@@ -435,8 +478,9 @@ describe('refresh', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('403: shows the plain forbidden message and leaves the values', async () => {
-    mockAuthenticatedFetch.mockRejectedValue(new MockApiError(403));
+  it.each([403, 404])('%s: shows the plain no-access message and leaves the values', async status => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockAuthenticatedFetch.mockRejectedValue(new MockApiError(status));
     renderHost(REFRESH);
     await screen.findByText('12.50%');
     const readsBefore = retrieveRecord.mock.calls.length;
@@ -448,6 +492,9 @@ describe('refresh', () => {
     expect(screen.getByText('12.50%')).toBeInTheDocument();
     expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
     expect(formRefresh).not.toHaveBeenCalled();
+    // The status goes to the console only.
+    expect(warn).toHaveBeenCalledWith(`[RecordSection] refresh refused (HTTP ${status})`);
+    expect(screen.getByRole('alert').textContent).not.toMatch(/\d{3}/);
   });
 
   it.each([
@@ -470,15 +517,94 @@ describe('refresh', () => {
     expect(formRefresh).not.toHaveBeenCalled();
   });
 
-  it('is disabled with the save-first tooltip while the form is dirty', async () => {
+  it('is unavailable (but focusable) with the save-first tooltip while the form is dirty', async () => {
     formDirty = true;
     renderHost(REFRESH);
     const button = await refreshButton();
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toHaveAttribute('disabled');
     expect(button).toHaveAttribute('aria-label', REFRESH_DIRTY_TOOLTIP);
+    button.focus();
+    expect(document.activeElement).toBe(button);
     fireEvent.click(button);
     expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a successful refresh', 'ok'],
+    ['a failed refresh', 'failed'],
+  ])('focus stays on the Refresh button through %s, with no remount', async (_name, kind) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const call = deferred<unknown>();
+    mockAuthenticatedFetch.mockReturnValue(call.promise);
+    renderHost(REFRESH);
+    await screen.findByText('12.50%');
+    const button = await refreshButton();
+    button.focus();
+    record.sprk_completion = 40;
+    fireEvent.click(button);
+
+    // Busy: still the same focused element, announced unavailable, clicks ignored.
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'));
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      if (kind === 'ok') call.resolve({ ok: true, status: 204 });
+      else call.reject(new MockApiError(500));
+      await Promise.resolve();
+    });
+    if (kind === 'ok') expect(await screen.findByText('40.00%')).toBeInTheDocument();
+    else expect(await screen.findByRole('alert')).toHaveTextContent(REFRESH_FAILED_MESSAGE);
+
+    expect(screen.getByTestId('header-toolbar-button-refresh')).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(button).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('a 2xx while the form is dirty re-reads only once the form is clean', async () => {
+    const call = deferred<unknown>();
+    mockAuthenticatedFetch.mockReturnValue(call.promise);
+    renderHost(REFRESH);
+    await screen.findByText('12.50%');
+    fireEvent.click(await refreshButton());
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1));
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    formDirty = true; // the user edits while the POST is in flight
+    record.sprk_completion = 40;
+    await act(async () => {
+      call.resolve({ ok: true, status: 204 });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 1200));
+    });
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
+    expect(formRefresh).not.toHaveBeenCalled();
+    expect(screen.getByText('12.50%')).toBeInTheDocument();
+
+    formDirty = false; // saved
+    expect(await screen.findByText('40.00%', undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(formRefresh).toHaveBeenCalledTimes(1);
+    expect(formRefresh).toHaveBeenCalledWith(false);
+  });
+
+  it.each(['//evil.example/x', '/\\evil.example/x', 'http://evil.example/x', 'https://evil.example/x', 'api/x'])(
+    'a refreshApiPath of %s counts as not configured: no button, no auth, a console warning',
+    async badPath => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      subgrids.subgrid_lines = { count: 2, handlers: [], removeOnLoad: jest.fn() };
+      renderHost({ ...REFRESH, refreshApiPath: badPath, refreshOnSubgrids: 'subgrid_lines' });
+      await screen.findByText('PRJ-0001');
+      expect(screen.queryByTestId('header-toolbar-button-refresh')).toBeNull();
+      expect(subgrids.subgrid_lines.handlers).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/refreshApiPath .* is not a relative path/));
+      expect(mockInitAuth).not.toHaveBeenCalled();
+      expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
+    }
+  );
 
   it('there is no Refresh button without refreshApiPath', async () => {
     renderHost({ refreshEntityPathMap: '{"sprk_project":"projects"}', refreshOnSubgrids: 'subgrid_lines' });
@@ -499,8 +625,9 @@ describe('refresh', () => {
     expect(grid.handlers).toHaveLength(1);
 
     act(() => grid.handlers[0]()); // same count → nothing
-    act(() => {
+    await act(async () => {
       jest.advanceTimersByTime(2500);
+      await flushMicrotasks();
     });
     expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
 
@@ -520,6 +647,144 @@ describe('refresh', () => {
     unmount();
     expect(grid.removeOnLoad).toHaveBeenCalledWith(grid.handlers[0]);
   });
+
+  it('a lazily loaded subgrid: its first load is the baseline, not a change', async () => {
+    jest.useFakeTimers();
+    mockAuthenticatedFetch.mockResolvedValue({ ok: true, status: 204 });
+    subgrids.subgrid_lines = { count: 0, handlers: [], removeOnLoad: jest.fn() }; // not loaded yet
+    renderHost({ ...REFRESH, refreshOnSubgrids: 'subgrid_lines' });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const grid = subgrids.subgrid_lines;
+
+    grid.count = 5; // first load on form open
+    act(() => grid.handlers[0]());
+    await act(async () => {
+      jest.advanceTimersByTime(2500);
+      await flushMicrotasks();
+    });
+    expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
+
+    grid.count = 6; // a real change
+    act(() => grid.handlers[0]());
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1));
+  });
+
+  it('unmount clears a pending debounce: no POST afterwards', async () => {
+    jest.useFakeTimers();
+    subgrids.subgrid_lines = { count: 2, handlers: [], removeOnLoad: jest.fn() };
+    const { unmount } = renderHost({ ...REFRESH, refreshOnSubgrids: 'subgrid_lines' });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const grid = subgrids.subgrid_lines;
+    act(() => grid.handlers[0]()); // baseline
+    grid.count = 3;
+    act(() => grid.handlers[0]()); // change → debounce armed
+    unmount();
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
+  });
+
+  it('unmount during an in-flight POST causes no state update and no error', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const call = deferred<unknown>();
+    mockAuthenticatedFetch.mockReturnValue(call.promise);
+    const { unmount } = renderHost(REFRESH);
+    await screen.findByText('12.50%');
+    fireEvent.click(await refreshButton());
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => {
+      call.resolve({ ok: true, status: 204 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(error).not.toHaveBeenCalled();
+    expect(formRefresh).not.toHaveBeenCalled();
+  });
+});
+
+// ── useSectionRefresh, driven directly ──────────────────────────────────────
+
+const RefreshHarness: React.FC<{ recordId: string; onReloaded: () => void }> = ({ recordId, onReloaded }) => {
+  const state = useSectionRefresh({
+    apiPathTemplate: '/api/x/{entityPath}/{entityId}/recalculate',
+    entityPathMapJson: null,
+    subgridNames: [],
+    entityName: ENTITY,
+    recordId,
+    webApi,
+    onReloaded,
+  });
+  return (
+    <div>
+      <button type="button" data-testid="go" onClick={() => state?.refresh()} />
+      <span data-testid="busy">{String(state?.busy)}</span>
+      <span data-testid="message">{state?.message ?? ''}</span>
+    </div>
+  );
+};
+
+describe('useSectionRefresh', () => {
+  it('a refresh asked for while one is in flight runs exactly once more afterwards', async () => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mockAuthenticatedFetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const onReloaded = jest.fn();
+    render(<RefreshHarness recordId={RECORD_ID} onReloaded={onReloaded} />);
+
+    fireEvent.click(screen.getByTestId('go'));
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('go')); // e.g. a subgrid change while busy
+    fireEvent.click(screen.getByTestId('go'));
+
+    await act(async () => {
+      first.resolve({ ok: true, status: 204 });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      second.resolve({ ok: true, status: 204 });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('false'));
+    expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(2);
+    expect(onReloaded).toHaveBeenCalledTimes(2);
+  });
+
+  it('a record change clears busy and the message, and ignores the old call outcome', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failing = deferred<unknown>();
+    mockAuthenticatedFetch.mockRejectedValueOnce(new MockApiError(500)).mockReturnValueOnce(failing.promise);
+    const onReloaded = jest.fn();
+    const { rerender } = render(<RefreshHarness recordId={RECORD_ID} onReloaded={onReloaded} />);
+
+    fireEvent.click(screen.getByTestId('go'));
+    await waitFor(() => expect(screen.getByTestId('message')).toHaveTextContent(REFRESH_FAILED_MESSAGE));
+    fireEvent.click(screen.getByTestId('go'));
+    await waitFor(() => expect(screen.getByTestId('busy')).toHaveTextContent('true'));
+
+    rerender(<RefreshHarness recordId="99999999-0000-0000-0000-000000000000" onReloaded={onReloaded} />);
+    expect(screen.getByTestId('busy')).toHaveTextContent('false');
+    expect(screen.getByTestId('message')).toHaveTextContent('');
+
+    await act(async () => {
+      failing.reject(new MockApiError(403));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('message')).toHaveTextContent('');
+    expect(screen.getByTestId('busy')).toHaveTextContent('false');
+    expect(onReloaded).not.toHaveBeenCalled();
+  });
 });
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
@@ -533,6 +798,19 @@ describe('section option helpers', () => {
     expect(buildRefreshPath('/api/x/{entityPath}/{entityId}/go', 'sprk_other', 'id', map)).toBe(
       '/api/x/sprk_other/id/go'
     );
+  });
+
+  it('buildRefreshPath URL-encodes both substitutions, so neither adds a segment or a query', () => {
+    expect(buildRefreshPath('/api/{entityPath}/{entityId}/go', 'e', 'id/../x?y', { e: 'a/b?c#d' })).toBe(
+      '/api/a%2Fb%3Fc%23d/id%2F..%2Fx%3Fy/go'
+    );
+  });
+
+  it('isSafeRefreshPath accepts only a path starting with a single "/"', () => {
+    expect(isSafeRefreshPath('/api/finance/{entityPath}/{entityId}/recalculate')).toBe(true);
+    for (const bad of ['//evil.example/x', '/\\evil.example/x', 'http://evil/x', 'https://evil/x', 'api/x', '', null]) {
+      expect(isSafeRefreshPath(bad)).toBe(false);
+    }
   });
 
   it('parseEntityPathMap returns {} for malformed or non-object JSON', () => {

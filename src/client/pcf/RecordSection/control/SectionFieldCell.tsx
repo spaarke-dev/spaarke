@@ -44,12 +44,18 @@ export function sectionNumberKind(renderer: string, attributeType: string | unde
   }
 }
 
-/** Currency SYMBOL text from a formatted money value (`"$12,500.00"` → `"$"`). */
+/**
+ * Currency SYMBOL text from a record formatted money value, whichever side the
+ * symbol is on: `"$12,500.00"` → `"$"`, `"12.500,00 €"` → `"€"`,
+ * `"-$5.00"` / `"($5.00)"` → `"$"`. Digits, separators, spaces, signs and
+ * parentheses are dropped; what is left is the symbol. (The read does not
+ * include the transaction currency, and its formatted value is the currency
+ * NAME, not the symbol.)
+ */
 export function currencySymbolFrom(formatted: unknown): string | undefined {
   if (typeof formatted !== 'string') return undefined;
-  // A negative amount may lead with a sign or a parenthesis: skip it.
-  const match = /^[^\d\s+\-−(]+/.exec(formatted.trim().replace(/^[-−(]\s*/, ''));
-  return match ? match[0] : undefined;
+  const symbol = formatted.replace(/[\d\s\u00a0\u202f.,'\u2019+\-\u2212()]/g, '');
+  return symbol.length > 0 ? symbol : undefined;
 }
 
 export interface ISectionFieldCellProps {

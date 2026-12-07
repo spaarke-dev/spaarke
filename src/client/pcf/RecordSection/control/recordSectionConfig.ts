@@ -45,11 +45,14 @@ export const RECORD_SECTION_RENDERERS: readonly RecordSectionRenderer[] = [
   'timeline',
 ];
 
-/** Row shape of a `timeline` cell. Defaults: `month` / `spend` / `money`. */
+/**
+ * Row keys of a `timeline` cell. Defaults: `month` / `spend`. There is no value
+ * format: `@spaarke/visuals` `BarChart` shows raw numbers (it ignores
+ * per-point formats), so a format key would promise what the chart cannot do.
+ */
 export interface RecordSectionTimelineConfig {
   readonly labelKey?: string;
   readonly valueKey?: string;
-  readonly valueKind?: 'money' | 'number' | 'percent';
 }
 
 export interface RecordSectionFieldConfig {
