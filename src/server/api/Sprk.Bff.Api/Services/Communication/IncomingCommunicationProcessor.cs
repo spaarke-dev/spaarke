@@ -1612,8 +1612,7 @@ public sealed class IncomingCommunicationProcessor
             _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
             _genericEntityService, _logger);
         var result = await filing.CreateAsync(
-            document, communicationId, current: null, requestedBy: null,
-            (row, token) => _genericEntityService.CreateAsync(row, token), ct).ConfigureAwait(false);
+            document, communicationId, current: null, requestedBy: null, ct).ConfigureAwait(false);
         return result.DocumentId;
     }
 

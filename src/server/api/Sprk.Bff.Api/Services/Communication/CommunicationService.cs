@@ -4168,8 +4168,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         DataverseEntity document, Guid communicationId, DataverseEntity? communication,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct) =>
         new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger)
-            .CreateAsync(document, communicationId, communication, requestedBy,
-                (row, token) => _genericEntityService.CreateAsync(row, token), ct);
+            .CreateAsync(document, communicationId, communication, requestedBy, ct);
 
     /// <summary>
     /// Ontology task 177 review F1b (uac-r2 binding addition): the most restrictive OWN <c>sprk_accesspermission</c> of the

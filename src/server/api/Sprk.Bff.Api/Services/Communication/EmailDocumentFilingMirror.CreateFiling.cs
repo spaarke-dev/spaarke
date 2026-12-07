@@ -88,16 +88,15 @@ public sealed partial class EmailDocumentFilingMirror
         }
 
         /// <summary>
-        /// Creates <paramref name="document"/> through <paramref name="create"/>, filed like C when C is a Resolved email (see the
-        /// class remarks). <paramref name="current"/> is C as the caller holds it (its type, status, pair and regarding lookups:
-        /// <see cref="CurrentColumns"/>); <see langword="null"/>: read here, app-only.
+        /// Creates <paramref name="document"/> through the app-only entity service the helper holds (the one create the
+        /// <see cref="PlanAsync"/> outcome was decided for: Q1 limit 1 holds by construction, no caller supplies its own create),
+        /// filed like C when C is a Resolved email (see the class remarks). <paramref name="current"/> is C as the caller holds it
+        /// (its type, status, pair and regarding lookups: <see cref="CurrentColumns"/>); <see langword="null"/>: read here, app-only.
         /// </summary>
         internal async Task<CreateFilingResult> CreateAsync(
-            Entity document, Guid communicationId, Entity? current, RecordRequester? requestedBy,
-            Func<Entity, CancellationToken, Task<Guid>> create, CancellationToken ct)
+            Entity document, Guid communicationId, Entity? current, RecordRequester? requestedBy, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(document);
-            ArgumentNullException.ThrowIfNull(create);
 
             Plan plan;
             if (current is null)
@@ -124,7 +123,7 @@ public sealed partial class EmailDocumentFilingMirror
             if (plan.Outcome == CreateFilingOutcome.Filed)
                 Apply(document, plan);
 
-            var documentId = await create(document, ct).ConfigureAwait(false);
+            var documentId = await _appOnly.CreateAsync(document, ct).ConfigureAwait(false);
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
 

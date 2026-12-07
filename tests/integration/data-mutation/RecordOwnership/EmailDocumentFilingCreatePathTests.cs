@@ -13,6 +13,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -58,16 +59,18 @@ public sealed class EmailDocumentFilingCreatePathTests
         ["sprk_filename"] = "exhibit.pdf",
     };
 
-    /// <summary>The create call: the row lands in the world under <paramref name="id"/>; every create is recorded.</summary>
-    private static Func<Entity, CancellationToken, Task<Guid>> CreateIn(EmailFilingMirrorWorld world, Guid id, List<Entity> creates) =>
-        (row, _) =>
-        {
-            creates.Add(row);
-            world.Document(id, row.Attributes.Where(a => a.Value is not null && a.Key != "ownerid").Select(a => (a.Key, a.Value!)).ToArray());
-            if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner)
-                world.Directory.Update("sprk_document", id, new Dictionary<string, object> { ["ownerid"] = owner });
-            return Task.FromResult(id);
-        };
+    /// <summary>The create call: the helper creates through the app-only service the world holds (Q1 limit 1: it takes no create of
+    /// its own); the row lands in the world under <paramref name="id"/>, and every create is recorded.</summary>
+    private static void CreateIn(EmailFilingMirrorWorld world, Guid id, List<Entity> creates) =>
+        world.AppOnly.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Returns<Entity, CancellationToken>((row, _) =>
+            {
+                creates.Add(row);
+                world.Document(id, row.Attributes.Where(a => a.Value is not null && a.Key != "ownerid").Select(a => (a.Key, a.Value!)).ToArray());
+                if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner)
+                    world.Directory.Update("sprk_document", id, new Dictionary<string, object> { ["ownerid"] = owner });
+                return Task.FromResult(id);
+            });
 
     /// <summary>The helper with an owner that is never decided (a refusal): condition 5.</summary>
     private static EmailDocumentFilingMirror.CreateFiling UndecidableOwner(EmailFilingMirrorWorld world, ILogger logger) =>
@@ -79,8 +82,9 @@ public sealed class EmailDocumentFilingCreatePathTests
     /// <summary>Creates <paramref name="id"/> unfiled under C through condition 5 (its entry written by the helper alone).</summary>
     private static async Task CreateUnfiledAsync(EmailFilingMirrorWorld world, Guid id)
     {
+        CreateIn(world, id, []);
         var result = await UndecidableOwner(world, world.MirrorLog)
-            .CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, id, []), CancellationToken.None);
+            .CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
     }
 
@@ -93,9 +97,9 @@ public sealed class EmailDocumentFilingCreatePathTests
     {
         var world = World();
         var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
 
-        var result = await world.NewMirror().AtCreate.CreateAsync(
-            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
         var created = creates.Should().ContainSingle("one create").Subject;
@@ -114,8 +118,8 @@ public sealed class EmailDocumentFilingCreatePathTests
     public async Task Idempotence_AMirrorPassAndABackfillPass_OverTheCreatedDocument_PlanNothing()
     {
         var world = World();
-        await world.NewMirror().AtCreate.CreateAsync(
-            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, []), CancellationToken.None);
+        CreateIn(world, NewAttachment, []);
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
         var version = world.Directory.Version("sprk_document", NewAttachment);
 
         EmailDocumentFilingMirror.Aligned(world.Row(NewAttachment), EmailDocumentFilingMirror.TargetsOf(world.CommunicationRow)!)
@@ -134,9 +138,9 @@ public sealed class EmailDocumentFilingCreatePathTests
     {
         var world = World(matter: SecureMatter);
         var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
 
-        var result = await world.NewMirror().AtCreate.CreateAsync(
-            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
         Held(creates.Single(), "sprk_matter").Should().Be(SecureMatter);
@@ -152,9 +156,9 @@ public sealed class EmailDocumentFilingCreatePathTests
     {
         var world = World(status);
         var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
 
-        var result = await world.NewMirror().AtCreate.CreateAsync(
-            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed);
         creates.Single().Attributes.Keys.Should().BeEquivalentTo(NewAttachmentRow().Attributes.Keys, "nothing is written");
@@ -171,9 +175,9 @@ public sealed class EmailDocumentFilingCreatePathTests
         var world = World();
         var log = new CapturingLogger<EmailDocumentFilingMirror>();
         var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
 
-        var result = await UndecidableOwner(world, log).CreateAsync(
-            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+        var result = await UndecidableOwner(world, log).CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
         result.ReasonCode.Should().Be(EmailDocumentFilingMirror.CreateFiling.OwnerRefused);
