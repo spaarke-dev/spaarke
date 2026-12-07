@@ -79,7 +79,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         summary!.CurrentSpend.Should().Be(rollup.TotalSpendToDate).And.Be(950m, "800 + 400 - 250");
         summary.Budget.Should().Be(rollup.TotalBudget).And.Be(1500m);
         summary.BudgetVariance.Should().Be(rollup.RemainingBudget).And.Be(550m);
-        summary.VelocityPct.Should().Be(FinanceRollupService.ComputeVelocityPct(figures.CurrentMonthSpend, figures.PriorMonthSpend))
+        summary.VelocityPct.Should().Be(FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend))
             .And.Be(37.5m, "(550 this month - 400 last month) / 400 * 100, the rollup's formula at the same instant");
         summary.ActiveSignals.Should().BeEmpty("no writer feeds spend signals; the retired table is not read");
         summary.RecentInvoices.Should().HaveCount(3);

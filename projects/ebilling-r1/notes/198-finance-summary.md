@@ -16,7 +16,7 @@ and `MatterSummaryWorkflow` reported "no financial data" for matters with approv
 | `CurrentSpend` | `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses Approved / Sent to AP / Paid, AND the writer's approve Decision Record under the approval's own key, EB-D-208 / 165b-4), summed by `FinanceRollupService.ComputeSpendFigures` (D-130 amount rule per row) | The rollup's `sprk_totalspendtodate`, the evaluator, the finance tool |
 | `Budget` | `FinanceRollupService.QueryBudgetTotalAsync` (sum of the matter's `sprk_budget.sprk_totalbudget`) | The rollup's `sprk_totalbudget` |
 | `BudgetVariance` | `Budget - CurrentSpend` | The rollup's `sprk_remainingbudget` |
-| `VelocityPct` | `FinanceRollupService.ComputeVelocityPct` over `ComputeSpendFigures`' current and prior month (invoice date, the summary's clock) | The rollup's formula. Null when the prior month has no counted spend (the DTO field is nullable; the rollup stores 0 for that case) |
+| `VelocityPct` | `FinanceBaseValues.VelocityPercent` over `ComputeSpendFigures`' current and prior month (invoice date, the summary's clock) | The rollup's formula. Null when the prior month has no counted spend (the DTO field is nullable; the rollup stores 0 for that case) |
 | `ActiveSignals` | Always empty (see below) | n/a |
 | `RecentInvoices` | Last 5 invoices of the matter, any status, by invoice date (unchanged query; now through `IGenericEntityService`) | unchanged |
 | `GeneratedAt` | `TimeProvider` (injected) | unchanged meaning |

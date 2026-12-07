@@ -38,7 +38,7 @@ public interface IFinanceSummaryService
 /// - Counted invoices: <see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, the one counted-spend reader (D-103 statuses AND the
 ///   approve record, EB-D-208 / 165b-4) that the rollup, the Signal evaluator and the finance tool use. Current spend, velocity and the
 ///   "no financial data" decision come from these rows through <see cref="FinanceRollupService.ComputeSpendFigures"/> and
-///   <see cref="FinanceRollupService.ComputeVelocityPct"/>, so the figures equal the rollup's.
+///   <see cref="FinanceBaseValues.VelocityPercent"/>, so the figures equal the rollup's.
 /// - Budget: <see cref="FinanceRollupService.QueryBudgetTotalAsync"/> (the sum of the matter's budgets), the rollup's own read.
 /// - Active signals: always empty. The retired <c>sprk_spendsignal</c> table has no writer (task 197), and no existing read returns a
 ///   matter's active spend, budget or utilization Threshold Signals (task 198 notes; owner decision pending).
@@ -237,7 +237,7 @@ public class FinanceSummaryService : IFinanceSummaryService
             CurrentSpend = figures.TotalSpend,
             Budget = data.Budget,
             BudgetVariance = data.Budget - figures.TotalSpend,
-            VelocityPct = FinanceRollupService.ComputeVelocityPct(figures.CurrentMonthSpend, figures.PriorMonthSpend),
+            VelocityPct = FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend),
             ActiveSignals = [],
             RecentInvoices = data.RecentInvoices,
             GeneratedAt = now
