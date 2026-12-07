@@ -2,7 +2,7 @@
 
 > **Status**: Draft, 2026-12-07. The owner has decided the before-spec items in §17. Next: align with [`spaarke-ip-module-r1`](../spaarke-ip-module-r1/design.md) (on its own branch, `work/spaarke-ip-module-r1`), then `/design-to-spec`.
 > **Created**: 2026-11-18 (skeleton) · **This version**: 2026-12-07
-> **Change log**: v0.3 (2026-12-07) initial draft · v0.3.1 (2026-12-07, owner review): official rule library stored as signed release bundles, organization rules in the policy store (§5.1, D-DK-14), because a comprehensive set is 4,000+ rules and 10,000s of outcomes; new **docket build** mode for onboarding imports of 10,000s of records (§8.4); Phase 0 **volume sizing method** (§15.1); D-DK-19 widened, D-DK-21/22 added. · v0.3.2 (2026-12-07, owner review): **interactive path** so tasks appear in the same interaction (§8.5); **family creation** with field copying through the Field Mapping Framework (§8.6, D-DK-23); volume model split by lifecycle state (active / in force / closed) for customers with tens of thousands of matters (§15.1). · v0.4 (2026-12-07, owner decisions): §17 before-spec items decided. Rights to the legacy rule set confirmed, but it is 12–18 months stale, so a catch-up review is added (§12). Jurisdictions: **US first**, then the top 10 filing jurisdictions including DE and FR (D-DK-07). **Record import and source-to-schema transformation move to a separate cross-domain onboarding project**; the docket build starts when an import batch is loaded (§8.4, D-DK-26). **Task blocks** with closure groups, e.g. the US non-final rejection response block (§6.2). **Two ways to close tasks**: quick close (bulk, date only) or a guided Decision for complex steps such as PCT national phase (§8.7, D-DK-24). **Administrator control and record integrity** (§14, D-DK-25). IP record model in the separate `spaarke-ip-module-r1` project (§5.3, D-DK-16).
+> **Change log**: v0.3 (2026-12-07) initial draft · v0.3.1 (2026-12-07, owner review): official rule library stored as signed release bundles, organization rules in the policy store (§5.1, D-DK-14), because a comprehensive set is 4,000+ rules and 10,000s of outcomes; new **docket build** mode for onboarding imports of 10,000s of records (§8.4); Phase 0 **volume sizing method** (§15.1); D-DK-19 widened, D-DK-21/22 added. · v0.3.2 (2026-12-07, owner review): **interactive path** so tasks appear in the same interaction (§8.5); **family creation** with field copying through the Field Mapping Framework (§8.6, D-DK-23); volume model split by lifecycle state (active / in force / closed) for customers with tens of thousands of matters (§15.1). · v0.4 (2026-12-07, owner decisions): §17 before-spec items decided. Rights to the legacy rule set confirmed, but it is 12–18 months stale, so a catch-up review is added (§12). Jurisdictions: **US first**, then the top 10 filing jurisdictions including DE and FR (D-DK-07). **Record import and source-to-schema transformation move to a separate cross-domain onboarding project**; the docket build starts when an import batch is loaded (§8.4, D-DK-26). **Task blocks** with closure groups, e.g. the US non-final rejection response block (§6.2). **Two ways to close tasks**: quick close (bulk, date only) or a guided Decision for complex steps such as PCT national phase (§8.7, D-DK-24). **Administrator control and record integrity** (§14, D-DK-25). IP record model in the separate `spaarke-ip-module-r1` project (§5.3, D-DK-16). · v0.4.1 (2026-12-07): aligned with IP module v0.3. Rules match on the **filing-type code**, or on the route, kind and subtype codes on its row (§5.3). `CreateFamilyMembers` sets each new right's filing type (§8.6). Static analysis checks that the reference codes a rule names exist (§13.3). Migration maps legacy subtypes and treaty groups onto filing types and office treaty flags (§12).
 > **Input**: the owner's *IP Country Laws & Docketing — Rules Engine and Intake Design* v0.2 (2026-11-27), copied to [`notes/input-ip-docketing-design-v0.2.md`](notes/input-ip-docketing-design-v0.2.md). v0.2's model (Actions vs Tasks, families, official vs organization rules, outcome plans, versioning, sources, impact preview) is kept. This document changes **where it lives** (the existing policy store), **how rules are written** (a closed schema), and **what runs it** (Microsoft service choices), based on the evidence below.
 > **Evidence** (same folder, all 2026-12-07):
 > - [`notes/codebase-seams-inventory.md`](notes/codebase-seams-inventory.md): what exists on master
@@ -182,7 +182,20 @@ What that means for storage:
 
 No patent, trademark or design entity exists on master. Jurisdiction exists only as `sprk_countryregion_ref` (name only) and the matter's multi-select; `sprk_jurisdiction_ref` appears in a guide but not in the solution XML `[Code]`.
 
-**Decided (D-DK-16, 2026-12-07):** the IP records are designed in the separate project **`spaarke-ip-module-r1`** (branch `work/spaarke-ip-module-r1`), whose §11 is the alignment table between the two designs. Its v0.1 proposes:
+**Decided (D-DK-16, 2026-12-07):** the IP records are designed in the separate project **`spaarke-ip-module-r1`** (branch `work/spaarke-ip-module-r1`), whose §11 and §11.1 are the alignment between the two designs. Its v0.3 (all its decisions taken by the owner, 2026-12-07) gives this engine:
+
+- **One filing type says what a right is.** The user picks IP type, office and one **filing type** (`sprk_ipfilingtype_ref`, e.g. `US-PAT-CON`, `XX-TM-MD`). Route, filing kind and subtype are **hidden codes on the filing-type row**, not fields on the right. So:
+  - rules match on the **filing-type code**, or, for broad rules ("any PCT national phase", "any continuation"), on the route, kind or subtype code read from the filing-type row;
+  - the fact resolver reads the right's filing type and joins its row;
+  - filing types are versioned, Spaarke-maintained reference data, and publish-time static analysis checks that every filing-type code a rule names exists in the filing-type release it is tested against (§13.3);
+  - the legacy rule set's 32 subtypes and 13 treaty groups map onto filing-type codes and office treaty flags during migration (§12).
+- **Status is lifecycle + stage + closed reason.** `FieldDerivation` outcomes write **stage** (Confirm-gated by default, §14.1), and lifecycle follows from it. "In grace period" is the stage a missed renewal sets.
+- **Mark form, kind of mark, entity size and filing basis are ordinary facts**; filing basis sits on the trademark class row, per class.
+- **Subsequent Madrid designations** are Madrid designations with a later **designation date**, which refusal-period and renewal rules anchor on.
+- **Parties:** applicant and owner facts come from the current ownership rows. The **annuity provider** is an organisation lookup on the right, and administrator record scope (§14.1) uses it for provider-managed renewals.
+- **The family is the access anchor.** Tasks and renewals the engine creates regard the right, and the BFF stamps the family. This needs no engine change beyond writing through the BFF.
+
+Also from v0.1–v0.2, unchanged in v0.3:
 - a family for every right, of every type;
 - one right per office in **one `sprk_ipright` table with a type** for patents, trademarks, designs and utility models (its D-IP-01, decided by the owner 2026-12-07), so this engine's fact resolver reads one table;
 - one procedural parent per right, plus a typed link table for priority claims and other relationships, whose **link-type flags** (affects term, affects filing deadline, inherits dates, renewal at parent) this engine reads;
@@ -516,7 +529,7 @@ Many triggers create **records, not only tasks**, and the engine must create the
 
 **Mechanism: a `CreateFamilyMembers` outcome.** One rule outcome creates N related records, copies fields onto them, and then evaluates each new record's own rules.
 
-1. **Who and where.** The rule declares the member template: record type, relationship to the parent (family, priority, parent application) and the member key (jurisdiction or office, designation, design number). The **set of members comes from the Action's facts**: the attorney's chosen countries, the designations in the filing, or the designs listed. The rule never guesses it.
+1. **Who and where.** The rule declares the member template: record type, **the new rights' filing type per office** (e.g. `XX-PAT-NP`, or `US-PAT-NS` for the US; IP module §5.5), relationship to the parent (family, priority, parent application) and the member key (jurisdiction or office, designation, design number). The BFF rejects a member whose filing type is not valid at its office, and the preview shows it as "cannot create". The **set of members comes from the Action's facts**: the attorney's chosen countries, the designations in the filing, or the designs listed. The rule never guesses it.
 2. **What is copied.** Field copying uses the **existing Field Mapping Framework**, not a second mapping engine:
    - The canonical server engine `CreateTimeFieldMapping` runs inside `RecordCreationService` on every BFF create. It supports Copy / Default / Concat / Template rules, a protected-column guard and an execution order `[Code]`.
    - It copies title, applicant and owner, inventors or designers, priority claims, classes and international filing data onto each child.
@@ -752,7 +765,7 @@ From `notes/legacy-ip-rules-inventory.md` `[Code]`:
 
 **Plan** `[Judgment]`:
 
-1. **Migration tool** (Phase 0 spike, then Phase 1). Parse the three `CalcCode` syntaxes and outcome rows into the new schema, and map the taxonomy (IP types, 32 sub-types, stages, treaty groups, countries). Output: draft rule JSON files in the content repo, each flagged with its migration confidence and every gap ("no offset", "free-text outcome", "no source").
+1. **Migration tool** (Phase 0 spike, then Phase 1). Parse the three `CalcCode` syntaxes and outcome rows into the new schema, and map the taxonomy: IP types; the 32 sub-types onto IP module **filing-type codes**; the 13 treaty groups onto **office treaty flags**; stages; countries. Output: draft rule JSON files in the content repo, each flagged with its migration confidence and every gap ("no offset", "free-text outcome", "no source").
 2. **Treat migrated rules as drafts, never as verified.**
    - Each still needs a structured source citation with a quote (§7.2), golden tests, and counsel verification.
    - Treaty-level rules repeated across 100+ jurisdictions (267 rules list ≥ 100 jurisdictions) become **shared rules with national exceptions** (§6.1).
@@ -814,6 +827,7 @@ Official rules are verified by counsel; org rules by the tenant approver (D-DK-0
 - **Mandatory-bar guard** for org overrides.
 - **Field-write conflicts**: two rules writing the same field under overlapping conditions.
 - **Reader isolation**: Docketing policies are never loaded by Signals readers.
+- **Reference codes exist**: every filing-type, route, kind, subtype and link-type code a rule names exists in the IP reference-data release the rule is tested against (`spaarke-ip-module-r1` §5.5).
 
 ### 13.4 Impact preview (dry-run on the tenant's data)
 
