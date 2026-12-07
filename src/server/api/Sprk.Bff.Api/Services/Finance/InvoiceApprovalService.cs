@@ -343,6 +343,10 @@ public sealed class InvoiceApprovalService
     private readonly ILogger<InvoiceApprovalService> _logger;
     private readonly TimeProvider _time;
 
+    /// <summary>Task 199 (EB-D-274): <see cref="FinanceRollupService.RefreshInvoiceParentsAsync"/>, run once an approve has answered
+    /// Approved (its approve record exists, so the invoice now counts). A seam so the tests see each call; best effort inside.</summary>
+    private readonly Func<Guid, CancellationToken, Task> _refreshParents;
+
     public InvoiceApprovalService(
         IGenericEntityService entities,
         EligibleApproverResolver resolver,
@@ -356,13 +360,15 @@ public sealed class InvoiceApprovalService
         CallerRecordAccessProbe probe,
         SignalWriter signals,
         AuthorizationService authorization,
+        FinanceRollupService rollup,
         ILogger<InvoiceApprovalService> logger)
         : this(
             entities, resolver, lines, totals, lifecycle, recorder, locks, identity, coreAncestors, probe,
             (signals ?? throw new ArgumentNullException(nameof(signals))).CloseActedByDecisionAsync,
             DecideCheck(authorization ?? throw new ArgumentNullException(nameof(authorization)), logger),
             logger,
-            null)
+            null,
+            (rollup ?? throw new ArgumentNullException(nameof(rollup))).RefreshInvoiceParentsAsync)
     {
     }
 
@@ -381,7 +387,8 @@ public sealed class InvoiceApprovalService
         HumanDecisionSignalClose.CloseActed closeActed,
         Func<InvoiceContextService.InvoiceCaller, Guid, CancellationToken, Task<bool>> canDecide,
         ILogger<InvoiceApprovalService> logger,
-        TimeProvider? time)
+        TimeProvider? time,
+        Func<Guid, CancellationToken, Task>? refreshParents = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -397,6 +404,7 @@ public sealed class InvoiceApprovalService
         _canDecide = canDecide ?? throw new ArgumentNullException(nameof(canDecide));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _time = time ?? TimeProvider.System;
+        _refreshParents = refreshParents ?? ((_, _) => Task.CompletedTask);
     }
 
     /// <summary>F4: the decide right (Write on the invoice) asked of Dataverse as the caller, as the review read's <c>canDecide</c>.</summary>
@@ -618,6 +626,7 @@ public sealed class InvoiceApprovalService
             return first;
         }
 
+        ApprovalResult result;
         try
         {
             if (await AcquireAsync(lineKey, owner, invoiceId, ct).ConfigureAwait(false) is { } second)
@@ -627,7 +636,7 @@ public sealed class InvoiceApprovalService
 
             try
             {
-                return await ApproveHeldAsync(invoiceId, callerSystemUserId, checkedNote.Value, callerBearerToken, owner, ct).ConfigureAwait(false);
+                result = await ApproveHeldAsync(invoiceId, callerSystemUserId, checkedNote.Value, callerBearerToken, owner, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -638,6 +647,17 @@ public sealed class InvoiceApprovalService
         {
             await ReleaseAsync(decisionKey, owner, invoiceId).ConfigureAwait(false);
         }
+
+        // Task 199 (EB-D-274): the invoice counts once its approve record exists, and only an Approved answer says this call wrote (or
+        // finished) it, so only then are the matter and project rollups refreshed. It runs after the locks are released and is best effort
+        // (FinanceRollupService.RefreshInvoiceParentsAsync logs a fault and goes no further), so the answer stays the one above. A refused,
+        // conflicting or Incomplete approve refreshes nothing; an Incomplete one's claimant repeat answers Approved and refreshes then.
+        if (result.Outcome == ApprovalOutcome.Approved)
+        {
+            await _refreshParents(invoiceId, ct).ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     /// <param name="lockOwner">ISS-050: the owner id under which this approve holds the line-decision lock; its bulk accepts renew that lock.</param>

@@ -333,12 +333,13 @@ public class FinanceRollupService
         // pending is unchanged. Any other read fault does the same.
         var invoiceTask = FinanceBaseValues.ReadCountedInvoicesAsync(
             _dataverseService, parentEntityName, [parentId], _recorder.WriterUserIdAsync, ct, [Invoice_InvoiceDate, Invoice_StatusCode], _logger);
-        var budgetTask = QueryBudgetTotalAsync(_dataverseService, parentId, budgetLookupField, ct);
+        var budgetTask = QueryBudgetAsync(_dataverseService, parentId, budgetLookupField, ct);
 
         await Task.WhenAll(invoiceTask, budgetTask);
 
         var invoices = invoiceTask.Result;
-        var totalBudget = budgetTask.Result;
+        var budget = budgetTask.Result;
+        var totalBudget = budget.Total;
 
         // Step 2: Compute all fields
         var figures = ComputeSpendFigures(invoices, DateTime.UtcNow);
@@ -348,7 +349,7 @@ public class FinanceRollupService
         var invoiceCount = figures.InvoiceCount;
         var monthlyBuckets = figures.MonthlyBuckets;
 
-        var remainingBudget = totalBudget - totalSpend;
+        var remainingBudget = RemainingBudget(budget, totalSpend);
         var utilization = FinanceBaseValues.UtilizationPercent(totalSpend, totalBudget) ?? 0m;
         var velocity = FinanceBaseValues.VelocityPercent(currentMonthSpend, priorMonthSpend);
         var averageInvoice = invoiceCount > 0 ? totalSpend / invoiceCount : 0m;
@@ -446,15 +447,60 @@ public class FinanceRollupService
     }
 
     /// <summary>
-    /// Query all Budget records for a parent entity and return the sum of sprk_totalbudget (app-only, through
-    /// <see cref="IGenericEntityService"/>; task 165b-4: no <c>ServiceClient</c> unwrap).
+    /// Remaining budget, as the rollup stores it and the finance summary reports it (its variance): budget minus spend, or 0 when the parent
+    /// has no Budget row, because no budget is recorded and that is not "over budget". Ebilling-r1 task 199 (EB-D-274, found by task 198's
+    /// review): the rollup used to store -spend there. Budget rows that sum to 0 still give 0 - spend, so spend above them reads as over
+    /// budget. ontology-r1 confirmed (2026-12-07) that no Signal or rule body reads the stored column.
     /// </summary>
-    private static async Task<decimal> QueryBudgetTotalAsync(
-        IGenericEntityService entities,
-        Guid parentId,
-        string lookupField,
-        CancellationToken ct) =>
-        (await QueryBudgetAsync(entities, parentId, lookupField, ct).ConfigureAwait(false)).Total;
+    internal static decimal RemainingBudget(BudgetRead budget, decimal spend) => budget.Rows == 0 ? 0m : budget.Total - spend;
+
+    /// <summary>
+    /// Ebilling-r1 task 199 (EB-D-274): the one call site that refreshes the stored rollup of an invoice's parents after a server-side change
+    /// to counted spend: after an approve once its approve record exists (<see cref="InvoiceApprovalService"/>), and after an Approved to
+    /// Cancelled move (<see cref="InvoiceLifecycleService"/>). It reads the invoice's matter and project (app-only, like every read here) and
+    /// recalculates each one that is set, through <see cref="RecalculateMatterAsync"/> and <see cref="RecalculateProjectAsync"/> (the same
+    /// entry SignalReevaluationJob and the recalculate routes use; no second computation). It writes only the parent's rollup columns.
+    /// <para>Best effort: the verb has already committed, so a fault is logged as a Warning with ids and the exception type only (ADR-015, no
+    /// amounts) and goes no further. The form keeps its previous figures until the next recalculation. The caller's cancellation
+    /// propagates.</para>
+    /// </summary>
+    public virtual async Task RefreshInvoiceParentsAsync(Guid invoiceId, CancellationToken ct)
+    {
+        Entity invoice;
+        try
+        {
+            invoice = await _dataverseService.RetrieveAsync(
+                FinanceBaseValues.InvoiceEntity, invoiceId, [Invoice_Matter, Invoice_Project], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Invoice {InvoiceId}: its parents' finance rollup was not refreshed; the invoice could not be read ({ExceptionType})",
+                invoiceId, ex.GetType().Name);
+            return;
+        }
+
+        foreach (var (lookup, parentEntity) in new[] { (Invoice_Matter, "sprk_matter"), (Invoice_Project, "sprk_project") })
+        {
+            if (invoice.GetAttributeValue<EntityReference>(lookup) is not { } parent || parent.Id == Guid.Empty)
+            {
+                continue;
+            }
+
+            try
+            {
+                _ = parentEntity == "sprk_matter"
+                    ? await RecalculateMatterAsync(parent.Id, ct).ConfigureAwait(false)
+                    : await RecalculateProjectAsync(parent.Id, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "Invoice {InvoiceId}: the finance rollup of {Entity} {EntityId} was not refreshed ({ExceptionType}); it keeps its previous figures until the next recalculation",
+                    invoiceId, parentEntity, parent.Id, ex.GetType().Name);
+            }
+        }
+    }
 
     /// <summary>A parent's budget read: the sum of sprk_totalbudget and how many Budget rows it has (0: no budget is recorded).</summary>
     internal readonly record struct BudgetRead(decimal Total, int Rows);
