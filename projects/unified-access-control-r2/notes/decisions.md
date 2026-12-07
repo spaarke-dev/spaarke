@@ -537,7 +537,7 @@ Clarification (2026-12-06, asked by ebilling-r1): condition 3 means **121 adds n
 The owner ruled this in word-add-in-r1's session; word-add-in-r1 relayed it, and uac-r2 gave the access agreement. Every association status except Resolved now counts as unconfirmed, no status included: the mirror writes nothing for it, and the backfill skips it and counts it per status. `PATCH /api/communications/{id}/filing` may carry a body whose ONLY key is `sprk_associationstatus`. A body that mixes the status with a filing column or any other key stays 400 `child_record.not_filing`.
 
 Conditions:
-- **Filter:** the same `Refile` filter: the shape check first with no I/O, then Write on the communication as the caller (Read-only 403, unknown 404).
+- **Filter:** the same `Refile` filter, with the same answers as a filing body: the shape check first with no I/O, then Write on the communication as the caller. Unknown, unreadable and Read-only get ONE 403 (NFR-01: an unknown id must not be told apart). This was corrected the same day: the first wording said "unknown 404", which would let a caller test whether an id exists.
 - **Values:** a defined option value or null. Resolved is the only value with an access effect, because it runs the mirror.
 - **Write:** the status write is the caller's own PATCH, or else an app write of that one column after the caller's Write is checked.
 - **Mirror on Resolved:** M5 (Read/AppendTo on each target as the person) is checked before anything is written. A refusal is 404 and nothing is written. A document the person cannot Write is left and counted in the response, and the status stands. Moved documents take their owner through `RecordOwnershipResolver` and their stamp through the shared path.
