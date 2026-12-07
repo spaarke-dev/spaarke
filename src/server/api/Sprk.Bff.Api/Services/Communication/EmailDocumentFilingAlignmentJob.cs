@@ -329,6 +329,26 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
                 && EmailDocumentFilingMirror.IsParked(communication))
             {
                 report.Parked.Add(communication.Id);
+
+                // Task 158 round 6 (item 4, uac-r2 Q1 limit 3): its "unfiled at create" entries are void (C's status changed since
+                // the create) and one shot: consumed here, never left to linger or to be honoured should C's binding match again.
+                // Only those entries leave the marker (conditional on C's row version); its parked state, prior and pending stay.
+                if (writes && marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && marker.Created.Count > 0)
+                {
+                    try
+                    {
+                        using var scope = _scopeFactory.CreateScope();
+                        await scope.ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>()
+                            .ConsumeParkedCreateEntriesAsync(communication.Id, marker.Created.Keys.ToArray()).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogWarning(ex,
+                            "{Prefix} The unfiled-at-create entries of parked communication {CommunicationId} were not consumed; the "
+                            + "next run tries again. correlationId={CorrelationId}", LogPrefix, communication.Id, context.CorrelationId);
+                    }
+                }
+
                 continue;
             }
 

@@ -537,6 +537,22 @@ public sealed partial class EmailDocumentFilingMirror
     }
 
     /// <summary>
+    /// Task 158 round 6 (item 4, uac-r2 Q1 limit 3): the */2 job skips a parked C (not a confirmed email) before any retry, so the
+    /// "unfiled at create" entries its listing read are consumed here: void now (C's status changed since the create), they must
+    /// never linger, nor be honoured should C's binding match again later. Only <paramref name="entries"/> leave the marker (an
+    /// entry written since the listing stays), through the one conditional entry removal (<see cref="ConsumeCreateEntriesAsync"/>:
+    /// C's row version, prior, pending and overflow kept, an Invalid marker never written). One Error per document consumed
+    /// unfiled. No other write. Never throws.
+    /// </summary>
+    internal Task ConsumeParkedCreateEntriesAsync(Guid communicationId, IReadOnlyCollection<Guid> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        return entries.Count == 0
+            ? Task.CompletedTask
+            : ConsumeCreateEntriesAsync(communicationId, entries, null, EntryCommunicationNotConfirmed);
+    }
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 conditions f-i, m; owner rulings 2026-12-06): the fill-empty backfill of
     /// ONE communication C. A document of C filed to NO record is filed to C's filing (<see cref="BackfillDocumentOutcome.Filled"/>);
     /// one filed to exactly C's records in other columns gets the create-path columns

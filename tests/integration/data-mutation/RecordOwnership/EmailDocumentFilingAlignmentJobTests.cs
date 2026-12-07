@@ -215,6 +215,77 @@ public sealed class EmailDocumentFilingAlignmentJobTests
         Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
     }
 
+    [Theory]
+    [InlineData(true)] // the marker also carries a re-file's prior and pending
+    [InlineData(false)] // entries only
+    public async Task Round6_Item4_AParkedC_HoldingUnfiledAtCreateEntries_HasThemConsumedByTheRun_AndNothingElseChanges(bool reFilePending)
+    {
+        // Uac-r2 Q1 limit 3: the run skips a parked C before any retry, so its entries were never consumed. They are now — only
+        // they leave the marker (one conditional write); its time, prior and pending stay; no document and nothing else is written.
+        var since = Now.UtcDateTime.AddMinutes(-5);
+        var first = Guid.Parse("15415415-0000-4000-8000-0000000006a1");
+        var second = Guid.Parse("15415415-0000-4000-8000-0000000006a2");
+        var entries = new Dictionary<Guid, string> { [first] = "0123456789abcdef", [second] = "fedcba9876543210" };
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            since, reFilePending ? [MatterRef(OldMatter)] : [], reFilePending ? [Eml] : [], entries).Value!;
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)marker));
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Suggested),
+        });
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        _communications.Add(CommunicationId);
+
+        var (result, json) = await RunAsync(NewJob());
+
+        result.Success.Should().BeTrue();
+        json.GetProperty("parked").GetInt32().Should().Be(1, "still parked");
+        json.GetProperty("retried").GetInt32().Should().Be(0);
+        _world.MarkerWrites.Should().ContainSingle("one conditional write that removes the entries");
+        _world.DocumentWrites.Should().BeEmpty();
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+        var stored = _world.CommunicationRow.GetAttributeValue<string>(Marker);
+        if (reFilePending)
+        {
+            var left = EmailDocumentFilingPendingMarker.Parse(stored);
+            left.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid, "the parked marker stays for the confirm");
+            left.Created.Should().BeEmpty("consumed");
+            left.Since.Should().Be(since);
+            left.Prior.Select(r => r.Id).Should().Equal(OldMatter);
+            left.Pending.Should().Equal(Eml);
+        }
+        else
+        {
+            stored.Should().BeNull("nothing but the entries was in it");
+        }
+
+        foreach (var document in new[] { first, second })
+        {
+            _world.MirrorLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains("left for the backfill")
+                    && e.Message.Contains(document.ToString()) && e.Message.Contains("communication_not_confirmed"),
+                "one Error per document consumed unfiled, ids and a reason only");
+        }
+    }
+
+    [Fact]
+    public async Task Round6_Item4_AParkedC_InReportMode_KeepsItsEntries_NothingIsWritten()
+    {
+        var entries = new Dictionary<Guid, string> { [Guid.Parse("15415415-0000-4000-8000-0000000006a1")] = "0123456789abcdef" };
+        var marker = EmailDocumentFilingPendingMarker.Serialize(Now.UtcDateTime.AddMinutes(-5), [], [], entries).Value!;
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)marker));
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Suggested),
+        });
+        _communications.Add(CommunicationId);
+        _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = null;
+
+        await RunAsync(NewJob());
+
+        _world.MarkerWrites.Should().BeEmpty("report mode writes nothing");
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker);
+    }
+
     [Fact]
     public async Task TheRetry_OfAMarkedCThatIsNoLongerConfirmed_IsParked_WithNoSession_AndNoWrite()
     {
