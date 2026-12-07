@@ -12,10 +12,23 @@ from docx.shared import Inches, Pt, RGBColor
 
 import build_accelerator
 
-# The NDA standard the package ships, named from the file practices/nda/accelerator.yaml declares (its title and
-# version), so a new standard renames the recipe's knowledge file and the Word steps with no edit here.
-NDA_STANDARD = build_accelerator.standard_name("nda")
 STANDARD_TOKEN = "{{standard}}"  # in an agent recipe's instructions: the build writes the standard's name there
+
+
+def nda_standard():
+    """The NDA standard the package ships, named from the file practices/nda/accelerator.yaml declares (its title and
+    version), so a new standard renames the recipe's knowledge file and the Word steps with no edit here. Read at each
+    use, not at import: NDA_STANDARD, AGENTS and WORD_STEPS follow the key even in a process that imported this module
+    before the key changed."""
+    return build_accelerator.standard_name("nda")
+
+
+def __getattr__(name):
+    """NDA_STANDARD, AGENTS and WORD_STEPS as module attributes, computed from accelerator.yaml at each read."""
+    lazy = {"NDA_STANDARD": nda_standard, "AGENTS": lambda: agents(), "WORD_STEPS": lambda: word_steps()}
+    if name in lazy:
+        return lazy[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 REVIEW_METHOD_CODE = "SRM-1110-A"
 DECOY_CODE = "SRM-DECOY-1"
@@ -31,20 +44,27 @@ CUSTOM_INSTRUCTION = """For legal document reviews:
 - Never send email on my behalf.
 """
 
-AGENTS = {
-    "nda": {
-        "file": "Spaarke – Agent recipe – NDA Review.docx",
-        "name": "Spaarke NDA Review",
-        "description": "Reviews a mutual NDA against the Spaarke NDA playbook (24 topics) and rates each topic "
-                       "green, yellow or red.",
-        "instructions": "practices/nda/agent/nda-review.instructions.md",
-        "knowledge": f"{NDA_STANDARD} (agent knowledge).docx",
-        "folder": "NDA",
-        "skill": "spaarke-nda-review",
-        "prompts": ["Review this NDA against the playbook in your knowledge.",
-                    "Which topics in this NDA are red, and what would you change?"],
-        "doc": "mutual NDA",
-    },
+def agents():
+    """The two Agent Builder recipes, keyed by practice (the NDA knowledge file is named from the declared standard)."""
+    return {
+        "nda": {
+            "file": "Spaarke – Agent recipe – NDA Review.docx",
+            "name": "Spaarke NDA Review",
+            "description": "Reviews an NDA against the Spaarke NDA playbook (mutual, or receiving or disclosing for a "
+                           "one-way NDA) and rates each topic green, yellow or red.",
+            "instructions": "practices/nda/agent/nda-review.instructions.md",
+            "knowledge": f"{nda_standard()} (agent knowledge).docx",
+            "folder": "NDA",
+            "skill": "spaarke-nda-review",
+            "prompts": ["Review this NDA against the playbook in your knowledge.",
+                        "Which topics in this NDA are red, and what would you change?"],
+            "doc": "NDA",
+        },
+        **_STATIC_AGENTS,
+    }
+
+
+_STATIC_AGENTS = {
     "legal-hold": {
         "file": "Spaarke – Agent recipe – Legal Hold Review.docx",
         "name": "Spaarke Legal Hold Review",
@@ -232,7 +252,9 @@ def render_review_method(md, out_path, created=None):
 # The Word process, by use case (owner, 2026-11-11). Word reads no folder by itself: the user attaches what it needs.
 # "Not yet confirmed" marks steps Word round 2 tests (R-2, R-3, H-1); drop it once a step passes.
 NOT_CONFIRMED = "Not yet confirmed in our tests."
-WORD_STEPS = [
+
+
+_WORD_STEPS = [  # STANDARD_TOKEN: the declared NDA standard's name, filled in by word_steps()
     ("Word: how it works",
      "Copilot in Word does not look in your folders. In each chat you give it what it needs: pick a saved playbook, "
      "or attach a file with the paperclip or + (or type / and the file name). Microsoft's legal skills do the work; "
@@ -243,7 +265,7 @@ WORD_STEPS = [
       "Word does not open files named in your custom instruction, does not use Cowork skills, and does not search "
       "a folder by itself. Attach the file each time."]),
     ("Word 1: review a contract", None,
-     [f"Open the contract. Attach Cowork/Playbooks/NDA/{NDA_STANDARD}.docx and ask \"Review this NDA "
+     [f"Open the contract. Attach Cowork/Playbooks/NDA/{STANDARD_TOKEN}.docx and ask \"Review this NDA "
       "against the attached playbook\". Then choose Apply edits with comments. For a one-way NDA, attach the "
       "Receiving or Disclosing playbook in the same folder instead, for the side you represent.",
       "Or choose Review contract with a playbook and pick a saved playbook. Pick the newest version: a saved "
@@ -274,6 +296,13 @@ WORD_STEPS = [
       "over.",
       "Then review the draft as in Word 3."]),
 ]
+
+
+def word_steps():
+    """The Word process as (heading, intro, items); Word 1 names the declared NDA standard's file."""
+    name = nda_standard()
+    return [(heading, intro, [item.replace(STANDARD_TOKEN, name) for item in items])
+            for heading, intro, items in _WORD_STEPS]
 
 
 # Skill folders that version 0.1 of the individual base package installed under their old names (Copilot rule R3
@@ -333,7 +362,7 @@ def render_readme(out_path, version, created=None):
                     + ", ".join(RENAMED_IN_0_2) + ". Otherwise Cowork lists each skill twice and may run the old "
                     "copy. If you built an agent from a recipe, paste its instructions again from the new recipe: "
                     "they name the new skills.")
-    for heading, intro, items in WORD_STEPS:
+    for heading, intro, items in word_steps():
         d.add_heading(heading, level=2)
         if intro:
             d.add_paragraph(intro)
@@ -369,7 +398,7 @@ AGENT_MAKES_FILES = re.compile(r"create (?:a|the) redlined copy|Spaarke redline\
 
 def recipe_problems(key, instructions_text):
     """Why these agent instructions break the skills-first rule; empty when they are fine."""
-    a = AGENTS[key]
+    a = agents()[key]
     problems = []
     if a["knowledge"] not in instructions_text:
         problems.append(f"instructions do not name the knowledge file {a['knowledge']!r}")
@@ -382,7 +411,7 @@ def recipe_problems(key, instructions_text):
 
 
 def render_recipe(key, instructions_text, out_path, created=None):
-    a = AGENTS[key]
+    a = agents()[key]
     d = new_document(f"Agent recipe – {a['name']}", "Agent Builder recipe", created)
     d.add_paragraph(f"Agent recipe: {a['name']}", style="Title")
     d.add_paragraph("Build this agent yourself in Agent Builder, about five minutes. It is optional: the base "

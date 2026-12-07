@@ -312,6 +312,46 @@ class StandardGuardTests(unittest.TestCase):
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("BUILD FAILED: standard: accelerator.yaml names the mutual playbook", out.getvalue())
 
+    def test_must_fire_on_a_yaml_escape_of_another_mutual_playbook(self):
+        """Review K2: a double-quoted YAML source spelling the dash as \\u2013 named no stem in the text, so the guard
+        let another mutual playbook ship. The resolved sources are checked too."""
+        with tempfile.TemporaryDirectory() as practice:
+            os.makedirs(os.path.join(practice, "positions"))
+            other = os.path.join(practice, "positions", "Spaarke NDA – Mutual v9.9.md")
+            shutil.copy2(os.path.join(ROOT, declared_standard()), other)
+            escaped = other.replace("\\", "/").replace("–", "\\u2013")
+            for entry in (f'\nplaybooks:\n  - source: "{escaped}"\n    word: x.docx\n',
+                          f'\nskills:\n  - name: s\n    references:\n      - {{ from: "{escaped}", as: b.md }}\n'):
+                text = self.text + entry
+                acc = {**self.acc, **yaml.safe_load(entry)}
+                self.assertNotIn("Spaarke NDA – Mutual v9.9", text)  # the text alone does not name the stem
+                problems = ba.standard_problems(practice, acc, text)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("Mutual v9.9.md", problems[0])
+            # must not fire: the same escape naming a one-sided playbook, or the declared standard itself
+            one_sided = os.path.join(ROOT, "practices", "nda", "positions", "Spaarke NDA – Receiving v1.0.md")
+            for path in (one_sided, os.path.join(ROOT, declared_standard())):
+                spelled = path.replace("\\", "/").replace("–", "\\u2013")
+                entry = f'\nplaybooks:\n  - source: "{spelled}"\n'
+                acc = {**self.acc, **yaml.safe_load(entry)}
+                self.assertEqual(ba.standard_problems(practice, acc, self.text + entry), [], path)
+
+    def test_a_longer_version_is_not_a_match(self):
+        """Review K2: the stem 'Mutual v1.3' matched inside 'Mutual v1.30'. A stem must end at a version boundary."""
+        with tempfile.TemporaryDirectory() as practice:
+            os.makedirs(os.path.join(practice, "positions"))
+            for v in ("1.3", "1.30"):
+                shutil.copy2(os.path.join(ROOT, declared_standard()),
+                             os.path.join(practice, "positions", f"Spaarke NDA – Mutual v{v}.md"))
+            declared = os.path.join(practice, "positions", "Spaarke NDA – Mutual v1.30.md").replace("\\", "/")
+            acc = {"standard": {"source": declared}}
+            text = f"standard: {{ source: '{declared}' }}\n# Spaarke NDA – Mutual v1.3.1 is a draft\n"
+            self.assertEqual(ba.standard_problems(practice, acc, text), [])
+            for named in ("Spaarke NDA – Mutual v1.3\n", "Spaarke NDA – Mutual v1.3.md\n", "Spaarke NDA – Mutual v1.3, "):
+                problems = ba.standard_problems(practice, acc, text + "# " + named)
+                self.assertEqual(len(problems), 1, named)
+                self.assertIn("Mutual v1.3.md", problems[0])
+
     def test_the_token_needs_a_declaration(self):
         acc = {k: v for k, v in self.acc.items() if k != "standard"}
         with self.assertRaises(ba.GateFailure):
@@ -329,6 +369,47 @@ class StandardGuardTests(unittest.TestCase):
         self.assertEqual(self.acc["playbooks"][0]["source"], ba.STANDARD_TOKEN)
 
 
+class StandardKeyFormTests(unittest.TestCase):
+    """Review F4: every reader of the key (build, package, tests) takes any YAML spelling of it."""
+
+    def test_every_spelling_resolves_in_the_build_and_the_package(self):
+        text = ba.accelerator_text(NDA_DIR)
+        line = next(ln for ln in text.splitlines() if ln.startswith("standard:"))
+        path = declared_standard()
+        forms = {"single quotes": f"standard: {{ source: '{path}' }}",
+                 "double quotes": f'standard: {{ source: "{path}" }}',
+                 "no quotes": f"standard: {{ source: {path} }}",
+                 "block": f"standard:\n  source: {path}",
+                 "block, escaped dash": 'standard:\n  source: "' + path.replace("–", "\\u2013") + '"'}
+        for name, spelled in forms.items():
+            with self.subTest(form=name):
+                variant = text.replace(line, spelled)
+                acc = yaml.safe_load(variant)
+                self.assertEqual(ba.standard_source(acc), path)
+                self.assertEqual(ba.standard_problems(NDA_DIR, acc, variant), [])
+                with mock.patch.object(ba, "accelerator_text", return_value=variant):
+                    self.assertEqual(ba.standard_name("nda"), os.path.splitext(os.path.basename(path))[0])
+                    self.assertEqual(bp.playbooks()[0]["source"], os.path.join(ROOT, path))
+                    self.assertEqual(bp.accelerator("nda")["playbooks"][0]["source"], path)
+
+
+class ChildOutputEncodingTests(unittest.TestCase):
+    """Review item 10: run_py decoded a child's output as UTF-8 while the child wrote the console's code page, so a
+    build on a cp437/cp1252 console died (UnicodeDecodeError, then TypeError)."""
+
+    def test_non_ascii_child_output_survives_a_legacy_code_page(self):
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, "say.py")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write('print("Spaarke NDA \\u2013 Mutual")\n')
+            env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+            env["PYTHONUTF8"] = "0"
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
+                tail = ba.run_py([script], "say")
+        self.assertEqual(tail, ["Spaarke NDA – Mutual"])
+        self.assertEqual(ba.child_env()["PYTHONIOENCODING"], "utf-8")
+
+
 FLIP_TO = "practices/nda/positions/Spaarke NDA – Mutual v1.3.md"
 
 
@@ -341,8 +422,9 @@ class StandardFlipTests(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp()
         real_text = ba.accelerator_text
         text = real_text(NDA_DIR)
-        line = next(ln for ln in text.splitlines() if ln.startswith("standard:"))
-        cls.flipped = text.replace(line, f"standard: {{ source: '{FLIP_TO}' }}")
+        assert text.count(declared_standard()) == 1, "the declared path appears once: in the key"
+        cls.old_stem = os.path.splitext(os.path.basename(declared_standard()))[0]
+        cls.flipped = text.replace(declared_standard(), FLIP_TO)  # whatever YAML spelling the key uses
         cls.patch = mock.patch.object(ba, "accelerator_text", side_effect=lambda d: cls.flipped if os.path.normcase(
             os.path.abspath(d)) == os.path.normcase(os.path.abspath(NDA_DIR)) else real_text(d))
         cls.patch.start()
@@ -382,6 +464,21 @@ class StandardFlipTests(unittest.TestCase):
         self.assertEqual(ba.standard_name("nda"), stem)
         self.assertIn(f'"{stem} (agent knowledge).docx"', bp.recipe_text("nda"))
 
+    def test_the_package_documents_follow(self):
+        """Review K3: package_docs fixed NDA_STANDARD, AGENTS and WORD_STEPS at import, so a process that imported it
+        before the key changed kept the old name. They are read from the key at each use (this module imported
+        package_docs, through build_package, before the patch started)."""
+        stem = os.path.splitext(os.path.basename(FLIP_TO))[0]
+        self.assertEqual(bp.docs.NDA_STANDARD, stem)
+        self.assertEqual(bp.docs.AGENTS["nda"]["knowledge"], f"{stem} (agent knowledge).docx")
+        steps = "\n".join(i for _, _, items in bp.docs.WORD_STEPS for i in items)
+        self.assertIn(f"Cowork/Playbooks/NDA/{stem}.docx", steps)
+        if self.old_stem != stem:  # equal when the real key already names FLIP_TO
+            self.assertNotIn(self.old_stem, steps)
+            self.assertNotIn(self.old_stem, bp.docs.AGENTS["nda"]["knowledge"])
+        problems = bp.docs.recipe_problems("nda", bp.recipe_text("nda"))
+        self.assertEqual(problems, [])
+
     def test_the_golden_plan_passes_the_local_end_to_end_run(self):
         scripts = os.path.join(self.t0, "skills", "spaarke-nda-review", "scripts")
         p = subprocess.run([sys.executable, "-B", os.path.join(NDA_DIR, "evals", "run_local_e2e.py"), scripts,
@@ -390,6 +487,13 @@ class StandardFlipTests(unittest.TestCase):
         self.assertIn("violations 0", p.stdout)
         with open(os.path.join(self.tmp, "e2e", "nda-01-bluefin-harbor-mutual.plan.json"), encoding="utf-8") as f:
             plan = json.load(f)
+        # Review F3: the whole clauses are the new standard's own model language, and --check-plan holds both
+        topics = {t["id"]: t for t in parsed(FLIP_TO)["topics"]}
+        for topic in ("nda.representatives", "nda.governing-law-venue"):
+            self.assertIn({"find": "*", "replace": topics[topic]["model_language"]},
+                          [{k: e.get(k) for k in ("find", "replace")} for e in plan["edits"] if e.get("topic") == topic])
+        self.assertIn("checked 2, violations 0, warnings 0", p.stdout)
+        self.assertNotIn("wording not checked", p.stdout)
         term = next(e for e in plan["edits"] if e.get("topic") == "nda.term" and e.get("summary"))
         want = e2e_module().term_position(next(t["preferred"] for t in parsed(FLIP_TO)["topics"] if t["id"] == "nda.term"))
         self.assertTrue(term["replace"].startswith(f"survive for {want},"), term["replace"])

@@ -5,8 +5,10 @@ wave: 1
 status: release-candidate # mvp-test | release-candidate | release. 'release' makes the build fail on a playbook topic with no model language (gates.model_language_gate); release-candidate and release name the package as a product (no "test" in it)
 
 # The one NDA standard (mutual), declared once. Every entry below names it as 'standard' (from: standard, source:
-# standard); the build resolves it here. The BFF embeds a byte-identical copy of this file and a test compares the two,
-# so change this line and the BFF copy together. The build fails if this file names any other mutual playbook.
+# standard); the build resolves it here. The build fails if this file names or ships any other mutual playbook.
+# The BFF embeds a pinned copy of the standard. Its contract test (AgreementEditPlanPinnedStandardContractTests) reads
+# the accelerator's file at a fixed path, not this key, and compares the text (line endings ignored), the version and
+# the topic ids; when this line changes, move that path and the pinned copy in the same change.
 standard: { source: 'practices/nda/positions/Spaarke NDA – Mutual v1.2.md' }
 
 plugin:
