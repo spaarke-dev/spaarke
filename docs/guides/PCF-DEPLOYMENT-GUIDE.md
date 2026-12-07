@@ -564,7 +564,7 @@ try {
 Write-Host "Created: $zipPath"
 ```
 
-See the [MatterHeader pack.ps1](../../src/client/pcf/MatterHeader/Solution/pack.ps1) for a working reference implementation.
+See the [RecordHeader pack.ps1](../../src/client/pcf/RecordHeader/Solution/pack.ps1) for a working reference implementation.
 
 ---
 
