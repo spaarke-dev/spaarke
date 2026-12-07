@@ -354,6 +354,25 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         SecuredColumns[ColumnKey(SecureRecordSetupProcedure.InviteTable, SecureRecordSetupProcedure.AccessRemovedOnColumn)] = true;
     }
 
+    /// <summary>
+    /// #3780: the "External Collaborators" unit as unified-access-control-r2's scripts/Set-ExternalCollaboratorRole.ps1 leaves
+    /// it — a direct child of the root with its default team, in no field-security profile. By the name
+    /// config/external-collaborator-role.json defines (not the constant), so the tests fail if the procedure names another.
+    /// </summary>
+    internal (Guid UnitId, Guid DefaultTeamId) AddExternalCollaboratorsUnit(Guid? parentId = null)
+    {
+        var unitId = Guid.NewGuid();
+        Units.Add(new SecureSetupBusinessUnit(unitId, "External Collaborators", parentId ?? RootUnitId));
+        return (unitId, AddTeam(unitId, "External Collaborators", isDefault: true));
+    }
+
+    /// <summary>#3780: renames an existing unit (e.g. the customer's or the root) — Dataverse keeps its id.</summary>
+    internal void RenameUnit(Guid unitId, string name)
+    {
+        var index = Units.FindIndex(u => u.Id == unitId);
+        Units[index] = Units[index] with { Name = name };
+    }
+
     internal Guid AddTeam(Guid unitId, string name, bool isDefault)
     {
         var id = Guid.NewGuid();

@@ -137,6 +137,11 @@ public class DocumentContainerRelocatorTests
         public Task<RelocatedFileIndexOutcome> RefreshRefiledDocumentIndexAsync(
             RefiledDocumentIndexRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("The relocator re-keys a MOVED file; it never refreshes a re-filed document's index.");
+
+        /// <summary>The BFF app-only upload follow-up's method; the relocator never calls it.</summary>
+        public Task<RelocatedFileIndexOutcome> IndexBffUploadedDocumentAsync(
+            UploadedDocumentIndexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("The relocator re-keys a MOVED file; it never indexes a BFF-uploaded document.");
     }
 
     /// <summary>The relocator over the world (sharing its entity service), a recording SPE facade and indexing facade.</summary>

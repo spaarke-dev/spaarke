@@ -144,6 +144,16 @@ public static class AnalysisServicesModule
             Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName).GetValue("Enabled", false));
 
+        // GitHub #3492 — documents stamped with an index search no longer reads are marked not indexed and queued for indexing
+        // again through the enqueuer above. Same shape: UNCONDITIONAL, skips the run when AI search is absent; once a day; on by
+        // default (owner decision), kill switch StaleIndexNameReindex:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName).GetValue("Enabled", true));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped

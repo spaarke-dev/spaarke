@@ -57,12 +57,14 @@ whichever standard you chose above, the baseline included, and win where they di
 Every deliverable states, on page 1 and in chat, exactly one of:
 
 - `Standards: <standards_line>`, copying `standards_line` from the `playbook_parse.py` output word
-  for word (it already names the version once, for example `Spaarke NDA – Mutual v1.2 (customer
-  playbook)`; never add the version again). For a `.docx` playbook: `<playbook title> (customer
-  playbook)`, adding ` v<version>` only if the title does not already end with it
-- `Standards: Spaarke baseline positions (not tailored) v<version>`
-- `Standards: Spaarke baseline positions (not tailored) v<version>, applied to a <side> review` when
-  the baseline's side differs from the review side
+  for word; never write it yourself and never add the version again. The parser writes the right line
+  for each standard: a customer playbook gets its title and version once, for example `Acme NDA –
+  Mutual v1.2 (customer playbook)`; the baseline (`references/baseline-mutual.md`, output
+  `"baseline": true`) gets `Spaarke baseline positions (not tailored) v<version>`, with
+  `, applied to a <side> review` when the review side differs from the baseline's side (pass the
+  review side with `--side`)
+- for a `.docx` playbook only (it is not parsed): `Standards: <playbook title> (customer playbook)`,
+  adding ` v<version>` only if the title does not already end with it
 
 then, when the parse returned a non-empty `house_suffix`, that text word for word (for example
 ` + 2 house positions (nda.residuals, nda.governing-law-venue)`), followed by `· Skill: <name> v<version>`.

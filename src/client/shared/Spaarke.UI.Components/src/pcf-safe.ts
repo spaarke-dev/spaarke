@@ -89,6 +89,15 @@ export type { ILookupItem } from './types/LookupTypes';
 
 // ─── Utilities (no React dependency) ────────────────────────────────────────
 export { createLogger } from './utils/logger';
+// OpenAI function-schema + Binding JSON validators (#3094): import-free; the one client copy for
+// PlaybookBuilder and ScopeConfigEditor. The server `OpenAiFunctionSchemaValidator` is the source of truth.
+export {
+  findFirstSchemaError,
+  validateSchemaForAuthoring,
+  validateChipTransitionsJson,
+  validateOnEventBindingsJson,
+  validateMatchConditionsJson,
+} from './utils/openAiSchemaValidator';
 // "Open in desktop" (ISS-004): import-free, so PCFs can use it — or deep-import dist/utils/openInDesktopApp.
 export {
   openInDesktopApp,

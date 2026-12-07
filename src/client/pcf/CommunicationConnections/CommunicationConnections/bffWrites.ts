@@ -8,39 +8,16 @@
  * ruling 2): the association status goes through the same route, alone — Resolved files the email's documents with it.
  * No status is written through `context.webAPI`.
  *
- * MSAL is bootstrapped lazily through `@spaarke/auth` (config from the Dataverse environment variables) on the first
- * re-file; `initAuth` coalesces a duplicate init for the same client id. A failed bootstrap is not cached, so the next
- * re-file tries again.
+ * MSAL is bootstrapped lazily through `@spaarke/auth`'s `ensureAuthFromRuntimeConfig` (config from the Dataverse
+ * environment variables) on the first re-file. A failed bootstrap is not cached, so the next re-file tries again.
  */
 
-import { authenticatedFetch, initAuth, resolveRuntimeConfig } from '@spaarke/auth';
+import { authenticatedFetch, ensureAuthFromRuntimeConfig } from '@spaarke/auth';
 import {
   bffAssociationStatus,
   bffRefile,
   type IAssociationStatusChange,
 } from '@spaarke/communication-components/logic/connections';
-
-let bffBaseUrlPromise: Promise<string> | null = null;
-
-function ensureBffBaseUrl(): Promise<string> {
-  if (!bffBaseUrlPromise) {
-    bffBaseUrlPromise = (async () => {
-      const config = await resolveRuntimeConfig();
-      await initAuth({
-        clientId: config.msalClientId,
-        bffBaseUrl: config.bffBaseUrl,
-        bffApiScope: config.bffOAuthScope,
-        tenantId: config.tenantId || undefined,
-        proactiveRefresh: true,
-      });
-      return config.bffBaseUrl;
-    })();
-    bffBaseUrlPromise.catch(() => {
-      bffBaseUrlPromise = null;
-    });
-  }
-  return bffBaseUrlPromise;
-}
 
 /** Re-files the host communication through the BFF. Rejects with the server's message (nothing written). */
 export async function refileThroughBff(
@@ -48,7 +25,7 @@ export async function refileThroughBff(
   hostRecordId: string,
   payload: Record<string, unknown>
 ): Promise<void> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   await bffRefile(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, payload);
 }
 
@@ -62,6 +39,6 @@ export async function associationStatusThroughBff(
   hostRecordId: string,
   status: number | null
 ): Promise<IAssociationStatusChange> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   return bffAssociationStatus(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, status);
 }

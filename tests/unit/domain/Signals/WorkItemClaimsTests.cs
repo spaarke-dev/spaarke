@@ -29,12 +29,27 @@ public sealed class WorkItemClaimsTests
     [InlineData(IntakeRequestStages.AwaitingApproval, true, true)]
     [InlineData(IntakeRequestStages.NeedsTriage, true, true)]
     [InlineData(IntakeRequestStages.AwaitingApproval, false, false)]
-    [InlineData(IntakeRequestStages.InReview, true, false)]
-    [InlineData(IntakeRequestStages.Submitted, true, false)]
-    [InlineData(IntakeRequestStages.Returned, true, false)]
-    [InlineData(IntakeRequestStages.Closed, true, false)]
-    public void ClaimOf_NoClaimer_CanBeClaimedOnlyAtAClaimableStage_WhenTheCallerPassedTheClaimChecks(int stage, bool passedChecks, bool expectedCanClaim) =>
+    [InlineData(IntakeRequestStages.NeedsTriage, false, false)]
+    public void ClaimOf_NoClaimer_AtAClaimableStage_CanBeClaimedOnlyWhenTheCallerPassedTheClaimChecks(int stage, bool passedChecks, bool expectedCanClaim) =>
         IntakeWorkItemClaimHandler.ClaimOf(stage, null, null, Caller, passedChecks).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: expectedCanClaim));
+
+    [Theory]
+    [InlineData(IntakeRequestStages.Submitted)]
+    [InlineData(IntakeRequestStages.InReview)]
+    [InlineData(IntakeRequestStages.Returned)]
+    [InlineData(IntakeRequestStages.Closed)]
+    public void ClaimOf_AStageNoClaimIsPossibleIn_IsNoClaim_WhoeverHoldsItAndWhateverTheCallerPassed(int stage)
+    {
+        // Issue #3449: past approval (or before the run reached it) nothing needs a claim: no Claim, no prerequisite, no holder line.
+        IntakeWorkItemClaimHandler.ClaimOf(stage, null, null, Caller, true).Should().BeNull();
+        IntakeWorkItemClaimHandler.ClaimOf(stage, Caller, null, Caller, true).Should().BeNull();
+        IntakeWorkItemClaimHandler.ClaimOf(stage, Holder, "Team Member B", Caller, true).Should().BeNull();
+    }
+
+    [Fact]
+    public void IsClaimable_IsAwaitingApprovalAndNeedsTriage_AndNoOtherStage() =>
+        new[] { IntakeRequestStages.Submitted, IntakeRequestStages.InReview, IntakeRequestStages.NeedsTriage, IntakeRequestStages.AwaitingApproval, IntakeRequestStages.Returned, IntakeRequestStages.Closed }
+            .Where(stage => IntakeRequestStages.IsClaimable(stage)).Should().BeEquivalentTo([IntakeRequestStages.AwaitingApproval, IntakeRequestStages.NeedsTriage]);
 
     [Theory]
     [InlineData(true)]

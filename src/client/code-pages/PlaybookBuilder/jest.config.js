@@ -14,7 +14,7 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts', '**/__tests__/**/*.test.tsx'],
   collectCoverageFrom: [
     'src/components/catalog/**/*.tsx',
-    'src/services/schemaValidation.ts',
+    'src/services/jpsPromptValidation.ts',
     'src/services/catalogService.ts',
     '!src/**/*.d.ts',
     '!src/**/index.ts',
@@ -22,7 +22,10 @@ module.exports = {
   ],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   moduleNameMapper: {
-    '\\.(css|less|scss|sass)$': 'identity-obj-proxy'
+    '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
+    // Deep imports of the shared library resolve to its SOURCE, as webpack's alias does (its dist is ESM,
+    // which this runner does not transform). Only import-free modules belong behind this path (#3094).
+    '^@spaarke/ui-components/(.*)$': '<rootDir>/../../shared/Spaarke.UI.Components/src/$1'
   },
   transformIgnorePatterns: ['node_modules/'],
   transform: {
