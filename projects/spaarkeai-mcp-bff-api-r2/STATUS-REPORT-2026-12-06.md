@@ -58,10 +58,10 @@ Out of scope by design:
 | #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Broken down 2026-12-06 (full telemetry): ~45 sequential Dataverse calls per start; cold connections +2.5 s, tokens +0.85 s; ~12 repeated metadata/config/caller reads to cache. Owner: the analysis-create path (as #3731) |
 | #3714 | search vs the 5 s bound | Closed 2026-12-06 (1.2–4.9 s, two samples) |
 | #3752 | some MCP tool calls leave no App Insights telemetry | Closed 2026-12-06 as a duplicate of #2158: the default sampler (5 traces/s); not r2 code. Background load filed as #3801 |
-| #3615 | a failed run gives no failure category | PR #3825 open (with #3178) |
-| #3178 | runs left "Running" after a restart or a failed final write | PR #3825 open: read-time staleness, no worker (ADR-052) |
+| #3615 | a failed run gives no failure category | Merged 2026-12-07 (PR #3825, 8294e19c91); awaiting dev deploy |
+| #3178 | runs left "Running" after a restart or a failed final write | Merged 2026-12-07 (PR #3825): read-time staleness, no worker (ADR-052); awaiting dev deploy |
 | #3179 | retention for the run tables | Owner decision on the period. The mechanism is a Dataverse bulk-delete job (dev change, owner go) |
-| #3232 | the briefing ignores saved Daily Digest preferences | PR #3817 open |
+| #3232 | the briefing ignores saved Daily Digest preferences | Merged 2026-12-07 (PR #3817, d15b24b956); awaiting dev deploy |
 | #3226 | briefing generation time vs the 27 s budget | Closed 2026-12-06 (p95 16.1 s; D-042-briefing-bound) |
 | #3303 | finalize swallowed its failures | Closed 2026-12-06 (resolved by #3767) |
 | #3281 | the AI Completion node ignores the run's user focus | Next release (AI platform prompt builders) |
@@ -88,13 +88,13 @@ Out of scope by design:
 | A5 | 041 run D: run the 59 prompts, score them, fix descriptions if needed | mcp-r2 (after A1) | Open |
 | A6 | #3716 and #3714: second warm sample on dev; close if under 5 s | mcp-r2 | Done 2026-12-06: #3714 closed (1.2–4.9 s); #3716 narrowed to the first start after idle (~6.6 s; warm 2.9 s) |
 | A7 | Close resolved issues #3303, #3218, #3226 with evidence | mcp-r2 | Done 2026-12-06 (all three closed) |
-| A8 | #3615 failure category + #3178 stale-run status: one PR | mcp-r2 | PR #3825 open 2026-12-06 (review fixes in; +4.1 KB) |
+| A8 | #3615 failure category + #3178 stale-run status: one PR | mcp-r2 | Merged 2026-12-07 (PR #3825) |
 | A9 | #3752 telemetry gap: root cause, then fix or file | mcp-r2 | Done 2026-12-06: root cause posted on #2158 (the shared telemetry sampler); #3801 filed |
-| A16 | Telemetry sampling (#2158/#3801). Owner chose "A now + B" (2026-12-06). **A done:** dev app settings `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` set 19:14:55Z; 16/16 MCP requests recorded. **B: PR #3830 open** (request-first sampler, +2.8 KB; one review, safe to ship, findings fixed in 157fd888b8). Owner call in the PR: no ceiling on kept requests (consider an App Insights daily cap). Remove A once B is live. Found on the way: #3824 (4 ActivitySources never registered) | mcp-r2 + uac-r2 deploy | In progress |
-| A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | PR #3817 open 2026-12-06 (+4.6 KB) |
+| A16 | Telemetry sampling (#2158/#3801). Owner chose "A now + B" (2026-12-06). **A done:** dev app settings `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` set 19:14:55Z; 16/16 MCP requests recorded. **B: PR #3830 merged 2026-12-07 (5fc85c5043)** (request-first sampler, +2.8 KB; one review, safe to ship, findings fixed in 157fd888b8). Owner call in the PR: no ceiling on kept requests (consider an App Insights daily cap). Remove A once B is live. Found on the way: #3824 (4 ActivitySources never registered) | mcp-r2 + uac-r2 deploy | In progress |
+| A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | Merged 2026-12-07 (PR #3817) |
 | A11 | #3179: decide the retention period for run records (proposal: 90 days), then the owner's go for the dev bulk-delete job | Owner | Open |
-| A17 | Telemetry volume and clean-up (owner 2026-12-06: keep 100% requests, add a daily cap, keep it cleaned up). **Clean-up:** dev workspace retention is 90 days (Azure deletes older data; App* tables at no extra cost). **Cap:** dev workspace `spe-logs-dev-67e2xz` `dailyQuotaGb=4` set 21:20Z (30-day peak 2.78 GB/day; resets 23:00Z); #3833 asks provisioning-r1 to add the cap to `modules/monitoring.bicep` for every environment. **Volume:** ~70% of traces are `Azure.Identity` Information lines (one per GetToken) plus HttpClient start/end lines; BFF fix defaults them to Warning, still overridable by app settings: **PR #3840** (+5.5 KB, 8 tests). Dev also runs `Logging__LogLevel__Default=Debug` and `Microsoft.AspNetCore=Debug` app settings (owner decision: remove, restart) | mcp-r2 + owner | In progress |
+| A17 | Telemetry volume and clean-up (owner 2026-12-06: keep 100% requests, add a daily cap, keep it cleaned up). **Clean-up:** dev workspace retention is 90 days (Azure deletes older data; App* tables at no extra cost). **Cap:** dev workspace `spe-logs-dev-67e2xz` `dailyQuotaGb=4` set 21:20Z (30-day peak 2.78 GB/day; resets 23:00Z); #3833 asks provisioning-r1 to add the cap to `modules/monitoring.bicep` for every environment. **Volume:** ~70% of traces are `Azure.Identity` Information lines (one per GetToken) plus HttpClient start/end lines; BFF fix defaults them to Warning, still overridable by app settings: **PR #3840 merged 2026-12-07 (7682f6e8e0)**. Dev also runs `Logging__LogLevel__Default=Debug` and `Microsoft.AspNetCore=Debug` app settings (owner decision: remove, restart) | mcp-r2 + owner | In progress |
 | A12 | The stray-process prevention proposal (watchdog + Bash pre-check) | Owner | Open |
-| A13 | Deploy A8–A10 fixes to dev (uac-r2, owner go per SHA), then re-check | Owner + uac-r2 | Open |
+| A13 | Deploy A8–A10, A16 B and A17 fixes to dev (uac-r2, owner go per SHA), then re-check | Owner + uac-r2 | All four PRs merged 2026-12-07; master 7682f6e8e0 verified (build 0 warnings, fix tests 151/151, ArchTests 3083/3083); deploy request sent to uac-r2. Waiting on the owner go there. After it is live: remove dev OTEL_TRACES_SAMPLER* (BEFORE/AFTER notices) |
 | A14 | T1: tell consolidation-r1 when dev deploys from master without the spike branch | mcp-r2 | Waiting (dev carries the spike) |
 | A15 | 090 wrap-up (/test-diet, doc-drift, repo-cleanup, archive) | mcp-r2 | After A4, A5 |

@@ -1,18 +1,18 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-06 ~20:30Z (checkpoint at 85% context)
+> **Last Updated**: 2026-12-07 (four fix PRs merged)
 > **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
-> **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A16).
+> **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
-## In flight
-| Branch / worktree | Fixes | State | Next |
-|---|---|---|---|
-| PR #3825 `work/spaarkeai-mcp-bff-api-r2-runstatus` (`C:/wt3615`) | #3615 failure category, #3178 stale Running → timed_out (playbook and Binding runs), widget `timed_out` | 4 commits through 3eb729da68 (review F1/F2/K4 fixed). +4.1 KB vs f17c580edf. CI running. | Merge when green (owner); then A13 deploy |
-| PR #3817 `work/spaarkeai-mcp-bff-api-r2-briefing-prefs` (`C:/wt3232`) | #3232 saved Daily Digest preferences | 3 commits through aa1486eb5d. +4.6 KB. CI mostly green, advisory still running at last look. | Merge when green (owner); then A13 deploy |
-| PR #3830 `work/bff-request-first-sampler` (`C:/wt2158`) | #2158/#3801 sampler B | 3 commits through 157fd888b8 (review: safe to ship; startup log, own-source rate, log test fixed). 28 Issue2158 tests; ArchTests 3031. +2.8 KB vs 6fe1bc196d. CI running. | Merge when green (owner); deploy via uac-r2; then remove the dev `OTEL_TRACES_SAMPLER*` settings (BEFORE/AFTER notices) |
+## In flight: A13 dev deploy of the merged fixes
+All four merged 2026-12-07 (owner "Merge all four"): #3817 (#3232) d15b24b956, #3825 (#3615/#3178) 8294e19c91, #3830 (sampler, #2158/#3801) 5fc85c5043, #3840 (log-level defaults, #3801) 7682f6e8e0. Master 7682f6e8e0 verified in `C:/wtr2base`: build 0 warnings, fix tests 151/151, ArchTests 3083/3083. Deploy request sent to uac-r2; it needs the owner's go for the SHA in uac-r2's session.
 
-Publish-size baselines (same widget dists): f17c580edf zip 45,743,114; 6fe1bc196d zip 45,751,338 (`C:/wtr2base`, now detached at 6fe1bc196d). Script: scratchpad `measure-publish.ps1`.
-Also open: PR #3840 `work/bff-log-volume-defaults` (`C:/wtlog`, 4f51afdeef): Azure.Identity/Azure.Core/HttpClient/IdentityModel default to Warning (lowest-precedence config). Dev workspace daily cap 4 GB set 21:20Z. Filed today: #3824 (4 ActivitySources never registered), #3833 (Bicep daily cap, provisioning-r1). Owner question: remove dev `Logging__LogLevel__Default=Debug` + `Microsoft.AspNetCore=Debug` (restart).
+Next, once it is live and the gate passes:
+1. Check in App Insights: `traces | where message startswith "Trace sampling"` shows RequestFirst; MCP requests 100% recorded; Azure.Identity Information lines gone; daily volume falls.
+2. Remove dev `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` (now inert); one restart, BEFORE/AFTER notices to uac-r2 and specialist-legal-agents-r1.
+3. Clean up worktrees C:/wt3615, C:/wt3232, C:/wt2158, C:/wtlog, C:/wtr2base with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+
+Dev state: workspace `spe-logs-dev-67e2xz` daily cap 4 GB (set 21:20Z 2026-12-06), retention 90 days. Dev Debug logging app settings stay (owner 2026-12-06: keep unless they hurt performance or outcomes; CPU avg 4.6%). Filed: #3824 (4 ActivitySources never registered), #3833 (Bicep daily cap, provisioning-r1).
 
 ## Done today (2026-12-06)
 - Status report and action list; #3714, #3303, #3218, #3226 closed; #3752 closed as a duplicate of #2158 (root cause: the default 5 traces/s sampler); #3801 filed. Source of #3801: uac-r2's 2–5 min safety-net jobs (~19 parentless root traces/s); #3801 retitled.
