@@ -555,3 +555,12 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
 - **Defect b** (a failed owner write leaves the pair half-restored): fix in 158; the pair columns go into `restore`, with a test.
 - **Defect c** (the family view places an email by lineage, not by its pair): a display mismatch, not an access change, because every family row is still read-checked. `RecordFamilyReader` is field-mapping-r1's (W7; #3862 is open on it). Fix it there or in 158 only with field-mapping-r1's agreement, so the two sessions don't edit the same file.
 - **Condition 5 answered (word-add-in-r1, 2026-12-07):** 0 dev emails are mis-owned. Of 163 email communications with a primary record, 92 are under a Matter, 64 under a Person (which keeps lineage order), 6 under a Project (all in their project's unit) and 1 under a Service Request (in its unit). No one-off pass is needed. Defect c is filed as #3866 and offered to field-mapping-r1. `OrdinaryMovesWritesEnabled` is not to be turned on for them without the owner's go in uac-r2.
+
+## 2026-12-07: task 158 review round, Undo of a primary and fill-only links (word-add-in-r1)
+
+- **Undo of a primary (`clearPrimaryRegarding`) un-files the documents that follow the email.** The premise of condition (e), that Undo moves nothing, held only for a status-only Undo. The order stays: clear the filing (the mirror runs as the person), then reset the status, because an email and its documents are always filed alike (owner, 2026-11-27). Conditions:
+  - Refuse before any write when the host has no status function.
+  - Un-filing never loosens: a document keeps its stored `sprk_issecure`/`sprk_accesspermission` (round 87); one under a secure parent stays with Secure Record Owners; its owner changes only through `RecordOwnershipResolver`. Tests cover a secure C and a Restricted C.
+  - A status reset that fails after the un-file is a defined outcome (filing cleared, status not, with a retry), never a silent success.
+  - The copy is fixed, and the left-behind count is reported on the clear. A document the person cannot Write stays behind (G5).
+- **Finding 12:** filling an empty `sprk_relatedcommunication` on archive children of an unconfirmed email is allowed under (k). It is fill-only, through the BFF app path only (task 188), and touches no owner, access flag or record lookup.
