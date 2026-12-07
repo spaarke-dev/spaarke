@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="201" project="ebilling-r1">
+  <metadata>
+    <title>Copilot's matter finance answer lists the matter's open spend and budget alerts (read as the user)</title>
+    <phase>3 R1 fix (owner 2026-12-07 "Separate task 201", EB-D-277)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (Signals read path owned by ontology-r1, the finance summary and an MCP tool); reads as the caller.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Extends another project's read service with a caller-identity narrowing; access correctness (a user must never see an alert they cannot read) and a model-visible contract.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits Services/Signals (ontology-r1) and Services/Finance + Api/Mcp finance (BFF hot path); after 198.</parallel-reason>
+    <deps>198</deps>
+    <tags>bff-api, backend, ai, testing</tags>
+    <estimated-effort>about a day, plus ontology-r1 design review</estimated-effort>
+  </metadata>
+
+  <prompt>Since task 198, Copilot's matter finance answer (MCP tool spaarke_get_matter_finance) says "Spend and budget alerts: not available here", because nothing fills FinanceSummaryDto.ActiveSignals. The real alerts are ontology Threshold Signals on the matter (spend, budget, utilization; SignalEvaluation.DerivedThresholdField), written by the nightly SignalReevaluationJob and shown in the Console worklist. Fill the tool's alert list with the matter's open finance alerts that the signed-in user can see, by reusing ontology-r1's SignalReadService (read as the caller), not by a second Signals reader.</prompt>
+  <role>SPAARKE BFF developer. Reuse SignalReadService's caller-identity pipeline and its narrowing precedent (onlySignalId / NarrowedToSignal, ontology task 222); the summary's cached figures stay as they are.</role>
+  <goal>For a user who can see open spend/budget/utilization Threshold Signals on a matter, the Copilot finance answer lists them (type, severity, raised date, the Signal's own sentence); a user who cannot see a Signal never gets it; the cached finance figures are unchanged and the alerts are never cached across users; when the read fails the answer says alerts are not available rather than "none".</goal>
+
+  <context>
+    <background>Owner 2026-12-07 chose to ship 198 with "not available" and add the read as this task. Why it was split (EB-D-277): no matter-scoped finance-alert read exists; the summary is cached per tenant and matter (shared across users) while alerts must be read as the user; the matter summary workflow can run without a signed-in user; the old SpendSignalDto shape (SignalType budget exceeded / warning / velocity spike, Severity, GeneratedAt) came from the retired evaluator and needs a mapping to policy-based Signals.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs (ReadAsync ~:386; NarrowedToSignal precedent) — ontology-r1's file: design note first</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Finance/GetMatterFinanceTool.cs (description, text line, structuredContent activeSignals)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs (only if the alerts are attached there; they must stay out of the cached object)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Signals/SignalReadEndpoints.cs (worklist: caller read, 403 / 503 rules); src/server/api/Sprk.Bff.Api/Services/Signals/SignalReevaluationJob.cs (RollupSubjectOf, DerivedThresholdField)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Workflows/MatterSummaryWorkflow.cs (passes signals to the narrator; may run without a user)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Alerts are read only as the caller, through SignalReadService's existing caller pipeline, narrowed to one core record and to finance Threshold policies; no app-only Signal read is exposed to a user. A Signal any worklist rule hides stays hidden.</constraint>
+    <constraint source="ADR-009">The finance summary cache (tenant:{tid}:finance-summary:{matterId}:v2) never holds alerts; alerts are read per request.</constraint>
+    <constraint source="project">With no user (a background workflow run) the workflow passes no alerts and the narrator says nothing about alerts; a read fault or 403 gives "Spend and budget alerts: not available here", never "0".</constraint>
+    <constraint source="project">Mapping to SpendSignalDto (type, severity, generated-at) is written in the notes and reviewed by ontology-r1; the tool shows the Signal's own firm-safe sentence where the worklist does; no internal reason codes.</constraint>
+    <constraint source="CLAUDE.md section 11">Any new member on SignalReadService (a narrowing parameter or method) answers the three questions in the notes; the task 167 authorization guard on SignalReadService must stay green (every overload reaches the caller's client).</constraint>
+    <constraint source="ADR-015">Logs carry ids and counts only. Filtered tests only, -- xUnit.MaxParallelThreads=4; include the Signals read guards and RouteAuthorizationGuardTests. No git stash, no --no-verify, no python.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/finance-intelligence-architecture.md</file>
+      <file>projects/ebilling-r1/notes/198-finance-summary.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Design note (notes/201-finance-alerts.md): the narrowing on SignalReadService, which policies count as finance alerts, the DTO mapping, the no-user and fault behaviour. Send it to ontology-r1 and wait for its OK before code.</step>
+    <step order="2">Implement the narrowing in SignalReadService and the tool's per-request alert read; workflow passes alerts only when a user is present.</step>
+    <step order="3">Tests, build, docs (finance-intelligence-architecture.md), one Opus adversarial pass, PR; ontology-r1 reviews.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the alerts cannot be read as the caller through SignalReadService without changing its existing responses, STOP and escalate to the owner and ontology-r1 with options.</trigger>
+    <trigger>If the MCP tool has no caller identity for the read in some host, STOP and report which host before choosing a fallback.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">SignalReadService narrowing, GetMatterFinanceTool alert read, workflow change, tests</output>
+    <output type="docs">projects/ebilling-r1/notes/201-finance-alerts.md; finance-intelligence-architecture.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A user who can see an open spend/budget/utilization Threshold Signal on the matter gets it in the tool text and structuredContent (test).</criterion>
+    <criterion testable="true">Negative: a Signal the worklist hides from that user, a closed Signal, a non-finance Signal and a Signal on another record are not listed (test).</criterion>
+    <criterion testable="true">A read fault or 403 gives "Spend and budget alerts: not available here", never a count of 0; a background workflow run passes no alerts (test).</criterion>
+    <criterion testable="true">Two users with different visibility on the same matter get different alert lists while the cached figures are shared (test).</criterion>
+    <criterion testable="true">Existing worklist responses are unchanged (existing SignalReadService tests pass unchanged); build has no new warning; publish delta stated.</criterion>
+    <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Dev reaches it through uac-r2's next BFF candidate (owner's go there). Master merge is the owner's go.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
