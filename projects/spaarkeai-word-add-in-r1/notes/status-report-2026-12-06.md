@@ -128,7 +128,7 @@ Once 144 and the owned issues are closed:
 | 6 | Decide #996: should the office-addins typecheck block merges (ruleset change) or keep reporting only? | ISS-004 |
 | 7 | Review the test-diet deletion list (`notes/test-diet-report.md`) and approve or reject it | Task 090 |
 | 8 | Add the production Entra redirect (`brk-…://addins.spaarke.com`) on app `1958aec2` | Production sign-in |
-| 12 | SpaarkeMaster 1.3.7.0 is published. Still yours: the OK for the L2 Worker build (provisioning-r1, before the BFF with 154 goes out), and the decision on the ACME import | 154 + 158 beyond dev |
+| 12 | SpaarkeMaster 1.3.7.0 is published and the dev L2 Worker is on master b531468657 (your OK, done 2026-12-07). Still yours: the ACME import decision; provisioning-r1 expects ACME's next import to be 1.3.8.0 (MatterHeader retirement, #3864) | 154 + 158 beyond dev |
 | 13 | Provisioning 240b/240c: the B2B guest token live test in Outlook and Word, and the OK for the directory service in shared prod | Production add-in deploy |
 | 14 | #3136: the dev BFF deploy go for candidate 65 (includes #3829, 8c4e536654) in uac-r2's session; and the merge go for the client PR #3856 | Close #3136 |
 | 10 | Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` | Housekeeping |
