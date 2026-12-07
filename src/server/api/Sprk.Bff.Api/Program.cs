@@ -11,6 +11,9 @@ using Sprk.Bff.Api.Workers.Office;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// #3801: quiet SDK log categories that duplicate dependency telemetry; lowest-precedence config source.
+builder.Configuration.AddTelemetryLogLevelDefaults();
+
 // ---- Configuration Validation ----
 builder.Services.AddConfigurationModule(builder.Configuration);
 
