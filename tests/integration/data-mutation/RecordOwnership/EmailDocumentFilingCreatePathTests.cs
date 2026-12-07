@@ -564,6 +564,61 @@ public sealed class EmailDocumentFilingCreatePathTests
         stored.Prior.Select(r => r.Id).Should().Contain(OldMatter);
     }
 
+    // ── round 5 item 9 (uac-r2): an entry never widens the retry beyond its own document ─────────────────────────────────────
+
+    /// <summary>An older follower of C in the legacy shape: filed to exactly C's records, the project in its DIRECT column (the
+    /// create-path shape puts it in <c>sprk_relatedproject</c>), so a full pass with no person would reshape it.</summary>
+    private static void OlderLegacyFollower(EmailFilingMirrorWorld world) =>
+        world.Document(OtherAttachment, ("sprk_relatedcommunication", CommunicationRef), EmailAttachmentSource,
+            ("sprk_matter", MatterRef(OldMatter)), ("sprk_project", ProjectRef(Project)));
+
+    [Fact]
+    public async Task Q1_AnEntryOnlyMarker_TheRetryMovesOnlyTheEntrysDocument_AnOlderLegacyFollowerIsByteForByteUnchanged()
+    {
+        var world = World();
+        OlderLegacyFollower(world);
+        var before = Copy(world.Row(OtherAttachment));
+        var version = world.Directory.Version("sprk_document", OtherAttachment);
+        await CreateUnfiledAsync(world, NewAttachment);
+        StoredMarker(world).Prior.Should().BeEmpty("an entry-only marker");
+        StoredMarker(world).Pending.Should().BeEmpty();
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the entry's document is filed");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+        world.Directory.Version("sprk_document", OtherAttachment).Should().Be(version, "never written: it waits for the backfill");
+        world.Row(OtherAttachment).Attributes.Should().BeEquivalentTo(before.Attributes, "byte for byte unchanged");
+        world.DocumentWrites.Should().NotContain(w => w.Id == OtherAttachment);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("nothing pending: cleared");
+    }
+
+    [Fact]
+    public async Task Q1_AMarkerWithARealPendingReFileAndAnEntry_RunsTheFullPass_TheLegacyFollowerAndTheEntrysDocumentBothMove()
+    {
+        // C moved NewMatter → OldMatter some time ago; its .eml was left pending on NewMatter. Then a document was created unfiled.
+        var world = World();
+        OlderLegacyFollower(world);
+        world.EmlArchive(("sprk_matter", MatterRef(NewMatter)));
+        await CreateUnfiledAsync(world, NewAttachment);
+        var entry = StoredMarker(world).Created;
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            [Marker] = EmailDocumentFilingPendingMarker.Serialize(
+                new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(NewMatter)], [Eml], entry).Value,
+        });
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(OldMatter, "the pending document moves");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the entry is still honoured");
+        Held(world.Row(OtherAttachment), "sprk_relatedproject").Should().Be(Project, "the full pass reshapes it, as today");
+        Held(world.Row(OtherAttachment), "sprk_project").Should().BeNull();
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
     [Fact]
     public async Task Q1_TheEntryIsConsumedAfterOneRun_EvenWhenThatRunCouldNotFileIt()
     {

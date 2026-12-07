@@ -483,7 +483,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// copy of it). An invalid or overflow marker moves nothing, keeps the marker and logs an Error naming C. The marker is cleared
     /// only by <see cref="SettleMarkerAsync"/>'s conditional clear, after the pass's read-back shows nothing pending; a failed
     /// alignment leaves it set. The only write of C itself is the one every alignment starts with (C's stored Access Permission,
-    /// refreshed from the filing it holds, <see cref="Session.AlignAsync"/>).
+    /// refreshed from the filing it holds, <see cref="Session.AlignAsync"/>). Task 158 round 5 (item 9, uac-r2): over a marker that
+    /// holds only "unfiled at create" entries, it moves only the documents those entries name; C's other documents are not touched.
     /// </summary>
     /// <returns>How the retry ended. A communication that holds no marker now (cleared meanwhile) is
     /// <see cref="MarkerRetryOutcome.Aligned"/>. Throws when C cannot be read (the caller counts it and tries again later).</returns>
@@ -1073,6 +1074,12 @@ public sealed partial class EmailDocumentFilingMirror
     private static bool SameRecords(IReadOnlyList<EntityReference> before, IReadOnlyList<EntityReference> after) =>
         before.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
             .SetEquals(after.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)));
+
+    /// <summary>Task 158 round 5 (item 9): whether <paramref name="marker"/> is valid and holds only "unfiled at create" entries —
+    /// no prior, no pending document, not overflow (no re-file of C is pending in it).</summary>
+    private static bool HoldsOnlyCreateEntries(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
+        marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
+        && !marker.Overflow && marker.Prior.Count == 0 && marker.Pending.Count == 0 && marker.Created.Count > 0;
 
     /// <summary>A marker's <c>prior</c> when it is valid (overflow included); nothing otherwise.</summary>
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
@@ -2282,8 +2289,12 @@ public sealed partial class EmailDocumentFilingMirror
                     return false;
                 }
 
+                // Task 158 round 5 (item 9, uac-r2): a retry over a marker that holds ONLY "unfiled at create" entries (no prior and
+                // no pending of a re-file) moves only the documents those entries name. Nothing else is vouched: C's other
+                // documents, filed to exactly C's records in another shape, wait for the owner-gated backfill (condition n).
+                var entriesOnly = HonourCreateEntries && HoldsOnlyCreateEntries(pass.Marker);
                 scope = new NoPersonScope(
-                    _targetsBefore,
+                    entriesOnly ? null : _targetsBefore,
                     pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Pending : [],
                     _filingOfThisWrite);
             }
