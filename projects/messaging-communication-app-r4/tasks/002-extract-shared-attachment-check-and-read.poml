@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync</title>
+    <phase>1 BFF attachment foundations</phase>
+    <gate>after 001</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors production .cs on the email send path (CommunicationService.cs).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Refactor of a hot, shared file (CommunicationService.cs is edited by word-add-in-r1, field-mapping-r1, uac-r2) on the live email send path; behaviour-preserving extraction that the message path then depends on.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential: edits CommunicationService.cs, which tasks 004 and 022 also edit; depends on 001's characterization tests.</parallel-reason>
+    <deps>001</deps>
+    <tags>bff-api, refactoring, backend</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Split the check-and-read half of CommunicationService.DownloadAndBuildAttachmentsAsync (CommunicationService.cs:5095) into a check step (document exists, SPE pointer present, container allowed via RecordContainerResolver.IsDocumentPointerContainerAllowedAsync, count and size caps) and a read step (bytes through SpeFileStore), callable by both the email path and the upcoming Message path (task 004). Email send behaviour does not change.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in behaviour-preserving refactoring of ASP.NET Core services and the SpeFileStore facade.</role>
+  <goal>CommunicationService has one check step and one read step for attachment source documents; DownloadAndBuildAttachmentsAsync is a thin composition of them with identical email behaviour, and 001's email characterization tests pass unchanged.</goal>
+
+  <context>
+    <background>spec.md FR-05/FR-06 and design.md §4.2: the Message pre-flight needs the check half BEFORE the transport send and the read half AFTER the message row exists. design.md §7: "one check-and-read method extracted … shared by email and message" (extension, not a fork). The email path today: count cap 150, total cap 35 MB, no MIME check; the Message path (004) will pass its own caps (5 files, 25 MB per file, the communication allow-list from task 003).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceEmailAttachmentReadCharacterizationTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/MessageAttachmentMaterializer.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceAttachmentCheckTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Email attachment read characterization tests (must pass unchanged after this task).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-007">The read step in this task reads SPE bytes only through SpeFileStore; no Graph SDK type appears in CommunicationService.</constraint>
+    <constraint source="ADR-019">Every refusal raised by the extracted check step uses the same SdapProblemException status and error code the email path raises today (inventory in notes/task-001-notes.md); no code renamed or added in this task.</constraint>
+    <constraint source="ADR-010">This task adds no DI registration, no new class and no new service; the extraction is private/internal methods inside CommunicationService. The scoped RecordContainerResolver keeps being resolved through the existing scope, as today.</constraint>
+    <constraint source="project">Email behaviour is unchanged: same caps (150 files, 35 MB total), same check order, same codes, no MIME check added to the email path. The caps and an optional per-file size cap and content-type predicate are parameters of the check step so task 004 can pass the Message caps.</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">The PR carries a Placement Justification section citing .claude/constraints/bff-extensions.md (extraction inside the existing send path; no ADR-052 signal).</constraint>
+    <constraint source="root CLAUDE.md §10 bullet 4">Measure Sprk.Bff.Api publish size for this branch against a fresh build of origin/master (not a recorded baseline); record both numbers in notes and the PR; expected delta about 0 MB; 60 MB total is a hard stop.</constraint>
+    <constraint source="project">Run /conflict-check before opening the PR: CommunicationService.cs is shared with spaarkeai-word-add-in-r1, field-mapping-server-write-path-r1 and unified-access-control-r2; whoever lands second rebases.</constraint>
+    <constraint source="NFR-08">No deploys from this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/error-handling.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>projects/messaging-communication-app-r4/notes/reuse-scan.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="Existing email check-and-read" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs:5095">The code being split; keep its order and codes.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read DownloadAndBuildAttachmentsAsync and notes/task-001-notes.md (throw-site inventory).</step>
+    <step order="2">Extract the check step: takes document ids, correlation id, a caps record (max count, max total bytes, optional max bytes per file, optional allowed-content-type predicate) and returns one checked descriptor per document (id, drive id, item id, file name, content type, size). Determine whether the size is known without downloading (see escalation).</step>
+    <step order="3">Extract the read step: given checked descriptors, reads bytes through SpeFileStore and raises the existing download-failure code on a fault.</step>
+    <step order="4">Rewrite DownloadAndBuildAttachmentsAsync as check + read + the existing ChannelAttachment build, with the email caps.</step>
+    <step order="5">Add CommunicationServiceAttachmentCheckTests.cs for the new parameters only (per-file cap and content-type predicate refuse with their codes; null predicate allows any type).</step>
+    <step order="6">Run the 001 characterization tests (unchanged) and the full Communication test folder; all pass. Measure publish size; run /conflict-check.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">Record the final method signatures and publish-size numbers in projects/messaging-communication-app-r4/notes/task-002-notes.md (task 004 reads them).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a file's size cannot be known in the check step without downloading the bytes (no size on the sprk_document row and no metadata read on SpeFileStore), STOP and escalate (root CLAUDE.md §6) with the two options: download during pre-flight and hold the bytes, or add a metadata read to SpeFileStore. Do not choose silently.</trigger>
+    <trigger>If preserving the email path's exact code order makes the split impossible without changing which code an email send returns in some case, STOP and escalate rather than changing email behaviour.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row "Read source bytes with pointer + container check": CommunicationService.DownloadAndBuildAttachmentsAsync (CommunicationService.cs:5095), verdict "extracted and shared". CAPABILITY-INDEX: no row.</existing>
+    <extension>Yes, and this task IS the extension: the existing method is split into two private steps inside the same class; no new class or service.</extension>
+    <cost-of-doing-nothing>Task 004 would have to copy the pointer, container and cap checks into the Message path (a fork of a security-relevant check), or skip them and let a Message send copy an unallowed container's document (#3881 fix incomplete).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/ ; dotnet test tests/unit/Sprk.Bff.Api.Tests</tool>
+    <tool name="terminal">dotnet publish for the size measurement (this branch and a fresh origin/master worktree)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceAttachmentCheckTests.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-002-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">All tests in CommunicationServiceEmailAttachmentReadCharacterizationTests.cs pass with no edit to that file.</criterion>
+    <criterion testable="true">DownloadAndBuildAttachmentsAsync calls the extracted check step and read step; no pointer, container or cap check remains duplicated outside the check step.</criterion>
+    <criterion testable="true">Negative: with a per-file cap set, a document over it is refused with a ProblemDetails code before any byte read; with a content-type predicate set, a disallowed type is refused before any byte read.</criterion>
+    <criterion testable="true">Negative: with no per-file cap and no predicate (the email configuration), a 30 MB single file within the 35 MB total and any content type pass the check, as today.</criterion>
+    <criterion testable="true">No new DI registration, class, package or endpoint (git diff of Infrastructure/DI and Sprk.Bff.Api.csproj is empty).</criterion>
+    <criterion testable="true">Publish size measured against a fresh origin/master build and recorded; delta under +5 MB; total under 60 MB.</criterion>
+    <criterion testable="true">dotnet build of Sprk.Bff.Api has 0 errors and 0 new warnings; the Communication unit test folder passes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-05, FR-06; design.md §4.2, §7. Email caps: MaxAttachmentCount (150) and the 35 MB total constant already in CommunicationService.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

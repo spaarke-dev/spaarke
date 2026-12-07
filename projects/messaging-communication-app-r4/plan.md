@@ -21,7 +21,7 @@
 - **Order**: Phase 1 BFF attachment foundations and Phase 2 client run first; Phase 3's assessment (020) runs in parallel and gates
   the rest of Phase 3 on the owner's confirmation. 004 (send path) and 022 (native sender) both edit `SendMessageAsync`: 022 starts
   after 004 merges.
-- **Critical path**: 001 → 002 → 004 (merge waits on #3880) → 011/012/013 → 030; 020 → owner OK → 021 → 022 → 023/024 → 031 → 090.
+- **Critical path**: 001 → 002 → 004 (merge waits on #3880) → 010 → 011/012/013 → 030; 020 → owner OK → 021 → 022 → 023/024 → 031 → 090.
 - **External gates**: word-add-in-r1's #3880 on master (merge of 004); owner confirmation of 020; owner go for 031's Azure deletion;
   uac-r2 deploys and access reviews.
 

@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="messaging-communication-app-r4">
+  <metadata>
+    <title>CommunicationsWorkspaceWidget: wire upload, document picker and open attachment</title>
+    <phase>2 Client (composer and hosts)</phase>
+    <gate>after 010 and the main session's confirmation of the gate mechanism (notes/task-010-notes.md)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx in a shared communication library (tags frontend, react); host wiring of new UI behaviour.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Host wiring with explicit canonical references (createXrmEmailComposeHandlers, useAttachmentPreview in EmailReadingAttachments).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>frontend, react, fluent-ui, typescript</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In CommunicationsWorkspaceWidget (the SpaarkeAI workspace conversation host), pass the conversation composer the same upload handler and document sources this environment gives the email composer, behind the confirmed hide gate, and wire ConversationView's onOpenAttachment to useAttachmentPreview so a recipient can open a message attachment in RichFilePreviewDialog.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke.Communication.Components widgets and Xrm-hosted React code pages.</role>
+  <goal>In the workspace widget, attachment chips open in the shared preview dialog, and (with the gate on) the attach menu uploads files and picks documents; with the gate off no attach control appears.</goal>
+
+  <context>
+    <background>spec.md FR-10, FR-11; design.md §4.4. The widget renders ConversationView in renderConversation (CommunicationsWorkspaceWidget.tsx ~208-240) with authenticatedFetch and bffBaseUrl. SpaarkeAi's ConversationPane builds email handlers with createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }) (src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx:929); src/solutions/SpaarkeAi/** is rebuilt, not edited. No host wired onOpenAttachment before r4 (CLAUDE.md §6 gotcha).</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/CommunicationsWorkspaceWidget.tsx</file>
+      <file role="new">src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/CommunicationsWorkspaceWidget.attachments.test.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Communication.Components/src/components/AttachmentPreview/useAttachmentPreview.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Communication.Components/src/components/EmailReadingHeader/EmailReadingAttachments.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">ConversationView attach props and the confirmed gate mechanism (notes/task-010-notes.md).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (FR-11)">The widget passes the attach props only when the confirmed gate is on; the gate defaults off, so no attachment can be sent to a BFF that would drop it. Use exactly the mechanism recorded in notes/task-010-notes.md.</constraint>
+    <constraint source="project (root CLAUDE.md §11)">Upload and document sources come from the same factory the email composer uses in this environment (createXrmEmailComposeHandlers / the attachmentSources the email path builds); no new upload or picker implementation.</constraint>
+    <constraint source="project (FR-10)">onOpenAttachment uses useAttachmentPreview and RichFilePreviewDialog exactly as EmailReadingAttachments does; a chip without a documentId has no Open button (MessageAttachments behaviour, unchanged).</constraint>
+    <constraint source="NFR-01">Opening goes only through the existing /api/documents/{id}/preview-url and /open-links routes as the caller; no new route, no URL cached across users.</constraint>
+    <constraint source="ADR-012 / ADR-021">Fluent v9 and semantic tokens; no edit to src/solutions/SpaarkeAi/**.</constraint>
+    <constraint source="NFR-08">No deploy: the SpaarkeAi rebuild and dev deploy are requested in task 030 and run by unified-access-control-r2.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/architecture/SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-010-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="Attachment open in a reading surface" location="src/client/shared/Spaarke.Communication.Components/src/components/EmailReadingHeader/EmailReadingAttachments.tsx">Visual and behavioural anchor: useAttachmentPreview + RichFilePreviewDialog.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/task-010-notes.md (prop names, gate mechanism) and how EmailReadingAttachments uses useAttachmentPreview.</step>
+    <step order="2">Wire onOpenAttachment to useAttachmentPreview and render RichFilePreviewDialog in the widget.</step>
+    <step order="3">Build the upload handler and attachment sources from the email factory; pass them to ConversationView only when the gate is on.</step>
+    <step order="4">Write CommunicationsWorkspaceWidget.attachments.test.tsx; run the Spaarke.Communication.Components jest suite and build.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="6">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-011-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the widget cannot obtain the email composer's upload factory or attachment sources without editing src/solutions/SpaarkeAi/**, STOP and escalate (root CLAUDE.md §6) rather than editing SpaarkeAi or writing a second upload path.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows "Open/preview/download" (useAttachmentPreview, used by CommunicationAttachmentsApp.tsx and EmailReadingAttachments.tsx) and "Host wiring of open in conversation hosts" (none found — the gap this task closes); spec.md §11 row "onOpenAttachment wiring in 3 hosts".</existing>
+    <extension>Yes: wiring of existing hooks and factories into an existing widget; the only new file is a test.</extension>
+    <cost-of-doing-nothing>Recipients in the SpaarkeAI workspace see attachment chips with no way to open them, and senders there cannot attach.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Open attachment in workspace">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps>
+        <step>Open the Communications widget and a conversation with a message that has an attachment</step>
+        <step>Click the attachment chip's Open</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>RichFilePreviewDialog opens with preview, open in desktop and download; no console errors</expected>
+    </test>
+    <test name="Gate off hides attach">
+      <steps>
+        <step>With the gate off, open a conversation</step>
+      </steps>
+      <expected>No attach control in the composer; Open on received attachments still works</expected>
+    </test>
+    <test name="Attach with gate on">
+      <steps>
+        <step>With the gate on, attach a local file and a Spaarke document, send</step>
+      </steps>
+      <expected>Both chips send; the recipient sees and opens both</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch to dark mode; open the preview dialog and the attach menu</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm test and npm run build in src/client/shared/Spaarke.Communication.Components</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/CommunicationsWorkspaceWidget.tsx</output>
+    <output type="test">src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/CommunicationsWorkspaceWidget.attachments.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">ConversationView receives onOpenAttachment; clicking Open on a chip with a documentId opens RichFilePreviewDialog through useAttachmentPreview for that document.</criterion>
+    <criterion testable="true">Negative: a chip without a documentId shows no Open button.</criterion>
+    <criterion testable="true">With the gate on, ConversationView receives the upload handler and attachment sources from the email factory; with the gate off it receives neither (no attach control).</criterion>
+    <criterion testable="true">No new upload, picker or preview implementation exists in the widget (Grep); src/solutions/SpaarkeAi/** has no diff.</criterion>
+    <criterion testable="true">Existing CommunicationsWorkspaceWidget tests pass; the package builds.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Shared conversation UI redeploys to three surfaces; build @spaarke/ui-components first (CLAUDE.md §5).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

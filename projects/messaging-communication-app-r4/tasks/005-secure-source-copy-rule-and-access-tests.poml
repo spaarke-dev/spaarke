@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="005" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Secure-source copy rule in the Message pre-flight (FR-09) and NFR-01 access tests</title>
+    <phase>1 BFF attachment foundations</phase>
+    <gate>after 004; uac-r2 signs off the refusal wording before merge</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and security; new access logic in production .cs.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive access rule (tag security): decides whether a protected document may be copied to every reader of a message.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>004</deps>
+    <tags>bff-api, security, authorization, backend, unit-test</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Add the secure-source copy rule to the Message pre-flight task 004 built: refuse, with one neutral message, attaching an existing document when (a) it sits in a secure record's container and the message's destination container differs, or (b) it is Restricted or under a Restricted parent and any message participant is flagged external. Add the NFR-01 access tests proving an attachment is readable exactly by those who can read its message.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke's unified access control model (secure records, Direct threads, record-aware containers, internal-plane narrowing).</role>
+  <goal>The pre-flight refuses the two copy cases with one neutral ProblemDetails message and nothing is sent; must-fire and must-not-fire tests prove the rule; access tests prove recipients and record readers can open attachments and non-participants and contacts cannot.</goal>
+
+  <context>
+    <background>spec.md FR-09, NFR-01; design.md §6 ("a copy is as protected as its source", 2026-10-06). The materializer writes a NEW sprk_document in the message's record-aware container owned as content of the message, so the copy reaches every reader of the message; this rule stops a secure or Restricted source widening its audience. A local upload is the sender's own record-less document in a non-secure container and is not Restricted, so the rule passes it by construction. unified-access-control-r2 signs off the wording and reviews the tests.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/MessageAttachmentSecureSourceRuleTests.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/MessageAttachmentAccessTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Access/DirectThreadAccessService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationThreadReadService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/MessageAttachmentMaterializer.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationInternalOnlyFloor.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/CommunicationRecordAuthorizationFilter.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="004" status="pending">The Message pre-flight with its secure-source hook.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every predicate this rule needs (is the source container a secure record's container; the materializer's destination container decision; is the document Restricted or under a Restricted parent; is a participant flagged external) is taken from an EXISTING component (Grep first: RecordContainerResolver, IsSecure, Restricted, InternalPlaneDocumentNarrowing, CommunicationInternalOnlyFloor, the 197b flagged-participant predicate in DirectThreadAccessService). No second copy of an existing predicate.</constraint>
+    <constraint source="project">The destination container used by rule (a) is the same decision the materializer makes (record-aware container); if that decision is not callable without editing the materializer's create block, escalate.</constraint>
+    <constraint source="ADR-019">Both refusal cases return one ProblemDetails with one neutral message (it does not reveal which record, container or participant caused it) and one error code; nothing is sent and nothing is written.</constraint>
+    <constraint source="NFR-01">No reader can see an attachment they could not see through its message; contacts see no attachments (CommunicationThreadReadService.cs:834 projection unchanged); the external post refusal (ExternalMessageEndpoints.NamesAttachment) unchanged.</constraint>
+    <constraint source="ADR-028">No credential construction site added; all reads use the existing app-only or impersonated readers.</constraint>
+    <constraint source="project">Do not edit unified-access-control-r2's tests (tests/integration/auth/UnifiedAccessControl/*); new tests go in the two new files. If a uac-r2 test fails, revert or report to uac-r2.</constraint>
+    <constraint source="root CLAUDE.md §8.5">Security-tagged task: two full adversarial-verifier passes; uac-r2 reviews the PR and signs off the wording before merge.</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">PR Placement Justification (pre-flight inside the existing send path); publish size vs a fresh origin/master build (about 0 MB; 60 MB stop); /conflict-check before the PR (CommunicationService.cs shared with word-add-in-r1, field-mapping-r1, uac-r2). Merges after 004 (and therefore after #3880).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="Endpoint filter authorization" location=".claude/patterns/api/endpoint-filters.md">The send filter remains the gate for readability; this rule adds the copy-protection check in the service pre-flight.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Locate the existing predicates named in the constraints and record file:line for each in notes/task-005-notes.md.</step>
+    <step order="2">Draft the neutral refusal message and code; send the wording to unified-access-control-r2 for sign-off (via the owner/shared notes) and record the request.</step>
+    <step order="3">Implement the rule in the pre-flight hook from task 004, before the transport send.</step>
+    <step order="4">Write MessageAttachmentSecureSourceRuleTests.cs (must-fire a, must-fire b, must-not-fire cases) and MessageAttachmentAccessTests.cs (NFR-01 cases).</step>
+    <step order="5">Run the BFF Communication unit tests and the uac-r2 auth suites (read-only); all pass. Measure publish size; run /conflict-check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Record the signed-off wording (or its pending state) and the predicate inventory in projects/messaging-communication-app-r4/notes/task-005-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing component answers "Restricted or under a Restricted parent" or "participant flagged external", STOP and escalate (root CLAUDE.md §6): defining a new access predicate is uac-r2's decision, not this task's.</trigger>
+    <trigger>If uac-r2 changes the rule itself (not only its wording), STOP and escalate to the owner before implementing the change (spec amendment).</trigger>
+    <trigger>If a temporary local upload would be refused by rule (a) or (b) in any real configuration, STOP and escalate rather than adding a "local upload" request flag (contract change).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>design.md §6 secure-source rule; reuse-scan.md rows "Authorize named attachment documents" (CommunicationRecordAuthorizationFilter.cs:775-803) and "Grant Direct participants on attachment rows" (DirectThreadAccessService.cs:340-343, 618). CAPABILITY-INDEX: no row for a copy-protection rule; Grep "copy is as protected" points at the 2026-10-06 outbound archive decision (owner via task 146's resolver), which this rule mirrors for messages.</existing>
+    <extension>Yes: the rule is a check inside task 004's pre-flight composed from existing predicates; no new class or service.</extension>
+    <cost-of-doing-nothing>A secure record's document, or a Restricted document, attached to a message is copied into a less protected container or shown to an external participant, widening its audience (NFR-01 breach).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet test tests/unit/Sprk.Bff.Api.Tests ; dotnet test tests/integration (auth suites, read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/MessageAttachmentSecureSourceRuleTests.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/MessageAttachmentAccessTests.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-005-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-fire (a): source in secure record X's container, message destination container differs → refused with the neutral code; no message row, no transport send, no attachment row. Seeding proof: disable the (a) check, confirm the test fails, restore.</criterion>
+    <criterion testable="true">Must-fire (b): Restricted source (and, separately, a source under a Restricted parent) with one participant flagged external → refused, same three absences. Seeding proof for (b) as for (a).</criterion>
+    <criterion testable="true">Must-not-fire: secure source whose destination is the same secure container → allowed; non-secure, non-Restricted source → allowed; Restricted source with no external participant → allowed; a local upload (record-less sprk_document in the sender's container) → allowed.</criterion>
+    <criterion testable="true">The refusal message names no record, container, document or participant.</criterion>
+    <criterion testable="true">NFR-01: a recipient on a Direct thread is granted on the attachment's sprk_document and sprk_communicationattachment; a non-participant of that Direct thread is not.</criterion>
+    <criterion testable="true">NFR-01: a reader of a record-anchored thread who is not a participant reads the attachment rows through the impersonated thread read; a contact's read projection returns no attachments.</criterion>
+    <criterion testable="true">Negative: an unreadable document id is refused before the transport send (filter 403), covered or referenced from task 004's test.</criterion>
+    <criterion testable="true">uac-r2 sign-off of the wording is recorded in task notes before merge; uac-r2 auth suites pass unchanged.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Two seeding proofs are requested because these guards fail open (security). NFR-01's open path (/api/documents/{id}/preview-url, /open-links) is unchanged and authorizes each open as the caller.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

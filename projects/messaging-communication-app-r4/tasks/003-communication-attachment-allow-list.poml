@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Communication attachment allow-list: policy split, client and server lists, parity guard (FR-12)</title>
+    <phase>1 BFF attachment foundations</phase>
+    <gate>startable; PR waits until spaarkeai-word-add-in-r1 has been told (step 1)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies production code files (.cs in MessageAttachmentMaterializer, .ts in EmailComposer.reducer) and changes a shared policy; tag bff-api.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fully specified constant widening with exact MIME values, plus a source-scan parity guard with a named reference implementation to copy.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, frontend, typescript, testing, config</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Split docs/standards/CHAT-ATTACHMENT-POLICY.md into two named allow-lists — SprkChat (unchanged: txt, md, pdf, docx) and Communication attachments (txt, md, pdf, docx, png, jpeg, gif, xlsx, pptx) — widen the client list (EmailComposer.reducer.ts ALLOWED_ATTACHMENT_MIME_TYPES) and the server list (MessageAttachmentMaterializer.AllowedContentTypes) to the Communication list, and add an ArchTest that fails when the two drift. SprkChat gates do not change.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in TypeScript shared libraries, C# constants and source-scan ArchTests.</role>
+  <goal>The policy doc names two allow-lists, each the single source for its gates; email and message compose accept png, jpeg, gif, xlsx and pptx; SprkChat still refuses them; a parity ArchTest pins the client and server Communication lists equal.</goal>
+
+  <context>
+    <background>Owner Q3 (2026-12-07): widen now, for messages and email together. design.md §4.5. The materializer constant is the one thing in MessageAttachmentMaterializer this project owns (agreed with word-add-in-r1; its create block is theirs). word-add-in-r1 must be told before this lands because it changes the email composer's client gate (CLAUDE.md §4).</background>
+    <relevant-files>
+      <file role="modify">docs/standards/CHAT-ATTACHMENT-POLICY.md</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.reducer.ts</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/MessageAttachmentMaterializer.cs</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/__tests__/validation.test.ts</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/MessageAttachmentMaterializerTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/CommunicationAttachmentAllowListParityGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ComposeCitationResolverParityGuardTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/ChatEndpoints.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No task prerequisite; external: word-add-in-r1 told before the PR opens.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The Communication list is exactly: text/plain, text/markdown, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, image/png, image/jpeg, image/gif, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation. Caps unchanged: 25 MB per file, 5 files per message.</constraint>
+    <constraint source="project">SprkChat gates are not edited: ChatEndpoints.AllowedAttachmentContentTypes and useChatFileAttachment.ts keep txt, md, pdf, docx.</constraint>
+    <constraint source="project">In MessageAttachmentMaterializer.cs only the AllowedContentTypes constant and its comment change; the document-create block and MaterializeAttachmentRequest are not touched (word-add-in-r1 owns them, #3880).</constraint>
+    <constraint source="project">Shared-file rule (owner 2026-12-06): before the PR opens, word-add-in-r1 is told the email composer's client gate widens (message via the owner/shared notes), and the SprkChat owners are told the policy doc changes though their list does not move; record both in notes/task-003-notes.md with the date.</constraint>
+    <constraint source="root CLAUDE.md §16 enforcement ladder">The parity rule is enforced by an ArchTest (source scan of both files) with a must-fire control (a seeded extra type on one side fails) and a must-not-fire control (equal sets in different order and case pass), copying ComposeCitationResolverParityGuardTests' structure.</constraint>
+    <constraint source="ADR-012">The client constant stays in @spaarke/ui-components and React 16/17-safe (no new runtime API); the export name ALLOWED_ATTACHMENT_MIME_TYPES is kept so existing imports do not break.</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">The PR carries a Placement Justification section (constant change only); publish size measured against a fresh origin/master build, expected delta 0 MB; /conflict-check before the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/standards/CHAT-ATTACHMENT-POLICY.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/messaging-communication-app-r3/notes/task-042-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="Cross-language parity guard" location="tests/Spaarke.ArchTests/ComposeCitationResolverParityGuardTests.cs">Reads TS and C# source, compares, carries negative and positive controls.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Notify word-add-in-r1 (email client gate widens) and the SprkChat owners (policy doc restructure, list unchanged); record both in notes/task-003-notes.md. Do not open the PR before this is recorded.</step>
+    <step order="2">Rewrite CHAT-ATTACHMENT-POLICY.md with two named allow-lists, each naming its gates (SprkChat: useChatFileAttachment.ts, ChatEndpoints.AllowedAttachmentContentTypes; Communication: validateLocalAttachmentFile in email and message compose, MessageAttachmentMaterializer.AllowedContentTypes, the Message pre-flight) and the unchanged caps.</step>
+    <step order="3">Widen ALLOWED_ATTACHMENT_MIME_TYPES and MessageAttachmentMaterializer.AllowedContentTypes to the exact list; update their comments to cite the Communication list.</step>
+    <step order="4">Add CommunicationAttachmentAllowListParityGuardTests.cs with must-fire and must-not-fire controls.</step>
+    <step order="5">Update validation.test.ts (png, xlsx, pptx accepted; a .zip still refused) and MessageAttachmentMaterializerTests.cs (png accepted; application/zip still refused).</step>
+    <step order="6">Run the shared-lib jest suite for EmailComposer, the BFF Communication unit tests, the ArchTests project, and the SprkChat attachment tests; all pass. Measure publish size; run /conflict-check.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-003-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If word-add-in-r1 objects to the email gate change, or the SprkChat owners report that their gate reads the shared reducer constant (so widening it would widen SprkChat), STOP and escalate (root CLAUDE.md §6) rather than forking the constant.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row "Local file gate (size, MIME)": EmailComposer.reducer.ts:58,80 (ALLOWED_ATTACHMENT_MIME_TYPES, validateLocalAttachmentFile); server twin MessageAttachmentMaterializer.cs:88. CAPABILITY-INDEX: no row for an allow-list parity guard (Grep "AllowListParity" in tests/: none).</existing>
+    <extension>Yes for the lists (both constants are widened in place, no new constant). The parity guard is new because no test today compares the TS and C# lists.</extension>
+    <cost-of-doing-nothing>Images, spreadsheets and decks cannot be sent by email or message (owner Q3); without the guard a later edit to one list lets the client upload a file the server pre-flight then refuses, failing the send after the upload.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Email compose accepts widened types">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps>
+        <step>Open an email compose in the Spaarke Console</step>
+        <step>Attach a .png, a .xlsx and a .pptx from this computer</step>
+        <step>Attach a .zip</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>png, xlsx and pptx show ready chips; the .zip shows a role="alert" rejection; no console errors</expected>
+    </test>
+    <test name="SprkChat unchanged">
+      <steps>
+        <step>Open SprkChat and attach a .png</step>
+      </steps>
+      <expected>The png is refused exactly as before this task</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch to dark mode and repeat the email compose rejection</step>
+        <step>Verify the alert text and chips use semantic tokens (no white backgrounds, no black text)</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="dotnet">dotnet test tests/Spaarke.ArchTests ; dotnet test tests/unit/Sprk.Bff.Api.Tests</tool>
+    <tool name="npm">npx jest EmailComposer in src/client/shared/Spaarke.UI.Components</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/standards/CHAT-ATTACHMENT-POLICY.md</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.reducer.ts</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/MessageAttachmentMaterializer.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/CommunicationAttachmentAllowListParityGuardTests.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-003-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">CHAT-ATTACHMENT-POLICY.md names two allow-lists with their gates and types as stated in the constraints; caps unchanged.</criterion>
+    <criterion testable="true">validateLocalAttachmentFile accepts image/png, image/jpeg, image/gif, the xlsx MIME and the pptx MIME; the materializer policy gate accepts the same set.</criterion>
+    <criterion testable="true">Negative: application/zip is refused by both the client gate and the materializer; a 26 MB png is refused by both.</criterion>
+    <criterion testable="true">Negative: SprkChat's client and server gates still refuse image/png (existing SprkChat tests unchanged and green).</criterion>
+    <criterion testable="true">The parity ArchTest passes; its must-fire control fails on a seeded extra type on one side; its must-not-fire control passes on equal sets in different order and case.</criterion>
+    <criterion testable="true">The materializer diff touches only the AllowedContentTypes constant and its comment.</criterion>
+    <criterion testable="true">notes/task-003-notes.md records the dated word-add-in-r1 and SprkChat-owner notifications before the PR.</criterion>
+    <criterion testable="true">EmailComposer jest suite, BFF Communication unit tests and ArchTests pass; publish-size delta recorded (about 0 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-12; design.md §4.5. The equality is a set comparison, case-insensitive (the server set uses OrdinalIgnoreCase).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

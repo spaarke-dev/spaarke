@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="messaging-communication-app-r4">
+  <metadata>
+    <title>sprk_communicationconversationpage: wire upload, document picker and open attachment</title>
+    <phase>2 Client (composer and hosts)</phase>
+    <gate>after 010 and the main session's confirmation of the gate mechanism (notes/task-010-notes.md)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx in a code page (tags frontend, react); host wiring of new UI behaviour.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Host wiring with explicit canonical references (createXrmEmailComposeHandlers, useAttachmentPreview).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>frontend, react, fluent-ui, typescript</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In the conversation code page (src/solutions/sprk_communicationconversationpage, App.tsx renders ConversationView at ~70), pass the same upload handler and document sources the email composer uses, behind the confirmed hide gate, and wire onOpenAttachment to useAttachmentPreview with RichFilePreviewDialog. Build the page; do not deploy it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Vite React code pages hosted in Dataverse.</role>
+  <goal>The conversation code page opens message attachments in the shared preview dialog and (gate on) attaches files and documents; the page builds.</goal>
+
+  <context>
+    <background>spec.md FR-10, FR-11; design.md §4.4. App.tsx passes authenticatedFetch (services/authInit.ts) and bffBaseUrl (config/runtimeConfig.ts) to ConversationView. The page is deployed by unified-access-control-r2 (task 030 requests it).</background>
+    <relevant-files>
+      <file role="modify">src/solutions/sprk_communicationconversationpage/src/App.tsx</file>
+      <file role="new">src/solutions/sprk_communicationconversationpage/src/__tests__/App.attachments.test.tsx</file>
+      <file role="canonical-reference">src/solutions/sprk_communicationconversationpage/src/config/runtimeConfig.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Communication.Components/src/components/AttachmentPreview/useAttachmentPreview.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Communication.Components/src/components/EmailReadingHeader/EmailReadingAttachments.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">ConversationView attach props and the confirmed gate mechanism.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (FR-11)">The attach props are passed only when the confirmed gate is on (default off), using exactly the mechanism in notes/task-010-notes.md.</constraint>
+    <constraint source="project (root CLAUDE.md §11)">Upload and document sources come from the email factory; preview through useAttachmentPreview and RichFilePreviewDialog; no new upload, picker or preview code.</constraint>
+    <constraint source="NFR-01">Opening goes only through /api/documents/{id}/preview-url and /open-links as the caller.</constraint>
+    <constraint source="ADR-012 / ADR-021">Fluent v9 and semantic tokens.</constraint>
+    <constraint source="project">If the page has no jest setup, the test file is still written only if the package runs jest; otherwise record in notes that coverage comes from the shared-lib tests (010) and this task's ui-tests, and do not add a test framework.</constraint>
+    <constraint source="NFR-08">Build only; no code-page deploy (task 030 requests it from uac-r2).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-010-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="Attachment open in a reading surface" location="src/client/shared/Spaarke.Communication.Components/src/components/EmailReadingHeader/EmailReadingAttachments.tsx">Visual and behavioural anchor for the preview dialog.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/task-010-notes.md and App.tsx.</step>
+    <step order="2">Wire onOpenAttachment and the preview dialog; pass upload and attachment sources behind the gate.</step>
+    <step order="3">Add the test (if the package runs jest); run npm run build in the page folder.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="5">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-013-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the page cannot build the email factory's upload handler (e.g. no Xrm context in this host), STOP and escalate (root CLAUDE.md §6) rather than writing a page-specific upload path.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows "Open/preview/download" (useAttachmentPreview) and "Host wiring of open in conversation hosts" (none found in sprk_communicationconversationpage).</existing>
+    <extension>Yes: wiring of existing hooks and factories into the existing App.tsx; the only new file is a test.</extension>
+    <cost-of-doing-nothing>In the conversation code page, recipients cannot open attachments and senders cannot attach.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Code page open attachment">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_communicationconversationpage</url>
+      <steps>
+        <step>Open the conversation page on a thread with an attachment</step>
+        <step>Click Open on the chip</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>The preview dialog opens with preview, open in desktop and download; no console errors</expected>
+    </test>
+    <test name="Gate off hides attach">
+      <steps>
+        <step>With the gate off, open the composer</step>
+      </steps>
+      <expected>No attach control</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch to dark mode; open the attach menu and preview dialog</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm install --legacy-peer-deps --no-audit --no-fund; npm run build in src/solutions/sprk_communicationconversationpage</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/sprk_communicationconversationpage/src/App.tsx</output>
+    <output type="test">src/solutions/sprk_communicationconversationpage/src/__tests__/App.attachments.test.tsx</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-013-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">ConversationView receives onOpenAttachment; Open on a chip with a documentId opens RichFilePreviewDialog through useAttachmentPreview.</criterion>
+    <criterion testable="true">Negative: a chip without a documentId has no Open button; with the gate off no attach control renders.</criterion>
+    <criterion testable="true">With the gate on, the upload handler and attachment sources come from the email factory (no new upload or picker code, Grep).</criterion>
+    <criterion testable="true">The page builds; no deploy command was run.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Build @spaarke/ui-components first (CLAUDE.md §5).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

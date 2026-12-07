@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Message send honours attachments: pre-flight, materialize, attachmentsNotAttached, attachment-only body (#3881)</title>
+    <phase>1 BFF attachment foundations</phase>
+    <gate>after 001, 002, 003; MERGE GATE: PR merges only after spaarkeai-word-add-in-r1's #3880 change is on master</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; implements new behaviour in SendMessageAsync (.cs); depends on 3 tasks; flagged high-risk in the plan's Risk Register (shared file, external merge gate).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor, depends on 3 tasks, high-risk shared file; access-relevant ordering (attachment rows before Direct ownership) and a defined-outcome contract on a send that cannot be retried.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential: edits SendMessageAsync in CommunicationService.cs after 002 and before 005/022, which edit the same method.</parallel-reason>
+    <deps>001, 002, 003</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>1-1.5 days</estimated-effort>
+  </metadata>
+
+  <prompt>Make CommunicationService.SendMessageAsync honour SendCommunicationRequest.AttachmentDocumentIds (#3881): pre-flight every named document before anything is sent, write attachment rows through MessageAttachmentMaterializer.MaterializeAsync after the message row exists and before OwnDirectAfterContentAsync, report a defined outcome in a new additive attachmentsNotAttached field on SendCommunicationResponse, and accept an attachment-only Message with a generated body.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke communication send pipeline (ADR-045/046), SpeFileStore and Dataverse write ordering.</role>
+  <goal>A Message send with attachments either refuses before sending anything, or sends and writes one sprk_document plus one sprk_communicationattachment per file, or sends and lists every file it could not attach; no named attachment is ever dropped silently.</goal>
+
+  <context>
+    <background>spec.md FR-04 (server half), FR-05, FR-06, FR-07, FR-08 (server contract), NFR-02, NFR-03; design.md §4.1–§4.3. The send filter (CommunicationRecordAuthorizationFilter.AuthorizeSendBodyAsync ~803) already authorizes each document id as the caller on Message sends; the service today ignores them. Order kept from design.md §4.2: BuildMessageDataverseRecordAsync → PRE-FLIGHT (new) → transport send (text plus fallback line) → CreatePreparedRecordAsync → MATERIALIZE (new) → ResolveSentMessageThreadAsync / Direct join → OwnDirectAfterContentAsync → rest unchanged. The secure-source rule (FR-09) is task 005 and plugs into this pre-flight.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationResponse.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceMessageSendCharacterizationTests.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceMessageAttachmentSendTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/MessageAttachmentMaterializer.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Access/DirectThreadAccessService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/CommunicationRecordAuthorizationFilter.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationRequest.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Characterization tests; the "Issue3881_CurrentBehaviour" and empty-body tests are flipped here deliberately.</dependency>
+      <dependency task="002" status="pending">Extracted check step (pre-flight) and read step (materialize).</dependency>
+      <dependency task="003" status="pending">Communication allow-list in MessageAttachmentMaterializer.AllowedContentTypes, read by the pre-flight.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-045">Attachments ride the existing POST /api/communications/send and SendCommunicationRequest.AttachmentDocumentIds through the existing dispatcher; this task adds no endpoint, no route and no second send path (NFR-04).</constraint>
+    <constraint source="ADR-002">MessageAttachmentMaterializer is the only writer of message attachment rows: SendMessageAsync calls MaterializeAsync and never writes sprk_document or sprk_communicationattachment itself. Its document-create block and MaterializeAttachmentRequest are NOT edited; any new request field needs word-add-in-r1's agreement first (escalate).</constraint>
+    <constraint source="project">Pre-flight runs for every AttachmentDocumentIds entry BEFORE the transport send, using task 002's check step with the Message caps: at most 5 files, 25 MB per file, the Communication allow-list (MessageAttachmentMaterializer.AllowedContentTypes), and the total-size cap the policy doc states (if it states none, the email path's existing total cap; record which in notes). Any failure refuses the whole send with the email path's ProblemDetails status and code; nothing is sent and nothing is written.</constraint>
+    <constraint source="project">Materialize runs after CreatePreparedRecordAsync and BEFORE the Direct join / OwnDirectAfterContentAsync, resolving the Scoped materializer through a scope as the service already does for the container resolver. A materialize failure never fails the sent message: the file is listed in attachmentsNotAttached and logged with the correlation id. If the record create fails (existing non-fatal path), every file is listed as not attached.</constraint>
+    <constraint source="project">attachmentsNotAttached is additive and optional on SendCommunicationResponse (documentId, fileName, a reason code); existing clients and the email response are unchanged; it is empty or absent when everything attached.</constraint>
+    <constraint source="NFR-03">No document id, URL or SAS link goes into the transport payload or ACS metadata. With attachments, the transport text gets only a fallback line "Attached: {file names}".</constraint>
+    <constraint source="project">An empty body with at least one attachment is accepted and stored with the generated body "Attached: {comma-separated file names}"; an empty body with no attachments is still refused (400).</constraint>
+    <constraint source="ADR-008">Endpoint-filter authorization is unchanged; the filter's attachment check stays the gate for which ids reach the service.</constraint>
+    <constraint source="project">MERGE GATE: the PR may be opened and reviewed, but is merged only after word-add-in-r1's #3880 change is on master (check `git log origin/master` for it and rebase onto it first). uac-r2 reviews the PR (access-related).</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">The PR carries the Placement Justification (spec.md "Placement Justification": the user's send waits for the outcome; message row, attachment rows and Direct ownership written in one request in order; no ADR-052 signal). Publish size measured against a fresh origin/master build (expected about 0 MB; ≥ +5 MB needs justification; 60 MB hard stop); no new HIGH CVE; /conflict-check before the PR (CommunicationService.cs shared with word-add-in-r1, field-mapping-r1, uac-r2).</constraint>
+    <constraint source="NFR-08">No deploys from this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/error-handling.md</file>
+      <file>.claude/patterns/api/send-email-integration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/communication-service-architecture.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-001-notes.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-002-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="Email attachment-row write" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs:4410">CreateAttachmentRecordsAsync: the email twin of the step; mirror its non-fatal handling, not its writes.</pattern>
+      <pattern name="Scoped resolve from CommunicationService" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs:5095">How the container resolver is resolved through _scopeFactory; resolve the materializer the same way.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the current SendMessageAsync order matches design.md §4.2 (else escalate). Read MaterializeAsync's request and result types.</step>
+    <step order="2">Add the pre-flight after BuildMessageDataverseRecordAsync using task 002's check step with the Message caps; leave a single clearly named hook where task 005's secure-source check plugs in.</step>
+    <step order="3">Allow an empty body when attachments are named; generate "Attached: …"; append the fallback line to the transport text when attachments exist.</step>
+    <step order="4">After CreatePreparedRecordAsync, read bytes with task 002's read step and call MaterializeAsync per file with the new communication id; collect failures into attachmentsNotAttached; handle the record-create-failed path.</step>
+    <step order="5">Add the additive attachmentsNotAttached field to SendCommunicationResponse.</step>
+    <step order="6">Write CommunicationServiceMessageAttachmentSendTests.cs for the criteria below; flip the two 001 characterization tests (#3881 and empty-body) and note the flip in task notes.</step>
+    <step order="7">Run the BFF Communication unit tests, the 001 characterization tests and the filter tests; all pass. Measure publish size; run /conflict-check; open the PR and hold the merge until #3880 is on master.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">Record the attachmentsNotAttached JSON shape (field names, reason codes) in projects/messaging-communication-app-r4/notes/task-004-notes.md; task 010 builds against it.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If MaterializeAsync cannot be called with the bytes and communication id without adding a field to MaterializeAttachmentRequest or editing its create block, STOP and escalate (root CLAUDE.md §6): the change needs word-add-in-r1's agreement first.</trigger>
+    <trigger>If SendMessageAsync's step order on master differs from design.md §4.2 (e.g. the record is no longer created after the transport send), STOP and escalate rather than re-deriving where pre-flight and materialize go.</trigger>
+    <trigger>If #3880 is not on master when the PR is otherwise ready, do not merge; report the PR as ready-and-gated to the main session.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows "Read source bytes with pointer + container check" (CommunicationService.cs:5095, extracted by 002) and "Write message attachment rows into SPE" (MessageAttachmentMaterializer.cs:142, no production caller yet); spec.md §11 table rows 1–2. CAPABILITY-INDEX: no row for message attachments.</existing>
+    <extension>Yes: the send step extends SendMessageAsync and calls the existing materializer; attachmentsNotAttached is one additive field on the existing SendCommunicationResponse. No new class, service, endpoint or registration.</extension>
+    <cost-of-doing-nothing>#3881: a Message send returns success while dropping every file the filter authorized, and a file that fails after the send disappears with no signal to the sender.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/ ; dotnet test tests/unit/Sprk.Bff.Api.Tests</tool>
+    <tool name="terminal">git log origin/master for #3880; dotnet publish size comparison</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationResponse.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceMessageAttachmentSendTests.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-004-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative (one test per case): a missing document, a document with no SPE pointer, a disallowed container, a disallowed content type, a file over 25 MB, a 6th document, and a total over the cap each return the email path's status and code, and each test asserts all three absences: no message row created, no transport send, no attachment row.</criterion>
+    <criterion testable="true">Negative (authorization): a Message send naming a document the caller cannot read is refused 403 by the existing filter and the service is never called (existing filter tests stay green; one Message-specific test added if none exists).</criterion>
+    <criterion testable="true">All attached: two valid documents produce two MaterializeAsync calls with the new communication id; the response's attachmentsNotAttached is empty or absent.</criterion>
+    <criterion testable="true">Call order: MaterializeAsync is called after the record create and before OwnDirectAfterContentAsync (ordered-call assertion). Seeding proof: move the call after OwnDirectAfterContentAsync, confirm the order test fails, restore.</criterion>
+    <criterion testable="true">Partial: one MaterializeAsync failure after the send returns success with that file (documentId, fileName, reason) in attachmentsNotAttached; the other file is attached; the failure is logged with the correlation id.</criterion>
+    <criterion testable="true">Record create fails (existing non-fatal path): success, every named file in attachmentsNotAttached, MaterializeAsync never called.</criterion>
+    <criterion testable="true">Attachment-only: empty body plus one attachment sends; the stored body is "Attached: Contract.pdf". Negative: empty body and no attachments is refused 400 (updated characterization test).</criterion>
+    <criterion testable="true">NFR-03: the transport payload in an attachment send contains no document id, drive item id or URL; it contains the "Attached: …" fallback line.</criterion>
+    <criterion testable="true">A Message send with no attachments behaves exactly as before (001 characterization tests other than the two deliberately flipped pass unchanged).</criterion>
+    <criterion testable="true">MessageAttachmentMaterializer.cs and MaterializeAttachmentRequest have no diff in this task.</criterion>
+    <criterion testable="true">Email send tests and the email characterization tests pass unchanged; publish-size delta recorded; /conflict-check run and recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Defined outcomes table: design.md §4.2. Direct grants work because DirectThreadAccessService (340-343) lists sprk_communicationattachment and sprk_document by sprk_relatedcommunication; the ordering is what makes that true. Client handling of attachmentsNotAttached and the upload discard is task 010.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
