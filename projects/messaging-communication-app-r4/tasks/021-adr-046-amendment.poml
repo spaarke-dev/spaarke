@@ -4,7 +4,7 @@
     <title>ADR-046 amendment (Path B): Spaarke-native message channel replaces the ACS transport (FR-14)</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>after 020 AND the owner's written confirmation of notes/acs-transport-assessment.md</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation-only change to an ADR (concise and full), but an ADR-compliance change with explicit constraints; no code.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -92,7 +92,10 @@
     <criterion testable="true">notes/task-021-notes.md lists every other document quoting a retired rule.</criterion>
   </acceptance-criteria>
 
-  <notes>Main-session-only task (touches .claude/). The PR for 022 cites this amendment.</notes>
+  <notes>Main-session-only task (touches .claude/). The PR for 022 cites this amendment.
+
+COMPLETED 2026-12-07. Amendment A1 in both ADR-046 files (full: new A1 section + revision log; concise: rules rewritten to amended state, file name kept) and both ADR INDEX rows. Decision taken from the assessment's recommendation: ICommunicationChannelIngestor kept, dormant for Message (flagged to owner). Documents still quoting retired rules listed in notes/task-021-notes.md for tasks 023/025/090. Docs-only: no code changed.
+rework: none task 021</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
