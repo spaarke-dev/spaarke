@@ -569,21 +569,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             return Array.Empty<DocumentEntity>();
         }
 
-        // One query for the page instead of one Retrieve per result (#3500). Only the columns a search result shows; no
-        // statecode filter, so an inactive document reads the same as through GetDocumentAsync.
+        var results = await _serviceClient.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids), ct);
+        return results.Entities.Select(MapToDocumentEntity).ToList();
+    }
+
+    /// <summary>
+    /// The query of <see cref="GetDocumentSearchDetailsAsync"/>: one query for the page instead of one Retrieve per result
+    /// (#3500). Only the columns a search result shows; no statecode filter, so an inactive document reads the same as through
+    /// <see cref="GetDocumentAsync"/>. Internal and pure (InternalsVisibleTo the BFF tests): the column set is pinned without a
+    /// Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids)
+    {
         var query = new QueryExpression("sprk_document")
         {
-            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person
-            // (GitHub #3677).
+            // "Created by" is sprk_createdbyperson, never createdby / modifiedby: the BFF writes documents app-only, so those
+            // hold its application user, not a person (GitHub #3677). "Modified by" has no person source, so it is not read.
             ColumnSet = new ColumnSet(
-                "sprk_documentname", "createdon", "modifiedon",
+                "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
-            TopCount = ids.Length,
+            TopCount = ids.Count,
         };
-        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids));
-
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Select(MapToDocumentEntity).ToList();
+        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
+        return query;
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -1588,6 +1596,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_graphitemid", "sprk_graphdriveid", "sprk_filepath",
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
+                // "Created by" of an associated-only search row (GitHub #3677).
+                RecordCreatorPersonColumn.LogicalName,
                 "statuscode", "statecode", "createdon", "modifiedon"),
             TopCount = limit,
             Criteria = new FilterExpression
@@ -2186,6 +2196,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             CreatedOn = entity.GetAttributeValue<DateTime>("createdon"),
             ModifiedOn = entity.GetAttributeValue<DateTime>("modifiedon"),
 
+            // GitHub #3677: the person who created the document, never createdby (the BFF's application user on most rows).
+            // Null when the column is empty or was not selected.
+            CreatedBy = CreatorPersonName(entity),
+
             // Document Profile fields (task 021 / FR-07). GetAttributeValue<T> returns default(T) for
             // any column not in the caller's ColumnSet, so this is safe to populate unconditionally
             // across every caller of MapToDocumentEntity (list paths included) — callers that didn't
@@ -2224,6 +2238,19 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             SearchIndexQueuedOn = entity.Contains("sprk_searchindexqueuedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexqueuedon") : null,
             SearchIndexCompletedOn = entity.Contains("sprk_searchindexcompletedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexcompletedon") : null
         };
+    }
+
+    /// <summary>
+    /// The display name of the person in <see cref="RecordCreatorPersonColumn.LogicalName"/>: the SDK's formatted value for the
+    /// lookup, else the reference's own name. Null when the column is empty, was not selected, or the reference carries no name;
+    /// never falls back to <c>createdby</c> (GitHub #3677).
+    /// </summary>
+    private static string? CreatorPersonName(Entity entity)
+    {
+        var name = entity.FormattedValues.TryGetValue(RecordCreatorPersonColumn.LogicalName, out var formatted)
+            ? formatted
+            : entity.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName)?.Name;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
     }
 
     // ========================================

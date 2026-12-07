@@ -1017,10 +1017,17 @@ public class DocumentEntity
     public DateTime CreatedOn { get; set; }
     public DateTime ModifiedOn { get; set; }
 
-    /// <summary>Created by user display name. Maps to _createdby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who created the document, from <c>sprk_createdbyperson</c> (GitHub #3677). Not
+    /// <c>createdby</c>: the BFF creates documents app-only, so that column holds its application user. Null when the column is
+    /// empty or was not read.
+    /// </summary>
     public string? CreatedBy { get; set; }
 
-    /// <summary>Last-modified by user display name. Maps to _modifiedby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// Never filled. There is no reliable person source for "modified by": <c>modifiedby</c> holds the BFF's application user on
+    /// most documents (GitHub #3677).
+    /// </summary>
     public string? ModifiedBy { get; set; }
 
     // Document Profile fields (populated by AI)

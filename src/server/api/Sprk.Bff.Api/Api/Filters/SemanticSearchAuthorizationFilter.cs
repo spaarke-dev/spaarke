@@ -1300,6 +1300,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             response = WithPartialAccessCheckWarnings(response);
         }
 
+        // GitHub #3677: the creator's name is for internal systemusers only.
+        response = await WithholdCreatorNamesFromNonInternalCallersAsync(httpContext, response, logger, cancellationToken);
+
         return SemanticSearchAccess.SearchAllowed(response);
     }
 
@@ -1343,6 +1346,29 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         }
 
         return warnings;
+    }
+
+    /// <summary>
+    /// Empties <c>createdBy</c> on every row for a caller who is not a resolved internal systemuser (the externality rule of
+    /// <see cref="InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync"/>: flagged external, unresolved, or a failed
+    /// lookup all count as not internal, so a fault withholds the name rather than showing it). The caller is looked up only
+    /// when some row carries a name, so a search that returns none asks nothing.
+    /// </summary>
+    private static async Task<SemanticSearchResponse> WithholdCreatorNamesFromNonInternalCallersAsync(
+        HttpContext httpContext, SemanticSearchResponse response, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (!response.Results.Any(r => !string.IsNullOrEmpty(r.CreatedBy)))
+        {
+            return response;
+        }
+
+        if (!await InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync(
+                httpContext, "semantic-search-creator-name", logger, cancellationToken))
+        {
+            return response;
+        }
+
+        return response with { Results = response.Results.Select(r => r with { CreatedBy = null }).ToList() };
     }
 
     /// <summary>
