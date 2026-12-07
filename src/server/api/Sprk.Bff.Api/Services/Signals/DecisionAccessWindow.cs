@@ -78,6 +78,10 @@ internal sealed class DecisionAccessWindow : IDisposable
     private readonly ConcurrentDictionary<(Guid Caller, string Privilege), CallerPrivilegeAnswer> _probePrivileges = new();
     private readonly ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)> _routeCommitLong = new();
 
+    // Single flight: the route core's reads in flight, per store, record-access generation, caller and path.
+    private readonly ConcurrentDictionary<(Store Kind, long Generation, Guid Caller, string Path), Lazy<Task<CallerMetadataReadMemo.SharedRead>>> _routeInFlight = new();
+    private long _recordAccessGeneration;
+
     private volatile bool _suspended;
     private volatile bool _closed;
 
@@ -274,6 +278,7 @@ internal sealed class DecisionAccessWindow : IDisposable
 
     internal void ForgetRecordAccess()
     {
+        Interlocked.Increment(ref _recordAccessGeneration);
         _probeRights.Clear();
         _routeRights.Clear();
     }
@@ -344,11 +349,28 @@ internal sealed class DecisionAccessWindow : IDisposable
             return Hit(kind, Answer(known));
 
         Count(kind, hit: false);
-        var response = await inner.GetAsync(relativePath, ct).ConfigureAwait(false);
-        if (response.IsSuccess && IsServing)
-            Keep(store, key, response);
-        return response;
+        if (!IsServing)
+            return await inner.GetAsync(relativePath, ct).ConfigureAwait(false); // suspended or closed: nothing kept, nothing shared
+
+        // Single flight (create-latency design item 1): an identical read in flight is joined; a fault reaches every waiter as a
+        // failure and is never kept. A record-access read started before a write or the end of a step is neither joined after it
+        // nor kept (its generation is past).
+        var generation = GenerationOf(kind);
+        return await CallerMetadataReadMemo.ReadOnceForAllAsync(
+                _routeInFlight,
+                (kind, generation, key.Item1, key.Item2),
+                token => inner.GetAsync(relativePath, token),
+                response =>
+                {
+                    if (response.IsSuccess && IsServing && GenerationOf(kind) == generation)
+                        Keep(store, key, response);
+                },
+                ct)
+            .ConfigureAwait(false);
     }
+
+    /// <summary>The record-access answers' generation (moved on by every <see cref="ForgetRecordAccess"/>); 0 for the commit-long stores.</summary>
+    private long GenerationOf(Store kind) => kind == Store.RecordAccess ? Interlocked.Read(ref _recordAccessGeneration) : 0;
 
     /// <summary>The store a route-core GET path is kept in, or null when the path is not one the window keeps.</summary>
     private ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)>? RouteStoreOf(string relativePath, out Store kind)
