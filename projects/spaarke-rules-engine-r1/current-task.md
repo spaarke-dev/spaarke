@@ -35,6 +35,12 @@ Design phase: `design.md` v0.4 (owner decisions of 2026-12-07 folded in). No spe
 - Dataverse service protection (Learn, verified 2026-12-07): per user per web server, 6,000 requests / 20 min execution / 52 concurrent in 5 min; CreateMultiple/UpsertMultiple on all custom tables; standard-table bulk rolls back on any error.
 - ADR-012 is frontend packages only (not relevant to `Spaarke.Rules`).
 
+## Done in v0.5 (2026-12-07, late): owner's two new points, now D-DK-27 / D-DK-28 awaiting owner review
+
+Owner raised:
+1. Rules and task relationships must use **codes, not subject text** (legacy matched on Activity name). Evidence: `sprk_EventType_Ref` already has `sprk_EventTypeCode`; `sprk_event` has `sprk_eventtypecode` text + `sprk_eventset` lookup (`sprk_EventSet`: name + parameters; usage unchecked). Plan: §6.1a "Identity by code": action/task type codes in a versioned catalog, labels firm-renamable, rules + closure groups + block membership reference codes only.
+2. Chained triggers vs creating all tasks at case setup. Plan §8.8: hybrid. Create now what is computable on the current path (all tiers of a block, long-lead statutory dates like PCT 30-month); show the rest as a **projected timeline computed on read** (no rows); branch tasks created only when an **Action** records the branch; triggers are Action codes, not task completions (a confirm close records an Action). Estimate rows for full upfront generation vs hybrid with the §15.1 reference firm.
+
 ## Next action
 
-Owner answers D-DK-24/25/26; then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
+Owner answers D-DK-24, D-DK-25, D-DK-27, D-DK-28 (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).

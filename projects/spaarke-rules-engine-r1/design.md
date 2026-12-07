@@ -1,8 +1,8 @@
-# Spaarke Rules Engine R1 — Design (v0.4, owner decisions folded in)
+# Spaarke Rules Engine R1 — Design (v0.5, owner decisions folded in)
 
 > **Status**: Draft, 2026-12-07. The owner has decided the before-spec items in §17. Next: align with [`spaarke-ip-module-r1`](../spaarke-ip-module-r1/design.md) (on its own branch, `work/spaarke-ip-module-r1`), then `/design-to-spec`.
 > **Created**: 2026-11-18 (skeleton) · **This version**: 2026-12-07
-> **Change log**: v0.3 (2026-12-07) initial draft · v0.3.1 (2026-12-07, owner review): official rule library stored as signed release bundles, organization rules in the policy store (§5.1, D-DK-14), because a comprehensive set is 4,000+ rules and 10,000s of outcomes; new **docket build** mode for onboarding imports of 10,000s of records (§8.4); Phase 0 **volume sizing method** (§15.1); D-DK-19 widened, D-DK-21/22 added. · v0.3.2 (2026-12-07, owner review): **interactive path** so tasks appear in the same interaction (§8.5); **family creation** with field copying through the Field Mapping Framework (§8.6, D-DK-23); volume model split by lifecycle state (active / in force / closed) for customers with tens of thousands of matters (§15.1). · v0.4 (2026-12-07, owner decisions): §17 before-spec items decided. Rights to the legacy rule set confirmed, but it is 12–18 months stale, so a catch-up review is added (§12). Jurisdictions: **US first**, then the top 10 filing jurisdictions including DE and FR (D-DK-07). **Record import and source-to-schema transformation move to a separate cross-domain onboarding project**; the docket build starts when an import batch is loaded (§8.4, D-DK-26). **Task blocks** with closure groups, e.g. the US non-final rejection response block (§6.2). **Two ways to close tasks**: quick close (bulk, date only) or a guided Decision for complex steps such as PCT national phase (§8.7, D-DK-24). **Administrator control and record integrity** (§14, D-DK-25). IP record model in the separate `spaarke-ip-module-r1` project (§5.3, D-DK-16). · v0.4.1 (2026-12-07): aligned with IP module v0.3. Rules match on the **filing-type code**, or on the route, kind and subtype codes on its row (§5.3). `CreateFamilyMembers` sets each new right's filing type (§8.6). Static analysis checks that the reference codes a rule names exist (§13.3). Migration maps legacy subtypes and treaty groups onto filing types and office treaty flags (§12).
+> **Change log**: v0.3 (2026-12-07) initial draft · v0.3.1 (2026-12-07, owner review): official rule library stored as signed release bundles, organization rules in the policy store (§5.1, D-DK-14), because a comprehensive set is 4,000+ rules and 10,000s of outcomes; new **docket build** mode for onboarding imports of 10,000s of records (§8.4); Phase 0 **volume sizing method** (§15.1); D-DK-19 widened, D-DK-21/22 added. · v0.3.2 (2026-12-07, owner review): **interactive path** so tasks appear in the same interaction (§8.5); **family creation** with field copying through the Field Mapping Framework (§8.6, D-DK-23); volume model split by lifecycle state (active / in force / closed) for customers with tens of thousands of matters (§15.1). · v0.4 (2026-12-07, owner decisions): §17 before-spec items decided. Rights to the legacy rule set confirmed, but it is 12–18 months stale, so a catch-up review is added (§12). Jurisdictions: **US first**, then the top 10 filing jurisdictions including DE and FR (D-DK-07). **Record import and source-to-schema transformation move to a separate cross-domain onboarding project**; the docket build starts when an import batch is loaded (§8.4, D-DK-26). **Task blocks** with closure groups, e.g. the US non-final rejection response block (§6.2). **Two ways to close tasks**: quick close (bulk, date only) or a guided Decision for complex steps such as PCT national phase (§8.7, D-DK-24). **Administrator control and record integrity** (§14, D-DK-25). IP record model in the separate `spaarke-ip-module-r1` project (§5.3, D-DK-16). · v0.4.1 (2026-12-07): aligned with IP module v0.3. Rules match on the **filing-type code**, or on the route, kind and subtype codes on its row (§5.3). `CreateFamilyMembers` sets each new right's filing type (§8.6). Static analysis checks that the reference codes a rule names exist (§13.3). Migration maps legacy subtypes and treaty groups onto filing types and office treaty flags (§12). · v0.5 (2026-12-07, owner): **identity by code, never by label** (§6.7, D-DK-28): rules, triggers and relationships use Action / Task type codes, rule keys and member keys, so labels can be renamed freely. **When Tasks are created** (§8.8, D-DK-27): create the computable Tasks on the current path now, show everything else as a projected timeline computed on read, create branch Tasks only when an Action records the branch, and never trigger on Task completion.
 > **Input**: the owner's *IP Country Laws & Docketing — Rules Engine and Intake Design* v0.2 (2026-11-27), copied to [`notes/input-ip-docketing-design-v0.2.md`](notes/input-ip-docketing-design-v0.2.md). v0.2's model (Actions vs Tasks, families, official vs organization rules, outcome plans, versioning, sources, impact preview) is kept. This document changes **where it lives** (the existing policy store), **how rules are written** (a closed schema), and **what runs it** (Microsoft service choices), based on the evidence below.
 > **Evidence** (same folder, all 2026-12-07):
 > - [`notes/codebase-seams-inventory.md`](notes/codebase-seams-inventory.md): what exists on master
@@ -368,6 +368,29 @@ A `Watch` rule type creates an "expected by / lapses on" item. It auto-closes on
 
 Source: research §5 `[Research]` `[Counsel]`.
 
+### 6.7 Identity by code, never by label (owner, 2026-12-07)
+
+**The legacy problem.** The legacy set identified rules by their `Activity` name. Its triggers and conditions related rules through Action types, document codes and 22 "labels" `[Code]`, and in practice the subject text of an Action or Task was what linked a rule to its trigger and to its follow-on rules (owner). That made rule relationships hard to manage: renaming "Response to Office Action" broke whatever matched on it. It also left 17 duplicate name combinations and 95 names with stray line breaks `[Code]`.
+
+**The rule here: every relationship is a code; labels are display only.**
+
+| Thing | Identified by | Label |
+|---|---|---|
+| A rule | `ruleKey` (e.g. `US-PAT-OA-NONFINAL`), stable across versions | Rule title, free to edit |
+| An Action type (the trigger) | **Action type code** (e.g. `US.PAT.OA.NONFINAL.MAILED`) in a versioned catalog | Plain-language name, firm-renamable and translatable |
+| A Task type | **Task type code** (e.g. `PAT.RESP.OA`) in the same catalog | Same |
+| A member of a block | `ruleKey` + **member key** (`ssp`, `ext1`, `bar`) | The Task's subject, rendered from the Task type label + context ("Response due — 3-month period") |
+| A closure group | Code within the rule (§6.2) | None |
+| An IP right's kind | Filing-type code (`spaarke-ip-module-r1` §5.5) | Filing-type name |
+| An office, a calendar, a link type | Code (ST.3, calendar id, link-type code) | Name |
+
+Consequences:
+- **Rules never read subject text.** Match tests, anchors, activations, closure groups, `CloseEvent` targets and reminders all name codes. A label can change without any rule changing or any re-test. The static analysis in §13.3 rejects a rule that refers to a label, and also one that names a code missing from the catalog release it is tested against.
+- **Every Task carries its codes**: Task type code, rule key, member key, block id and closure group, beside the stamps of §7.3. That is how "close the other response deadlines", "which tasks did rule X v6 create" and reporting work, whatever the subject says. `sprk_event` already has `sprk_eventtypecode`, and `sprk_EventType_Ref` already has `sprk_EventTypeCode` `[Code]`. The design adds Task-type granularity under the existing Action/Task event types and the stamp columns of §5.2. **Phase 0 checks** whether the existing `sprk_EventSet` table (name + parameters) suits the block id, or whether a block id column is simpler.
+- **The catalog is content.** Action and Task type codes ship in the official release bundle, with their default labels. Firms rename or translate labels and add their own **org Task types** under their own code prefix. They never reuse or change a Spaarke code.
+- **Users see words, not codes.** Pickers show labels. Codes appear only in rule authoring, administration, import mapping and the "show me where this came from" view.
+- **Migration** maps every legacy `Activity` name, label and document code to a catalog code once, with a review list for names that collide or don't map (§12).
+
 ---
 
 ## 7. Versioning, provenance and explanation
@@ -566,6 +589,44 @@ Rules for closing:
 - **Completion dates are real dates.** They can be backdated (the work happened last week) but not future-dated. A completion after the final due date is accepted but flagged for review, never silently treated as on time.
 - **Waive, abandon and lapse are not quick.** Closing a Mandatory member any way other than Completed needs `confirm` at least, and writes a Decision Record entry (§8.1).
 - Tenants may tighten a member's mode (quick → confirm) but not loosen a `decision` member (D-DK-24).
+
+### 8.8 When tasks are created: now, projected, or on an Action (D-DK-27)
+
+**The two approaches the owner has seen** (2026-12-07):
+- **Chained triggers** (the legacy approach): completing or closing one Task fires the next rule, which can fire more rules. Few rows are stored, but users cannot see what is coming or why a Task appeared. A forgotten completion silently stops the chain, and the chains are hard to test and manage.
+- **Everything at case setup**: create the full set of main Tasks when the case is set up. Users get the visibility they asked for, but it stores many Tasks that are never used.
+
+**Why "everything at case setup" fails on its own.** Much of an IP right's future is **not computable at setup**, and much of it is **conditional**:
+- *Unknown dates.* Responses depend on office actions that haven't happened. Grant fees, validations and use declarations depend on a grant or registration date that doesn't exist yet. Storing such a Task means inventing a placeholder date, which then drives reminders and reports.
+- *Branches not taken.* A non-final rejection may lead to a response, a final rejection, an RCE, an appeal or abandonment. Creating Tasks for every branch creates Tasks that must later be closed as "not applicable", which is the noise users complained about.
+- *Long horizons.* 20 years of annuities, or 10-year trademark renewals, would be created and then rewritten whenever a fact changes (a term adjustment, a lapse, a transfer).
+- *Volume.* Rough estimate for the reference firm (§15.1) `[Judgment]`: at ~30 lifecycle Tasks per active right and ~8 remaining cycle Tasks per in-force right, setup would store ≈ 22,500 × 30 + 72,500 × 8 ≈ **1.25 million Tasks**. The approach below stores about **220,000**, most of which are actually worked. Every extra row also costs onboarding time, sweep time and recalculation work.
+
+**Recommended `[Judgment]`: create what is real, show everything, and trigger on facts, not on Task completions.**
+
+| Category | Example | Treatment |
+|---|---|---|
+| **1. Computable now, on the current path** | All tiers of a response block (3/4/5/6 months, §6.2); the PCT 30/31-month national phase date once the PCT is filed; publication-check and examination-request deadlines from the filing date; the next renewal | **Create as Tasks now**, with real dates. The legal deadlines on the current path are all created up front, including the far ones |
+| **2. Predictable, but further ahead or anchored on a future milestone** | Renewal cycles beyond the next one or two; the grant-fee and validation steps that will follow a grant; use declarations | **Projected, not stored.** The engine computes a **projected timeline** for the right on read (it is a pure function, §3): expected milestones with estimated dates and the rule that will create each one, marked "projected". It becomes real Tasks when its anchor occurs or when it enters the materialization horizon |
+| **3. Depends on what happens** | Final rejection, appeal, opposition, refusal of a designation | **Not created and not projected as dates.** The timeline lists them as "possible next steps" with what would trigger them. They are created when an Action records that branch |
+
+**Triggers are Actions (facts), not Task completions.**
+- A rule fires on an **Action type code**: an office letter received, a filing made, a fee paid, a grant recorded. It never fires because a Task's status changed.
+- Completing a Task that matters for what comes next is a **`confirm` close** (§8.7) that records the fact as an Action, e.g. "Response filed on 2027-02-20". That Action triggers the next rules. So the chain is still there, but it is **visible and explicit**: the docket and the timeline show "created because *Response filed* was recorded on 2027-02-20", not "created because a task was completed".
+- **Closure groups** (§6.2) are the only thing a Task completion does on its own: they close siblings, and they create nothing.
+- **Inside a block**, "Extended activates the next tier" (§6.2) changes the state of members that already exist; it creates nothing. A **miss** is a system `TaskMissed` Action (§8.3), so on-miss remedies also fire on an Action. The `onOutcome` activation in §6.1's example therefore applies only to members of the same block.
+- Each rule's activation is declared data (§6.2), so the rule explanation view can draw the right's whole possible path from Actions to Tasks. Static analysis rejects cycles and Task-completion triggers.
+
+**What users see at case setup** (meeting the feedback):
+- The Tasks of category 1, with real dates;
+- the **projected timeline** for categories 2 and 3: the whole expected life of the right, with estimated dates where they can be computed, and "possible next steps" where they depend on events;
+- the same view on every right and family, refreshed whenever facts change, with no recalculation of stored rows needed.
+
+**Settings** (§14):
+- **Materialization horizon** per profile: how far ahead category-2 milestones become real Tasks, e.g. renewals 6 months before the instruction deadline (Essential) or the next two cycles (Comprehensive).
+- A firm that wants more Tasks up front can raise the horizon. It never makes the engine create category-3 Tasks or Tasks with invented dates.
+
+**Data model consequence:** the projected timeline needs **no table**. It is computed from the right's facts, the compiled rules and the calendars, in the interactive path (§8.5). It can be cached per right if Phase 0 measurement (M9) shows that is needed. Docket reports can include projected items by evaluating on read for the rights in the report, within the M7 / M9 budgets.
 
 ---
 
@@ -827,6 +888,7 @@ Official rules are verified by counsel; org rules by the tenant approver (D-DK-0
 - **Mandatory-bar guard** for org overrides.
 - **Field-write conflicts**: two rules writing the same field under overlapping conditions.
 - **Reader isolation**: Docketing policies are never loaded by Signals readers.
+- **Codes, not labels; Actions, not completions**: a rule that refers to a label or subject text, or that triggers on a Task's completion instead of an Action type code, is rejected (§6.7, §8.8).
 - **Reference codes exist**: every filing-type, route, kind, subtype and link-type code a rule names exists in the IP reference-data release the rule is tested against (`spaarke-ip-module-r1` §5.5).
 
 ### 13.4 Impact preview (dry-run on the tenant's data)
@@ -1091,6 +1153,8 @@ Numbering continues v0.2's `D-DK-*`. **Decided** rows record the owner's answer 
 | D-DK-01 | Rule content source | **Decided:** Spaarke has the rights to ship the existing set (SQL database + Excel report). It is 12–18 months stale, so each jurisdiction gets a catch-up review before verification (§12). Owner supplies the Excel report. The owner also holds the rights to the Helios/HIPC files (annuity rules, holidays, field mappings), which are used as draft seed data (§12) |
 | D-DK-07 | Initial jurisdiction set | **Decided:** the **United States** first, then the top 10 filing jurisdictions including DE and FR (working list in §12, to be confirmed) |
 | **D-DK-24** | Closure modes (§8.7) | `quick` by default; `confirm` where the completion carries facts the next rules need; `decision` (guided wizard + Decision Record) for PCT national phase, validations, designations, divisionals and continuations, pay/abandon and deferment. Tenants may tighten, never loosen a `decision` member |
+| **D-DK-27** | When Tasks are created (§8.8) | Create the computable Tasks on the current path now; show the rest as a projected timeline computed on read (no rows); create branch Tasks only when an Action records the branch. Rules trigger on Action type codes, never on Task completion; a `confirm` close records the fact as an Action. Materialization horizon per profile |
+| **D-DK-28** | Identity by code (§6.7) | Rules, triggers, blocks, closure groups and reporting use Action / Task type codes, rule keys and member keys; labels are display-only and firm-renamable; static analysis rejects label references |
 | **D-DK-25** | Administrator controls (§14.1) | Release apply, rule applicability, record scope (engine-managed per client / record type / record), per-field Auto / Confirm / Never, manual values win, recalculation approval role |
 | **D-DK-26** | Customer data import | A **separate cross-domain onboarding project** owns extract, transform, load and its Dataverse bulk-load research; this project's docket build starts from a loaded, validated batch (§8.4). Created 2026-12-07 as **`spaarke-data-onboarding-r1`** (branch `work/spaarke-data-onboarding-r1`, design v0.1). Its batch contract and shared bulk write path match §8.4 and D-DK-22 |
 | D-DK-15 | Outcome ledger | Run record + stamps + Decision Record; a dedicated table only if Phase 0 finds an unmet query |
