@@ -3148,7 +3148,7 @@ Options (owner's choice): (a) let the user close the wizard once the submission 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done: task 198, PR #3886 merged 935a483025 on 2026-12-07; issue closed |
 | **Urgency** | now |
 | **Filed** | 2026-12-06 |
 | **Source** | ebilling-r1 task 197 scoping (retiring the SpendSnapshotGeneration job, #2641) |

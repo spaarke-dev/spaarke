@@ -3,7 +3,7 @@
   <metadata>
     <title>ISS-063: the matter finance summary reads counted spend, not spend snapshots nothing writes</title>
     <phase>3 R1 fix (owner 2026-12-06 "Yes fix in r1", EB-D-273)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs in Sprk.Bff.Api (FinanceSummaryService) behind a REST route, a Copilot MCP tool and an AI workflow; spend semantics.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -15,6 +15,7 @@
     <deps>197, 165b</deps>
     <tags>bff-api, backend, testing</tags>
     <estimated-effort>half a day to a day</estimated-effort>
+    <completion>2026-12-07: PR #3886 merged 935a483025 (merge commit, 15:39Z). Opus adversarial pass plus two scoped Sonnet re-checks (PASS); ontology-r1 PASS. Owner decisions EB-D-275, EB-D-277. Closes #3832. Reaches dev with uac-r2's next BFF candidate (checklist AK). Notes: notes/198-finance-summary.md (on the merged branch).</completion>
   </metadata>
 
   <prompt>Make FinanceSummaryService build a matter's summary from data that is kept current, so GET /api/finance/matters/{matterId}/summary, the Copilot tool spaarke_get_matter_finance and MatterSummaryWorkflow stop reporting "no financial data" for matters with counted invoices. Today it reads the latest sprk_spendsnapshot ToDate row (and sprk_spendsignal), which nothing writes (ISS-063, #3832).</prompt>

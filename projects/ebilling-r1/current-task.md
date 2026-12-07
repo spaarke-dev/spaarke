@@ -19,12 +19,7 @@
 - **NEXT ACTIONS (checkpoint 2026-12-07 late;):**
   1. **Task 197: DONE.** #3848 merged 83275cbe7e (2026-12-07 06:33Z); POML/index/defer entries done; C:\wtfix1 removed. Reaches dev with uac-r2's next BFF candidate (checklist AJ).
   2. **Task 121: DONE 2026-12-07** (#3818 1998176b89; dev live run done on the owner's "Yes, run on dev"; uac-r2 accepted the AFTER; record in notes/121 §5).
-  3. **Task 198 (C:\wtfix2, branch fix/ebilling-finance-summary, LOCAL ONLY, not pushed).**
-     - Commits, oldest first: 6d147f6114 6f10011ab9, merge 62679745a9, fef8282eae dec5e87e79 (logs+guard), e829c89660 407787240c 6e8f71e93b 14653030fa (review round 1), 3a20e847c6 (re-check PASS K1-K4), d3724ddfd1 fd98359a82 (EB-D-275), 65c3697e85 583881fccd (EB-D-277), 8ec11aab78 (velocityBasis).
-     - Tests: 547 unit, 245 Arch, 0 warnings.
-     - Re-check of rounds 2-4 PASS. Master merged in (34b3237357, includes #3848); 9,828 filtered unit + 157 filtered ArchTests pass; pushed.
-     - **PR #3886 OPEN** (closes #3832); **ontology-r1 PASS, no findings** (tip 34b3237357, 2026-12-07); CI was running at last check (24 pass, 21 pending, 0 fail); checklist AK. Master merge = owner's go (merge commit). After merge: POML 198 completed, TASK-INDEX ✅, devops sync, remove C:\wtfix2; then task 199 can start.
-     - Owner decisions: EB-D-275 (velocity labelled month-to-date; budget-only matter = budget + $0 spend), EB-D-277 (alerts "not available here"; read in 201).
+  3. **Task 198: DONE.** PR #3886 merged 935a483025 (2026-12-07 15:39Z, owner "Yes, merge when green"); ontology-r1 PASS; #3832 closed; C:\wtfix2 removed. Reaches dev with uac-r2's next BFF candidate (checklist AK). **Next: task 199** (deps 198 + 165b met), worktree from origin/master.
   4. **New tasks (all 🔲, POMLs pushed):**
      - 199 (EB-D-274): roll-up refresh after approve/cancel, plus remaining budget 0 when there is no budget row.
      - 200 (EB-D-276): record-section PCF on the RecordHeader layout (toolbar with AI summary, Notepad, Refresh; layoutJson; title collapses the body; any table). It replaces the SubgridRollup scripts.
