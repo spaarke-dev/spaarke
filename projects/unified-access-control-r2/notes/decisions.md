@@ -612,3 +612,8 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **Single-flight:** a failure reaches every waiter and is never cached.
   - **Ownership-type-first:** if that read fails, fall back to today's order.
   - **Dev facts:** `sprk_matter` cascades Share only on 3 system relationships (`sharepointdocument`, `sharepointdocumentlocation`, `team`) and has no active processes. GrantAccess latency is unexplained; the virtual-entity cascade is the hypothesis.
+- **#3896 (158) backfill dry run, 2026-12-07: option (b).**
+  - **What it reports:** per marked communication, the count of pending documents and a total, plus a `pendingOnSecure` proxy sub-count, labelled as one that may over-count.
+  - **How the proxy is computed:** through the shared Secure Record BU predicate.
+  - **Reads:** app-only and read-only. A failed owner read is counted under `pendingOnSecureUnknown`, never dropped.
+  - **Out of 158:** the read-only secure-exit question on the core (option c).
