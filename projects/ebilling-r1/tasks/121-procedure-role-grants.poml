@@ -4,7 +4,7 @@
     <title>Procedure-table role grants after uac-r2 task 191: org Read (O-6), Billing Administrator Create/Write on sprk_procedure; flip UntilTask191</title>
     <phase>3 Rules and Procedures — role follow-up (O-6, 081 notes)</phase>
     <gate>BLOCKED until uac-r2 task 191 (Dataverse-side external visibility, External Collaborator role) is merged and deployed to dev, AND uac-r2 agrees to flip UntilTask191. The live dev step needs the owner's OK plus notices to ontology-r1 and uac-r2.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Security-role change on shared roles (auth); removes a temporary uac-r2 guard rule.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -16,6 +16,7 @@
     <deps>120</deps>
     <tags>dataverse, solution, auth, testing</tags>
     <estimated-effort>0.5 day</estimated-effort>
+    <completion>2026-12-07: source in PR #3818 (merged 1998176b89); live step 5 on dev 2026-12-07 (owner "Yes, run on dev"): 6 changes, -Verify PASS, schema script verify idempotent, second run 0 changes; uac-r2 accepted the AFTER. Record: notes/121-procedure-role-grants.md section 5.</completion>
   </metadata>
 
   <prompt>Once uac-r2 task 191 has landed, grant the Procedure-table privileges the 081 notes reserved for "task 191":

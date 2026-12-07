@@ -18,12 +18,7 @@
   - When done: progress note on the status report §11 and tell the owner.
 - **NEXT ACTIONS (checkpoint 2026-12-07 late;):**
   1. **#3848 (task 197):** OPEN, auto-merge on, head 9bfcaba128 (VelocityPercent fix; ontology-r1 PASS). On merge: POML 197 completed with notes and "rework: fix-round-2 task 197"; TASK-INDEX 197 ✅ plus merge SHA; check-task-status-drift (25 older index-only rows 084d..130a already flagged, pre-existing); devops sync; remove C:\wtfix1 via Remove-WorktreeSafe.ps1.
-  2. **#3818 (task 121):** MERGED 1998176b89; provisioning-r1 told; C:\wt121 removed. Live step 5 still pending:
-     - uac-r2 is deploying candidate 65 (b841ac0897) and will say when the gate passes;
-     - then ASK THE OWNER here for the go;
-     - send BEFORE notices to ontology-r1 and uac-r2;
-     - run plain, then -Verify plus Deploy-EbillingProcedureSchema -Verify, then a second run that writes nothing;
-     - send AFTER notices.
+  2. **Task 121: DONE 2026-12-07** (#3818 1998176b89; dev live run done on the owner's "Yes, run on dev"; uac-r2 accepted the AFTER; record in notes/121 §5).
   3. **Task 198 (C:\wtfix2, branch fix/ebilling-finance-summary, LOCAL ONLY, not pushed).**
      - Commits, oldest first: 6d147f6114 6f10011ab9, merge 62679745a9, fef8282eae dec5e87e79 (logs+guard), e829c89660 407787240c 6e8f71e93b 14653030fa (review round 1), 3a20e847c6 (re-check PASS K1-K4), d3724ddfd1 fd98359a82 (EB-D-275), 65c3697e85 583881fccd (EB-D-277), 8ec11aab78 (velocityBasis).
      - Tests: 547 unit, 245 Arch, 0 warnings.
@@ -49,7 +44,7 @@
 ## Tasks left (10)
 
 - In progress: **079** (step 10/11 data go, step 9 signed-in half and step 12 UI tests need the owner), **161** (live runs S1/S2 need the owner's OK).
-- Not started: **112** (Deploy WP4, including the first `sprk_recordprocedures` rollout), **136**, **153**, **160**, **162**, **163** (UAT), **190** (wrap-up); **121** waits for uac-r2 191.
+- Not started: **112** (Deploy WP4, including the first `sprk_recordprocedures` rollout), **136**, **153**, **160**, **162**, **163** (UAT), **190** (wrap-up), **199**, **200**, **201**. (121 done 2026-12-07.)
 - **Pages pre-created on dev 2026-12-04 (uac-r2, owner's go there; scrollbar rollout #3634):** web resources ONLY in SpaarkeMaster, from 568eeefc19 builds, published, no form or sitemap reference: `sprk_invoicefiles` {e4bd6ade-2589-4f64-a6dc-1cf3cc7c0813} "Invoice Files" (source id) and `sprk_recordprocedures` {7029759d-f9ef-f111-a5ed-00224829aef9} "Record Procedures" (Dataverse-assigned; 112 step 6's export brings this id into source). 112 and 153 keep form placement, privileges, the access check and their own-SHA deploys.
 
 ## Owner-gated, waiting

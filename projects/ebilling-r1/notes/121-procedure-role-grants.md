@@ -68,10 +68,18 @@ Adversarial pass 1 found that a Core User grant in the role source would reach e
 - **K4. Two copies of the role walk.** `Test-FlaggedUserPlacement` here and `Test-ExternalRolePrivileges` in task 080's `Deploy-EbillingProcedureSchema.ps1` walk the same users, teams and roles. They differ on purpose (this one also checks the granted role names and the two unconfirmed cases), and merging them would change 080's live-verified script; a shared helper in `EbillingSchema.psm1` is a later cleanup.
 - **K3. Between a release import and the script's re-run**, Core User may lack the O-6 Read (fails closed: users lose a read, nobody gains one). `-Verify` reports it.
 
-## 5. Live step 5 (not run)
+## 5. Live step 5 — DONE on dev 2026-12-07
 
-1. Gate: candidate 65 (191e #3786) is live on dev, and the owner's OK is typed in ebilling-r1.
-2. Send notices to ontology-r1 and uac-r2.
-3. Plain run (step P must pass).
-4. `-Verify` exits 0, `Deploy-EbillingProcedureSchema.ps1 -Verify` exits 0, and a second plain run writes nothing.
-5. Send the after-notices.
+Run from a detached worktree at origin/master, which contains #3818 (1998176b89).
+
+1. **Gate.** uac-r2 confirmed candidate 65 (191e) was live on dev and that its gate had passed. The owner typed "Yes, run on dev" in ebilling-r1.
+2. **Notices.** BEFORE notices went to uac-r2 and ontology-r1.
+3. **`-WhatIf`.** Step P passed, and 6 changes were listed (the Billing Administrator's 4, Core User's 2), as on 2026-12-06.
+4. **Plain run.** Step P passed, `changed: 6`, exit 0. The business-unit copies hold Core User's Reads.
+5. **Verification:**
+   - The role script's `-Verify` printed "VERIFY PASS" and exited 0.
+   - `Deploy-EbillingProcedureSchema.ps1` has **no `-Verify` switch**; this note's plan was wrong. Its verify runs inside a plain run. `-WhatIf` first showed 0 creates or changes. The plain run then printed "nothing changed - no publish" and "Idempotent: nothing was created or changed", with all 50 expected columns present and the external privilege check passing. Exit 0.
+   - A second plain run of the role script printed `changed: 0` and exited 0.
+6. **AFTER notices.** These went to uac-r2 (with the detail, by message) and to ontology-r1.
+
+uac-r2's depth check arrived after the plain run. uac-r2 then accepted the AFTER notice: the depths granted are what its agreement (e876f5b6ff, condition 1) and the merged role files call for, so nothing is lowered. Task 121 is complete.
