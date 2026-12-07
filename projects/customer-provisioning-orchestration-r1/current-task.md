@@ -32,6 +32,8 @@
 
 **Dev cascade changed 2026-12-07** (owner "Yes, change it"): spaarkedev1 `sprk_servicerequest_processingjob_servicerequest` Delete Restrict → RemoveLink (PUT RelationshipDefinitions; read back with Consistency: Strong). It now matches the SpaarkeMaster 1.3.7.0 source: Delete and Archive RemoveLink, everything else NoCascade. Owner decisions (4)/(5) in the list below: (5) DONE; (4) ACME import is held for #3864 → expected 1.3.8.0.
 
+**Dev BFF candidate 65 GATE PASS 2026-12-07** (uac-r2): `b841ac0897` (= 4ade5f9186 + master b531468657; contains 18c8aa0d1c and our merges), live since 05:36:57Z, then RecordRepair__Pass__GoLive set (owner go in uac-r2). It is the next candidate SHA for ACME, but it contains 18c8aa0d1c/154, so it goes to ACME ONLY in the same run that imports SpaarkeMaster ≥ 1.3.7.0 (expected 1.3.8.0). Until then ACME stays on 582fa06fa7. Before the ACME BFF move, re-run the #3722 unknown-access count, confirm uac-r2 passed the access gate too, and get the owner OK.
+
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
 - `Ebilling__StoredFileReconcileEnabled` is never true.
