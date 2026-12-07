@@ -640,3 +640,14 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
     - refuse on an empty CustomerTenantIds;
     - runs after H11 and before the role step and placement.
   - **Gate:** all of it goes through the uac-r2 PR gate, with two adversarial passes on the flag step.
+- **#3907 (task 158) gate, 2026-12-07: CHANGES REQUESTED.** Two Opus adversarial passes ran (A: filing core; B: routes, clients and guards). B found no F1 or F2.
+  - **Must fix:**
+    1. Undo racing a create: the helper un-files its own new document.
+    2. A consumed or voided entry logs an Error.
+    3. Create-race moves off a Restricted record wait for a person, like secure exits, with a `pendingOnRestricted` count.
+    4. Parked emails' create entries are consumed in the job's skip path.
+    5. The repair script requires a whole-checkout clean state.
+    6. The PR names the three guard widenings uac-r2 approved (`DecideAsync` access-permission writer, `StampOneAsync` fill-only link writer, `ReparentPairMoveAsync` unfile exemption), and field-mapping-r1's agreement to the `RecordFamilyReader` edit is recorded.
+  - **Owner question:** the PR changes `ReconciledEmailFiling` against K5 / #3878.
+  - **Accepted as K:** the chip resets to null; a regression-pin test.
+  - **Filed:** #3908 (vetoes not seen by the RetrievePrincipalAccess filing checks, pre-existing) and #3909 (inquiry disposition silent success).
