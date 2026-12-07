@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-07 (198 in final re-check; 199/200/201 added; #3818 merged; #3848 auto-merge)
+> **Last Updated:** 2026-12-07 later (121 done on dev; 197 merged; 198 PR #3886 open)
 > History: `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -17,13 +17,13 @@
   - 3.3 = task 163 first half (`notes/uat-script.md`) via task-execute — NOT started.
   - When done: progress note on the status report §11 and tell the owner.
 - **NEXT ACTIONS (checkpoint 2026-12-07 late;):**
-  1. **#3848 (task 197):** OPEN, auto-merge on, head 9bfcaba128 (VelocityPercent fix; ontology-r1 PASS). On merge: POML 197 completed with notes and "rework: fix-round-2 task 197"; TASK-INDEX 197 ✅ plus merge SHA; check-task-status-drift (25 older index-only rows 084d..130a already flagged, pre-existing); devops sync; remove C:\wtfix1 via Remove-WorktreeSafe.ps1.
+  1. **Task 197: DONE.** #3848 merged 83275cbe7e (2026-12-07 06:33Z); POML/index/defer entries done; C:\wtfix1 removed. Reaches dev with uac-r2's next BFF candidate (checklist AJ).
   2. **Task 121: DONE 2026-12-07** (#3818 1998176b89; dev live run done on the owner's "Yes, run on dev"; uac-r2 accepted the AFTER; record in notes/121 §5).
   3. **Task 198 (C:\wtfix2, branch fix/ebilling-finance-summary, LOCAL ONLY, not pushed).**
      - Commits, oldest first: 6d147f6114 6f10011ab9, merge 62679745a9, fef8282eae dec5e87e79 (logs+guard), e829c89660 407787240c 6e8f71e93b 14653030fa (review round 1), 3a20e847c6 (re-check PASS K1-K4), d3724ddfd1 fd98359a82 (EB-D-275), 65c3697e85 583881fccd (EB-D-277), 8ec11aab78 (velocityBasis).
      - Tests: 547 unit, 245 Arch, 0 warnings.
-     - Opus adversarial pass done. A scoped Sonnet re-check of rounds 2-4 is RUNNING.
-     - Next, after the re-check: fix any F; once #3848 merges, merge origin/master into the branch; push; open the PR (merge commit) closing #3832; send it to ontology-r1; add a checklist section; report to the owner.
+     - Re-check of rounds 2-4 PASS. Master merged in (34b3237357, includes #3848); 9,828 filtered unit + 157 filtered ArchTests pass; pushed.
+     - **PR #3886 OPEN** (closes #3832); sent to ontology-r1 for review; checklist AK. Master merge = owner's go (merge commit). After merge: POML 198 completed, TASK-INDEX ✅, devops sync, remove C:\wtfix2; then task 199 can start.
      - Owner decisions: EB-D-275 (velocity labelled month-to-date; budget-only matter = budget + $0 spend), EB-D-277 (alerts "not available here"; read in 201).
   4. **New tasks (all 🔲, POMLs pushed):**
      - 199 (EB-D-274): roll-up refresh after approve/cancel, plus remaining budget 0 when there is no budget row.

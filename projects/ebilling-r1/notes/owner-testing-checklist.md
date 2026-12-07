@@ -344,16 +344,25 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [ ] **Workforce user (only if dev has one set up):** the record list offers only the record types that user's role can submit invoices to, and the portal offers Submit invoice only on those records. A role that can submit to none of them sees an empty list, not an error.
 - **Not hand-checkable:** Retry on the record list after a failed or partial read (#3631) needs a failing read; covered by the wizard's tests.
 
-## AI. Procedure-table role grants (task 121, PR #3818): after the live run on dev (needs your typed OK in ebilling-r1, once uac-r2 says candidate 65 is live)
+## AI. Procedure-table role grants (task 121, PR #3818): READY on dev. The live run was done 2026-12-07 on your go: 6 changes, both checks passed, and a second run changed nothing. uac-r2 accepted it.
 
-Nothing to test yet. PR #3818 waits on uac-r2's access review; merging is your call after that and green CI. After the live run:
+Note: no screen creates a Procedure yet (079 step 10). Until one does, the first item can only be checked through the BFF routes.
 - [ ] As a **billing administrator**, create a Procedure, edit it and publish a version: no "unavailable" or permission error.
 - [ ] As a billing administrator, a record's Procedures list (matter, project or work assignment) shows its versions.
 - [ ] As an internal user who is **not** a billing administrator, a record's Procedures list loads (read only); there is no Assign or edit button.
 - [ ] As an external portal user, nothing about Procedures appears anywhere.
 
-## AJ. FIX-R1 batch (task 197, PR #3848): NOTHING TO TEST UNTIL IT IS MERGED AND IN A DEV BFF (uac-r2 candidate, your go there)
+## AJ. FIX-R1 batch (task 197, PR #3848): MERGED 2026-12-07 (83275cbe7e). Test after it is in a dev BFF (uac-r2 candidate, your go there)
 
 - [ ] Optional now (no deploy needed; #1957): open a Paid or Rejected invoice in Matter Management. The command bar shows no Activate / Deactivate (Re-activate) button, and the invoice grid shows none either. If one appears, tell me: the ribbon may need Command Checker > Regenerate ribbon metadata.
 - [ ] After deploy: the BFF starts and /healthz is green. Nothing visible changes: the retired job was never run.
-- Known, not part of this PR: the matter finance summary (summary page, Copilot finance tool, matter summary) shows "no financial data" for most matters. That is ISS-063 #3832, and its R1-or-later decision is yours.
+- Known, not part of this PR: the matter finance summary (summary page, Copilot finance tool, matter summary) shows "no financial data" for most matters. That is ISS-063 #3832, now fixed by task 198 (section AK).
+
+## AK. Matter finance summary reads counted spend (task 198, PR #3886): merging is your call after ontology-r1's review and green CI; then test after it is in a dev BFF (uac-r2 candidate, your go there)
+
+- [ ] Ask Copilot for a matter's finance figures, on a matter with at least one approved invoice. Total spend equals the matter's "Total Spend to Date" after a Recalculate. It does not say "no financial data".
+- [ ] On a matter with a budget and no approved invoice: spend is $0 and the remaining amount equals the budget.
+- [ ] On a matter with spend and no budget row: it does not say "over budget".
+- [ ] Velocity is worded as this month so far compared with last month.
+- [ ] Alerts: the answer says "Spend and budget alerts: not available here." It never says "no alerts". The real alerts come with task 201.
+- Known, not part of this PR: the stored finance fields do not refresh on approve (task 199). Use Recalculate or a subgrid change until then.
