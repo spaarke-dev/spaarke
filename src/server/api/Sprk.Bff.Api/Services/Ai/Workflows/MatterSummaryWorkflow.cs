@@ -739,7 +739,15 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         decimal? VelocityPct = null,
         IReadOnlyList<SignalFact>? ActiveSignals = null)
     {
+        /// <summary>What <see cref="VelocityPct"/> measures, passed beside it to the narrator (ebilling-r1 task 198). The summary's velocity is
+        /// month to date, so early in a month it reads low (a "fall" that is only the month not being over yet). The narrator's prompt does
+        /// not explain the figure, so the facts do.</summary>
+        internal const string VelocityBasisText = "this month so far compared with all of last month; low early in a month";
+
         public static FinanceSection Unavailable { get; } = new(false);
+
+        /// <summary>The basis of <see cref="VelocityPct"/>: present exactly when the velocity is (null is omitted from the operand).</summary>
+        public string? VelocityBasis => VelocityPct is null ? null : VelocityBasisText;
     }
 
     internal sealed record SignalFact(string Type, string Severity);

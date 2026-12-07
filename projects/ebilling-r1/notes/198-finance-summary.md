@@ -207,3 +207,5 @@ never "0"; the workflow passes no alert list); `BuildFinance_OverBudgetWithNoSig
 workflow test also checks no `activeSignals`; the tool's tools/list test pins the description; the budget-sentence theory (empty list, incl.
 the over-budget row) pins "not available here"; the 300-signal contract test pins that a non-empty list keeps "Active spend signals: 300".
 Against the round 2 tool and workflow, 8 of these fail (the 300-signal pin passes there too).
+
+Round 4 (velocity basis): `MatterSummaryWorkflow` now passes `velocityBasis` ("this month so far compared with all of last month; low early in a month") beside `velocityPct`, exactly when `velocityPct` is present, because task 198 made the narrator receive a velocity for the first time and its prompt (`sum-matter-narrate-v1.prompt.json`, not edited) does not explain it; pinned by `BuildFinance_VelocityBasis_TravelsExactlyWithVelocity`.

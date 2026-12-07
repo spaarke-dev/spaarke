@@ -442,6 +442,33 @@ public sealed class MatterSummaryWorkflowTests
         json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alert list is read yet (EB-D-277); none is passed");
     }
 
+    // ebilling-r1 task 198 round 4: the summary's velocity is month to date, and the narrator's prompt does not explain it, so the facts carry
+    // velocityBasis beside velocityPct, exactly when velocityPct is present. Before, the operand had a bare velocityPct.
+    [Theory]
+    [InlineData("-100", true)]
+    [InlineData("12.5", true)]
+    [InlineData(null, false)]
+    public void BuildFinance_VelocityBasis_TravelsExactlyWithVelocity(string? velocity, bool present)
+    {
+        var finance = BuildFinance(new FinanceSummaryDto
+        {
+            CurrentSpend = 100m,
+            Budget = 1000m,
+            BudgetVariance = 900m,
+            VelocityPct = velocity is null ? null : decimal.Parse(velocity, System.Globalization.CultureInfo.InvariantCulture),
+        });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        json.TryGetProperty("velocityPct", out _).Should().Be(present);
+        json.TryGetProperty("velocityBasis", out var basis).Should().Be(present, "the basis travels with the figure and only with it");
+        if (present)
+        {
+            basis.GetString().Should().Be("this month so far compared with all of last month; low early in a month");
+        }
+    }
+
     // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not available in the summary yet (task 201 adds the read). An empty signal
     // list is passed as nothing, so the narrator cannot report an over-budget matter as having "no alerts". Before, the operand carried
     // "activeSignals": [].
