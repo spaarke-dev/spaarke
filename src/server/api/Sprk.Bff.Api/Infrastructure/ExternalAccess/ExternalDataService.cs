@@ -2356,7 +2356,9 @@ public class ExternalDataService
     /// <see cref="GetNonSecureRootsAsync"/>): one app-only read for the distinct linked roots the caller cannot read, none
     /// when there are none. Fails closed (see the rule).
     /// </summary>
-    public Task<SecureRootFlags> ReadSecureRootFlagsAsync(
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam): a test observes the rule input a list and the delete route's
+    /// live-parent check each decide one row on (<c>ExternalDocumentRowRootsParityTests</c>).</remarks>
+    public virtual Task<SecureRootFlags> ReadSecureRootFlagsAsync(
         CallerPrincipal caller,
         IEnumerable<IEnumerable<(ExternalGrantRootType Root, string? LookupValue)>> rowRoots,
         CancellationToken ct = default) =>

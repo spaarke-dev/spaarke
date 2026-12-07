@@ -757,8 +757,11 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     }
 
     // ---------------------------------------------------------------------
-    // D-58 review F3 (item 3): every invoice parent of one list is decided by ONE invoice-visibility call; each invoice's own
-    // parents are still read once (no batched read exists). Item 4: an invoice parent on a list row, and the parent bound.
+    // D-58 review F3 (item 3): the invoice parents of one list are decided together (one invoice-visibility call for the invoices the
+    // principal reaches through a parent); each invoice's own parents are still read once (no batched read exists). Item 4: an
+    // invoice parent on a list row, and the parent bound. A row filed under an invoice lists WITH that invoice among its invoice
+    // links (as the real read maps them), so the list's page filter asks the predicate about it too: the calls below are the page
+    // filter's, then (a narrower delete principal only) the narrower principal's page rules, then the per-row batch.
     // ---------------------------------------------------------------------
 
     private static readonly Guid InvoiceOne = Guid.Parse("c0310000-0000-4000-8000-0000000000a1");
@@ -774,10 +777,11 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     }
 
     [Fact]
-    public async Task List_EveryInvoiceParent_IsDecidedByOneInvoiceCall_AndEachInvoiceIsReadOnce()
+    public async Task List_TheInvoiceParentsOfOneList_AreDecidedByOneInvoiceCall_AndEachInvoiceIsReadOnce()
     {
-        // Must fire (F3): N = 4 of the caller's rows under K = 2 distinct invoices ask the invoice predicate ONCE (not K times).
-        // Must not fire: every row is true (each invoice is visible and its parent matter readable).
+        // Must fire (F3): N = 4 of the caller's rows under K = 2 distinct invoices put the invoice parents to the predicate in ONE
+        // call (not K, not N), after the page filter's own call. Must not fire: every row is true (each invoice is visible and its
+        // parent matter readable). Same principal for the list and the delete route, so no narrower principal's page rules run.
         var caller = _fixture.Principal = MatterCollaboratorWithInvoices(InvoiceOne, InvoiceTwo);
         var rows = new[] { InvoiceOne, InvoiceOne, InvoiceTwo, InvoiceTwo }.Select((invoice, n) =>
         {
@@ -792,32 +796,12 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
         envelope.Should().BeTrue();
         rows.Select(r => listed[r]).Should().OnlyContain(v => v == true);
-        var invoiceCalls = _fixture.InvoiceHiding.Calls.Where(c => c.Contains(InvoiceOne) || c.Contains(InvoiceTwo)).ToList();
-        invoiceCalls.Should().ContainSingle("one invoice decision for every invoice parent of the list");
-        invoiceCalls[0].Should().BeEquivalentTo(new[] { InvoiceOne, InvoiceTwo });
+        var calls = _fixture.InvoiceHiding.Calls;
+        calls.Should().HaveCount(2, "the page filter's one call for the page, and ONE per-row call for the invoice parent set");
+        calls[0].Distinct().Should().BeEquivalentTo(new[] { InvoiceOne, InvoiceTwo }, "the page filter asks about the invoices the rows link to");
+        calls[1].Should().BeEquivalentTo(new[] { InvoiceOne, InvoiceTwo }, "one call, each invoice once, however many rows are under it");
         _fixture.Data.InvoiceReads.Should().Be(2, "each distinct invoice's parents are read once, whatever the rows under it");
     }
-
-    [Fact]
-    public async Task List_ARowUnderAnInvoiceTheCallerCannotSee_IsFalse_ARowUnderAVisibleInvoiceIsTrue()
-    {
-        // Must fire: the delete route refuses a row filed under an invoice the predicate hides (no Read on that parent), so the
-        // list offers no Delete on it. Must not fire: the row under the visible invoice stays true.
-        var caller = _fixture.Principal = MatterCollaboratorWithInvoices(InvoiceOne, InvoiceTwo);
-        _fixture.InvoiceHiding = InvoiceHidingStub.Hiding(InvoiceTwo);
-        var visible = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "seen.pdf", "d", "i1", caller);
-        _fixture.Data.AlsoFile(visible, ExternalDataService.DocumentParentKind.Invoice, InvoiceOne);
-        var hidden = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "hidden.pdf", "d", "i2", caller);
-        _fixture.Data.AlsoFile(hidden, ExternalDataService.DocumentParentKind.Invoice, InvoiceTwo);
-
-        using var client = _fixture.CreateAuthenticatedClient();
-        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
-        var (_, rows) = await CanDeleteOfListAsync(response);
-
-        rows[visible].Should().BeTrue();
-        rows[hidden].Should().BeFalse("the caller cannot see the invoice it is filed under: the route would answer 403");
-    }
-
     [Fact]
     public async Task List_PastTheParentBound_TheRowUnderTheUnreadInvoiceIsFalse_AndNoMoreThanTheBoundIsRead()
     {
@@ -934,6 +918,125 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         }
     }
 
+    // ---------------------------------------------------------------------
+    // D-58 review F3 + F1, invoice parents under a NARROWER delete principal. The list's principal reaches an open (non-secure)
+    // matter only through its linked contact; the delete route drops that term (#3154), so its principal holds no Read there.
+    // This is the one state in which the per-row invoice decision differs from what the list already decided for the row: the
+    // page filter and the narrower principal's page rules both pass, and only the per-row reach (Read through one of the
+    // invoice's parents) can refuse. (With ONE principal the page filter has already asked the same predicate about the same
+    // invoice, so a row under an invoice the caller cannot see never reaches the per-row decision: the row is dropped from the
+    // page first. The earlier test that put such a row through the per-row decision covered a state production never reaches.)
+    // ---------------------------------------------------------------------
+
+    private static readonly Guid LinkedOnlyOpenMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e3");
+    private static readonly Guid InvoiceOnLinkedOnlyOpenMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e4");
+    private static readonly Guid InvoiceOnProjectOnly = Guid.Parse("c0310000-0000-4000-8000-0000000000e5");
+
+    /// <summary>A licensed user on project RecordA by its OWN grant, who reaches the open matter <see cref="LinkedOnlyOpenMatter"/>
+    /// only through its linked contact. With <paramref name="narrowed"/> the Workforce role lacks Delete on documents, so the delete
+    /// route's principal has no Read on the matter; without it the role holds Delete and both principals are the same.
+    /// <see cref="InvoiceOnProjectOnly"/> is read through RecordA; <see cref="InvoiceOnLinkedOnlyOpenMatter"/> only through the matter.</summary>
+    private CallerPrincipal UserReachingAnOpenMatterOnlyThroughTheLinkedContact(bool narrowed)
+    {
+        _fixture.Data.RootIsSecure[(ExternalGrantRootType.Matter, LinkedOnlyOpenMatter)] = false;
+        _fixture.Data.InvoiceParents[InvoiceOnLinkedOnlyOpenMatter] = (LinkedOnlyOpenMatter, null);
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnLinkedOnlyOpenMatter)] = new[] { (ExternalGrantRootType.Matter, LinkedOnlyOpenMatter) };
+        _fixture.Data.InvoiceParents[InvoiceOnProjectOnly] = (null, RecordA);
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnProjectOnly)] = new[] { (ExternalGrantRootType.Project, RecordA) };
+        if (narrowed)
+        {
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(
+                Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+        }
+
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = CallerUser,
+            ContactId = CallerContact,
+            Email = "licensed@customer.test",
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(RecordA, ExternalAccessLevel.Collaborate) },
+            MatterAccess = new Dictionary<Guid, AccessRights> { [LinkedOnlyOpenMatter] = Collaborate },
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Matter, LinkedOnlyOpenMatter)] = Collaborate,
+            },
+            LinkedContactGrantsOpenRecords = true,
+        };
+    }
+
+    private Guid OwnRowUnderInvoice(CallerPrincipal caller, string name, Guid invoice)
+    {
+        var id = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Project, RecordA, name, "d", $"i-{name}", caller);
+        _fixture.Data.AlsoFile(id, ExternalDataService.DocumentParentKind.Invoice, invoice);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_ARowUnderAnInvoiceReachedOnlyThroughTheLinkedContact_IsFalseForTheNarrowerDeletePrincipalOnly(bool narrowed)
+    {
+        // Must fire (narrowed): the page filter and the narrower principal's page rules both pass the row (the invoice is visible and
+        // its live root is open), and only the per-row decision refuses it: the delete route's principal holds no Read through the
+        // invoice's one parent (step 2: 403). The predicate is then asked only about the invoice that principal reaches, never the
+        // other. Must not fire (control, same principal): the row is true when the role keeps Delete, so the verdict above is the
+        // narrower principal's and not the row's.
+        var caller = _fixture.Principal = UserReachingAnOpenMatterOnlyThroughTheLinkedContact(narrowed);
+        try
+        {
+            var viaProject = OwnRowUnderInvoice(caller, "via-project.pdf", InvoiceOnProjectOnly);
+            var viaLinkedContact = OwnRowUnderInvoice(caller, "via-contact.pdf", InvoiceOnLinkedOnlyOpenMatter);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+            envelope.Should().BeTrue("the caller's own grant on the project holds Delete");
+            rows[viaProject].Should().BeTrue("the invoice is read through the project the caller holds by its own grant");
+            rows[viaLinkedContact].Should().Be(!narrowed, narrowed
+                ? "the delete route's principal holds no Read through the invoice's only parent, the linked-only matter"
+                : "with one principal the invoice is read through the matter, so the row is offered");
+            var calls = _fixture.InvoiceHiding.Calls;
+            calls.Should().HaveCount(narrowed ? 3 : 2, narrowed
+                ? "the page filter, the narrower principal's page rules, then the per-row batch"
+                : "the page filter, then the per-row batch");
+            calls[^1].Should().BeEquivalentTo(narrowed ? new[] { InvoiceOnProjectOnly } : new[] { InvoiceOnProjectOnly, InvoiceOnLinkedOnlyOpenMatter },
+                "the per-row batch asks only about the invoices the delete principal reaches through a parent");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_ARowUnderAnInvoiceTheNarrowerDeletePrincipalCannotSee_IsFalseForThatPrincipalOnly(bool narrowed)
+    {
+        // Must fire (narrowed): the invoice is visible to the list's principal (so the page lists the row) and hidden from the
+        // narrower delete principal (the predicate answers per principal), so the row is false: the route would answer 403 (step 4).
+        // Must not fire (control): the same invoice and row with one principal are true.
+        var caller = _fixture.Principal = UserReachingAnOpenMatterOnlyThroughTheLinkedContact(narrowed);
+        _fixture.InvoiceHiding = InvoiceHidingStub.HidingFor(asker =>
+            asker.GetAccessibleMatterIds().Contains(LinkedOnlyOpenMatter) ? Array.Empty<Guid>() : new[] { InvoiceOnProjectOnly });
+        try
+        {
+            var row = OwnRowUnderInvoice(caller, "seen-by-the-list.pdf", InvoiceOnProjectOnly);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (_, rows) = await CanDeleteOfListAsync(response);
+
+            rows.Should().ContainKey(row, "the list's principal sees the invoice, so the page lists the row");
+            rows[row].Should().Be(!narrowed, "the delete route's principal cannot see the invoice the row is filed under");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
     /// <summary>A workforce contact (the requester kind) holding Collaborate on matter RecordA, who requested
     /// <paramref name="request"/>.</summary>
     private CallerPrincipal MatterCollaboratorWhoRequested(Guid request)
@@ -2795,13 +2898,14 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return DocumentRootLinks.From(row).RuleInput(live);
         }
 
-        /// <summary>The Web API row of a stored document as the list read selects it: every root, live-parent and delete-parent
-        /// lookup column (an explicit null when not filed there) and the creator stamps.</summary>
+        /// <summary>The Web API row of a stored document as the list read selects it: every root, live-parent, invoice-link and
+        /// delete-parent lookup column (an explicit null when not filed there) and the creator stamps.</summary>
         private static Dictionary<string, JsonElement> RawRowOf(StoredDocument d)
         {
             var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             var nil = JsonSerializer.SerializeToElement<string?>(null);
             foreach (var column in GetDeletableBinding(DeletableKind.Document).Parents.Select(p => p.LookupValueAttribute)
+                         .Concat(InvoiceLinks.LinkColumnsOf("sprk_document").Select(c => $"_{c}_value"))
                          .Concat(DocumentRootLinks.SelectColumns)
                          .Concat(ExternalMultiRootRule.LiveParentSelect("sprk_document")))
                 row[column] = nil;
@@ -2841,14 +2945,16 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto>
             {
                 Value = Documents.Where(d => ParentOf(d, parentKind) == parentId)
-                    // Task 130-0 fix round 2 (K1): a row's links are set explicitly (none here); unset links hide the row.
+                    // Task 130-0 fix round 2 (K1): a row's links are always set (the invoices it is filed under, as read); unset links hide the row.
                     .Select(d => ListWithUnsetLinks
                         ? new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name }
                         : new ExternalDocumentDto
                         {
                             SprkDocumentid = d.Id.ToString(),
                             SprkName = d.Name,
-                            InvoiceLinks = Array.Empty<Guid>(),
+                            // As the real read maps them (MapDocument): the invoice columns of the row, so a row filed under an
+                            // invoice lists WITH that invoice among its links (the page filter then asks the predicate about it).
+                            InvoiceLinks = InvoiceLinksOf("sprk_document", RawRowOf(d)),
                             // #3433: the creator stamps the real read selects, as StampCreator wrote them (a systemuser's person
                             // stamp, else the contact's).
                             SprkCreatedbypersonValue = d.Creator?.SystemUserId?.ToString(),

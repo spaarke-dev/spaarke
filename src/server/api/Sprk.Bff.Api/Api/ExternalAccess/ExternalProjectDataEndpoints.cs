@@ -1661,26 +1661,87 @@ public static class ExternalProjectDataEndpoints
     /// already known to reach the invoice can be told "could not check" (503) rather than "no access".
     /// </summary>
     private static async Task<(bool Visible, bool Faulted)> InvoiceVisibleToAsync(
-        CallerPrincipal caller, Guid invoiceId, ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct)
+        CallerPrincipal caller, Guid invoiceId, ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct) =>
+        (await InvoicesVisibleToAsync(caller, new[] { invoiceId }, hideInvoices, logger, ct).ConfigureAwait(false))[invoiceId];
+
+    /// <summary>
+    /// <see cref="InvoiceVisibleToAsync"/> for several invoices at once: ONE call of the (a') predicate for all of
+    /// <paramref name="invoiceIds"/> (D-58 review F3, the list's per-row <c>canDelete</c>), the answer of each as the one-invoice form
+    /// gives it. The predicate decides per invoice (<see cref="InvoiceVisibilityResult.IsVisible"/>), but one call is ONE question to
+    /// the source reads behind it: a batch that hits their bounds (for example more than
+    /// <c>ExternalInvoiceVisibility.MaxSourceFilesPerChunk</c> source files in a chunk) hides every invoice of that chunk as truncated,
+    /// and a predicate that faults, faults for all of them. Either way an invoice is reported NOT visible (fail closed), so a row the
+    /// single-invoice question would have allowed can read <c>false</c> in the list; the delete route, which asks per invoice,
+    /// still decides every delete.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<Guid, (bool Visible, bool Faulted)>> InvoicesVisibleToAsync(
+        CallerPrincipal caller, IReadOnlyCollection<Guid> invoiceIds, ExternalInvoiceHiding? hideInvoices, ILogger logger,
+        CancellationToken ct)
     {
+        var answers = new Dictionary<Guid, (bool Visible, bool Faulted)>();
         if (hideInvoices is null)
         {
-            logger.LogError(
-                "[EXT-INVOICE-DOCS] No invoice (a') predicate is configured; invoice {InvoiceId} is denied (fail closed).", invoiceId);
-            return (false, false);
+            foreach (var invoiceId in invoiceIds)
+            {
+                logger.LogError(
+                    "[EXT-INVOICE-DOCS] No invoice (a') predicate is configured; invoice {InvoiceId} is denied (fail closed).", invoiceId);
+                answers[invoiceId] = (false, false);
+            }
+
+            return answers;
         }
 
-        var decision = await hideInvoices(caller, new[] { invoiceId }, ct).ConfigureAwait(false);
-        if (decision.IsVisible(invoiceId))
-            return (true, false);
+        var decision = await hideInvoices(caller, invoiceIds, ct).ConfigureAwait(false);
+        foreach (var invoiceId in invoiceIds)
+        {
+            if (decision.IsVisible(invoiceId))
+            {
+                answers[invoiceId] = (true, false);
+                continue;
+            }
 
-        logger.LogInformation(
-            "[EXT-INVOICE-DOCS] Invoice {InvoiceId} hidden by the (a') predicate ({Reasons}); denied like a missing invoice.",
-            invoiceId, decision.HiddenSummary());
-        // Fix round 3 (Q2): this invoice's own failed decision is a fault too, not only a whole failed read.
-        return (false, decision.IsFaultedFor(invoiceId));
+            logger.LogInformation(
+                "[EXT-INVOICE-DOCS] Invoice {InvoiceId} hidden by the (a') predicate ({Reasons}); denied like a missing invoice.",
+                invoiceId, decision.HiddenSummary());
+            // Fix round 3 (Q2): this invoice's own failed decision is a fault too, not only a whole failed read.
+            answers[invoiceId] = (false, decision.IsFaultedFor(invoiceId));
+        }
+
+        return answers;
     }
 
+    /// <summary>
+    /// Whether <paramref name="caller"/> holds a grant on no matter, project or work assignment at all: no invoice parent can give it
+    /// Read, so the invoice's parents need not be read (the read could not change the answer).
+    /// </summary>
+    private static bool HoldsNoInvoiceParentRoot(CallerPrincipal caller) =>
+        caller.GetAccessibleMatterIds().Count == 0 && !caller.GetAccessibleProjectIds().Any()
+        && caller.GetAccessibleWorkAssignmentIds().Count == 0;
+
+    /// <summary>
+    /// The caller's rights on an invoice through <paramref name="parents"/>, the invoice's parent records (its <c>sprk_matter</c>,
+    /// <c>sprk_project</c> and work assignment, through the same <see cref="RightsForRoot"/> the root routes use):
+    /// <see cref="Spaarke.Dataverse.AccessRights.None"/> for a missing invoice (<paramref name="parents"/> null). THE reach of
+    /// <see cref="RightsForInvoiceAsync"/>, before its invoice decision, and of the list's per-row <c>canDelete</c>
+    /// (<see cref="InvoiceParentsReadableAsync"/>), which each read the parents themselves. Reads nothing.
+    /// </summary>
+    private static Spaarke.Dataverse.AccessRights RightsThroughInvoiceParents(
+        CallerPrincipal caller, (Guid? MatterId, Guid? ProjectId, Guid? WorkAssignmentId)? parents)
+    {
+        if (parents is not { } invoiceParents)
+            return Spaarke.Dataverse.AccessRights.None;
+
+        // Task 130-0 fix round 2 (K3, D-28): the invoice's core record is exactly one of matter, project or work assignment, so the
+        // union covers all three, through the same RightsForRoot the root routes use.
+        var rights = Spaarke.Dataverse.AccessRights.None;
+        if (invoiceParents.MatterId is { } matterId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Matter, matterId);
+        if (invoiceParents.ProjectId is { } projectId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Project, projectId);
+        if (invoiceParents.WorkAssignmentId is { } workAssignmentId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.WorkAssignment, workAssignmentId);
+        return rights;
+    }
     /// <summary>
     /// The caller's Read on a document's invoice parent, for delete-own (task 031, owner decision 2026-10-11, option A "inherit"):
     /// Read when the caller holds Read on any of the invoice's parent records (its <c>sprk_matter</c>, <c>sprk_project</c> or work
@@ -1705,27 +1766,15 @@ public static class ExternalProjectDataEndpoints
         ExternalInvoiceHiding? hideInvoices = null)
     {
         var denied = new ConfirmedRights(Spaarke.Dataverse.AccessRights.None, Spaarke.Dataverse.AccessRights.None);
-        if (caller.GetAccessibleMatterIds().Count == 0 && !caller.GetAccessibleProjectIds().Any()
-            && caller.GetAccessibleWorkAssignmentIds().Count == 0)
-            return denied;
 
-        var parents = await dataService.GetInvoiceParentsAsync(invoiceId, ct);
-        if (parents is not { } invoiceParents)
+        // A caller holding Read on no matter, project or work assignment is denied before any read.
+        if (HoldsNoInvoiceParentRoot(caller))
             return denied;
-
-        // Task 130-0 fix round 2 (K3, D-28): the invoice's core record is exactly one of matter, project or work assignment, so the
-        // union covers all three, through the same RightsForRoot the root routes use.
-        var rights = Spaarke.Dataverse.AccessRights.None;
-        if (invoiceParents.MatterId is { } matterId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Matter, matterId);
-        if (invoiceParents.ProjectId is { } projectId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Project, projectId);
-        if (invoiceParents.WorkAssignmentId is { } workAssignmentId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.WorkAssignment, workAssignmentId);
 
         // Task 130-0 fix round 2 (K1): no Read through any parent is the uniform refusal BEFORE the invoice decision, so the seam is
         // asked only for a caller who reaches the invoice (no timing difference).
-        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+        var parents = await dataService.GetInvoiceParentsAsync(invoiceId, ct);
+        if (!RightsThroughInvoiceParents(caller, parents).HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return denied;
 
         // ebilling-r1 task 098 (model 9.1, (a')): an invoice whose Submit Invoice source is isolated is denied exactly like a
@@ -4346,49 +4395,62 @@ public static class ExternalProjectDataEndpoints
     }
 
     /// <summary>
-    /// D-58 review F3: <paramref name="inner"/>, with every question about invoices inside <paramref name="invoices"/> answered by
-    /// ONE call for all of them (the list's invoice parents), as <see cref="ExternalDataService.HideInvoiceLinkedRowsAsync"/> asks
-    /// once per page. The decision is per invoice (<see cref="InvoiceVisibilityResult.IsVisible"/>), so the larger question changes
-    /// no answer. The call is made lazily, by the first question that needs it (a parent the principal reaches), with that question's
-    /// principal; a question about another invoice, or by another principal, goes to <paramref name="inner"/> unchanged. A fault of
-    /// the one call is every such question's fault (each parent's row is <c>false</c>, as before).
+    /// D-58 review F3: which of <paramref name="invoices"/> (the invoice parents of one list's rows) <paramref name="principal"/>
+    /// holds Read on, as the delete route's own parent read decides each (<see cref="RightsForInvoiceAsync"/>): Read through one of
+    /// the invoice's parent records (<see cref="RightsThroughInvoiceParents"/> over one read of each invoice's parents) AND the invoice
+    /// visible under the (a') predicate. The predicate is asked ONCE, for the invoices the principal reaches through a parent: the
+    /// route never puts an unreachable invoice to it (the uniform refusal comes first), so neither does this.
     /// </summary>
-    private static ExternalInvoiceHiding? OneCallForInvoices(ExternalInvoiceHiding? inner, IReadOnlyCollection<Guid> invoices)
+    /// <remarks>
+    /// Fail closed, and not always the answer the route would give. One call is ONE question to the source reads behind the predicate:
+    /// a batch that hits their bounds (see <see cref="InvoicesVisibleToAsync"/>) hides a whole chunk as truncated, and a predicate that
+    /// faults, faults for every invoice asked. Those invoices read <c>false</c> here although the route, which asks per invoice, could
+    /// allow the delete. An invoice whose parents could not be read, or whose decision could not be made, is <c>false</c> too; the list
+    /// itself is never failed (a UI hint only).
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, bool>> InvoiceParentsReadableAsync(
+        CallerPrincipal principal, IReadOnlyList<Guid> invoices, ExternalDataService dataService, ExternalInvoiceHiding? hideInvoices,
+        ILogger logger, CancellationToken ct)
     {
-        if (inner is null || invoices.Count == 0)
-            return inner;
-
-        var known = invoices.ToHashSet();
-        var gate = new object();
-        Task<InvoiceVisibilityResult>? batch = null;
-        CallerPrincipal? asker = null;
-        return (caller, invoiceIds, ct) =>
-        {
-            if (invoiceIds.Count == 0 || !invoiceIds.All(known.Contains))
-                return inner(caller, invoiceIds, ct);
-
-            Task<InvoiceVisibilityResult>? shared = null;
-            lock (gate)
+        var reach = new Spaarke.Dataverse.AccessRights[invoices.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, invoices.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
+            async (i, inner) =>
             {
-                if (batch is null)
+                try
                 {
-                    asker = caller;
-                    batch = AskAsync(inner, caller, known, ct);
+                    // As RightsForInvoiceAsync: a principal holding no root is not read for, and its parents are read once.
+                    reach[i] = HoldsNoInvoiceParentRoot(principal)
+                        ? Spaarke.Dataverse.AccessRights.None
+                        : RightsThroughInvoiceParents(principal, await dataService.GetInvoiceParentsAsync(invoices[i], inner).ConfigureAwait(false));
                 }
+                catch (Exception ex) when (ex is not OperationCanceledException || !inner.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex,
+                        "[EXT-DELETE] The parents of invoice {InvoiceId} could not be read: the rows filed under it carry canDelete false.",
+                        invoices[i]);
+                }
+            }).ConfigureAwait(false);
 
-                if (ReferenceEquals(asker, caller))
-                    shared = batch;
-            }
+        var answers = invoices.ToDictionary(invoice => invoice, _ => false);
+        var reached = invoices.Where((_, i) => reach[i].HasFlag(Spaarke.Dataverse.AccessRights.Read)).ToList();
+        if (reached.Count == 0)
+            return answers;
 
-            return shared ?? inner(caller, invoiceIds, ct);
-        };
+        try
+        {
+            foreach (var (invoice, (visible, _)) in await InvoicesVisibleToAsync(principal, reached, hideInvoices, logger, ct).ConfigureAwait(false))
+                answers[invoice] = visible;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "[EXT-DELETE] The invoice decision for {Count} invoice(s) could not be made: the rows filed under them carry canDelete false.",
+                reached.Count);
+        }
 
-        // A seam that throws synchronously faults the one Task, so every question sees the same fault.
-        static async Task<InvoiceVisibilityResult> AskAsync(
-            ExternalInvoiceHiding seam, CallerPrincipal caller, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-            await seam(caller, ids, ct).ConfigureAwait(false);
+        return answers;
     }
-
     /// <summary>
     /// D-58 (#3744): the per-row <c>canDelete</c> of a document or event list, for EVERY caller: the list-level
     /// <paramref name="listCanDelete"/> AND the delete route's own row decision (<see cref="DeleteOwnRowDecisionAsync"/>) for
@@ -4403,7 +4465,8 @@ public static class ExternalProjectDataEndpoints
     /// <para><b>Cost per list request.</b> No row is read again: each row's parents and stamps come from the columns the list read
     /// already selected (the DTO's <c>DeleteTarget</c>). An event's parents are its roots only, so an event list reads no parent.
     /// Each DISTINCT parent (kind + id) of the rows the caller
-    /// created is decided once, before any row (<see cref="RightsForDocumentParentAsync"/>, the route's own call): a project, matter
+    /// created is decided once, before any row (<see cref="RightsForDocumentParentAsync"/>, the route's own call; an invoice by the same
+    /// two questions, asked together, review F3 below): a project, matter
     /// or work assignment from the principal's rights (no read); a service request or an invoice with its own read, at most
     /// <see cref="EventRowProbeConcurrency"/> at a time and at most <see cref="RowDeleteAffordanceRowLimit"/> of them (past that bound
     /// the rows filed under an unread parent are <c>false</c>). The list's own parent is not read again: its Read was just decided
@@ -4411,10 +4474,12 @@ public static class ExternalProjectDataEndpoints
     /// Dataverse's Delete on the row once (<see cref="RowDeleteDecisionAsync"/>, remembered for the request), at most
     /// <see cref="EventRowProbeConcurrency"/> at a time; above <see cref="RowDeleteAffordanceRowLimit"/> rows to decide no row is asked
     /// and those rows are <c>false</c> (the client hides Delete; the route would still decide a delete).</para>
-    /// <para><b>Review F3.</b> The invoice decision of every invoice parent is ONE call for all of them
-    /// (<see cref="OneCallForInvoices"/>, handed to <paramref name="parentReaderFor"/>); a service request's own invoices join it when
-    /// they are among those invoices, else are asked as the route asks them. Per distinct parent past that: a service request is its
-    /// requester read and its invoice-link read, an invoice its parents read, as the route reads them (no batched read exists).</para>
+    /// <para><b>Review F3.</b> The invoice parents are decided together (<see cref="InvoiceParentsReadableAsync"/>): each invoice's
+    /// parents are read once, and the invoice decision is ONE call for the invoices the principal reaches through a parent (an
+    /// invoice it cannot reach is never put to it, as the route never does). That one call is fail closed but can say <c>false</c>
+    /// where the route's per-invoice question would allow (a batch over the predicate's source-file bound, or a predicate fault,
+    /// takes every invoice of the batch with it); the delete route still decides every delete. A service request is its requester
+    /// read and its invoice-link read, as the route reads them (<paramref name="parentReaderFor"/>; no batched read exists).</para>
     /// <para><b>Review F1.</b> The route decides its steps 3 (live parents) and 4 (invoice links) for <paramref name="deletePrincipal"/>;
     /// the list hid its rows by the same rules for <paramref name="listPrincipal"/>. When the two differ (a narrower delete principal,
     /// #3154), each row the caller created must also pass those rules for <paramref name="deletePrincipal"/>
@@ -4513,9 +4578,19 @@ public static class ExternalProjectDataEndpoints
                 pastBound, kind, RowDeleteAffordanceRowLimit);
         }
 
-        // Review F3: every invoice parent to read is decided by ONE invoice-visibility call, not one per invoice.
-        var readParent = parentReaderFor(OneCallForInvoices(
-            hideInvoices, toRead.Where(p => p.Kind == ExternalDataService.DocumentParentKind.Invoice).Select(p => p.Id).ToList()));
+        // Review F3: every invoice parent is decided together, one read of its parents and ONE invoice-visibility call for the ones the
+        // principal reaches (InvoiceParentsReadableAsync); every other remote parent is read as the route reads it.
+        var invoiceParents = toRead.Where(p => p.Kind == ExternalDataService.DocumentParentKind.Invoice).ToList();
+        if (invoiceParents.Count > 0)
+        {
+            var readable = await InvoiceParentsReadableAsync(
+                deletePrincipal, invoiceParents.Select(p => p.Id).ToList(), dataService, hideInvoices, logger, ct).ConfigureAwait(false);
+            foreach (var parent in invoiceParents)
+                parents[parent] = (readable[parent.Id] ? Spaarke.Dataverse.AccessRights.Read : Spaarke.Dataverse.AccessRights.None, null);
+            toRead = toRead.Except(invoiceParents).ToList();
+        }
+
+        var readParent = parentReaderFor(hideInvoices);
         var read = new (Spaarke.Dataverse.AccessRights Rights, IResult? Fault)[toRead.Count];
         await Parallel.ForEachAsync(Enumerable.Range(0, toRead.Count),
             new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
