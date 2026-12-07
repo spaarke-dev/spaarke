@@ -1018,6 +1018,9 @@ public sealed class EmailDocumentFilingCreatePathTests
         world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "a void entry falls back to rule B");
         Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
         StoredMarker(world).Created.Should().BeEmpty("void entries are consumed too");
+        world.MirrorLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains("left for the backfill")
+                && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains("entry_void"),
+            "round 6 item 2: voided by C's change and consumed unfiled, never silent");
     }
 
     [Fact]
@@ -1278,6 +1281,12 @@ public sealed class EmailDocumentFilingCreatePathTests
 
         first.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.StillPending);
         StoredMarker(world).Created.Should().BeEmpty("one shot: consumed whether it filed the document or not");
+        // Round 6 item 2: consumed without its document filed is never silent — the refused branch's Error, ids and a reason only.
+        var left = world.MirrorLog.Entries
+            .Where(e => e.Level == LogLevel.Error && e.Message.Contains("left for the backfill") && e.Message.Contains(NewAttachment.ToString()))
+            .Should().ContainSingle("one Error for the one document consumed unfiled").Subject;
+        left.Message.Should().Contain(CommunicationId.ToString()).And.Contain("not_written")
+            .And.NotContain("exhibit.pdf", "ids and reasons only");
         world.BeforeDocumentWrite = null;
         var version = world.Directory.Version("sprk_document", NewAttachment);
 

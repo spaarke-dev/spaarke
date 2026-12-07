@@ -502,7 +502,7 @@ public sealed partial class EmailDocumentFilingMirror
             // Task 158 round 4a (uac-r2 Q1 limit 3): an "unfiled at create" entry is one shot and never lingers. C is not a
             // confirmed email now, so each entry is void (C's status changed since the create): it is consumed here.
             if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && held.Created.Count > 0)
-                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
+                await ConsumeCreateEntriesAsync(communicationId, null, null, EntryCommunicationNotConfirmed).ConfigureAwait(false);
             return MarkerRetryOutcome.Parked;
         }
 
@@ -1258,6 +1258,8 @@ public sealed partial class EmailDocumentFilingMirror
             pass.NotMovedWithoutPerson.Clear();
             var misaligned = new List<Entity>();
             var binding = createEntries.Count > 0 ? CreateFiling.BindingOf(communication) : null;
+            pass.CreateEntryDocumentsAccounted.Clear();
+            pass.CreateEntryDocumentsLeftUnfiled.Clear();
             foreach (var document in documents)
             {
                 if (Aligned(document, targets))
@@ -1311,6 +1313,17 @@ public sealed partial class EmailDocumentFilingMirror
                 misaligned.Add(document);
             }
 
+            // Task 158 round 6 (item 2): the documents of the "unfiled at create" entries this pass read, as this listing shows
+            // them — filed (by anyone) or already reported by the refused branch above, or left unfiled and why — so an entry
+            // that leaves the marker without its document filed is never silent (ReportCreateEntriesConsumedUnfiled).
+            foreach (var document in documents.Where(d => pass.Marker.Created.ContainsKey(d.Id)))
+            {
+                if (FiledRecordsOf(document).Count > 0 || refusedAtCreateRetry.Contains(document.Id))
+                    pass.CreateEntryDocumentsAccounted.Add(document.Id);
+                else
+                    pass.CreateEntryDocumentsLeftUnfiled[document.Id] = misaligned.Contains(document) ? EntryNotWritten : EntryVoid;
+            }
+
             pass.Pending = misaligned.Select(d => d.Id).ToArray();
             if (misaligned.Count == 0)
                 return true;
@@ -1325,6 +1338,7 @@ public sealed partial class EmailDocumentFilingMirror
                 if (await RefileDocumentAsync(communicationId, document, targets, governing, person).ConfigureAwait(false))
                 {
                     changed[document.Id] = document;
+                    pass.WrittenDocuments.Add(document.Id);
                     written[document.Id] = targets.Values.OfType<EntityReference>()
                         .Select(t => PriorFiling.KeyOf(t.LogicalName, t.Id)).ToHashSet();
                     pass.WrittenRecords.AddRange(targets.Values.OfType<EntityReference>());
@@ -1518,7 +1532,7 @@ public sealed partial class EmailDocumentFilingMirror
             // Task 158 round 4a/4b (uac-r2 Q1 limits 2-3): the entries this pass may drop (void ones; every one for the retry) leave
             // the marker; the rest of it stays parked as it is.
             if (pass.MarkerRead && pass.DroppedCreateEntries is { Count: > 0 } dropped)
-                await ConsumeCreateEntriesAsync(communicationId, dropped).ConfigureAwait(false);
+                await ConsumeCreateEntriesAsync(communicationId, dropped, pass, EntryCommunicationNotConfirmed).ConfigureAwait(false);
             return true;
         }
 
@@ -1539,12 +1553,23 @@ public sealed partial class EmailDocumentFilingMirror
             // Task 158 round 4a/4b (Q1 limits 2-3): over a marker this pass otherwise leaves as it is, the retry still consumes the
             // entries it read and any other pass drops the void ones.
             if (pass.MarkerRead && pass.DroppedCreateEntries is { Count: > 0 } dropped)
-                await ConsumeCreateEntriesAsync(communicationId, dropped).ConfigureAwait(false);
+                await ConsumeCreateEntriesAsync(communicationId, dropped, pass, EntryNotMirrored).ConfigureAwait(false);
             return aligned && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
         }
 
         if (!aligned)
-            return await SetMarkerAsync(communicationId, pass).ConfigureAwait(false);
+        {
+            var finished = await SetMarkerAsync(communicationId, pass).ConfigureAwait(false);
+
+            // Task 158 round 6 (item 2): the entries this pass read that the marker C holds now no longer carries were consumed.
+            if (pass.MarkerWritten && pass.MarkerLeft is { } left)
+            {
+                ReportCreateEntriesConsumedUnfiled(
+                    communicationId, pass.Marker.Created.Keys.Where(id => !left.Created.ContainsKey(id)), pass, EntryNotFiled);
+            }
+
+            return finished;
+        }
 
         if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)
             return true;
@@ -1598,6 +1623,7 @@ public sealed partial class EmailDocumentFilingMirror
             return false;
         }
 
+        ReportCreateEntriesConsumedUnfiled(communicationId, pass.DroppedCreateEntries, pass, EntryNotFiled); // round 6, item 2
         _logger.LogInformation(
             "Email-document mirror: the email documents of communication {CommunicationId} that follow it are all filed with it; "
             + "its retry marker was {MarkerOutcome}.", communicationId,
@@ -1848,9 +1874,12 @@ public sealed partial class EmailDocumentFilingMirror
     /// <summary>
     /// Task 158 round 4a/4b (uac-r2 Q1 limits 2-3): removes C's "unfiled at create" entries named in <paramref name="drop"/>
     /// (<see langword="null"/>: every one; the parked retry) — the marker without them, or cleared when nothing else is left in
-    /// it — conditional on C's row version. A conflict leaves them for the next run (Warning); never throws.
+    /// it — conditional on C's row version. A conflict leaves them for the next run (Warning); never throws. Task 158 round 6
+    /// (item 2): each entry removed whose document is not filed is reported (<see cref="ReportCreateEntriesConsumedUnfiled"/>,
+    /// <paramref name="pass"/>'s listing where it has one, else <paramref name="reason"/>).
     /// </summary>
-    private async Task ConsumeCreateEntriesAsync(Guid communicationId, IReadOnlyCollection<Guid>? drop = null)
+    private async Task ConsumeCreateEntriesAsync(
+        Guid communicationId, IReadOnlyCollection<Guid>? drop, PassState? pass, string reason)
     {
         try
         {
@@ -1883,12 +1912,50 @@ public sealed partial class EmailDocumentFilingMirror
             _logger.LogInformation(
                 "Email-document mirror: unfiled-at-create entries of communication {CommunicationId} were consumed: {DocumentIds}.",
                 communicationId, string.Join(",", removed));
+            ReportCreateEntriesConsumedUnfiled(communicationId, removed, pass, reason);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
                 "Email-document mirror: the unfiled-at-create entries of communication {CommunicationId} were not consumed; the next "
                 + "run tries again.", communicationId);
+        }
+    }
+
+    /// <summary>Task 158 round 6 (item 2): why an "unfiled at create" entry left the marker with its document still filed to
+    /// nothing (logged; never returned to a caller of an API).</summary>
+    internal const string EntryVoid = "entry_void";
+
+    internal const string EntryNotWritten = "not_written";
+    internal const string EntryCommunicationNotConfirmed = "communication_not_confirmed";
+    internal const string EntryNotMirrored = "not_mirrored";
+    internal const string EntryNotFiled = "not_filed";
+
+    /// <summary>
+    /// Task 158 round 6 (item 2, uac-r2 Q1 limit 3): an "unfiled at create" entry consumed (or dropped as void) without its document
+    /// being filed is never silent. One Error per such document, the same Error as the retry's refused branch ("left for the
+    /// backfill"), ids and a reason code only. Skipped: a document this pass wrote, and one its listing showed filed to a record
+    /// (by anyone) or already reported by the refused branch. The reason is the one <paramref name="pass"/>'s listing gave the
+    /// document, else <paramref name="fallbackReason"/> (no listing: a parked or unmirrored C, or a document not listed).
+    /// </summary>
+    private void ReportCreateEntriesConsumedUnfiled(
+        Guid communicationId, IEnumerable<Guid> consumed, PassState? pass, string fallbackReason)
+    {
+        foreach (var documentId in consumed.Distinct().OrderBy(id => id))
+        {
+            if (pass is not null
+                && (pass.WrittenDocuments.Contains(documentId) || pass.CreateEntryDocumentsAccounted.Contains(documentId)))
+            {
+                continue;
+            }
+
+            var reason = pass is not null && pass.CreateEntryDocumentsLeftUnfiled.TryGetValue(documentId, out var why)
+                ? why
+                : fallbackReason;
+            _logger.LogError(
+                "Email-document mirror: document {DocumentId} of communication {CommunicationId}, created unfiled, was "
+                + "not filed by the retry either ({ReasonCode}); its entry is consumed and it is left for the backfill.",
+                documentId, communicationId, reason);
         }
     }
 
@@ -1956,6 +2023,16 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>Task 158 round 4b: C's binding (<see cref="CreateFiling.BindingOf"/>) as this pass's last attempt read C;
         /// <see langword="null"/>: no attempt read it.</summary>
         internal string? Binding { get; set; }
+
+        /// <summary>Task 158 round 6 (item 2): every document this alignment wrote (any attempt).</summary>
+        internal HashSet<Guid> WrittenDocuments { get; } = new();
+
+        /// <summary>Task 158 round 6 (item 2): of the documents the "unfiled at create" entries this pass read name, as its last
+        /// listing showed them, those filed to a record (by anyone) or already reported by the retry's refused branch.</summary>
+        internal HashSet<Guid> CreateEntryDocumentsAccounted { get; } = new();
+
+        /// <summary>Task 158 round 6 (item 2): the others, still filed to nothing at that listing, each with why.</summary>
+        internal Dictionary<Guid, string> CreateEntryDocumentsLeftUnfiled { get; } = new();
 
         /// <summary>
         /// Task 158 round 4b (Q1 limits 1-3): the "unfiled at create" entries this pass read that stay in the marker. The retry keeps
