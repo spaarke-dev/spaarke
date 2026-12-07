@@ -3,6 +3,7 @@
   "initials": "SR",
   "date": "2026-10-31T12:00:00Z",
   "strip_drawings_in_clean": false,
+  "provenance": "Standards: Spaarke baseline positions (not tailored) v0.1.0 · Skill: spaarke-nda-review v0.1.1-mvp",
   "agreement": {
     "title": "Mutual Nondisclosure Agreement",
     "parties": ["Bluefin Robotics, Inc.", "Harbor Analytics LLC"],
@@ -10,6 +11,7 @@
   },
   "review_basis": {
     "playbook": null,
+    "version": "0.1.0",
     "source": "spaarke-baseline",
     "side": "mutual",
     "posture": "balanced"
@@ -107,48 +109,19 @@
     },
 
     {
-      "choose": [
-        {
-          "when_model_language": "nda.representatives",
-          "containing": "(\"Representatives\")",
-          "edits": [
-            {
-              "para": "4. Representatives.",
-              "find": "*",
-              "replace": "{{model_language:nda.representatives}}",
-              "topic": "nda.representatives",
-              "comment": "Replaced with the standard's Representatives clause: need to know, bound by obligations no less protective, and responsibility for Representatives.",
-              "summary": {
-                "n": 5,
-                "section": "§4 Representatives",
-                "bookmark": "NDA_Sec4",
-                "issue": "No responsibility for Representatives",
-                "revision": "The standard's clause",
-                "priority": "High"
-              }
-            }
-          ]
-        },
-        {
-          "edits": [
-            {
-              "para": "4. Representatives.",
-              "after": "(“Representatives”).",
-              "insert": " {{model_language:nda.representatives}}",
-              "topic": "nda.representatives",
-              "comment": "Added the standard's sentence making each party responsible for its Representatives.",
-              "summary": {
-                "n": 5,
-                "section": "§4 Representatives",
-                "bookmark": "NDA_Sec4",
-                "issue": "No responsibility for Representatives",
-                "revision": "The standard's responsibility sentence",
-                "priority": "High"
-              }
-            }
-          ]
-        }
-      ]
+      "para": "4. Representatives.",
+      "after": "(“Representatives”).",
+      "insert": " Representatives must be bound by obligations of confidentiality at least as protective as this Agreement, and each party is responsible for any breach of this Agreement by its Representatives.",
+      "topic": "nda.representatives",
+      "comment": "Added the binding-obligation requirement and responsibility for Representatives' breaches.",
+      "summary": {
+        "n": 5,
+        "section": "§4 Representatives",
+        "bookmark": "NDA_Sec4",
+        "issue": "No responsibility for Representatives",
+        "revision": "Bound + responsible",
+        "priority": "High"
+      }
     },
 
     {
@@ -218,15 +191,15 @@
     {
       "para": "9. Term.",
       "find": "terminate upon expiration of this Agreement",
-      "replace": "survive for {{term}}, and with respect to trade secrets for as long as the information remains a trade secret under applicable law",
+      "replace": "survive for three (3) years after the date of each disclosure, and with respect to trade secrets for as long as the information remains a trade secret under applicable law",
       "topic": "nda.term",
-      "comment": "Obligations survived only for the one-year agreement term. Now {{term}}, the standard's term position, and indefinitely for trade secrets.",
+      "comment": "Obligations survived only for the one-year agreement term. Now three years from disclosure, and indefinitely for trade secrets.",
       "summary": {
         "n": 10,
         "section": "§9 Term",
         "bookmark": "NDA_Sec9",
         "issue": "Obligations end with the agreement",
-        "revision": "{{term}}; trade secrets protected",
+        "revision": "3 years from disclosure; trade secrets protected",
         "priority": "High"
       }
     },
@@ -278,62 +251,33 @@
     },
 
     {
-      "choose": [
-        {
-          "when_model_language": "nda.governing-law-venue",
-          "edits": [
-            {
-              "para": "14. Governing Law",
-              "find": "*",
-              "replace": "{{model_language:nda.governing-law-venue}}",
-              "topic": "nda.governing-law-venue",
-              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Replaced with the standard's governing law and venue clause; confirm the business preference.",
-              "summary": {
-                "n": 13,
-                "section": "§14 Governing Law",
-                "bookmark": "NDA_Sec14",
-                "issue": "Exclusive venue where neither party is based",
-                "revision": "The standard's clause",
-                "priority": "Medium"
-              }
-            }
-          ]
-        },
-        {
-          "wording_not_checked": "nda.governing-law-venue: the standard has no model language for it, so the plan reaches its Preferred position (Delaware law, non-exclusive Delaware courts) by surgical edits",
-          "edits": [
-            {
-              "para": "14. Governing Law",
-              "find": "exclusive jurisdiction",
-              "old": "exclusive",
-              "replace": "non-exclusive",
-              "topic": "nda.governing-law-venue"
-            },
-            {
-              "para": "14. Governing Law",
-              "find": "Travis County, Texas",
-              "replace": "the State of Delaware",
-              "topic": "nda.governing-law-venue"
-            },
-            {
-              "para": "14. Governing Law",
-              "find": "State of Texas.",
-              "old": "Texas",
-              "replace": "Delaware",
-              "topic": "nda.governing-law-venue",
-              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Proposed Delaware law with non-exclusive Delaware courts; confirm the business preference.",
-              "summary": {
-                "n": 13,
-                "section": "§14 Governing Law",
-                "bookmark": "NDA_Sec14",
-                "issue": "Exclusive venue where neither party is based",
-                "revision": "Delaware; non-exclusive",
-                "priority": "Medium"
-              }
-            }
-          ]
-        }
-      ]
+      "para": "14. Governing Law",
+      "find": "exclusive jurisdiction",
+      "old": "exclusive",
+      "replace": "non-exclusive",
+      "topic": "nda.governing-law-venue"
+    },
+    {
+      "para": "14. Governing Law",
+      "find": "Travis County, Texas",
+      "replace": "the State of Delaware",
+      "topic": "nda.governing-law-venue"
+    },
+    {
+      "para": "14. Governing Law",
+      "find": "State of Texas.",
+      "old": "Texas",
+      "replace": "Delaware",
+      "topic": "nda.governing-law-venue",
+      "comment": "Escalate: exclusive venue in Texas, where neither party is based. Proposed Delaware law with non-exclusive Delaware courts; confirm the business preference.",
+      "summary": {
+        "n": 13,
+        "section": "§14 Governing Law",
+        "bookmark": "NDA_Sec14",
+        "issue": "Exclusive venue where neither party is based",
+        "revision": "Delaware; non-exclusive",
+        "priority": "Medium"
+      }
     }
   ]
 }

@@ -37,7 +37,7 @@ before any tenant run; re-registered 2026-12-06 against the declared standard.
 
 ## The golden plan (local end-to-end run)
 
-`nda-01-golden-plan.json` is a template that `run_local_e2e.py` fills from the shipped `baseline-mutual.md`, so it
+`nda-01-golden-plan.template.json` is a template that `run_local_e2e.py` fills from the shipped `baseline-mutual.md`, so it
 follows the declared standard. Its wording follows the standard in three places: the term
 (`{{term}}`, the standard's protection period), the Representatives edit and, when the standard has governing-law
 model language, the §14 edit (`{{model_language:<topic>}}`, the standard's model language word for word). The

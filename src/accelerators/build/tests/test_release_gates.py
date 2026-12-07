@@ -508,11 +508,41 @@ def e2e_module():
     return mod
 
 
+class LiteralGoldenPlanContractTests(unittest.TestCase):
+    """nda-01-golden-plan.json is a SHARED file: intake's engine job tests (src/server/services/Sprk.Intake.EngineJob)
+    and tests/fixtures/intake/nda-harness/generate_fixtures.py feed it to the redliner as it is. It must stay a
+    literal plan (no template tokens, no 'choose'); the standard-following version is nda-01-golden-plan.template.json,
+    which only run_local_e2e.py fills. Change the literal plan only with a shared-change notice to intake."""
+
+    LITERAL = os.path.join(NDA_DIR, "evals", "expected", "nda-01-golden-plan.json")
+
+    def test_the_literal_plan_has_no_template_constructs(self):
+        with open(self.LITERAL, encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn("{{", raw)
+        self.assertNotIn('"choose"', raw)
+
+    def test_the_literal_plan_matches_the_edit_plan_schema(self):
+        import jsonschema  # noqa: PLC0415 (the engines' tests use it too)
+        with open(self.LITERAL, encoding="utf-8") as f:
+            plan = json.load(f)
+        with open(os.path.join(ROOT, "core", "schemas", "edit-plan.schema.json"), encoding="utf-8") as f:
+            jsonschema.validate(plan, json.load(f))
+
+    def test_the_literal_plan_fits_its_document(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "core", "engines", "ooxml_redline.py"),
+                                self.LITERAL, os.path.join(NDA_DIR, "evals", "corpus", "nda-01-bluefin-harbor-mutual.docx"),
+                                os.path.join(d, "redline.docx"), "--dry-run"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=d)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 class GoldenPlanTermTests(unittest.TestCase):
     """The golden plan proposes the declared standard's term position, not a fixed number (it once said 3 years)."""
 
     def test_the_plan_holds_the_term_as_a_token(self):
-        with open(os.path.join(NDA_DIR, "evals", "expected", "nda-01-golden-plan.json"), encoding="utf-8") as f:
+        with open(os.path.join(NDA_DIR, "evals", "expected", "nda-01-golden-plan.template.json"), encoding="utf-8") as f:
             raw = f.read()
         self.assertEqual(raw.count(e2e_module().TERM_TOKEN), 3)  # replacement, comment, summary revision
         self.assertNotRegex(raw, r"(?i)\b(three|3)\b[^\"]*years?")

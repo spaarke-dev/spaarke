@@ -4,7 +4,7 @@ Usage: C:\\Python313\\python.exe run_local_e2e.py ENGINES_DIR OUT_DIR
 
 ENGINES_DIR is a built skill's scripts/ folder: the model-language step (playbook_parse.py --check-plan) reads the
 skill's references/baseline-mutual.md and references/topics.json next to it. The golden plan
-(expected/nda-01-golden-plan.json) is a template filled from that shipped baseline, so it follows the declared
+(expected/nda-01-golden-plan.template.json) is a template filled from that shipped baseline, so it follows the declared
 standard:
   - provenance and review_basis.version: the parser's standards line and the baseline's version, with the skill's
     SKILL.md version;
@@ -142,7 +142,7 @@ def main(argv):
         return 2
     engines, out = argv[1], argv[2]
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(HERE, "expected", "nda-01-golden-plan.json"), encoding="utf-8") as f:
+    with open(os.path.join(HERE, "expected", "nda-01-golden-plan.template.json"), encoding="utf-8") as f:
         template = json.load(f)
     refs = os.path.join(os.path.dirname(os.path.abspath(engines)), "references")
     provenance, version, term, topics = shipped_baseline(engines, refs)

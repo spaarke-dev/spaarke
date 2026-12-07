@@ -206,7 +206,7 @@ class CheckPlanTests(unittest.TestCase):
 
 
 ACC = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-GOLDEN = os.path.join(ACC, "practices", "nda", "evals", "expected", "nda-01-golden-plan.json")
+GOLDEN = os.path.join(ACC, "practices", "nda", "evals", "expected", "nda-01-golden-plan.template.json")
 
 
 def _e2e_module():
