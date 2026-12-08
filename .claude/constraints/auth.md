@@ -83,11 +83,15 @@ Terms: **Spaarke tenant** = Spaarke's Entra directory; **customer's home directo
 - ✅ **MUST** read and write SPE bytes app-only, behind a Dataverse decision and the document-pointer check, whenever a `sprk_document` (or record) stands behind them (task 171, owner rounds 69/70).
 - ✅ **MUST NOT** add a new caller of a user-identity byte member (`*AsUserAsync`). `SpeBrokerOnlyByteIdentityGuardTests` pins the allowed list (only record-less paths, such as staging and Compose items with no row).
 - ✅ **MUST** grant users SPE container roles only through `SpeContainerMembershipService.GrantMarkedWriterAsync` (guarded by `OnlyThreeTypesCreateContainerPermissions`).
-- ✅ **MUST** use `IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, ct)` (Service Bus enqueue) ONLY when the file was written by MI itself (Office Add-in finalize, Email-to-Document, post-analysis re-index). An app-only job can read user-uploaded files since task 171.
-- ❌ **MUST NOT** enqueue a Service Bus job that reads an SPE file written by a different identity than the job handler runs under. Background-job handlers run under MI (`_factory.ForApp()`); they cannot read user-OBO-uploaded files.
-- ❌ **MUST NOT** wire new post-upload pipelines through `JobSubmissionService.SubmitJobAsync(RagIndexingJobPayload)` from request-scoped endpoints. Use the helper's OBO method.
+- ✅ **MAY** queue indexing with `IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, ct)` (Service Bus, read app-only by `RagIndexingJobHandler`) when either holds:
+  - the request names the `sprk_document` behind the file, whoever wrote the bytes (user upload, Office Add-in finalize, Email-to-Document, re-index of existing documents). The handler reads app-only only after the document-pointer check passes (`FileIndexingService.IndexFileAppOnlyAsync`); or
+  - the BFF wrote the file itself app-only, so the server built the pointer.
 
-> See: [`docs/architecture/sdap-auth-patterns.md` § Pattern 4 — Writer-Identity Matching Rule](../../docs/architecture/sdap-auth-patterns.md#writer-identity-matching-rule-binding--2026-06-08-post-phase-3a-uat-incident)
+  Who wrote the file no longer decides whether the job can read it (task 171 replaced the writer-identity rule).
+- ❌ **MUST NOT** queue an app-only job for a drive item that no Dataverse record stands behind and that the BFF did not write. There, SPE's answer for the caller is the decision, so the read stays OBO in the request scope (`EnqueueIfApplicableAsync` with the `HttpContext`; `IndexFileAsync` reads OBO only when no document is named).
+- ❌ **MUST NOT** wire new post-upload pipelines through `JobSubmissionService.SubmitJobAsync(RagIndexingJobPayload)` from request-scoped endpoints. Go through `IPostUploadIndexingEnqueuer`, which applies the skip rules and the idempotency key.
+
+> History: [`docs/architecture/sdap-auth-patterns.md` § Pattern 4](../../docs/architecture/sdap-auth-patterns.md#pattern-4-obo-for-ai-file-access-incl-post-upload-rag-indexing) keeps the superseded writer-identity rule (2026-06-08) for context.
 
 ### External document narrowing — D7 (binding — task 188, owner rounds 110/111, 2026-10-21; CLAUDE.md §6.5 path B)
 
