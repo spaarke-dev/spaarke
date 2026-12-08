@@ -5,7 +5,7 @@ using Sprk.Bff.Api.Api.FieldMappings.Dtos;
 using Sprk.Bff.Api.Models.FieldMapping;
 using Xunit;
 
-namespace Sprk.Bff.Api.Tests.Api.FieldMappings;
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
 
 /// <summary>
 /// DI-189 (#3432): the push's source read (<see cref="FieldMappingEndpoints.ToClrValue"/> through
