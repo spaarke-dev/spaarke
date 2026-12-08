@@ -6,7 +6,7 @@
 > (round 121), and left two items open (F1, S4). This revision folds those decisions into one design, re-checks the
 > inventory against current master and lists what is still open. The v1 decision record is kept verbatim in Appendix A.
 > Read-only throughout: no schema, role, field-security, share or setting change was made for this note.
-> Status: **built** (2026-12-08, task 191j). Tasks 191b–191h are merged; the dev migration and live gate (191i, `notes/task-191i-migration-and-live-gate.md`) passed AC-1 to AC-7 and AC-10. AC-8, the Office edit by a flagged user, is an open defect (#3861): it fails closed. The rule is registered as I-14 (and I-16 for the field lock) in `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`. The text below is the design as approved. It was a design checkpoint when written, and nothing here was built at that time.
+> Status: **built** (2026-12-08, task 191j). Tasks 191b–191h are merged; the dev migration and live gate (191i, `notes/task-191i-migration-and-live-gate.md`) passed AC-1 to AC-7 and AC-10. AC-8, the Office edit by a flagged user, is an open defect (#3861): it fails closed. A second difference from the design windows (§3.7) is also an open defect (#3836): a per-user share to a flagged user made outside the product on an unchanged hidden row waits for the hourly sweep. The rule is registered as I-14 (and I-16 for the field lock) in `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`. The text below is the design as approved. It was a design checkpoint when written, and nothing here was built at that time.
 
 ---
 
