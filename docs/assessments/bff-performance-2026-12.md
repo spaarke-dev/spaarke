@@ -8,6 +8,23 @@
 > **Labels:** *measured* = from App Insights; *code* = read directly in source; *inferred* = estimated from code and call counts,
 > not traced. Savings are estimates unless marked measured.
 
+> **Verified 2026-12-07 — read this first.** An independent top-tier review checked this assessment against the code
+> (`projects/bff-performance-r1/notes/assessment-verification.md` on branch `work/bff-performance-r1`). Corrections:
+> - **4.1** holds, with four constraints: keep the thread step inline (a message with no thread is not shown on the record's
+>   timeline), move the enqueue after the attachment rows, match the inline archive behaviour, keep an archive failure visible.
+>   Saving ~14 s.
+> - **4.2** holds; the identity question is already settled in code (with a document id, the inline route reads the file
+>   app-only). A queued failure must stay visible to the user.
+> - **4.3**: ~4.5–5 s, not 5–7 s. Results must keep input order (the Analysis wizard reads the first file/document as primary).
+> - **4.5 is wrong as written**: the SDK waits for the longer of the polling interval and the service's Retry-After, so a shorter
+>   interval does nothing. Spike the Retry-After value first; little or no gain once 4.2 lands.
+> - **4.6**: "~1 s per document" is unsupported (`sprk_document` has no autonumber step).
+> - **4.7 is wrong as written**: `RecordOwnerLookupCache` already caches these reads per request; widen it, do not add a second cache.
+> - **4.8 is wrong for the chat tool handlers**: they read under the user's token on purpose; use `CallerMetadataReadMemo`, never
+>   the app-only `MetadataService`.
+> - **Overall**: after the top three fixes, expect **~12–13 s without attachments and ~16–18 s with them** (not 10–14 s). Client
+>   time outside the trace adds ~3 s to today's 51 s.
+
 ## 1. Summary
 
 The wizard Finish for MAT-000120 took **about 51 s** of wall time, end to end. The create fix merged on 2026-12-07 (8489a2081b,
@@ -179,12 +196,12 @@ queued work stays on the existing `IJobHandler` path, ADR-004).
 |---|---|---|---|---|
 | 1 | Queue the post-send tail for interactive sends | **~15 s** per send (measured tail) | Communications | Medium |
 | 2 | Queue wizard file indexing (app-only job) | **~8 s** (measured) | AI/RAG + shared UI | Medium |
-| 3 | Overlap independent client steps in the Finish | ~5–7 s (inferred) | Shared UI (`EntityCreationService`, `matterService`) | Low–medium |
+| 3 | Overlap independent client steps in the Finish | ~4.5–5 s (inferred) | Shared UI (`EntityCreationService`, `matterService`) | Low–medium |
 | 4 | Back off the `by-regarding` poll | ~150+ server-min/week (inferred), not Finish wall time | Communications UI | Low |
-| 5 | Poll Document Intelligence faster | up to ~1.5 s per extraction (inferred); ~3 s per Finish while indexing is inline | AI text extraction | Low |
+| 5 | Document Intelligence polling (spike first; see verification) | ~0 as written; unknown until Retry-After is read | AI text extraction | Low |
 | 6 | Parallel independent post-create steps; access window for attach | ~1 s per create/document, ~1 s per attach (inferred) | field-mapping-server-write-path-r1 / uac-r2 | Medium |
-| 7 | Cache BU/team-by-name and owning-team lookups | ~0.6–1 s per send (measured repeats) | Communications / Dataverse services | Low |
-| 8 | Route uncached metadata reads through `MetadataService` | 90–240 ms per read avoided (measured unit cost); route totals inferred | Dataverse services; AI tool handlers | Low |
+| 7 | Widen the existing `RecordOwnerLookupCache` to the send's repeats | ~0.6–1 s per send (measured repeats) | Communications / Dataverse services; uac-r2 review | Medium |
+| 8 | Route repeated metadata reads through `CallerMetadataReadMemo` (never `MetadataService` for caller-token reads) | 90–240 ms per read avoided (measured unit cost); route totals inferred | Dataverse services; AI tool handlers | Low |
 | 9 | Deploy the merged sender cache | ~1.1 s per Finish (measured: 4 × 270 ms) | Release | None |
 | 10 | Standing per-route latency budget check (§5) | Prevents regression | Quality / tests | Low |
 
