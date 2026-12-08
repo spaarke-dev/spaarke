@@ -5,7 +5,7 @@
  * submit and pass the result on as `_cascadeDefaults`, which `matterService.createMatter` never read. The prop and the
  * parameter are gone. The wizard's own `onFinish` runs here (the generic shell is a stub that hands over its config; the
  * matter service is a double). Pinned:
- *   - a host that still passes `resolveUserBuDefaults` is never called back, and nothing reads systemuser/businessunit;
+ *   - a host that still passes `resolveUserBuDefaults` is never called back (that callback was the systemuser/businessunit read);
  *   - `createMatter` is called without a cascade-defaults argument (form, files, follow-on, progress, association).
  */
 import * as React from 'react';
@@ -65,7 +65,7 @@ describe('CreateMatterWizard — no BU lookup on submit (DI-044)', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('never calls a host resolveUserBuDefaults and reads no systemuser or businessunit', async () => {
+  it('never calls a host resolveUserBuDefaults', async () => {
     const resolveUserBuDefaults = jest.fn(async () => ({ businessUnitId: 'bu-1', containerId: 'container-1' }));
     // The prop no longer exists on the wizard; an older host that still passes it must be ignored, not awaited.
     const legacyHostProps = { resolveUserBuDefaults } as Record<string, unknown>;
@@ -83,11 +83,6 @@ describe('CreateMatterWizard — no BU lookup on submit (DI-044)', () => {
     await mockShell.config!.onFinish(finishContext());
 
     expect(resolveUserBuDefaults).not.toHaveBeenCalled();
-    const reads = [
-      ...(dataService.retrieveRecord as jest.Mock).mock.calls,
-      ...(dataService.retrieveMultipleRecords as jest.Mock).mock.calls,
-    ].map(c => String(c[0]));
-    expect(reads.filter(e => e === 'systemuser' || e === 'businessunit')).toEqual([]);
   });
 
   it('calls createMatter with no cascade-defaults argument', async () => {

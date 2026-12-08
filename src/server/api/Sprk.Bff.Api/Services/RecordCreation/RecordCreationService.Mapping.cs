@@ -457,7 +457,7 @@ internal sealed partial class RecordCreationService
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable
-        // rules) is named once: not copied, because its source column is field-secured. An empty secured column fills nothing.
+        // rules) is named once, with why it is not copied (FieldSecuredSourceRule.NotCopiedReasonFor). An empty column fills nothing.
         if (securedSourced.Count > 0)
         {
             var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
