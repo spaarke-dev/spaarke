@@ -15,8 +15,9 @@
  * runner ever picked it up.
  *
  * TIMEZONE - CI runs in UTC, where the UTC bug cannot show. So the discriminating cases do not depend on
- * the runner's zone: each Date is built from LOCAL components, and its `toISOString` is stubbed to return
- * what a UTC+13 / UTC-8 machine would produce for that instant (the UTC date differs from the local date).
+ * the runner's zone: each Date is built from LOCAL components, and its UTC view (`toISOString` and
+ * `getUTCFullYear` / `getUTCMonth` / `getUTCDate`) is stubbed to what a UTC+13 / UTC-8 machine would produce
+ * for that instant (the UTC date differs from the local date). So the bug fails here in either spelling.
  * The unstubbed cases additionally exercise the real zone, so running with `TZ=Pacific/Auckland` (or
  * `TZ=America/Los_Angeles`) also fails against the old implementation without the stubs.
  *
@@ -26,7 +27,7 @@
 
 import { toIsoDateString } from '../../../../../../client/shared/Spaarke.Events.Components/src/utils/dateMath';
 
-/** A Date at the given LOCAL time whose UTC serialisation is replaced by `utcIso` (a non-UTC machine). */
+/** A Date at the given LOCAL time whose UTC view (toISOString and getUTC*) is replaced by `utcIso` (a non-UTC machine). */
 function localDateWithUtcSerialisation(
   y: number,
   monthIndex: number,
@@ -36,7 +37,12 @@ function localDateWithUtcSerialisation(
   utcIso: string
 ): Date {
   const d = new Date(y, monthIndex, day, hour, minute, 0, 0);
+  const utc = new Date(utcIso);
+  // Both spellings of "the UTC date": `toISOString()` and the getUTC* components.
   jest.spyOn(d, 'toISOString').mockReturnValue(utcIso);
+  jest.spyOn(d, 'getUTCFullYear').mockReturnValue(utc.getUTCFullYear());
+  jest.spyOn(d, 'getUTCMonth').mockReturnValue(utc.getUTCMonth());
+  jest.spyOn(d, 'getUTCDate').mockReturnValue(utc.getUTCDate());
   return d;
 }
 

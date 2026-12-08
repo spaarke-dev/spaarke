@@ -237,25 +237,21 @@ const JEST_SIGNAL = ["testEnvironment", "preset", "roots", "testMatch", "transfo
 /** Read the coverage-relevant fields of a jest.config.{js,cjs,ts}. */
 export function parseJestConfig(src) {
   const toks = tokenize(src);
-  let props = null;
-  let skipped = null; // an object at depth 0 we could not read (e.g. a spread): reported if no other object qualifies
+  // Every depth-0 object is read. Fail closed unless exactly one of them looks like a Jest config and none is unreadable:
+  // with `const base = { testEnvironment }; module.exports = { ...base, testMatch }` the first object alone would look
+  // like a config with Jest's default testMatch, and the real (narrower) testMatch would be missed (#3927 review).
+  const candidates = [];
   for (let i = 0; i < toks.length; i++) {
     if (toks[i].t !== "p") continue;
     if (toks[i].v === "{") {
-      try {
-        const p = objectProps(toks, i);
-        if (JEST_SIGNAL.some((k) => p.has(k))) {
-          props = p;
-          break;
-        }
-      } catch (e) {
-        if (!(e instanceof Unsupported)) throw e;
-        skipped ??= e;
-      }
+      const p = objectProps(toks, i); // Unsupported (spread, ...) propagates: an unreadable object makes the config unreadable
+      if (JEST_SIGNAL.some((k) => p.has(k))) candidates.push(p);
       i = matchTok(toks, i);
     } else if ("([".includes(toks[i].v)) i = matchTok(toks, i);
   }
-  if (!props) throw skipped ?? new Unsupported("no recognisable Jest config object");
+  if (candidates.length === 0) throw new Unsupported("no recognisable Jest config object");
+  if (candidates.length > 1) throw new Unsupported("more than one object looks like a Jest config");
+  const props = candidates[0];
   for (const k of JEST_REJECT) if (props.has(k)) throw new Unsupported(`uses ${k}`);
   const arr = (k) => (props.has(k) ? stringArray(k, props.get(k)) : null);
   const config = {
@@ -286,13 +282,20 @@ export function parseVitestConfig(src) {
     const t = toks[i];
     if (t.t === "id" && (t.v === "root" || t.v === "workspace" || t.v === "projects") && isP(toks[i + 1], ":")) throw new Unsupported(`uses ${t.v}`);
   }
+  // Fail closed whenever the test block is not one inline object literal: `test: someVar`, two `test:` keys (one nested
+  // elsewhere), or a merged config whose test block lives in the other file would otherwise fall back to Vitest's
+  // wide default include and report the whole package as covered (#3927 review).
+  const testKeys = [];
+  for (let i = 0; i < toks.length - 1; i++) if (toks[i].t === "id" && toks[i].v === "test" && isP(toks[i + 1], ":")) testKeys.push(i);
+  const merges = toks.some((t) => t.t === "id" && t.v === "mergeConfig");
+  if (testKeys.length > 1) throw new Unsupported("more than one `test:` key");
   let props = new Map();
-  for (let i = 0; i < toks.length - 2; i++) {
-    if (toks[i].t === "id" && toks[i].v === "test" && isP(toks[i + 1], ":") && isP(toks[i + 2], "{")) {
-      props = objectProps(toks, i + 2);
-      break;
-    }
-  }
+  if (testKeys.length === 1) {
+    if (!isP(toks[testKeys[0] + 2], "{")) throw new Unsupported("test is not an inline object literal");
+    props = objectProps(toks, testKeys[0] + 2);
+  } else if (merges) throw new Unsupported("mergeConfig without an inline test block (the merged config's test settings cannot be read)");
+  if (props.has("dir")) throw new Unsupported("uses test.dir");
+  if (merges && !props.has("include")) throw new Unsupported("mergeConfig without an explicit test.include");
   const arr = (k) => (props.has(k) ? stringArray(`test.${k}`, props.get(k)) : null);
   const config = {
     kind: "vitest",
@@ -419,6 +422,22 @@ export function runControls() {
     "src/solutions/Spread/jest.config.js": "module.exports = { ...base, roots: ['<rootDir>/src'] };\n",
     // Unreadable on purpose: testMatch from a variable
     "src/solutions/Var/jest.config.js": "const m = ['**/*.test.ts'];\nmodule.exports = { testMatch: m };\n",
+    // Jest, negated testMatch entry
+    "src/solutions/Neg/jest.config.js": "module.exports = { testMatch: ['**/*.test.ts', '!**/legacy/**'] };\n",
+    // Vitest with an exclude
+    "src/client/vx/vitest.config.ts": "export default defineConfig({ test: { include: ['src/**/*.test.ts'], exclude: ['src/legacy/**'] } });\n",
+    // Vitest with Vitest's default include (relative to the config's folder only)
+    "src/client/vd/vitest.config.ts": "export default defineConfig({ test: { environment: 'jsdom' } });\n",
+    // Unreadable on purpose: a base object with signal keys plus a spread into the exported object
+    "src/solutions/Base/jest.config.js": "const base = { testEnvironment: 'jsdom' };\nmodule.exports = { ...base, testMatch: ['**/__tests__/**/*.test.ts'] };\n",
+    // Unreadable on purpose: two objects that each look like a Jest config
+    "src/solutions/Two/jest.config.js": "const a = { preset: 'ts-jest' };\nconst b = { testMatch: ['**/__tests__/**/*.test.ts'] };\nmodule.exports = b;\n",
+    // Unreadable on purpose: Vitest test block from a variable
+    "src/client/vvar/vitest.config.ts": "const t = { include: ['x/**'] };\nexport default defineConfig({ test: t });\n",
+    // Unreadable on purpose: Vitest merging another config with no inline test block
+    "src/client/vmerge/vitest.config.ts": "export default mergeConfig(viteConfig, defineConfig({}));\n",
+    // Unreadable on purpose: Vitest test.dir
+    "src/client/vdir/vitest.config.ts": "export default defineConfig({ test: { dir: 'src' } });\n",
   };
   const cases = [
     // [path, mustFire, why]
@@ -440,6 +459,12 @@ export function runControls() {
     ["src/client/shared/Pkg/node_modules/dep/x.test.ts", false, "node_modules is never a candidate"],
     ["src/client/shared/Pkg/dist/y.test.ts", false, "dist is never a candidate"],
     ["src/other/z.test.ts", false, "outside src/solutions and src/client"],
+    ["src/solutions/Neg/legacy/a.test.ts", true, "excluded by a negated testMatch entry"],
+    ["src/solutions/Neg/src/a.test.ts", false, "positive testMatch, not negated"],
+    ["src/client/vx/src/legacy/a.test.ts", true, "vitest: hit by test.exclude"],
+    ["src/client/vx/src/a.test.ts", false, "vitest: include, not excluded"],
+    ["src/client/vd/src/deep/a.spec.tsx", false, "vitest default include"],
+    ["src/client/vdsibling/a.test.ts", true, "vitest default include does not reach outside the config's folder"],
   ];
   const files = [...new Set([...Object.keys(cfgs), ...cases.map((c) => c[0])])];
   const r = findOrphans(files, (p) => cfgs[p]);
@@ -456,10 +481,18 @@ export function runControls() {
     }
   }
   const unreadable = r.unreadable.map((u) => u.config).sort();
-  const wantUnreadable = ["src/solutions/Spread/jest.config.js", "src/solutions/Var/jest.config.js"];
+  const wantUnreadable = [
+    "src/client/vdir/vitest.config.ts",
+    "src/client/vmerge/vitest.config.ts",
+    "src/client/vvar/vitest.config.ts",
+    "src/solutions/Base/jest.config.js",
+    "src/solutions/Spread/jest.config.js",
+    "src/solutions/Two/jest.config.js",
+    "src/solutions/Var/jest.config.js",
+  ];
   mustFire += wantUnreadable.length;
   if (JSON.stringify(unreadable) !== JSON.stringify(wantUnreadable)) {
-    console.error(`FAIL orphaned-tests: unreadable configs ${JSON.stringify(unreadable)} != expected ${JSON.stringify(wantUnreadable)} (a spread / variable field must fail closed)`);
+    console.error(`FAIL orphaned-tests: unreadable configs ${JSON.stringify(unreadable)} != expected ${JSON.stringify(wantUnreadable)} (a spread, a variable, two candidate objects or an unreadable Vitest test block must fail closed)`);
     bad++;
   }
   // Glob engine: the forms the configs and Jest's own defaults use.
