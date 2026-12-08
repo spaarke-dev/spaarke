@@ -12,8 +12,9 @@ server load, by fixing a short, closed list of measured causes at shared seams.
 
 | Measure (dev, two files + email, Create Matter) | Today | Target |
 |---|---:|---:|
-| Finish wall time, click to result | ~51 s | **≤ 15 s** |
-| `POST /api/communications/send` server time | 19.2 s | **≤ 5 s** |
+| Finish wall time, click to result, email without attachments | ~54 s (51 s server + ~3 s client) | **≤ 15 s** |
+| Finish wall time, email attaching the wizard files | not measured | **≤ 20 s** |
+| `POST /api/communications/send` server time | 19.2 s | **≤ 6 s** (thread step stays inline) |
 | Record create (`POST /api/v1/child-records/{table}`) | 8.96 s | ≤ 5 s (owned by field-mapping-server-write-path-r1) |
 | `by-regarding` poll share of BFF server time (7 days) | 208 min, top route | no longer the top route |
 
@@ -26,14 +27,19 @@ exists (code-quality-program-r3); this project must not become a second one.
 
 | Id | Item | Assessment § |
 |---|---|---|
-| P1 | Queue the post-send tail for interactive sends (extend `DeferPostSend` + `CommunicationPostSend` job) | 4.1 |
-| P2 | Queue wizard file indexing (app-only `RagIndexing` job) | 4.2 |
-| P3 | Overlap independent client steps in the Create wizards' Finish (`EntityCreationService` + each Finish sequence) | 4.3 |
-| P4 | Back off the `by-regarding` poll | 4.4 |
-| P5 | Faster Document Intelligence polling | 4.5 |
-| P6 | Cache BU/team-by-name and owning-team lookups in the send | 4.7 |
-| P7 | Route uncached metadata reads through `MetadataService` (interactive routes only) | 4.8 |
-| P8 | Per-route budget guard: call-count tests with ratchet baseline + nightly p95 alert | §5 |
+Each item carries the constraints the verification found (`notes/assessment-verification.md`).
+
+| Id | Item | Assessment § | Binding constraints |
+|---|---|---|---|
+| P1 | Queue the post-send tail for interactive sends (extend `DeferPostSend` + `CommunicationPostSend` job) | 4.1 | Thread step stays inline; enqueue moves after the attachment rows; job archive behaviour matches the inline path's `ArchiveToSpe` rule; archive failure stays visible to the sender |
+| P2 | Queue wizard file indexing (app-only `RagIndexing` job) | 4.2 | Enqueued by the attach endpoint with the document id; a failed index is visible to the user, not silent |
+| P3 | Overlap independent client steps in the Create wizards' Finish (`EntityCreationService` + each Finish sequence) | 4.3 | Results keep input order (Analysis wizard reads `[0]`); `onProgress` redefined; concurrent create/attach under one parent needs uac-r2 review; covers all consumers incl. `Spaarke.AI.Widgets` |
+| P4 | Back off the `by-regarding` poll | 4.4 | Needs change detection and a modal signal; only after P1 keeps the thread inline |
+| P5 | Document Intelligence polling — **spike only**: read the service's Retry-After; implement a manual poll loop only if it shows a real saving | 4.5 | Drop if the saving is < 0.5 s per extraction |
+| P6 | Widen `RecordOwnerLookupCache` (existing) to cover the send's repeated owner/team lookups | 4.7 | No second cache; never keep not-found/ambiguous; uac-r2 review |
+| P7 | Repeated metadata reads on interactive routes through `CallerMetadataReadMemo` | 4.8 | Never `MetadataService` for caller-token reads (chat tool handlers) |
+| P8 | Per-route budget guard: call-count tests with ratchet baseline + nightly p95 alert | §5 | Test-only for the call counts |
+| P9 | Small no-ruling items, shipped with the first client/BFF task that touches the file: `discoverNavProps('sprk_document')` during uploads; `/analyze` calls concurrently; one Document Intelligence client; stale OBO comments in `PostUploadIndexingEnqueuer` and `EntityCreationService.ts` | verification | Not deployed on their own (saving < 1 s) |
 
 ### 2.2 Out of scope (explicit, to prevent drift)
 
@@ -64,7 +70,7 @@ exists (code-quality-program-r3); this project must not become a second one.
 | # | Ruling | Why it is the owner's |
 |---|---|---|
 | R1 | May interactive sends (including with attachments and into threads) finish their post-send work in the queued job? The archived `.eml`/documents and AI suggestions then appear a few seconds after the send returns. | Changes what the user sees right after a send; communications owner. |
-| R2 | May wizard indexing move to the app-only background job? Files become searchable a few seconds after Finish instead of at Finish. | Changes indexing identity and timing; the June 2026 reason for inline indexing must be confirmed as superseded. |
+| R2 | May wizard indexing move to the app-only background job? Files become searchable a few seconds after Finish instead of at Finish, and an indexing failure is reported later rather than in the Finish result. | Changes search freshness and failure visibility. (The identity question is settled in code: the inline route already reads app-only when a document id is sent.) |
 | R3 | P4: may the 5 s poll back off when idle (e.g. to 30 s) and pause under a modal? | Changes NFR-07's polling cadence. |
 
 ## 4. Workstreams and order
@@ -72,8 +78,8 @@ exists (code-quality-program-r3); this project must not become a second one.
 | Order | Workstream | Items | Depends on |
 |---|---|---|---|
 | 1 | W4 Budget guard | P8 | — (lands first so later items show their effect as counts) |
-| 1 | W3 Shared reads | P5, P7 | — |
-| 2 | W1 Communications send | P1, P6 | R1 |
+| 1 | W3 Shared reads | P5 (spike), P6, P7 | P6/P7: uac-r2 review |
+| 2 | W1 Communications send | P1 | R1 |
 | 2 | W2 Wizard Finish | P2, P3, P4 | R2, R3 |
 
 ## 5. Placement justification (root `CLAUDE.md` §10, `bff-extensions.md` §A)
