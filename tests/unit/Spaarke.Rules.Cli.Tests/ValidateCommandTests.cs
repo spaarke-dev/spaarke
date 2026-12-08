@@ -199,7 +199,10 @@ public sealed class ValidateCommandTests
         var run = Cli.Run("validate");
 
         run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
-        run.Out.Should().Contain("Validated 0 rule file(s)");
+
+        // The count follows the committed content (the area packs add rules), so it is compared with the repository folder's run.
+        var explicitRun = Cli.Run("validate", RepoContent.Root);
+        run.Out.Should().Contain("Validated ").And.Contain(" rule file(s)").And.Be(explicitRun.Out);
     }
 
     [Fact(DisplayName = "validate: UpdateField outcomes need the allow-list at the publish stage (--updatable-field), as a caller-supplied list")]

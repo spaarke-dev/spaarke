@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 public interface IFactResolver
 {
     /// <summary>Resolves the facts of <see cref="FactRequest.RightId"/> as the caller in <see cref="FactRequest.Caller"/>.</summary>
-    /// <exception cref="FactContractVersionException">The source answered in a MAJOR contract version other than 1 (escalate, do not adapt).</exception>
+    /// <exception cref="Spaarke.Rules.Evaluation.FactContractVersionException">The source answered in a MAJOR contract version other than 1 (escalate, do not adapt).</exception>
     Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default);
 }
 

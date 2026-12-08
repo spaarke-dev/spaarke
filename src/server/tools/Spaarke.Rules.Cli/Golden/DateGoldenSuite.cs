@@ -10,7 +10,14 @@ namespace Spaarke.Rules.Cli.Golden;
 /// <param name="Name">The suite name, also the <c>Source</c> of its failures.</param>
 /// <param name="Summary">One line of counts for the report.</param>
 /// <param name="Failures">One error finding per failed scenario or fixture.</param>
-internal sealed record GoldenSuiteResult(string Name, IReadOnlyList<string> Summary, IReadOnlyList<CliFinding> Failures);
+internal sealed record GoldenSuiteResult(string Name, IReadOnlyList<string> Summary, IReadOnlyList<CliFinding> Failures)
+{
+    /// <summary>
+    /// The rule keys the suite evaluated (an evaluation ran with the rule in it). The <c>golden</c> command fails when no suite evaluated
+    /// any rule, unless <c>--allow-no-rules</c> is given (review wave 4a, R4a-5). Empty for the date suite.
+    /// </summary>
+    public IReadOnlySet<string> RulesEvaluated { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+}
 
 /// <summary>
 /// The golden date suite (spec FR-02): every active scenario of <c>golden/date-edge-cases</c> must match on

@@ -1,0 +1,168 @@
+using System.Text.Json;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Xunit;
+
+namespace Spaarke.Rules.Tests.Evaluation;
+
+/// <summary>
+/// The one reader of an <c>IpRightFacts</c> document (IP fact contract 1.x; review wave 4a, R4a-4, R4a-2, R4a-7): naming, numbers, links,
+/// the version gate, the nullable objects and the refusals. The BFF, the CLI and the evaluator tests all read through it.
+/// </summary>
+public sealed class IpFactDocumentTests
+{
+    private const string RightId = "5b1c2d3e-0000-4000-8000-000000000101";
+    private const string FamilyId = "fa3c2d3e-0000-4000-8000-000000000201";
+
+    private static IpFactDocument Read(string members, string version = "1.3.0")
+    {
+        using var document = JsonDocument.Parse($$"""
+            { "contractVersion": "{{version}}", "asOf": "2026-12-08T09:00:00Z", "referenceRelease": "ip-ref-test.1",
+              "rightId": "{{RightId}}", "family": { "id": "{{FamilyId}}" }{{(members.Length == 0 ? "" : ", " + members)}} }
+            """);
+        return IpFactDocument.Read(document.RootElement);
+    }
+
+    private static FactValue Fact(IpFactDocument read, string name)
+    {
+        Assert.True(read.Facts.TryGet(name, out var value), name + " is missing");
+        return value;
+    }
+
+    [Fact(DisplayName = "Reader: envelope (version, right, family, reference release, asOf) is read; metadata and _ keys are not facts")]
+    public void Envelope_IsReadAndNotFacts()
+    {
+        var read = Read("\"ipType\": \"PATENT\", \"_fixture\": { \"id\": \"x\" }");
+
+        Assert.Equal("1.3.0", read.ContractVersion);
+        Assert.Equal(Guid.Parse(RightId), read.RightId);
+        Assert.Equal(Guid.Parse(FamilyId), read.FamilyId);
+        Assert.Equal("ip-ref-test.1", read.ReferenceRelease);
+        Assert.Equal(Instant.FromUtc(2026, 12, 8, 9, 0), read.AsOf);
+        Assert.Equal(["asset.family.id", "asset.ipType"], read.Facts.Names);
+    }
+
+    [Fact(DisplayName = "Reader: dates, text, integers, booleans and code lists; a non-integer number is its JSON text; a list of objects is no fact")]
+    public void Values_AreTyped()
+    {
+        var read = Read("""
+            "dates": { "filing": "2024-01-02" }, "ipType": "PATENT", "claimsCount": 18, "share": 0.5,
+            "office": { "oneClassPerApplication": true, "treaties": ["PCT", "PARIS"] }, "classes": [{ "x": 1 }]
+            """);
+
+        Assert.Equal(new LocalDate(2024, 1, 2), Fact(read, "asset.dates.filing").Date);
+        Assert.Equal("PATENT", Fact(read, "asset.ipType").Text);
+        Assert.Equal(18, Fact(read, "asset.claimsCount").Integer);
+        Assert.Equal(FactKind.Text, Fact(read, "asset.share").Kind);
+        Assert.Equal("0.5", Fact(read, "asset.share").Text);
+        Assert.True(Fact(read, "asset.office.oneClassPerApplication").Boolean);
+        Assert.Equal(["PCT", "PARIS"], Fact(read, "asset.office.treaties").Codes!);
+        Assert.False(read.Facts.TryGet("asset.classes", out _));
+    }
+
+    [Fact(DisplayName = "Reader: links are OUTGOING only; PRIORITY and US_PROVISIONAL_BENEFIT need claimed: true; other types ignore claimed")]
+    public void Links_FollowTheContractRule()
+    {
+        var read = Read("""
+            "links": [
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-05-30", "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-01-01", "claimed": false },
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2024-12-01" },
+              { "direction": "OUTGOING", "linkTypeCode": "US_PROVISIONAL_BENEFIT", "date": "2024-11-01", "claimed": false },
+              { "direction": "INCOMING", "linkTypeCode": "US_PROVISIONAL_BENEFIT", "date": "2026-11-01", "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "TERMINAL_DISCLAIMER", "date": null, "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "CONTINUATION_OF", "date": "2023-03-01", "claimed": false },
+              { "direction": "OUTGOING", "date": "2022-01-01" },
+              { "direction": "INCOMING", "linkTypeCode": "CONTINUATION_OF", "date": "2027-01-01" }
+            ]
+            """);
+
+        Assert.Equal(
+            [("PRIORITY", new LocalDate(2025, 5, 30)), ("TERMINAL_DISCLAIMER", (LocalDate?)null), ("CONTINUATION_OF", new LocalDate(2023, 3, 1))],
+            read.Facts.Links.Select(l => (l.LinkTypeCode, l.Date)));
+    }
+
+    [Theory(DisplayName = "Reader: a null parent or renewal makes every contract child path null; the object itself is null too")]
+    [InlineData("parent", "asset.parent.officeSt3Code")]
+    [InlineData("parent", "asset.parent.dates.earliestPriority")]
+    [InlineData("parent", "asset.parent.lastPaidOn")]
+    [InlineData("renewal", "asset.renewal.lastRecordedPeriod")]
+    [InlineData("renewal", "asset.renewal.openPeriodNumber")]
+    public void NullableObject_ChildrenAreNull(string member, string child)
+    {
+        var read = Read("\"" + member + "\": null");
+
+        Assert.Equal(FactKind.Null, Fact(read, "asset." + member).Kind);
+        Assert.Equal(FactKind.Null, Fact(read, child).Kind);
+    }
+
+    [Fact(DisplayName = "Reader (negative): a null parent adds no name the contract does not have, and another null object adds no children")]
+    public void NullableObject_InventsNothing()
+    {
+        var read = Read("\"parent\": null, \"planning\": null");
+
+        Assert.False(read.Facts.TryGet("asset.parent.officeCode", out _));
+        Assert.Equal(["asset.family.id", "asset.planning"], read.Facts.Names.Where(n => !n.StartsWith("asset.parent", StringComparison.Ordinal)));
+    }
+
+    [Fact(DisplayName = "Reader: a present parent is read as given; asset.parent is not a fact and absent children stay missing")]
+    public void PresentParent_IsReadAsGiven()
+    {
+        var read = Read("\"parent\": { \"officeSt3Code\": \"US\" }");
+
+        Assert.Equal("US", Fact(read, "asset.parent.officeSt3Code").Text);
+        Assert.False(read.Facts.TryGet("asset.parent", out _));
+        Assert.False(read.Facts.TryGet("asset.parent.lastPaidPeriod", out _));
+    }
+
+    [Theory(DisplayName = "Reader: minor versions of MAJOR 1 read; any other MAJOR or none throws FactContractVersionException")]
+    [InlineData("1.2.0", true)]
+    [InlineData("1.4.0", true)]
+    [InlineData("2.0.0", false)]
+    [InlineData("0.9.0", false)]
+    [InlineData("one", false)]
+    [InlineData("", false)]
+    public void Version_Gate(string version, bool reads)
+    {
+        if (reads)
+        {
+            Assert.Equal(version, Read("", version).ContractVersion);
+        }
+        else
+        {
+            var thrown = Assert.Throws<FactContractVersionException>(() => Read("", version));
+            Assert.Contains("ip.contract.versionUnsupported", thrown.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory(DisplayName = "Reader (negative): a repeated property or a dotted key that collides throws InvalidOperationException naming the path")]
+    [InlineData("\"ipType\": \"PATENT\", \"ipType\": \"TRADEMARK\"", "asset.ipType")]
+    [InlineData("\"dates\": { \"filing\": \"2024-01-02\" }, \"dates.filing\": \"2024-01-03\"", "asset.dates.filing")]
+    [InlineData("\"parent\": null, \"parent.officeSt3Code\": \"US\"", "asset.parent.officeSt3Code")]
+    public void Collision_IsAnInvalidOperationNamingThePath(string members, string path)
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() => Read(members));
+
+        Assert.IsNotType<FactContractVersionException>(thrown);
+        Assert.Contains("'" + path + "'", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "Reader (negative): not an object, or no valid rightId, throws InvalidOperationException")]
+    [InlineData("[]")]
+    [InlineData("{ \"contractVersion\": \"1.3.0\" }")]
+    [InlineData("{ \"contractVersion\": \"1.3.0\", \"rightId\": \"not-a-guid\" }")]
+    public void Envelope_Refused(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+
+        Assert.Throws<InvalidOperationException>(() => IpFactDocument.Read(document.RootElement));
+    }
+
+    [Fact(DisplayName = "Reader: an asOf that is not an ISO instant reads as none (the host passes its own)")]
+    public void AsOf_NotAnInstant_IsNull()
+    {
+        using var document = JsonDocument.Parse($$"""{ "contractVersion": "1.3.0", "rightId": "{{RightId}}", "asOf": "yesterday" }""");
+
+        Assert.Null(IpFactDocument.Read(document.RootElement).AsOf);
+    }
+}

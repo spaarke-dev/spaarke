@@ -7,6 +7,8 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 /// <remarks>
 /// Section <c>Rules:Facts</c>. Defaults: <see cref="IpAdapterEnabled"/> false in every environment, so the fixture reader answers and the IP
 /// adapter is never called. Switching it on is a deliberate step once IP task 061 ships its facts service and IP OQ-1 (transport) is settled.
+/// The fixture reader serves only Development and Testing (<see cref="FixtureFactResolver.EnsureServesThisEnvironment"/>): elsewhere, with the
+/// flag off, the selector refuses to be built rather than answer "not found" for every real right.
 /// </remarks>
 public sealed class FactResolverOptions
 {

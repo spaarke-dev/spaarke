@@ -14,6 +14,10 @@
 | R4a-6 | F4 | `FixtureFactResolver` can run in any environment (a production `FixtureDirectory` makes every real right NotFound, silently left out). `FactCaller.ForBackgroundRun()` is public and unguarded | fix D (environment guard); ArchTest for ForBackgroundRun folded into 401 |
 | R4a-7 | F4 | Duplicate JSON property or dotted key collision throws a raw `ArgumentException` in `IpFactMapper`; fixture parse error does not name the file | fix D |
 
+| R4a-8 | F2 | (From the IP clarification after fix C.) `dates.filing` is the right's own date; legacy "Filing Date" may hold the deemed date on a right with a parent. Drafts mapping legacy "Filing Date" to `dates.filing` on rules that can apply to child rights (divisional, continuation, CIP, phase and designation routes) may anchor on the wrong date | migration fix (queued); 205-207 check promoted rules |
+
+**Fix status (2026-12-08):** fix C (3412cc382f) fixed R4a-1..3; fix D fixed R4a-2 (reader half: null child paths of `parent` and `renewal` from the contract list, not a generic child-of-null rule, so misspelt names still report missing), R4a-4 (one reader `Spaarke.Rules.Evaluation.IpFactDocument`), R4a-5 (`--allow-no-rules`, `GOLDEN-NO-RULES`, load findings fail), R4a-6 (fixture reader only in Development/Testing), R4a-7. Rules 2479, Cli 134, BFF rules 1561, RulesPurity 13. R4a-8 queued.
+
 ## Known limits (K)
 
 - **K-4a-1** `ReleaseManifest.FindBundleMismatch` does not check each artifact's bytes or the calendar / provisional-day list against the bundle; the importer (210) must not trust `calendars[]` for roll behaviour. Until signing (A2).

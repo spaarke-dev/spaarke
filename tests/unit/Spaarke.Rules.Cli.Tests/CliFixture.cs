@@ -61,11 +61,17 @@ internal sealed class TempContent : IDisposable
     /// <summary>The root of the copy.</summary>
     internal string Root { get; }
 
-    /// <summary>Copies the seed (catalog, calendars, golden) to a new temp folder; the area folders are empty.</summary>
+    /// <summary>
+    /// Copies the seed to a new temp folder: the shared catalog (<c>catalog/GENERIC.json</c>), the calendars and the date and fact
+    /// golden suites. The area content (area catalogs, rules and their per-rule golden cases) is left out, so the area folders are
+    /// empty whatever the content tasks have committed.
+    /// </summary>
     internal static TempContent Seed()
     {
         var root = Path.Combine(Path.GetTempPath(), "rules-cli-tests-" + Guid.NewGuid().ToString("N"));
-        foreach (var folder in new[] { "catalog", "calendars", "golden" })
+        Directory.CreateDirectory(Path.Combine(root, "catalog"));
+        File.Copy(Path.Combine(RepoContent.Root, "catalog", "GENERIC.json"), Path.Combine(root, "catalog", "GENERIC.json"));
+        foreach (var folder in new[] { "calendars", Path.Combine("golden", "date-edge-cases"), Path.Combine("golden", "facts") })
         {
             CopyFolder(Path.Combine(RepoContent.Root, folder), Path.Combine(root, folder));
         }
@@ -95,6 +101,9 @@ internal sealed class TempContent : IDisposable
         content.Write("catalog/US-PAT.json", catalog.ToJsonString());
         content.Copy(RepoContent.Example("parameters.valid.treaty-periods.json"), "parameters/treaty-periods.json");
         content.Copy(RepoContent.Example("rule.valid.deadline-family.json"), "rules/US/PAT/US-PAT-OA-NONFINAL.json");
+
+        // Every rule of a release needs a per-rule golden case (task 205): the example rule's, so golden passes on this tree.
+        content.Write("golden/US/PAT/US-PAT-OA-NONFINAL.json", RuleGoldenCases.ExampleRuleCases);
         return content;
     }
 

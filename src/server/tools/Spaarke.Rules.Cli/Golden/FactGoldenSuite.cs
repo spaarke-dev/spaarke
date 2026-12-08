@@ -1,7 +1,5 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using NodaTime;
-using NodaTime.Text;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -9,12 +7,14 @@ using Spaarke.Rules.Plans;
 namespace Spaarke.Rules.Cli.Golden;
 
 /// <summary>
-/// The golden fact suite (spec FR-03): every fact fixture of <c>golden/facts</c> (IP fact contract 1.2.0) is read into a fact
+/// The golden fact suite (spec FR-03): every fact fixture of <c>golden/facts</c> (IP fact contract 1.x) is read into a fact
 /// snapshot and evaluated under every rule trigger of the release, on the release's own calendars and parameters. The fixtures carry
 /// facts only, no expected rule results (their README: Helios output is never an expected result), so the contract checked here is
 /// the engine's: the fixture reads, evaluation does not throw, the plan is valid, and evaluating twice gives the same bytes
-/// (NFR-01). Expected plans belong to per-rule golden cases (<c>golden/{JUR}/{AREA}/</c>), which the content tasks define; this
-/// suite does not run them. A release with no rules runs no evaluation and says so.
+/// (NFR-01). Expected plans belong to per-rule golden cases (<c>golden/{JUR}/{AREA}/</c>, <see cref="RuleGoldenSuite"/>); this
+/// suite does not run them. A fixture is read by the engine's one document reader (<see cref="IpFactDocument"/>, as the BFF reads it:
+/// review wave 4a, R4a-4). A run that evaluates nothing (no rule with an Action-type trigger) says so, and reports the rules it
+/// evaluated (<see cref="GoldenSuiteResult.RulesEvaluated"/>) so the command can fail a run in which no suite evaluated a rule (R4a-5).
 /// </summary>
 internal static class FactGoldenSuite
 {
@@ -23,9 +23,7 @@ internal static class FactGoldenSuite
     /// <summary>The fixture folder under the content folder.</summary>
     public static readonly string[] FolderSegments = ["golden", "facts"];
 
-    // The snapshot metadata of a fixture: not facts (README "Engine fact names").
-    private static readonly HashSet<string> Metadata = new(StringComparer.Ordinal) { "contractVersion", "asOf", "referenceRelease", "rightId" };
-
+    /// <param name="tree">The loaded content tree.</param>
     public static GoldenSuiteResult Run(ContentTree tree)
     {
         var folder = Path.Combine([tree.Root, .. FolderSegments]);
@@ -60,7 +58,7 @@ internal static class FactGoldenSuite
             {
                 fixture = Read(File.ReadAllText(file));
             }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException or FormatException or InvalidOperationException or ArgumentException)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException)
             {
                 failures.Add(Failure(source, "the fixture does not read: " + ex.Message));
                 continue;
@@ -81,12 +79,18 @@ internal static class FactGoldenSuite
         {
             $"Fact golden: {fixtures.Count} fixtures, {rules.Count} rules with {triggers.Count} trigger(s); {evaluations} evaluations, {failures.Count} failed.",
         };
-        if (rules.Count == 0)
+        if (evaluations == 0 && fixtures.Count > 0)
         {
-            summary.Add("  no rules under rules/: the fixtures were read, nothing was evaluated.");
+            summary.Add(rules.Count == 0
+                ? "  no rules under rules/: the fixtures were read, nothing was evaluated."
+                : "  no rule has an Action-type trigger: the fixtures were read, nothing was evaluated.");
         }
 
-        return new GoldenSuiteResult(Name, summary, failures);
+        // Every rule is in every evaluation's context, so a run that evaluated anything evaluated each rule of the release.
+        var evaluated = evaluations == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : rules.Select(r => r.Document.RuleKey).ToHashSet(StringComparer.Ordinal);
+        return new GoldenSuiteResult(Name, summary, failures) { RulesEvaluated = evaluated };
     }
 
     private static CliFinding Failure(string source, string message) =>
@@ -141,69 +145,14 @@ internal static class FactGoldenSuite
     }
 
     /// <summary>
-    /// A fixture as a snapshot: engine fact name = <c>asset.</c> + the contract path (fixture README); keys that start with <c>_</c>
-    /// and the snapshot metadata are dropped. A string that is an ISO date is a date; a list of strings is a code list; only
-    /// <c>links</c> is read from a list of objects, as the snapshot's links. <c>asOf</c> is the evaluation instant, so a run never
-    /// reads a clock.
+    /// A fixture as a snapshot, read by the engine's one document reader (<see cref="IpFactDocument"/>). Its <c>asOf</c> is the
+    /// evaluation instant, so a run never reads a clock; a fixture without one does not read.
     /// </summary>
     private static FactFixture Read(string json)
     {
-        var root = JsonNode.Parse(json) as JsonObject ?? throw new InvalidDataException("the fixture is not a JSON object");
-        var asOfText = root["asOf"]?.GetValue<string>() ?? throw new InvalidDataException("the fixture has no asOf");
-        var asOf = InstantPattern.General.Parse(asOfText).GetValueOrThrow();
-
-        var facts = new List<KeyValuePair<string, FactValue>>();
-        foreach (var (key, value) in root)
-        {
-            if (!key.StartsWith('_') && !Metadata.Contains(key))
-            {
-                Flatten("asset." + key, value, facts);
-            }
-        }
-
-        var links = (root["links"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .Select(link => new LinkFact(
-                link["linkTypeCode"]?.GetValue<string>() ?? throw new InvalidDataException("a link has no linkTypeCode"),
-                link["date"] is JsonValue date ? LocalDatePattern.Iso.Parse(date.GetValue<string>()).GetValueOrThrow() : null));
-        return new FactFixture(FactSnapshot.Create(facts, links), asOf);
-    }
-
-    private static void Flatten(string name, JsonNode? node, List<KeyValuePair<string, FactValue>> facts)
-    {
-        switch (node)
-        {
-            case null:
-                facts.Add(new(name, FactValue.Null));
-                break;
-
-            case JsonObject obj:
-                foreach (var (key, value) in obj)
-                {
-                    Flatten(name + "." + key, value, facts);
-                }
-
-                break;
-
-            case JsonArray array:
-                if (array.All(item => item is JsonValue v && v.GetValueKind() == JsonValueKind.String))
-                {
-                    facts.Add(new(name, FactValue.OfCodes(array.Select(item => item!.GetValue<string>()))));
-                }
-
-                break;
-
-            case JsonValue value:
-                facts.Add(new(name, value.GetValueKind() switch
-                {
-                    JsonValueKind.String when LocalDatePattern.Iso.Parse(value.GetValue<string>()) is { Success: true } date => FactValue.OfDate(date.Value),
-                    JsonValueKind.String => FactValue.OfText(value.GetValue<string>()),
-                    JsonValueKind.Number => FactValue.OfInteger(value.GetValue<long>()),
-                    JsonValueKind.True => FactValue.OfBoolean(true),
-                    JsonValueKind.False => FactValue.OfBoolean(false),
-                    _ => FactValue.Null,
-                }));
-                break;
-        }
+        using var document = JsonDocument.Parse(json);
+        var read = IpFactDocument.Read(document.RootElement);
+        var asOf = read.AsOf ?? throw new InvalidDataException("the fixture has no asOf (an ISO instant)");
+        return new FactFixture(read.Facts, asOf);
     }
 }

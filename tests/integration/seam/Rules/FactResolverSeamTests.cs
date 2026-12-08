@@ -25,8 +25,7 @@ public sealed class FactResolverSeamTests
         return data;
     }
 
-    private static FixtureFactResolver FixtureReader(string? directory = null) =>
-        new(RulesFactTestSupport.Options(fixtureDirectory: directory));
+    private static FixtureFactResolver FixtureReader(string? directory = null) => RulesFactTestSupport.FixtureReader(directory);
 
     private static (FactResolverSelector Selector, FakeIpFactSource Ip) Selector(bool ipEnabled)
     {
@@ -139,6 +138,114 @@ public sealed class FactResolverSeamTests
         var act = () => reader.ResolveAsync(RulesFactTestSupport.Request(Guid.NewGuid()));
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("Rules:Facts:FixtureDirectory");
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    [InlineData("")]
+    public async Task Resolve_OutsideDevelopmentAndTesting_RefusesRatherThanAnswerNotFound(string environment)
+    {
+        // R4a-6: a fixture folder in a real environment would make every real right "not found", silently left out.
+        var reader = RulesFactTestSupport.FixtureReader(environment: environment);
+        var rightId = RulesFactTestSupport.RightIdOf("trademark-us-application");
+
+        var act = () => reader.ResolveAsync(RulesFactTestSupport.Request(rightId));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("Development and Testing");
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    public async Task Resolve_InDevelopmentOrTesting_Answers(string environment)
+    {
+        var rightId = RulesFactTestSupport.RightIdOf("trademark-us-application");
+
+        var result = await RulesFactTestSupport.FixtureReader(environment: environment).ResolveAsync(RulesFactTestSupport.Request(rightId));
+
+        result.Status.Should().Be(FactResolutionStatus.Resolved);
+    }
+
+    [Fact]
+    public void Selector_FlagOffInProduction_FailsWhereItIsSelected()
+    {
+        var act = () => new FactResolverSelector(
+            RulesFactTestSupport.Options(ipAdapterEnabled: false),
+            new IpFactResolver(new FakeIpFactSource(), NullLogger<IpFactResolver>.Instance),
+            RulesFactTestSupport.FixtureReader(environment: "Production"));
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("Rules:Facts:IpAdapterEnabled");
+    }
+
+    [Fact]
+    public async Task Selector_FlagOnInProduction_IsBuiltAndReadsTheIpSource()
+    {
+        var ip = new FakeIpFactSource();
+        var rightId = RulesFactTestSupport.RightIdOf("trademark-us-application");
+        ip.Serve(rightId, RulesFactTestSupport.Document("trademark-us-application"));
+        var selector = new FactResolverSelector(
+            RulesFactTestSupport.Options(ipAdapterEnabled: true),
+            new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance),
+            RulesFactTestSupport.FixtureReader(environment: "Production"));
+
+        var result = await selector.ResolveAsync(RulesFactTestSupport.Request(rightId));
+
+        result.Snapshot!.Source.Should().Be(FactSource.Ip);
+    }
+
+    [Fact]
+    public async Task Resolve_FixtureFileThatIsNotJson_FailsNamingTheFile()
+    {
+        // R4a-7: the error names the file (and never the content).
+        var folder = Directory.CreateTempSubdirectory("rules-facts-");
+        try
+        {
+            File.Copy(Path.Combine(RulesFactTestSupport.FixtureDirectory, "trademark-us-application.json"), Path.Combine(folder.FullName, "good.json"));
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "broken.json"), "{ not json");
+
+            var act = () => RulesFactTestSupport.FixtureReader(folder.FullName).ResolveAsync(RulesFactTestSupport.Request(Guid.NewGuid()));
+
+            (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("'broken.json'");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Resolve_FixtureFileWithARepeatedProperty_FailsNamingTheFileAndThePath()
+    {
+        var folder = Directory.CreateTempSubdirectory("rules-facts-");
+        try
+        {
+            var text = await File.ReadAllTextAsync(Path.Combine(RulesFactTestSupport.FixtureDirectory, "trademark-us-application.json"));
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "repeated.json"), text.Replace("\"ipType\": \"TRADEMARK\",", "\"ipType\": \"TRADEMARK\", \"ipType\": \"PATENT\",", StringComparison.Ordinal));
+
+            var act = () => RulesFactTestSupport.FixtureReader(folder.FullName).ResolveAsync(RulesFactTestSupport.Request(Guid.NewGuid()));
+
+            var thrown = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+            thrown.Message.Should().Contain("'repeated.json'").And.Contain("asset.ipType");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Resolve_RightWithNoParent_ReadsTheParentsFactsAsNullAndNotApplicable()
+    {
+        // R4a-2: the fixture has "parent": null; a rule's matchesNull test on asset.parent.officeSt3Code must see null, not a missing fact.
+        var rightId = RulesFactTestSupport.RightIdOf("trademark-us-application");
+
+        var snapshot = (await FixtureReader().ResolveAsync(RulesFactTestSupport.Request(rightId))).Snapshot!;
+
+        snapshot.Facts.TryGet("asset.parent.officeSt3Code", out var office).Should().BeTrue();
+        office.Kind.Should().Be(FactKind.Null);
+        snapshot.NullFacts.Single(f => f.Name == "asset.parent.officeSt3Code").Meaning.Should().Be(NullFactMeaning.NotApplicable);
+        snapshot.UnknownFacts.Should().NotContain(name => name.StartsWith("asset.parent", StringComparison.Ordinal));
     }
 
     [Fact]

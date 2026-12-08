@@ -114,67 +114,14 @@ internal static class EvaluationFixtures
             .Order(StringComparer.Ordinal)
             .ToList();
 
-    private static readonly HashSet<string> Metadata = new(StringComparer.Ordinal) { "contractVersion", "asOf", "referenceRelease", "rightId" };
-
     /// <summary>
-    /// A golden fixture as a snapshot: engine fact name = <c>asset.</c> + the contract path (README "Engine fact names"); keys that start
-    /// with <c>_</c> and the snapshot metadata are dropped. A string that is an ISO date is a date; a list of strings is a code list; a list
-    /// of objects is not a scalar fact (only <c>links</c> is read, as the snapshot's links).
+    /// A golden fixture as a snapshot, read by the engine's one document reader (<see cref="IpFactDocument"/>, the reader the BFF resolver
+    /// and the CLI use: review wave 4a, R4a-4).
     /// </summary>
     internal static FactSnapshot GoldenFacts(string name)
     {
-        var json = JsonNode.Parse(File.ReadAllText(RepoPath("content", "docketing", "golden", "facts", name + ".json")))!.AsObject();
-        var facts = new List<(string, FactValue)>();
-        foreach (var (key, value) in json)
-        {
-            if (!key.StartsWith('_') && !Metadata.Contains(key))
-            {
-                Flatten("asset." + key, value, facts);
-            }
-        }
-
-        var links = (json["links"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .Select(link => new LinkFact(link["linkTypeCode"]!.GetValue<string>(), link["date"] is JsonValue date ? Date(date.GetValue<string>()) : null));
-        return Facts(facts, links);
-    }
-
-    private static void Flatten(string name, JsonNode? node, List<(string, FactValue)> facts)
-    {
-        switch (node)
-        {
-            case null:
-                facts.Add((name, FactValue.Null));
-                break;
-
-            case JsonObject obj:
-                foreach (var (key, value) in obj)
-                {
-                    Flatten(name + "." + key, value, facts);
-                }
-
-                break;
-
-            case JsonArray array:
-                if (array.All(item => item is JsonValue v && v.GetValueKind() == JsonValueKind.String))
-                {
-                    facts.Add((name, FactValue.OfCodes(array.Select(item => item!.GetValue<string>()))));
-                }
-
-                break;
-
-            case JsonValue value:
-                facts.Add((name, value.GetValueKind() switch
-                {
-                    JsonValueKind.String when LocalDatePattern.Iso.Parse(value.GetValue<string>()) is { Success: true } date => FactValue.OfDate(date.Value),
-                    JsonValueKind.String => FactValue.OfText(value.GetValue<string>()),
-                    JsonValueKind.Number => FactValue.OfInteger(value.GetValue<long>()),
-                    JsonValueKind.True => FactValue.OfBoolean(true),
-                    JsonValueKind.False => FactValue.OfBoolean(false),
-                    _ => FactValue.Null,
-                }));
-                break;
-        }
+        using var document = JsonDocument.Parse(File.ReadAllText(RepoPath("content", "docketing", "golden", "facts", name + ".json")));
+        return IpFactDocument.Read(document.RootElement).Facts;
     }
 
     internal static LocalDate Date(string iso) => LocalDatePattern.Iso.Parse(iso).GetValueOrThrow();

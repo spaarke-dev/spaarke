@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NodaTime;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -40,6 +41,13 @@ internal static class RulesFactTestSupport
             FixtureDirectory = fixtureDirectory ?? FixtureDirectory,
         });
 
+    /// <summary>A host environment named <paramref name="name"/> (the fixture reader serves only Development and Testing).</summary>
+    public static IHostEnvironment Environment(string name = FixtureFactResolver.TestingEnvironment) => new NamedEnvironment(name);
+
+    /// <summary>The fixture reader over <paramref name="fixtureDirectory"/> (default: the golden facts) in <paramref name="environment"/>.</summary>
+    public static FixtureFactResolver FixtureReader(string? fixtureDirectory = null, string environment = FixtureFactResolver.TestingEnvironment) =>
+        new(Options(fixtureDirectory: fixtureDirectory), Environment(environment));
+
     /// <summary>A signed-in user caller.</summary>
     public static FactCaller User(string name = "user-a") =>
         FactCaller.ForUser(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test")));
@@ -67,6 +75,18 @@ internal static class RulesFactTestSupport
 
         throw new InvalidOperationException("content/docketing/golden/facts was not found above " + AppContext.BaseDirectory);
     }
+}
+
+/// <summary>A host environment with a name and nothing else the fact resolver reads.</summary>
+internal sealed class NamedEnvironment(string name) : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = name;
+
+    public string ApplicationName { get; set; } = "Sprk.Bff.Api.Tests";
+
+    public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+    public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
 }
 
 /// <summary>

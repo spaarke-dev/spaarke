@@ -7,7 +7,7 @@ namespace Spaarke.Rules.Cli;
 /// <code>
 /// Spaarke.Rules.Cli validate [content-folder] [--stage load|publish] [--updatable-field path]...
 /// Spaarke.Rules.Cli analyze  [content-folder] [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...
-/// Spaarke.Rules.Cli golden   [content-folder]
+/// Spaarke.Rules.Cli golden   [content-folder] [--allow-no-rules]
 /// Spaarke.Rules.Cli build-bundle [content-folder] --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--updatable-field path]...
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>: 0 clean, 1 errors, 2 usage. Warnings never change the exit code. The content folder
@@ -21,7 +21,7 @@ public static class Program
         "Usage: Spaarke.Rules.Cli <validate|analyze|golden|build-bundle> [content-folder] [options]. "
         + "validate: [--stage load|publish] [--updatable-field path]...; "
         + "analyze: [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...; "
-        + "golden: no options; "
+        + "golden: [--allow-no-rules] (pass when no rule was evaluated; otherwise that fails the run); "
         + "build-bundle: --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--updatable-field path]... "
         + "(writes bundle.json and manifest.json, default folder releases/{version-label}). Exit codes: 0 clean, 1 errors, 2 usage.";
 

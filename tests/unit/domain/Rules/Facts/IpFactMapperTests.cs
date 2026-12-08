@@ -3,6 +3,7 @@ using FluentAssertions;
 using NodaTime;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Xunit;
+using FactContractVersionException = Spaarke.Rules.Evaluation.FactContractVersionException;
 using FactKind = Spaarke.Rules.Evaluation.FactKind;
 
 namespace Sprk.Bff.Api.Tests.Domain.Rules.Facts;
@@ -178,6 +179,68 @@ public sealed class IpFactMapperTests
             ("TERMINAL_DISCLAIMER", (LocalDate?)null),
             ("CONTINUATION_OF", new LocalDate(2023, 3, 1)),
             ("DIVISIONAL_OF", new LocalDate(2022, 2, 1)));
+    }
+
+    [Fact]
+    public void Map_NullParent_ChildrenAreHeldNullAndNotApplicable()
+    {
+        // R4a-2: "no parent" (parent null, parentChain empty) means the parent's facts do not apply; a matchesNull test must see null.
+        var snapshot = Map("\"ipType\": \"PATENT\", \"parent\": null, \"parentChain\": []");
+
+        snapshot.Facts.TryGet("asset.parent.officeSt3Code", out var office).Should().BeTrue("a child of a null object is null, not missing");
+        office.Kind.Should().Be(FactKind.Null);
+        snapshot.NullFacts.Single(f => f.Name == "asset.parent").Meaning.Should().Be(NullFactMeaning.NotApplicable);
+        snapshot.NullFacts.Single(f => f.Name == "asset.parent.officeSt3Code").Meaning.Should().Be(NullFactMeaning.NotApplicable);
+        snapshot.NullFacts.Single(f => f.Name == "asset.parent.dates.filing").Meaning.Should().Be(NullFactMeaning.NotApplicable);
+        snapshot.Facts.TryGet("asset.parent.officeCode", out _).Should().BeFalse("a name the contract does not have is never invented");
+    }
+
+    [Fact]
+    public void Map_PresentParentWithANullDate_IsUnknown()
+    {
+        var snapshot = Map("""
+            "ipType": "PATENT", "parent": { "officeSt3Code": "US", "dates": { "filing": "2026-07-15", "grant": null } }
+            """);
+
+        snapshot.NullFacts.Single(f => f.Name == "asset.parent.dates.grant").Meaning.Should().Be(NullFactMeaning.Unknown);
+        snapshot.Facts.TryGet("asset.parent", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Map_NullRenewal_ChildrenAreHeldNull()
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\", \"renewal\": null");
+
+        snapshot.Facts.TryGet("asset.renewal.lastPaidPeriod", out var paid).Should().BeTrue();
+        paid.Kind.Should().Be(FactKind.Null);
+        snapshot.NullFacts.Should().Contain(f => f.Name == "asset.renewal.openPeriodNumber");
+    }
+
+    [Fact]
+    public void Map_DuplicateProperty_ThrowsInvalidOperationNamingThePath()
+    {
+        // R4a-7: a raw ArgumentException from the snapshot or a dictionary is not an answer a caller can act on.
+        var act = () => Map("\"ipType\": \"PATENT\", \"dates\": { \"filing\": \"2024-01-02\", \"filing\": \"2024-01-03\" }");
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("asset.dates.filing");
+    }
+
+    [Fact]
+    public void Map_DottedKeyCollidingWithANestedPath_ThrowsInvalidOperationNamingThePath()
+    {
+        var act = () => Map("\"ipType\": \"PATENT\", \"dates\": { \"filing\": \"2024-01-02\" }, \"dates.filing\": \"2024-01-03\"");
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("asset.dates.filing");
+    }
+
+    [Fact]
+    public void Map_NonIntegerNumber_IsText()
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\", \"claimsCount\": 18.5");
+
+        snapshot.Facts.TryGet("asset.claimsCount", out var count).Should().BeTrue();
+        count.Kind.Should().Be(FactKind.Text);
+        count.Text.Should().Be("18.5");
     }
 
     [Fact]

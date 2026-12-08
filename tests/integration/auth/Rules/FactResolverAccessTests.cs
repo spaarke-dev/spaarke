@@ -83,10 +83,10 @@ public sealed class FactResolverAccessTests
     [Fact]
     public async Task Selector_IpAdapterOnAndUserDenied_DoesNotFallBackToTheFixtureFactsOfTheSameRight()
     {
-        var fixtureHasIt = await new FixtureFactResolver(RulesFactTestSupport.Options())
+        var fixtureHasIt = await RulesFactTestSupport.FixtureReader()
             .ResolveAsync(RulesFactTestSupport.Request(WalledRight));
         fixtureHasIt.Status.Should().Be(FactResolutionStatus.Resolved, "the fixture folder holds this right, so a fallback would be visible");
-        var selector = new FactResolverSelector(RulesFactTestSupport.Options(ipAdapterEnabled: true), Resolver(IpWithWalledRight()), new FixtureFactResolver(RulesFactTestSupport.Options()));
+        var selector = new FactResolverSelector(RulesFactTestSupport.Options(ipAdapterEnabled: true), Resolver(IpWithWalledRight()), RulesFactTestSupport.FixtureReader());
 
         var result = await selector.ResolveAsync(RulesFactTestSupport.Request(WalledRight, RulesFactTestSupport.User()));
 
