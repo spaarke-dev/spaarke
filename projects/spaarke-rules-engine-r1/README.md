@@ -1,5 +1,7 @@
 # Spaarke Rules Engine R1
 
+> **Portfolio**: [Project #3932](https://github.com/spaarke-dev/spaarke/issues/3932) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#535](https://github.com/spaarke-dev/spaarke/issues/535) — _registered 2026-12-08 by /project-pipeline_
+
 > **Last Updated**: 2026-12-08
 >
 > **Status**: In Progress (initialized via `/project-pipeline`; tasks generated, execution not started)
