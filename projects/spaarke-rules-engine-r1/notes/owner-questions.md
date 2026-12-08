@@ -31,7 +31,6 @@
 | Q-105-2 | Step order enforced only where it matters (fiction placement, the one offset before other adjustments, roll last) | Strict schema order contradicts a valid example | same |
 | 300 | `sprk_event` confirmation-state options Pending / Confirmed / Corrected / Auto-created / Dismissed (option values are permanent once deployed); optional columns not added | — | `docs/data-model/sprk_event-related-tables.md` |
 | 204 | USPTO calendar covers 2015–2037 (2027+ provisional, statute-derived) because four golden scenarios compute 2029–2037 dates | Otherwise those return OutsideCalendarCoverage | `notes/task-204-calendars-content.md` |
-
 | Q-203-1 | Full migration: accept 1,537 of 1,734 automatic rules (88.6%) for R1; the 197 unconverted are a review backlog; IP asked to add missing codes (utility models outside CN/DE/FR/JP/KR, a Priority filing kind, route/kind values MG-16, fact names MG-04), then re-run. Not taken: dropping subtype tests the tool can't express (would fire on filings legacy excluded) | Unblocks packs; every draft stays draft until verified | `notes/task-203-migration-full.md`, `coverage-full.json` |
 
 ## C. Content and legal questions (needed before the relevant pack, not now)
