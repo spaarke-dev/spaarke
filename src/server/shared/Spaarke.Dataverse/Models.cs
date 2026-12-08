@@ -176,7 +176,7 @@ public class CreateDocumentRequest
     public Guid? RelatedServiceRequestId { get; set; }
 
     /// <summary>
-    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.2", written as
+    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.3", written as
     /// <c>sprk_sourcestandard</c> IN the create (spaarke-intake-pipeline-r1 task 015, NFR-09: every output records the pinned
     /// standard version). Null writes nothing. 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
     /// </summary>
