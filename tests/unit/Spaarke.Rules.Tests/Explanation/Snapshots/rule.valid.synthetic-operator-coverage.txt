@@ -1,0 +1,72 @@
+Rule XX-SYNTHETIC-OPERATOR-COVERAGE version 1
+Title: Synthetic: every operator and anchor kind
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. Synthetic schema example; no authority (SYNTHETIC), supports the rule in general
+
+Rule type: DeadlineFamily (a block of related Tasks created from one trigger)
+Domain: Docketing
+Applies to: offices EP; IP types PATENT
+Effective: from 1 Jan 2024, with no end date
+This version is chosen by the base date of the triggering Action
+
+When this rule applies:
+  It applies when the Action EP.PAT.COMMUNICATION.ISSUED is recorded and all of these hold:
+    - asset.claimCount is at least 1 and at most 15
+    - asset.parent.routeCode has no value
+
+Hit policy: Unique in the slot XX-SYNTHETIC: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Tasks created together as one block (6 members):
+  1. Member fictionResponse: Task type PAT.RESP.OA, Mandatory, closure group ALL.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Apply the notification fiction EPO.R126 of the EPO calendar
+      3. Add 4 months to the anchor date
+      4. Roll the date forward to the next open day of the EPO calendar
+  2. Member latestOfLink: Task type PAT.REVIEW.GENERAL, Recommended, closure group ALL.
+    Created: when the Action EP.PAT.SEARCH_REPORT.PUBLISHED is recorded; gate Confirm (a person confirms first)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the first date present of the asset date asset.dates.priority, else asset.dates.filing
+      2. Add the period parameter PCT.NATIONAL_PHASE_PERIOD (set per office) to the anchor date
+      3. Take the later of the date so far and the earliest date of related assets linked as PCT_PARENT plus 6 months (when it has no date, the rule cannot evaluate)
+      4. Roll the date forward to the next open day of the EPO calendar
+  3. Member anniversaryEom: Task type PAT.REVIEW.GENERAL, Optional, closure group ALL.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the asset date asset.dates.filing
+      2. Take the anniversary of the asset date asset.dates.filing (strict: true; a 29 February falls on 28 Feb)
+      3. Move the date to the last day of its month
+      4. Do not roll the date: it stays as computed
+  4. Member windowGrace: Task type PAT.REVIEW.GENERAL, Optional, closure group ALL.
+    Created: when member anniversaryEom is closed as Completed; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the completion date of member anniversaryEom
+      2. Open a window that opens 6 months before the anchor date; the window closes on the date this formula gives
+      3. Add a grace period of 6 months after the date so far
+      4. Roll the date forward to the next open day of the EPO calendar
+  5. Member ruleOutputShift: Task type PAT.REVIEW.GENERAL, Optional, closure group ALL.
+    Created: together with the block, when the trigger fires; gate Draft (prepared as a draft)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the rolled date of member target of rule XX-ORG-INTERNAL-TARGET
+      2. Move the date 1 day earlier
+      3. Take the earlier of the date so far and the asset date asset.dates.expiry (when it has no date, it is ignored)
+      4. Roll the date back to the previous open day of the EPO calendar
+  6. Member minusCap: Task type PAT.REVIEW.GENERAL, Optional, closure group ALL.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the computed (unrolled) due date of member fictionResponse
+      2. Subtract 14 days from the anchor date
+      3. Cap the date so far at the base date of the triggering Action (when it has no date, the rule cannot evaluate)
+      4. Do not roll the date: it stays as computed
+
+How the Tasks close:
+  - Group ALL: each member closes on its own; automatic closes use the gate Auto (applied without a person)

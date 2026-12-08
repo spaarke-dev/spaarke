@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
     <constraint source="project">The provenance panel is a side panel, not a modal (docs/standards/MODAL-DECISION-CRITERIA.md). Scope: RuleProvenancePanel.</constraint>
     <constraint source="project">Agree the host placement with IP 041 before building host-specific parts; record the agreement in the task notes. Scope: how and where the widget is hosted.</constraint>
     <constraint source="project">Projected items are visually distinct from actual Tasks and labelled "Projected" in text, not by colour alone. A manual Task's panel says "manual". Scope: timeline rendering.</constraint>

@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
     <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
     <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>
     <constraint source="project">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports enter the repo. Never open, read, list the contents of, or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files in that folder.</constraint>

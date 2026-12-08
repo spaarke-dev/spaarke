@@ -1,0 +1,84 @@
+using NodaTime;
+using Spaarke.Rules.Explanation;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Spaarke.Rules.Tests.Plans;
+using Xunit;
+
+namespace Spaarke.Rules.Tests.Explanation;
+
+/// <summary>
+/// One snapshot per intent kind (the nine kinds of design 8.1), the trace and plan renderings, and the data-driven roll sentence
+/// (FR-09, FR-27). Each intent is explained with its derivation block: rule stamp, tier, steps, facts and authorities.
+/// </summary>
+public class IntentSnapshotTests
+{
+    private const string Release = "2027.Q1";
+
+    public static IEnumerable<object[]> KindNames() => Enum.GetValues<IntentKind>().Select(kind => new object[] { kind.ToString() });
+
+    [Theory(DisplayName = "FR-09 snapshot: every intent kind is explained with its derivation")]
+    [MemberData(nameof(KindNames))]
+    public void ExplainIntent_EveryKind_MatchesItsSnapshot(string kindName)
+    {
+        var kind = Enum.Parse<IntentKind>(kindName);
+
+        var text = RuleExplainer.ExplainIntent(PlanSamples.Intent(kind), ContentAssurance.MigratedDraft, Release);
+
+        Snapshot.Assert("intent." + kindName, text);
+    }
+
+    [Fact(DisplayName = "FR-09 snapshot: a derivation trace on its own")]
+    public void ExplainTrace_FullTrace_MatchesItsSnapshot() =>
+        Snapshot.Assert("trace.full", RuleExplainer.ExplainTrace(PlanSamples.Trace(), ContentAssurance.HeliosDraft, Release));
+
+    [Fact(DisplayName = "FR-09 snapshot: a trace with a missing anchor, no release and no authority")]
+    public void ExplainTrace_MissingAnchorNoReleaseNoAuthority_MatchesItsSnapshot()
+    {
+        var trace = PlanSamples.Trace() with
+        {
+            Steps = [new TraceStep { Operator = "anchor", Argument = "action.baseDate|asset.dates.filing" }],
+            Facts = [],
+            Authorities = [],
+        };
+
+        Snapshot.Assert("trace.missing-anchor", RuleExplainer.ExplainTrace(trace, ContentAssurance.AuthoredDraft, release: null));
+    }
+
+    [Fact(DisplayName = "FR-09 snapshot: a whole plan, every intent kind and a diagnostic")]
+    public void ExplainPlan_FullPlan_MatchesItsSnapshot() =>
+        Snapshot.Assert("plan.full", RuleExplainer.ExplainPlan(PlanSamples.FullPlan(), _ => ContentAssurance.MigratedDraft));
+
+    [Fact(DisplayName = "FR-09 snapshot: a plan that decided nothing, with both diagnostic kinds")]
+    public void ExplainPlan_OnlyDiagnostics_MatchesItsSnapshot()
+    {
+        var plan = PlanSamples.Plan(
+            [],
+            [
+                new PlanDiagnostic { Kind = PlanDiagnosticKind.MissingFact, Message = "Cannot evaluate: asset.filingDate is missing.", RuleKey = "US-PAT-ISSUE-FEE", MemberKey = "fee", MissingFacts = ["asset.filingDate"] },
+                new PlanDiagnostic { Kind = PlanDiagnosticKind.HitPolicyConflict, Message = "Two Unique rules matched the slot.", RuleKey = "US-PAT-OA-NONFINAL", MissingFacts = [] },
+            ]) with { Release = null, CalendarVersions = [] };
+
+        Snapshot.Assert("plan.only-diagnostics", RuleExplainer.ExplainPlan(plan, _ => null));
+    }
+
+    [Fact(DisplayName = "FR-09 snapshot: a system Action, a supersede and a date field write")]
+    public void ExplainIntent_Variants_MatchTheirSnapshots()
+    {
+        var action = PlanSamples.Intent(IntentKind.CreateTask) as CreateTaskIntent ?? throw new InvalidOperationException();
+        var systemAction = action with
+        {
+            EventKind = PlanEventKind.SystemAction, TypeCode = "SYS.HAGUE.REFUSAL_PERIOD.LAPSED", DueDate = null, ComputedDate = null,
+            RollReason = null, FinalDueDate = null, BaseDate = new LocalDate(2027, 5, 3), BlockId = null, ClosureGroup = null,
+            TaskClass = null, CloseMode = null, Reminders = null,
+        };
+        var supersede = PlanSamples.Intent(IntentKind.CloseTask) as CloseTaskIntent ?? throw new InvalidOperationException();
+        supersede = supersede with { Disposition = CloseDisposition.Supersede, Outcome = null };
+        var codeWrite = PlanSamples.Intent(IntentKind.UpdateField) as UpdateFieldIntent ?? throw new InvalidOperationException();
+        codeWrite = codeWrite with { ValueKind = RuleValueKind.Code, DateValue = null, Value = RuleOutcomeValue.FromText("GRANTED"), Field = "asset.status.stageCode" };
+
+        Snapshot.Assert("intent.variant.system-action", RuleExplainer.ExplainIntent(systemAction, ContentAssurance.MigratedDraft, Release));
+        Snapshot.Assert("intent.variant.supersede", RuleExplainer.ExplainIntent(supersede, ContentAssurance.MigratedDraft, Release));
+        Snapshot.Assert("intent.variant.code-write", RuleExplainer.ExplainIntent(codeWrite, ContentAssurance.AuthoredDraft, Release));
+    }
+}

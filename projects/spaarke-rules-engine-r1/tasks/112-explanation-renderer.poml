@@ -4,7 +4,7 @@
     <title>Explanation renderer</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -99,7 +99,7 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Snapshot files live next to the tests; reviewing a snapshot change is part of review.</notes>
+  <notes>Snapshot files live next to the tests; reviewing a snapshot change is part of review. Done 2026-12-08: see projects/spaarke-rules-engine-r1/notes/task-112-explanation.md for decisions (ASCII tier label vs the em dash in 419, the tier and release are arguments, anniversary.strict echoed not interpreted, structured RollReason of 104 not yet rendered) and hand-offs.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

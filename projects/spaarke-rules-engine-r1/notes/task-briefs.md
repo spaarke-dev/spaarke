@@ -53,7 +53,7 @@ Each brief names the bundles it uses. A bundle's items are part of that brief's 
 ### CONTENT-COMMON: rule content, migration output, signal maps, calendars
 
 - **Constraints**:
-  - **Assurance.** Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft — not counsel-verified". Nothing is ever labelled `verified` in R1. Source: owner directive, spec A1. Scope: every file under `content/docketing/**`.
+  - **Assurance.** Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1. Source: owner directive, spec A1. Scope: every file under `content/docketing/**`.
   - **Inferred closures.** A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed. Source: design §12.1. Scope: rule content.
   - **Legacy data.**
     - Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`. Only generated draft rule JSON and reports go into the repo.
@@ -1105,7 +1105,7 @@ All A tasks use **CORE-COMMON**. They are `parallel-safe: true` because each own
 
 ## 112 — Explanation renderer
 
-- **Goal**: Render rules and derivation traces in controlled English. For example: "Due 3 months from the mailing date of the non-final rejection (12 Mar 2027) … rolled to Monday 15 Mar 2027 because 13–14 Mar are a weekend at the USPTO." Every rendering cites the rule key, version, release and sources, and shows the assurance tier ("draft — not counsel-verified").
+- **Goal**: Render rules and derivation traces in controlled English. For example: "Due 3 months from the mailing date of the non-final rejection (12 Mar 2027) … rolled to Monday 15 Mar 2027 because 13–14 Mar are a weekend at the USPTO." Every rendering cites the rule key, version, release and sources, and shows the assurance tier ("draft - not counsel-verified").
 - **FR/NFR**: FR-09.
 - **Files**: create `src/server/shared/Spaarke.Rules/Explanation/*.cs` and `tests/unit/Spaarke.Rules.Tests/Explanation/` (snapshot tests).
 - **Reference**: design §7.3; the 106 trace model.
@@ -1122,7 +1122,7 @@ All A tasks use **CORE-COMMON**. They are `parallel-safe: true` because each own
 - **Acceptance**:
   1. Every operator and rule type has a snapshot test.
   2. Every rendering includes the key, version, release, sources and tier.
-  3. A migrated-draft rule renders "draft — not counsel-verified".
+  3. A migrated-draft rule renders "draft - not counsel-verified".
   4. Output is byte-identical across runs.
   5. CORE-COMMON verify passes.
 - **Tier**: sonnet/high. **Rigor**: FULL. **Group**: W04a; parallel-safe true. **Deps**: 101, 106.
@@ -1397,7 +1397,7 @@ All A tasks use **CORE-COMMON**. They are `parallel-safe: true` because each own
   2. CLI `golden` passes 100% for `US/PAT`.
   3. `analyze` reports no error-severity findings for the area. Warnings are listed in the task notes.
   4. Every rule has at least one golden case.
-  5. Every rule shows "draft — not counsel-verified" in the explanation snapshot.
+  5. Every rule shows "draft - not counsel-verified" in the explanation snapshot.
   6. All five 004 blocks are present.
 - **Tier**: opus/high (legal content). **Rigor**: FULL. **Group**: W06b; parallel-safe true. **Deps**: 107, 108, 203, 204.
 
@@ -2447,7 +2447,7 @@ Every D task uses **BFF-COMMON** and runs at rigor **FULL**.
   - **Cost of doing nothing**: "where did this come from" has no answer (FR-27).
 - **Outputs**: the endpoints and tests.
 - **Acceptance**:
-  1. The provenance of an engine Task returns all the stamp fields and an explanation containing "draft — not counsel-verified".
+  1. The provenance of an engine Task returns all the stamp fields and an explanation containing "draft - not counsel-verified".
   2. A manual Task returns `source: manual` with no explanation.
   3. An unreadable Task returns 404.
   4. The report counts match the fixture.
@@ -2917,7 +2917,7 @@ Every F task uses **UI-COMMON** and runs at rigor **FULL**. Each has local unit 
 
 ## 601 — Right and family timeline with provenance panel
 
-- **Goal**: Add a timeline widget for a right or a family. It shows the actual Tasks and projected items (marked as such) and the possible next steps. A **provenance panel** opens from any Task and shows its rule key, version, release, the controlled-English explanation, the sources and the "draft — not counsel-verified" tier.
+- **Goal**: Add a timeline widget for a right or a family. It shows the actual Tasks and projected items (marked as such) and the possible next steps. A **provenance panel** opens from any Task and shows its rule key, version, release, the controlled-English explanation, the sources and the "draft - not counsel-verified" tier.
 - **FR/NFR**: FR-12, FR-27, FR-37, NFR-13.
 - **Files**: create `src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketTimelineWidget*.tsx` and `src/client/shared/Spaarke.UI.Components/src/components/RuleProvenancePanel/*`, plus tests; modify `register-workspace-widgets.ts` (one entry).
 - **Reference**: 419 and 420 endpoints; IP 041 (where IP right views host widgets).

@@ -1,0 +1,183 @@
+Outcome plan for the Action US.PAT.OA.NONFINAL.MAILED (Action id action-0001)
+As of: 8 Dec 2026
+Release: 2027.Q1
+Engine version: 1.0.0
+Calendars: USPTO 2027.1
+
+Outcomes (9), in the order they are applied:
+  1. CreateTask (member ssp)
+    Create the Task PAT.RESP.OA for member ssp, Mandatory, closure group response, block block-1
+      Close mode: quick (one-click close)
+      Due Monday 1 Mar 2027. Computed 28 Feb 2027, rolled to Monday 1 Mar 2027 because Sunday -> Monday.
+      Final due date (the statutory bar): 31 May 2027
+      Reminders: standard
+    Gate: Auto (applied without a person)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  2. CloseTask (member ssp)
+    Close the open Tasks of type PAT.RESP.OA as Completed
+    Gate: Confirm (a person confirms first)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  3. UpdateField (member ssp)
+    Set asset.dates.expiry to the date 1 May 2046
+    Gate: Auto (applied without a person)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  4. CreateRecord (member ssp)
+    Propose a new ip.right record with filing type US-PAT-CON, related to the parent as continuation
+    Gate: Confirm (a person confirms first)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  5. CreateFamilyMembers (member ssp)
+    Propose related records for the purpose pct-national-entry, one for each office, related as national-phase:
+      - EP with filing type EP-PAT-RP
+      - JP with filing type XX-PAT-NP
+    Gate: Confirm (a person confirms first)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  6. Notify (member ssp)
+    Notify the role docketing in the digest with the template deadline-created
+    Gate: Auto (applied without a person)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  7. EmailDraft (member ssp)
+    Prepare a draft email to the role client from the template client-report (external recipient: yes); it is never sent automatically, a person releases it
+    Gate: Draft (prepared as a draft)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  8. RaiseRenewal (member ssp)
+    Raise renewal period 4
+      Counted from 1 Jun 2022, due 1 Jun 2026
+      Grace ends 1 Dec 2026
+      Instructions are needed by 1 Apr 2026
+      The next renewal after this period is 1 Jun 2030
+    Gate: Confirm (a person confirms first)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+  9. HoldChange (member ssp)
+    Hold a recalculated change to dueDate for acceptance: now 2027-03-01, recalculated as 2027-03-02 (from the release 2027.Q2)
+      The value on the record is kept until a person accepts the change; it is never overwritten.
+    Gate: Confirm (a person confirms first)
+    Rule: US-PAT-OA-NONFINAL version 7
+    Release: 2027.Q1
+    Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 30 Nov 2026
+    Derivation:
+      1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+      2. Add 3 months: 28 Feb 2027
+      3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+    Facts read:
+      - action.baseDate = 2026-11-30
+      - asset.parent = (does not apply)
+    Sources: 1 authority cited
+      1. 35 U.S.C. 133 (35USC133)
+        Quote: "such period shall not be less than thirty days"
+
+Reasons nothing was decided (1):
+  1. Missing fact (rule US-PAT-ISSUE-FEE, member fee): Cannot evaluate: asset.filingDate is missing. Missing: asset.filingDate. No outcome is created for it.
