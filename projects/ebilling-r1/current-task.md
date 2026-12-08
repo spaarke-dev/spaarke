@@ -1,38 +1,56 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-07 later (121 done on dev; 197 merged; 198 PR #3886 open)
-> History: `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
+> **Last Updated:** 2026-12-08 (task 202 in progress in C:wt202; #3915 auto-merge waiting)
+> History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
 
 - "Continue with open work items that are available." Keep `notes/owner-testing-checklist.md` current.
 - The owner works over Remote Control. The closing message says what was done and what failed, plus the decisions needed, as questions with reply choices.
 
+
 ## Now — read first
 
-- **2026-12-07 data-onboarding-r1 (#3911) asked to extend `sprk_storedfile` (new parent `sprk_importbatch`, purpose Import report) and `ebilling-file-store.bicep` (container `onboarding-reports`).** Replied: acceptable with constraints (one parent lookup named after the table; register in StoredFileParentKind/ParentLookups/ContainerOf AND the reconciler or rule A deletes the rows; writes only via StoredFileService; parent Read gate; Consistency Strong; merge any lifecycle rule into the existing intake policy). They send us the PR for review. Owner informed in the closing message.
-- **ACTIVE 2026-12-06: Phase 3 of `notes/status-report-2026-12-06.md` §11 (owner "Yes, start Phase 3").**
-  - 3.2 DONE: `notes/issue-triage-2026-12-06.md` (083e5c8f55, cedafe2f8b). **Owner approved the classes 2026-12-06 ("Yes, as proposed"); applied the same day** (triage note "Owner decision" section): closed #1968 #1975 #1829; #2454 #1929 #2375 → next-round; #2901 commented as a release item; defer-issues.md flipped. STILL TO DO: **FIX-R1 PR (#1957 ribbon hide, #2641 retire SpendSnapshot job + close #1923, #2274 firm-visibility columns in the app-only refusal set)**, one PR after 121's PR, via task-execute (needs a task POML or an ad-hoc fix PR; FULL; ArchTests incl. InvoiceFamilyCoreLookupWriterGuard). #1973 waits on owner yes in uac-r2 + uac-r2 confirm. ISS-009 = owner Azure check.
-  - 3.4 DONE: `notes/deploy-readiness-112-136-153.md` (06ffb6aa29).
-  - 3.1 task 160 DONE: tests on work 1699a77f26 + 4ad2855c1f (TASK-INDEX ✅, POML completed); **PR #3805** (branch test/ebilling-160-coverage, worktree C:\wt160e, cherry-picked onto master f17c580edf; 744 filtered pass there) — CI pending; merge is the owner's. Do not push to that branch while it waits. NOTE C:\wt160 is ANOTHER project's worktree (task/wai-160-...), never touch it. Remove C:\wt160e with Remove-WorktreeSafe.ps1 after merge.
-  - 3.3 = task 163 first half (`notes/uat-script.md`) via task-execute — NOT started.
-  - When done: progress note on the status report §11 and tell the owner.
-- **NEXT ACTIONS (checkpoint 2026-12-07 late;):**
-  1. **Task 197: DONE.** #3848 merged 83275cbe7e (2026-12-07 06:33Z); POML/index/defer entries done; C:\wtfix1 removed. Reaches dev with uac-r2's next BFF candidate (checklist AJ).
-  2. **Task 121: DONE 2026-12-07** (#3818 1998176b89; dev live run done on the owner's "Yes, run on dev"; uac-r2 accepted the AFTER; record in notes/121 §5).
-  3. **Task 198: DONE.** PR #3886 merged 935a483025 (2026-12-07 15:39Z, owner "Yes, merge when green"); ontology-r1 PASS; #3832 closed; C:\wtfix2 removed. Reaches dev with uac-r2's next BFF candidate (checklist AK). **Next: task 199** (deps 198 + 165b met), worktree from origin/master.
-  3b. **TASK 199: PR #3906 AUTO-MERGE SET (owner "Yes, merge when green" 2026-12-07; merge commit; tip 9061901dc1).** Worktree C:\wtfix3, branch `fix/ebilling-rollup-refresh`. ontology-r1 PASS (incl. N1 re-check). Record: notes/199-rollup-refresh.md. Do NOT push to that branch. AFTER MERGE: POML 199 status completed + `<completion>` in metadata; TASK-INDEX row 199 ✅ with merge SHA (now "🔄 [PR #3906]"); checklist AL heading → MERGED (SHA); remove C:\wtfix3 via scripts/worktree/Remove-WorktreeSafe.ps1 -Path C:\wtfix3 -Force; portfolio #1850 Tasks Completed 196→197; tell uac-r2 the SHA for its next BFF candidate.
-  3c. **TASK 200 IN PROGRESS (owner "Yes, start 200" 2026-12-07; FULL, opus/high, directional).** Record-section PCF (Financials on Matter/Project). Worktree **C:\wt200**, branch `feat/ebilling-record-section-pcf` from master 3c611e76a2 (local commits only, not pushed).
-     - DONE: design note `notes/200-record-section-pcf.md` (ba8f595270): decision (a) extend RecordHeader with opt-in section properties (collapse, refresh, slot toggles), renderers 'percent' + 'timeline' (@spaarke/visuals BarChart), §11 table, risks. record-header-and-notepad-r2 has no live session (ListAgents 2026-12-07), so no hand-off wait. No open PR edits Matter/Project form XML.
-     - **PR #3915 OPEN** (feat/ebilling-record-section-pcf, tip 5aee49119f, pushed). Separate control `Spaarke.Records.RecordSection` 1.0.0 per the owner ruling 2026-12-07 ("Yes, separate control. The record header is just an example, nothing should be changed in it."). RecordHeader PCF byte-identical to master; shared lib additive only (HeaderToolbar collapse + disabledFocusable, Shell collapse, NumberField suffix, timelineSeries). Tests: RecordSection 108/108, shared 584/584, RecordHeader PCF 99/99; build:prod 868 KB (own 1 MB budget in pack.ps1). Opus adversarial review done, all F-findings fixed (valueKind removed; 404 also means no access; subgrid baseline at attach time). Checklist section AM; TASK-INDEX 200 = PR #3915.
-     - **STATE 2026-12-08 ~04:30Z:** #3915 tip 2cd0c4f4a9 (lint fix b9aae1cb6f + ChartThemeBridge 12a4023f65 + timeline wrap 2cd0c4f4a9), pushed, CI running, AUTO-MERGE SET 2026-12-08 on the owner's renewed go ("Yes, merge when green"). Do not push to the branch while it waits. VisualHost dark mode filed as ISS-066 #3921 (Type Bug). Task 199 DONE: #3906 merged 3b22ef8c0d, POML completed, TASK-INDEX ✅, checklist AL MERGED, C:\wtfix3 removed, portfolio Tasks Completed 197; uac-r2 told the SHA (next dev candidate). data-onboarding-r1 task 011 stored-file diff reviewed 2026-12-08: F1 `onboarding-reports` container missing from bicep (the reconciler's listing throws ContainerNotFound, so the whole job fails); they also need their own download route and ArchTests; waiting for their fix SHA, then re-check the fix diff only.
-     - Key rules: shared lib changes additive (existing hosts byte-identical render tests); Fluent tokens only; PCF imports deep dist paths; Refresh via @spaarke/auth authenticatedFetch to POST /api/finance/{matters|projects}/{id}/recalculate (no new endpoint); 403 → "You can't refresh these figures"; timeline renderer via @spaarke/visuals or shared renderers ("No timeline" when malformed); collapse state in localStorage per user/table/instance; form XML placement only if no other open task/PR edits the Matter/Project forms (else record XML for task 153); deploy via pcf-deploy (build:prod, version bump everywhere) — dev deploy needs the owner's go.
-  4. **New tasks (all 🔲, POMLs pushed):**
-     - 199 (EB-D-274): roll-up refresh after approve/cancel, plus remaining budget 0 when there is no budget row.
-     - 200 (EB-D-276): record-section PCF on the RecordHeader layout (toolbar with AI summary, Notepad, Refresh; layoutJson; title collapses the body; any table). It replaces the SubgridRollup scripts.
-     - 201 (EB-D-277): spend alerts read as the user via SignalReadService. ontology-r1's shape and conditions are in notes/201-finance-alerts.md; send it the design note before code.
-  5. **Filed:** ISS-065 #3859 (month buckets use UTC of a user-local date). ontology-r1: not affecting Signals; ours to own; a Date Only conversion needs the owner's OK. A narrator-prompt line about velocity was not needed (velocityBasis).
-  6. **Then:** task 163 first half (notes/uat-script.md); status report §11 progress note.
+- **ACTIVE: TASK 202 (EB-D-278, ISS-068 #3935; FULL, sonnet/high, directional).** It fixes To Do Generation Rule 4. The owner chose "Keep and fix" on 2026-12-08. uac-r2 agreed the same day, with conditions, recorded in `notes/202-todo-rule4.md`; we build it and uac-r2's gate reviews the PR.
+  - **Worktree C:\wt202**, branch `fix/ebilling-todo-rule4` from origin/master b7d4725341. Local and uncommitted.
+  - **Done:**
+    - `TodoGenerationService.cs`:
+      - Rule 4 reads the eBilling switch first, before any query.
+      - Invoice query uses `InvoiceStatusCodes` In Review.
+      - Batched approver read: Pending portions, then the stored N:N; a read fault counts the batch as failed and creates nothing.
+      - One `CreateTodoAsync` per approver with `assignedToContactId`; an empty set uses the default assignee once per invoice.
+      - New `TodoExistsAsync(Guid invoiceId, Guid? assignee)` overload: regarding invoice + title BeginsWith "Invoice Pending: " + assignee, with no status condition.
+      - Class doc updated. BFF build is clean.
+    - `TodoGenerationAssignedToTests.cs`:
+      - `CreateService(eventSourced, ebilling = true)` registers `IOptions<EbillingOptions>`.
+      - The constructor returns empty approval and N:N reads by default.
+      - Added 7 Rule 4 cases (same name, two approvers, existing in any status, fallback dedup shape, switch off, secure owner, approver read fault).
+  - **NEXT:**
+    1. Build the tests project and run them filtered: `--filter "FullyQualifiedName~TodoGeneration" -- xUnit.MaxParallelThreads=4`.
+    2. Then the ArchTests, filtered: RecordOwnerAssignmentCensus, InvoiceFamilyCoreLookupWriterGuard, ChildRowOwnershipBuilderGuard, WorkloadPlacementGuard.
+    3. Publish-size delta against a fresh master build at a short path.
+    4. One adversarial review (sonnet or opus; the brief forbids checkout or stash in the worktrees).
+    5. Commit, push, open the PR to master (the PR body carries the §11 answer for the TodoExistsAsync overload and the placement), and send uac-r2 the PR number.
+    6. The master merge needs the owner's go; dev comes with uac-r2's next candidate.
+  - **Item 4 is OPEN with the owner:** should an approver's Rule 4 to-do be closed once the invoice leaves In Review? It was asked in the last wrap-up. uac-r2 supports it, scoped: only Rule 4-generated open to-dos, state only, system work through the owned-child path. If the owner says yes, add it to 202, or as 202b if the PR is already open.
+- **PR #3915 (task 200):** auto-merge set at tip 2cd0c4f4a9 on the owner's renewed go. Do NOT push to it.
+  - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.
+  - Ask the owner for the dev deploy go (pcf-deploy, own solution, Import-SolutionScoped).
+  - Form placement on Matter and Project: the control is the only content of `tab_billing_section_financials` with showlabel false, and the two Matter SubgridRollup handlers are removed in the same change. Otherwise the form XML goes to task 153.
+  - UI test including dark mode; remove C:\wt200 via Remove-WorktreeSafe; POML 200 completed; portfolio +1; tell uac-r2.
+- **Filed today:**
+  - ISS-067 #3934: the invoice create builder is invisible to the owner census. Fix after data-onboarding-r1's master PR merges: const table name, ownerid refusal with a seeded proof, OwnerSeam entry, test callers, delete the baseline entry. Their baseline reason cites #3934.
+  - ISS-068 #3935: task 202.
+- **Peers:**
+  - data-onboarding-r1 sends its master PR number when it opens (it waits on their owner). We review the stored-file and census parts.
+  - rules-engine-r1 sends 302/303/304 PRs touching Services/Finance/Files, scripts/ebilling or the bicep module. Our review asked for purposes 100000005/6, two parent lookups registered in the contracts and the reconciler, the container on dev first, and the procedure-schema verify accepting 100000004.
+  - #3925 provisioning-r1 merge needs the owner's OK.
+- **Later:**
+  - Task 201: design note to ontology-r1 first.
+  - ISS-065 #3859; PR #3805 (owner's call).
+  - Task 163 first half; status report §11 note.
+  - AL testing after a uac-r2 candidate carrying 3b22ef8c0d.
+  - Checklists AJ and AK are live on dev for the owner.
 - **ACME "eBilling on" (owner 2026-12-01, relayed to provisioning-r1):** order sent (1.3.4.0 → file store + settings → CU resource/defaults/analyzers/role/endpoint → BFF → `Set-BffDecisionRecordReaderRole.ps1` → `Ebilling__Enabled=true` last → W5 `-Billing -WhatIf` then real). provisioning-r1 asked its owner: wire file store + CU into provisioning (closes #2232, #1915) or do them by hand on ACME. Each live step needs the owner's OK in provisioning-r1's session.
 - **Dev:** BFF 849ad73a4c live 2026-12-01 ~23:03Z (uac-r2; rollback f796f0f763). Theme work #3516 merged (e767345bdc, hide-until-hover scrollbar); uac-r2 rebuilds the listed pages/PCFs from it on the owner's go in its session. Not ebilling work.
 - **Delivered, close after owner checks:** ISS-060 #3363, DEF-073 #3364 (checklist AC); ISS-061 #3365, ISS-062 #3366 (AE, from a record form); DEF-074 #3367 (AD); DEF-070 #3124 (AA); AF and AG (right pane, firm step wording).

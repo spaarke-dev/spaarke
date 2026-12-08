@@ -50,7 +50,7 @@
       <file>.claude/constraints/jobs.md</file>
       <file>.claude/constraints/testing.md</file>
       <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
-      <file>.claude/adr/ADR-036-scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
       <file>docs/adr/ADR-038-testing-strategy.md</file>
       <file>projects/ebilling-r1/notes/202-todo-rule4.md</file>
     </files>
