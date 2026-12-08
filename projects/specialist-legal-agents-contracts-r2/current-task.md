@@ -31,7 +31,7 @@
 | Owner | Key Vault secret `Agent-Run-Header-Hash-Key` and app setting `AgentRuns__HeaderHashKey` (Key Vault reference); go for task 040 (DEV columns incl. `sprk_profilehash`) | 2026-12-08 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Agree the schema location `src/accelerators/core/schemas/agent-positions.schema.json` (closes 001); fix 66 joined seed positions (FR-12); confirm side intent; doc-check engines (024); renderer placement (014) | 2026-12-06, delivery unconfirmed |
 | intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | **Approve the task 010 member list; choose Action A or B; replan now or at 020** (notice-010); reply to the 011/013 notice | 2026-12-08, queued |
-| acclerator-r1 | Widen `edit-plan.schema.json` `review_basis.side` beyond mutual/disclosing/receiving, or keep NDA-only (notice-010 item 6) | 2026-12-08, delivered |
+| acclerator-r1 | Their PR widening `edit-plan.schema.json` `review_basis.side` to ten sides (answered 2026-12-08: widen; after NDA step-4 PR; owner go). Until it lands we omit `side` for non-NDA sides | 2026-12-08, answered |
 
 ## Open owner questions
 
