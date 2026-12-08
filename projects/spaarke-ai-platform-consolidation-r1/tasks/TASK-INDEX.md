@@ -18,7 +18,7 @@
 | 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | 🔲 [open] | none | Group A |
 | 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | 🔲 [open] | none | Group B |
 | 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | 🔲 [open] | none | Group B |
-| 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | gate: PR #3857 merged | — |
+| 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
@@ -63,7 +63,7 @@ Phase 1:
 
 Phase 2 / 2b (can run alongside Phase 1):
   Wave 4 (parallel, 3 agents): 020, 021, 025 — ArchTests guards; prereq: none — goal-eligible: YES (end state: ArchTests pass with must-fire and must-not-fire controls; build exits 0)
-  Gated: 026 (after PR #3857 merges), 027 (after the specialist positions schema merges) — goal-eligible: NO (gated, content-owner agreement)
+  Startable: 026 (PR #3857 merged 2026-12-08). Gated: 027 (after the specialist positions schema merges) — goal-eligible: NO (gated, content-owner agreement)
 
 Phase 3 / 4 and guard 022:
   Wave 5 (parallel, 4 agents): 022, 032, 033, 041 — goal-eligible: NO (032 deletes code with an escalation boundary; 033 needs the stamp check)
