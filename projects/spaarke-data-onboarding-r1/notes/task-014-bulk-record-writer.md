@@ -158,7 +158,7 @@ with no `ownerid` bind, `onboarding.owner_unbound`, and binds the owner as given
 - Task 015: implement `GetTableAdmission` from `RecordTableRules`, bind `ownerid` on Create rows (until then every Create is
   `owner_unbound`), and run the Update checks on the merged row (§2.7).
 - Task 063: roll back by the rows reported Created (K6a).
-- ebilling owner: name `InvoiceLifecycleService.cs` (computed-table baseline entry).
+- ebilling-r1 removes the `InvoiceLifecycleService.cs` baseline entry in one PR after ours merges: const table name, ownerid refusal, `OwnerSeam` entry (agreed 2026-12-08, coordination-log).
 - Rules engine (docket build): its `sprk_source` value (Engine = 5?) is not in task 012's choice; the writer stamps
   Migration only.
 - `RateCardImportService` onto this writer (POML `<extension>`).

@@ -233,3 +233,20 @@ All three amendments were checked in the text. uac-r2 agrees with the rowversion
 - **uac-r2:** the census review covers the Seam entry, the scanner fix, the send guard, the concurrent-edit seed and the `ComputedTableBaseline` entry. uac-r2 decides whether the baseline is acceptable or whether ebilling fixes the create first. Awaiting findings.
 - **field-mapping-r1:** after the scanner fix, Task 061 still does not see the writer, so 061 needs no edit. The Seam entry and the send guard cover the writer instead. The mapping/stamp shared-code guard comes in task 015.
 - **ebilling-r1:** asked to make the `InvoiceLifecycleService.cs` create census-visible and delete its baseline entry in the same change, or say whether it wants to fix it before our PR.
+
+## 2026-12-08 — ebilling-r1: InvoiceLifecycleService baseline stays in our PR
+
+The baseline entry stays in our PR. ebilling-r1 removes it in one PR right after ours merges; it has filed that follow-up on its side.
+
+Fixing it first does not work: naming the table makes the census see a `sprk_invoice` create, and that needs an `OwnerSeam` entry. Both that entry and the baseline removal live in our census file, which is not on master yet.
+
+ebilling's follow-up PR:
+- names the table via the const;
+- adds the ownerid refusal in `BuildInvoiceCreateRequest`, with a seeded proof;
+- fixes the callers that build without an owner;
+- adds `OwnerSeam("InvoiceLifecycleService.cs", "BuildInvoiceCreateRequest", Refusal)`;
+- deletes the baseline entry.
+
+No live gap meanwhile: the one caller is the persister, which refuses before the transaction when the owner is unresolved.
+
+**Owed:** our master PR number to ebilling-r1.
