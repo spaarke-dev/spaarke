@@ -317,6 +317,41 @@ Describe 'D-ON-23 amendment: a live run completes an existing person lookup that
     }
 }
 
+# The 2026-12-08 DEV apply created the batch table with the entity set Dataverse derives ('sprk_importbatchs'); the C#
+# StoredFileSchema pins 'sprk_importbatches'. The script now sets it, so a re-run corrects it.
+Describe 'entity set name: the batch table is addressed as sprk_importbatches' {
+    It 'a live run sets the derived name, and a second run finds nothing to do' {
+        $r = Invoke-AgainstFake 'DerivedEntitySet' -Runs 2
+        Get-RunExit $r 1 | Should Be '0'
+        $r.RunText[1] | Should Match 'CHANGED\s+sprk_importbatch entity set sprk_importbatchs -> sprk_importbatches'
+        Get-RunWrites $r 1 | Should Be '2'   # the table definition PUT, then the publish that follows any change
+        Get-RunExit $r 2 | Should Be '0'
+        Get-RunWrites $r 2 | Should Be '0'
+        $r.RunText[2] | Should Match 'skipped\s+sprk_importbatch entity set already sprk_importbatches'
+    }
+
+    It 'a dry run reports the change and writes nothing' {
+        $r = Invoke-AgainstFake 'DerivedEntitySet' -DryRun
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "WOULD SET entity set name of sprk_importbatch 'sprk_importbatchs' -> sprk_importbatches"
+    }
+
+    It '-VerifyOnly fails on the derived name and writes nothing (must-fire)' {
+        $r = Invoke-AgainstFake 'DerivedEntitySet' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match '- sprk_importbatch entity set'
+    }
+
+    It 'leaves a correct name alone (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok'
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'skipped\s+sprk_importbatch entity set already sprk_importbatches'
+    }
+}
+
 # D-242: after the DEV apply the SpaarkeMaster export carries everything; a customer stamp imports it and runs -VerifyOnly.
 Describe '-VerifyOnly (D-242): the customer stamp after the SpaarkeMaster export' {
     It 'passes on a complete world: exit 0, read calls only (must-not-fire)' {

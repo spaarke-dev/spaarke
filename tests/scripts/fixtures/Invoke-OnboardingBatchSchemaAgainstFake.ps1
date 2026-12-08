@@ -40,6 +40,8 @@
     MigrationOnReader     Ok, but the migration application user is a member of the reader profile.
     MissingColumn         Ok, but sprk_willraisecount does not exist.
     NoBaselining          Ok, but the status choice has only the ten original values.
+    DerivedEntitySet      Ok, but the batch table's entity set is the derived 'sprk_importbatchs' (the 2026-12-08 DEV apply): a live run
+                          sets it to 'sprk_importbatches'; -VerifyOnly reports it missing.
 
 .PARAMETER IncludeDecisionRecordLookup
     Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
@@ -64,7 +66,7 @@ param(
     [Parameter(Mandatory)][string]$ScriptPath,
     [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive', 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong',
         'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
-        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining')][string]$Scenario = 'Ok',
+        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
     [int]$Runs = 1,
     [switch]$DryRun,
@@ -163,6 +165,8 @@ if ($Scenario -eq 'WrongPermission') {
 if ($Scenario -eq 'MigrationOnWriter') { $global:FakeMembers['prof-writer'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
 if ($Scenario -eq 'MigrationOnReader') { $global:FakeMembers['prof-reader'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
 if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraisecount") }
+# The batch table's Web API entity set: what the C# pins, or (DerivedEntitySet) what Dataverse derives when the create sets none.
+$global:FakeBatchEntitySet = if ($Scenario -eq 'DerivedEntitySet') { 'sprk_importbatchs' } else { 'sprk_importbatches' }
 
 # The picklist options as value / label pairs (a local choice numbers 100000000.. in label order; the job type is 0..).
 foreach ($k in @($global:FakeAttrs.Keys)) {
@@ -210,6 +214,10 @@ function global:Invoke-RestMethod {
         elseif ($Method -eq 'PUT' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.LookupAttributeMetadata$") {
             $global:FakeAttrs["$($Matches[1]).$($Matches[2])"].Secured = [bool]$json.IsSecured
         }
+        # A table definition PUT (auditing, entity set name): the batch table's entity set takes the body's value.
+        elseif ($Method -eq 'PUT' -and $p -eq 'EntityDefinitions(meta-sprk_importbatch)') {
+            if ($json.EntitySetName) { $global:FakeBatchEntitySet = [string]$json.EntitySetName }
+        }
         # A field permission grant: refused (0x8004f508) unless the column is secured.
         elseif ($Method -eq 'POST' -and $p -eq 'fieldpermissions') {
             $a = $global:FakeAttrs["$($json.entityname).$($json.attributelogicalname)"]
@@ -252,7 +260,7 @@ function global:Invoke-RestMethod {
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)(\?.*)?$") {
         $t = $Matches[1]
         if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'systemuser') {
-            return [pscustomobject]@{ LogicalName = $t; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true }; MetadataId = "meta-$t"; EntitySetName = $(if ($t -eq 'sprk_importbatch') { 'sprk_importbatches' } else { "${t}s" }) }
+            return [pscustomobject]@{ LogicalName = $t; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true }; MetadataId = "meta-$t"; EntitySetName = $(if ($t -eq 'sprk_importbatch') { $global:FakeBatchEntitySet } else { "${t}s" }) }
         }
         New-FakeNotFound
     }

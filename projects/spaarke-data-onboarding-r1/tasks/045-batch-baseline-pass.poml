@@ -50,6 +50,7 @@
     <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (queue handler in the BFF: Signals and the writer live there, B2), publish-size delta, no new package.</constraint>
     <constraint source="ADR-038">Scope: tests. Fake evaluator, fake store, in-memory job submission; no live Service Bus or Dataverse.</constraint>
     <constraint source="ontology-r1 2026-12-08 (fail-open gap)">Scope: the pass's identity. The pass evaluates the not-flagged term under the BFF identity, so that identity must hold 012's Reader profile. Before any evaluation, the handler calls 041's fail-closed probe; while the column is unreadable or the probe faults, it refuses with `SIGNALS_DONTMONITOR_UNREADABLE`. It then marks the run failed with that code, writes no Signal and no counts, and leaves the batch in Baselining (no counts, so the confirm route stays closed). The handler never computes N or M with null flags.</constraint>
+    <constraint source="uac-r2 gate on 9efde5cd1c, finding 6">Scope: writing the pass result. Add one store method on `ImportBatchStore` that records the baseline pass (counts plus `sprk_baselinepasscompletedon`) conditional on the batch's row version, refusing when the row changed since the pass read it. Do not add a second writer of `sprk_importbatch`. The method takes only the pass columns; the store's per-move allow-list still governs every other column.</constraint>
   </constraints>
 
   <knowledge>

@@ -228,6 +228,32 @@ function Set-TableAudit([string]$Table) {
     $script:Changed.Add("$Table auditing"); Write-Host "  CHANGED  $Table auditing off -> on" -ForegroundColor Green
 }
 
+# The Web API entity set name: Dataverse derives it from the schema name ('sprk_importbatchs'), but the C# StoredFileSchema pins
+# $ExpectedBatchEntitySet. Read and, when different, set with a full PUT, as for auditing. Changing it is supported for a custom
+# table before any code uses it (Microsoft Learn, "Dataverse Web API service documents", entity set name). The 2026-12-08 DEV
+# apply created the table with the derived name; this step corrected it there. Customer stamps get the name from the solution.
+function Set-TableEntitySet([string]$Table, [string]$Expected) {
+    $path = "EntityDefinitions(LogicalName='$Table')"
+    $ent = Get-DvOrNull $path -Retries 4
+    if (-not $ent) {
+        if ($DryRun) { Write-Host "  WOULD SET entity set name of $Table -> $Expected (after the create)" -ForegroundColor Cyan; $script:Changed.Add("$Table entity set"); return }
+        throw "$Table was not found."
+    }
+    if ($ent.EntitySetName -ceq $Expected) { $script:Skipped.Add("$Table entity set"); Write-Host "  skipped  $Table entity set already $Expected" -ForegroundColor Yellow; return }
+    if ($DryRun) { $script:Changed.Add("$Table entity set"); Write-Host "  WOULD SET entity set name of $Table '$($ent.EntitySetName)' -> $Expected" -ForegroundColor Cyan; return }
+    $old = $ent.EntitySetName
+    $ent.EntitySetName = $Expected
+    Invoke-WhilePropagating { Invoke-Dv -Path "EntityDefinitions($($ent.MetadataId))" -Method PUT -Body $ent -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    $chk = $null
+    for ($i = 0; $i -lt 12; $i++) {
+        $chk = Get-DvOrNull "$path`?`$select=EntitySetName"
+        if ($chk -and $chk.EntitySetName -ceq $Expected) { break }
+        Start-Sleep -Seconds 5
+    }
+    if (-not $chk -or $chk.EntitySetName -cne $Expected) { throw "$Table entity set is still '$($chk.EntitySetName)' after the update." }
+    $script:Changed.Add("$Table entity set"); Write-Host "  CHANGED  $Table entity set $old -> $Expected" -ForegroundColor Green
+}
+
 # Options of a local picklist as "value=label" pairs.
 function Get-LocalOptions([string]$Table, [string]$Column) {
     $pk = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options,IsGlobal)" -Retries 2
@@ -568,6 +594,7 @@ try {
     Set-PrimaryNameLength $Batch 'sprk_name' 200
     Set-PrimaryNameRequired $Batch 'sprk_name'
     Set-TableAudit $Batch
+    Set-TableEntitySet $Batch $ExpectedBatchEntitySet
     Set-EbEntity $Batch
 
     Add-Column 'sprk_customerid' (New-StringDef 'sprk_CustomerId' 'Customer Id' 'The customerId (8 characters; docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md). An id only. Written by the BFF at batch creation.' 8) 'String'

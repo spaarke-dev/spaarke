@@ -43,3 +43,29 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile   # 2n
 ```
 
 Then confirm the printed `sprk_importbatch entity set:` equals `sprk_importbatches`. If it does not, fix `StoredFileSchema.ImportBatchEntitySet` and its test before any release. Then update `docs/data-model/sprk_importbatch.md` status from Draft to Current, TASK-INDEX row 011 to `✅ [done]` and the POML status to `complete`.
+
+## Live DEV apply (2026-12-08, owner OK in chat: "Yes, apply on DEV")
+
+Before-notice sent to ebilling-r1 (owner of `sprk_storedfile`) before the apply. Switches: `-IncludeStoredFile -IncludeDecisionRecordLookup`; no `-MigrationClientId` (the migration identity does not exist yet, task 021).
+
+1. **Dry run:** the first attempt stopped on a transient DNS error ("No such host is known") partway through the reads. The retry exited 0: 47 would-create, 6 would-change, no conflicts.
+2. **Live run 1:** exit 1. It created everything planned:
+   - the table and all columns, including the D-ON-23 columns;
+   - the four person lookups, secured, with writer 4/4/4 and reader 4/0/0;
+   - option 8 'Onboarding stage';
+   - option 100000004 'Import report';
+   - `sprk_processingjob.sprk_importbatch`;
+   - `sprk_storedfile.sprk_importbatch`, secured and granted;
+   - `sprk_decisionrecord.sprk_regardingimportbatch`, with the custom cascade.
+
+   Verify then failed on one item: the entity set was the derived `sprk_importbatchs`, while the C# `StoredFileSchema` pins `sprk_importbatches`. The script had verified the name but never set it.
+   **Deviation:** the C# constant was kept, and the script now sets the name. The new `Set-TableEntitySet` (a full PUT, as for auditing) is supported for a custom table before any code uses it (Microsoft Learn, "Dataverse Web API service documents", entity set name). Pester covers it with the `DerivedEntitySet` scenario: a live run sets it, a second run skips it, a dry run reports it, and `-VerifyOnly` fails on it.
+3. **Live run 2:** exit 0. `CHANGED sprk_importbatch entity set sprk_importbatchs -> sprk_importbatches`; Verify passed. Summary: created 0, changed 1, skipped 45.
+4. **Live run 3:** exit 0. "Nothing to create or change." Summary: created 0, changed 0, skipped 46.
+
+**Still open for 011:** step 6.5 (D-242).
+- Bring `sprk_importbatch` and the new columns and relationships into SpaarkeMaster on DEV, then export.
+- Replace the hand-written placeholder XML with the export, diffed, and note any differences in the PR.
+- The Ontology Service role's `prvAppendTosprk_ImportBatch` is a role change: it needs the owner's OK.
+
+**Edge-column probe (separate PR, branch `fix/bff-deploy-edge-column-probe`):** the read-only `-ProbeOnly` run against spaarkedev1 with a master build found all 162 edge columns on 35 tables present (exit 0).
