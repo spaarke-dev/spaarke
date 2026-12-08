@@ -68,3 +68,10 @@ Source: specialist-legal-agents-r1 (owner-resolved 2026-12-04; doc PR #3665). Re
 - **D6:** precedent and party matching gets one owner (not yet named). Related issues: #3656, #3657.
 - **Owner rule:** a specialist capability is built once with two doors, interactive (Copilot, Cowork) and automated (intake). "On behalf of attorney X" is an explicit input checked on the server.
 - Phase 2 sequencing waits on the owner's project plan.
+
+## 2026-12-08 — consolidation-r1 tasks 025, 026, 063 (shared-change notice)
+
+Agreed in principle, with constraints sent to consolidation-r1:
+- **025 (D7-2 engine image source guard):** the name-based copy rule fires on master (`projects/ebilling-r1/notes/spikes/extraction/probe.py` shares a name with the engine `probe.py`); asked for a content-identity rule, or excluding `projects/**`. Dockerfile lines 74 (engines), 75 (asset), 78 (our entrypoint) confirmed; no Dockerfile change. We confirm the final test text before merge.
+- **026 (D7-4 review-rule list):** after #3857. Must cover the replan Action and the seed rows too; no markers in our prompt without our prompt PR (re-seed + owner go). Only C2 items (#3536 fallback rule, house positions) start in the baseline. Rule ids are reusable for #3858.
+- **063 (runner core extraction):** gated on our Phase 1 close (029/018 still open) and sequenced after #3340. Intake types and constructors (`IntakeRunJobHandler`, `IntakeRunStore`) stay as intake's types over the core, because three suites construct the handler directly. Must keep RunIdFor determinism, the #3688 claim retry, no AI re-run on resume, terminal state written last, kill switches, untrusted completions, the #3519 status read and the #3353 redrive. Generic runs with no request need an ownership rule reviewed by uac-r2 (#3310). We review `notes/runner-extraction.md` before code and the PR before merge.
