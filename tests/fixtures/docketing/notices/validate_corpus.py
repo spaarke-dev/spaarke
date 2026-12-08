@@ -12,7 +12,13 @@ Checks:
   2. File name is {id}.json; positives sit in a folder named after their Action type code;
      negatives sit in _negatives/{negativeCategory}/; ids are unique.
   3. Every label span points at real text: part[start:end] equals span.text.
-  4. Dates, numbers and signals agree with their span text.
+  4. Dates, numbers and signals agree with their span text. For labelled fields the check follows the
+     value, not the field name: an ISO date value must equal the date in its span; an ISO-8601 duration
+     (P3M, P30D) must equal the count and unit in the span ("three months", "thirty (30) days"); a
+     numeric value or a list of numbers and claim ranges must equal the numbers and ranges in the span;
+     a group value "A:1-6" must have its range in the span. Enumerated codes (NO_REPLY, SECTION_8_15)
+     and the mark text are NOT compared: a code is a normalised name for a paraphrase, so it has no
+     verbatim text to compare, and the span quote check (3) is their only grounding check.
   5. Counts: at least 15 Action types with at least 8 positives each, and negatives are at
      least 20 percent of all items; every negative category is present.
   6. Synthetic guard: every address ends in .example; no phone-number or national-id shape.
@@ -32,6 +38,13 @@ SCHEMA_PATH = os.path.join(HERE, "labels.schema.json")
 MIN_TYPES = 15
 MIN_PER_TYPE = 8
 MIN_NEG_SHARE = 0.20
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirty": 30, "sixty": 60, "ninety": 90}
+UNITS = {"day": "D", "week": "W", "month": "M", "year": "Y"}
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+ISO_DURATION = re.compile(r"P(\d+)([DWMY])")
+NUM_TOKEN = re.compile(r"\d+(?:\.\d+)?(?:-\d+)?")
+GROUP_VALUE = re.compile(r"[A-Za-z0-9]+:(\d+-\d+)")
 MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
           "november", "december"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+)")
@@ -80,6 +93,49 @@ def normalise_number(text):
     t = re.sub(r"^US ", "", text.strip())
     t = re.sub(r" B[12]$", "", t)
     return re.sub(r"[^A-Za-z0-9]", "", t).upper()
+
+
+def parse_period(text):
+    """Return (count, unit letter) for "three months", "6 months", "thirty (30) days", else None."""
+    words = "|".join(NUMBER_WORDS)
+    m = re.search(r"\b(\d+|%s)\s*(?:\((\d+)\)\s*)?(day|week|month|year)s?\b" % words, text, re.IGNORECASE)
+    if not m:
+        return None
+    n = int(m[1]) if m[1].isdigit() else NUMBER_WORDS[m[1].lower()]
+    if m[2] and int(m[2]) != n:
+        return None
+    return n, UNITS[m[3].lower()]
+
+
+def check_field_value(name, value, span_text):
+    """Return an error text when a labelled value disagrees with its span text, else None."""
+    values = value if isinstance(value, list) else [value]
+    strs = [str(v) for v in values if not isinstance(v, bool)]
+    if len(strs) != len(values):
+        return None
+    if len(strs) == 1 and ISO_DATE.fullmatch(strs[0]):
+        try:
+            got = parse_date(span_text)
+        except ValueError:
+            got = None
+        return None if got == strs[0] else "date %s does not match span text %r (reads %s)" % (strs[0], span_text, got)
+    if len(strs) == 1 and ISO_DURATION.fullmatch(strs[0]):
+        m = ISO_DURATION.fullmatch(strs[0])
+        got = parse_period(span_text)
+        if got == (int(m[1]), m[2]):
+            return None
+        return "period %s does not match span text %r (reads %s)" % (strs[0], span_text, got)
+    if strs and all(re.fullmatch(NUM_TOKEN.pattern, v) for v in strs):
+        found = set(NUM_TOKEN.findall(re.sub(r"(?<=\d)\s+(?:through|thru|to)\s+(?=\d)", "-", span_text)))
+        if found == set(strs):
+            return None
+        return "number(s) %s do not match span text %r (reads %s)" % (sorted(strs), span_text, sorted(found))
+    groups = [GROUP_VALUE.fullmatch(v) for v in strs]
+    if strs and all(groups):
+        missing = [v for v, g in zip(strs, groups) if g[1] not in span_text]
+        if missing:
+            return "group(s) %s have no matching range in span text %r" % (missing, span_text)
+    return None
 
 
 def check_span(item, span, where, errors, fid):
@@ -160,8 +216,9 @@ def main():
                 if fld["name"] in names:
                     errors.append("%s: duplicate field %s" % (rel, fld["name"]))
                 names.add(fld["name"])
-                if fld["name"].endswith("Date") and parse_date(fld["span"]["text"]) != fld["value"]:
-                    errors.append("%s: field %s value %r does not match span text %r" % (rel, fld["name"], fld["value"], fld["span"]["text"]))
+                msg = check_field_value(fld["name"], fld["value"], fld["span"]["text"])
+                if msg:
+                    errors.append("%s: field %s: %s" % (rel, fld["name"], msg))
             am = label["assetMatch"]
             check_number(item, am, "assetMatch", errors, fid)
             for k in ("alternates", "distractors"):
