@@ -918,3 +918,15 @@ Task 168, owner questions Q1 and Q2 (asked 2026-10-28, explained in detail 2026-
 - **Why:** task 243's review found that the subject + time-window match takes an earlier same-subject message's id (send-bulk, fixed-subject system or registration mail). With the bounded retry this becomes systematic: the stamp fails on the `sprk_internetmessageid` alternate key, or replies thread to the wrong record.
 - **Scope:** an owner-approved exception to task 243's "no payload change beyond the id" constraint, limited to this tag. No new Graph permission (stop if one is needed). The retry stays bounded at 3 s per email.
 - **How (owner, 2026-11-30, "Tag in sendMail, verify on dev"):** the tag goes in the `sendMail` payload's message (on the reply path, on the existing draft PATCH, which Learn documents). Learn documents extended properties only on drafts and PATCH, which need delegated Mail.ReadWrite; dev's BFF app has only Mail.Read and Mail.Send consented. The owner accepted relying on the undocumented sendMail behaviour because it fails safe: a dropped tag means no id is stored (today's behaviour), never a wrong one; a refused tag (400) is retried once untagged, so it never fails the send (task 243 fix round 4). The dev check after deploy confirms it. Draft-then-send with Mail.ReadWrite was rejected.
+
+## D-240 — Migrated events are ignored by Signals only until their import batch is released (owner, 2026-12-07)
+
+- **Decision (owner, "Until release", ontology session):** Signals ignore rows of an unreleased onboarding import batch. Once the batch is released, migrated events (`sprk_event.sprk_source` = Migration) are evaluated like any other event.
+- **Why:** open future deadlines that are migrated in are real work the Do lane must show; ignoring them permanently would hide it.
+- **Conditions (ontology recommendation, adopted by spaarke-data-onboarding-r1, #3911):**
+  - The guard is one predicate in `PredicateCompiler`, with must-fire and must-not-fire tests.
+  - Historical or past events are imported closed, so a release raises no flood of Signals.
+  - The assignment email (`AssignTaskNotifier`) and the communications gate / Decision Record path skip Migration permanently.
+  - Migrated rows are written directly, never through filing or enrichment routes.
+  - Their `Services/Signals/**` PR comes to ontology for review.
+- **Related:** ISS-007 / #1381 (landing contract columns, delivered by onboarding task 012).
