@@ -44,6 +44,9 @@ Status: completed (see the POML `<status>`). Rigor FULL. Parity table: `notes/p1
 - Tests: `CommunicationPostSendTests` + `BudgetInquiryEmailFilingTests`: 91/91 pass (first run 3 failed: the harness's
   container resolver could not decide an attached source's container, so the copy step skipped; fixed in the harness with
   the same pointer world `OutboundAttachmentArchiveTests` uses).
+- Publish size (`dotnet publish -c Release`, zipped with Compress-Archive): master d2b48b089e 44,258,973 bytes (186 files);
+  this branch at a04d02c5ac 44,159,574 bytes (186 files). Delta -99 KB, which comes from master's 123 newer commits; this task
+  adds no package or file (source-only change). Under the 55 MB review line.
 - Regression sweep (`FullyQualifiedName~Communication|BudgetInquiry|AssignTask|Decision`): 7520 passed, 0 failed, 4 skipped.
 
 ## Test scope
