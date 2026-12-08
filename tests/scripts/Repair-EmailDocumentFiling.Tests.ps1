@@ -458,4 +458,31 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             $script:Full.ids.pendingByCommunication.$($script:C).createEntries | Should -Be 3
         }
     }
+
+    Context 'pending documents on a Restricted record (task 158 round 6 item 3, uac-r2)' {
+        BeforeEach {
+            # One run: a marked communication whose marker lists 3 pending documents, 1 filed to an effectively Restricted record
+            # and 1 whose records could not be read.
+            $marked = [ordered]@{ id = $script:C; skipped = 'marker'; markerPending = 'listed'; pending = 3; pendingOnSecure = 0
+                pendingOnSecureUnknown = 0; pendingOnRestricted = 1; pendingOnRestrictedUnknown = 1; createEntries = 0; targets = @()
+                stamp = @(); documents = @() }
+            $pending = [ordered]@{ documents = 3; createEntries = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0
+                pendingOnSecureLabel = 'pendingOnSecure (proxy: may over-count; a person may be needed)'; pendingOnRestricted = 1
+                pendingOnRestrictedUnknown = 1; pendingOnRestrictedLabel = 'pendingOnRestricted (proxy: may over-count; a person may be needed)'
+                overflowMarkers = 0; unreadableMarkers = 0 }
+            Initialize-Bff @((New-Result 'report' @($marked) $script:C $true @{ pending = $pending }))
+            Invoke-Script @{} | Out-Null
+            $script:Summary = Get-ChildItem $script:OutDir -Filter '*-summary.md' | Get-Content -Raw
+            $script:Full = Get-ChildItem $script:OutDir -Filter '*-full.json' | Get-Content -Raw | ConvertFrom-Json
+        }
+
+        It 'shows the labelled pendingOnRestricted sub-count and its not-known bucket in the summary and the full report' {
+            $script:Summary | Should -Match ([regex]::Escape('pendingOnRestricted (proxy: may over-count; a person may be needed): **1** (not known: 1)'))
+            $script:Full.counts.pendingInRetryMarkers.pendingOnRestricted | Should -Be 1
+            $script:Full.counts.pendingInRetryMarkers.pendingOnRestrictedUnknown | Should -Be 1
+            $script:Full.counts.pendingInRetryMarkers.pendingOnRestrictedLabel | Should -Be 'pendingOnRestricted (proxy: may over-count; a person may be needed)'
+            $script:Full.ids.pendingByCommunication.$($script:C).pendingOnRestricted | Should -Be 1
+            $script:Full.ids.pendingByCommunication.$($script:C).pendingOnRestrictedUnknown | Should -Be 1
+        }
+    }
 }

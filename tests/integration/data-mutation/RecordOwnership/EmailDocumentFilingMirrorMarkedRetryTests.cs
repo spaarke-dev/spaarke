@@ -12,8 +12,11 @@
 
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
 
@@ -202,5 +205,123 @@ public sealed class EmailDocumentFilingMirrorMarkedRetryTests
         outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
         Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter);
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Round 6 item 3 (uac-r2 ruling): a move with no person never takes a document off an effectively Restricted record — it
+    // waits for a person, as a secure exit does (held, Warning with the ids and sdap.restricted.exit_needs_person, still pending)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private static readonly Guid WorkAssignment = Guid.Parse("15415415-0000-4000-8000-0000000006a1");
+    private static readonly Guid ParentMatter = Guid.Parse("15415415-0000-4000-8000-0000000006a2");
+
+    private static Dictionary<string, object> AccessPermission(int value) =>
+        new() { ["sprk_accesspermission"] = new OptionSetValue(value) };
+
+    /// <summary>C on <see cref="NewMatter"/>; its .eml left pending on <see cref="WorkAssignment"/> (the marker's prior), a work
+    /// assignment of its own Standard filed under <see cref="ParentMatter"/> (whose own value is <paramref name="parentValue"/>).</summary>
+    private static EmailFilingMirrorWorld PendingOnAWorkAssignmentUnder(int parentValue)
+    {
+        var world = MarkedWorld(EmailDocumentFilingPendingMarker.Serialize(
+            FirstSet, [new EntityReference("sprk_workassignment", WorkAssignment)], [Eml]).Value!);
+        world.Directory.WithRecord("sprk_matter", ParentMatter, OwnershipDirectory.ChildBu, isSecure: false,
+            owningTeam: OwnershipDirectory.ChildTeam, extra: AccessPermission(parentValue));
+        world.Directory.WithRecord("sprk_workassignment", WorkAssignment, OwnershipDirectory.ChildBu, isSecure: false,
+            owningTeam: OwnershipDirectory.ChildTeam, extra: new Dictionary<string, object>
+            {
+                ["sprk_regardingmatter"] = MatterRef(ParentMatter),
+                ["sprk_accesspermission"] = new OptionSetValue(Standard),
+            });
+        world.EmlArchive(("sprk_workassignment", new EntityReference("sprk_workassignment", WorkAssignment)));
+        return world;
+    }
+
+    private static void ShouldBeHeldForAPerson(EmailFilingMirrorWorld world, EmailDocumentFilingMirror.MarkerRetryOutcome outcome, long version)
+    {
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.StillPending, "fails closed: unfinished, never cleared");
+        ShouldBeUntouched(world, Eml, version);
+        StoredMarker(world).Pending.Should().Contain(Eml, "still pending, for a person's pass");
+        world.MarkerWrites.Should().NotContain(w => w.Value == DBNull.Value);
+        var said = world.MirrorLog.Entries
+            .Where(e => e.Level == LogLevel.Warning && e.Message.Contains("was not re-filed")
+                        && e.Message.Contains(Eml.ToString()) && e.Message.Contains(CommunicationId.ToString()))
+            .ToList();
+        said.Should().NotBeEmpty("never silent: the case is found by the ids");
+        said.Should().OnlyContain(e => e.Message.Contains(EmailDocumentFilingMirror.RestrictedExitNeedsPersonReasonCode));
+    }
+
+    [Fact]
+    public async Task Round6_Item3_MustFire_APendingDocumentOnARestrictedMatter_IsHeldForAPerson_WithAWarning_AndStaysPending()
+    {
+        var world = MarkedWorld(MarkerOf([OldMatter], [Eml]));
+        world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        world.Directory.Update("sprk_matter", OldMatter, AccessPermission(Restricted));
+        var version = world.Directory.Version("sprk_document", Eml);
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        ShouldBeHeldForAPerson(world, outcome, version);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(OldMatter, "left on the Restricted matter");
+    }
+
+    [Fact]
+    public async Task Round6_Item3_MustFire_APendingDocumentOnARecordRestrictedOnlyThroughItsParent_IsHeldForAPerson()
+    {
+        var world = PendingOnAWorkAssignmentUnder(Restricted);
+        (await Sprk.Bff.Api.Infrastructure.ExternalAccess.EffectiveRootFlags.RestrictedThroughFilingAsync(
+                world.AppOnly.Object, NullLogger.Instance, "sprk_workassignment", WorkAssignment, CancellationToken.None))
+            .Should().BeTrue("the setup: its own value is Standard, its matter's Restricted");
+        var version = world.Directory.Version("sprk_document", Eml);
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        ShouldBeHeldForAPerson(world, outcome, version);
+        Held(world.Row(Eml), "sprk_workassignment").Should().Be(WorkAssignment);
+    }
+
+    [Fact]
+    public async Task Round6_Item3_FailClosed_WhenWhatTheRecordIsFiledUnderCannotBeRead_ThePendingDocumentIsHeld()
+    {
+        var world = PendingOnAWorkAssignmentUnder(Standard);
+        world.Directory.WithUnreadable("sprk_matter");
+        (await Sprk.Bff.Api.Infrastructure.ExternalAccess.EffectiveRootFlags.RestrictedThroughFilingAsync(
+                world.AppOnly.Object, NullLogger.Instance, "sprk_workassignment", WorkAssignment, CancellationToken.None))
+            .Should().BeNull("the setup: the filing read cannot answer");
+        var version = world.Directory.Version("sprk_document", Eml);
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        ShouldBeHeldForAPerson(world, outcome, version);
+    }
+
+    [Fact]
+    public async Task Round6_Item3_MustNotFire_APendingDocumentOnAnOrdinaryRecord_StillMovesWithNoPerson()
+    {
+        // Own Standard, and not Restricted through its filing (its matter is Standard): the retry moves it, as before.
+        var world = PendingOnAWorkAssignmentUnder(Standard);
+        world.Directory.Update("sprk_matter", OldMatter, AccessPermission(Standard));
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter);
+        Held(world.Row(Eml), "sprk_workassignment").Should().BeNull("moved off the ordinary work assignment");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        world.MirrorLog.Entries.Should().NotContain(e => e.Message.Contains(EmailDocumentFilingMirror.RestrictedExitNeedsPersonReasonCode));
+    }
+
+    [Fact]
+    public async Task Round6_Item3_APersonsReFile_OffARestrictedMatter_IsUnchanged_TheDocumentsFollowC()
+    {
+        // A person's pass is not held: pins today's behaviour (the .eml and the attachments follow C off the Restricted matter).
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Directory.Update("sprk_matter", OldMatter, AccessPermission(Restricted));
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(AccessRights.Read | AccessRights.AppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter);
+        Held(world.Row(Attachment), "sprk_matter").Should().Be(NewMatter);
+        world.MirrorLog.Entries.Should().NotContain(e => e.Message.Contains(EmailDocumentFilingMirror.RestrictedExitNeedsPersonReasonCode));
     }
 }

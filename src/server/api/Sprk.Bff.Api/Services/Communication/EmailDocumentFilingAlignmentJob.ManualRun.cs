@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/>): <c>mode</c>, <c>afterId</c>, <c>resumeAfter</c> (the last
 /// communication covered), <c>passComplete</c> (the listing ended before the cap), the C-level <c>skips</c>, the <c>stamp</c> and
 /// <c>backfill</c> totals, the <c>enrichment</c> totals with the definitions they use, the <c>pending</c> totals of the skipped
-/// communications' retry markers (task 158 round 5e item 2: the pending documents, and pendingOnSecure, a proxy), and <c>communications</c> with each
+/// communications' retry markers (task 158 round 5e item 2: the pending documents, and pendingOnSecure, a proxy; round 6 item 3: pendingOnRestricted, a proxy), and <c>communications</c> with each
 /// document's decision and findings. The caller loops <c>afterId</c> = <c>resumeAfter</c> until <c>passComplete</c>.</para>
 /// <para><b>The write switch</b> (<see cref="WritesEnabledKey"/> not <c>true</c>, #3876) also refuses an apply: the route answers 409, and the
 /// job fails an apply run that reaches it, so a stopped system is stopped for every writer of this job.</para>
@@ -48,6 +48,10 @@ public sealed partial class EmailDocumentFilingAlignmentJob
     /// <summary>Task 158 round 5e (item 2, uac-r2 option b, condition 2): the label of the pending-on-secure sub-count, as the report
     /// and the script show it.</summary>
     internal const string PendingOnSecureLabel = "pendingOnSecure (proxy: may over-count; a person may be needed)";
+
+    /// <summary>Task 158 round 6 (item 3, uac-r2): the label of the pending-on-Restricted sub-count, as the report and the script
+    /// show it.</summary>
+    internal const string PendingOnRestrictedLabel = "pendingOnRestricted (proxy: may over-count; a person may be needed)";
 
     /// <summary>The definitions the run's enrichment counts use, written into every result so a report is self-explanatory.</summary>
     internal static readonly IReadOnlyDictionary<string, string> Definitions = new Dictionary<string, string>
@@ -72,6 +76,12 @@ public sealed partial class EmailDocumentFilingAlignmentJob
             + "unreadable marker lists no documents: counted in overflowMarkers / unreadableMarkers. createEntries: the marker's "
             + "\"unfiled at create\" entries (documents created unfiled that the retry files), counted apart and never in "
             + "pendingOnSecure. Reads only.",
+        ["pendingOnRestricted"] = PendingOnRestrictedLabel + ". Of the pending documents a skipped communication's retry marker "
+            + "lists, those filed now to at least one effectively Restricted record: its own sprk_accesspermission ranks as "
+            + "Restricted, or it is Restricted through what it is filed under (the rule the BFF enforces). The */2 retry has no "
+            + "person, and a move with no person off such a record waits for a person, as a secure exit does; some may not need "
+            + "one (the move may keep them on that record). pendingOnRestrictedUnknown: the document's filing, or whether one of "
+            + "its records is Restricted, could not be read. Reads only.",
     };
 
     /// <summary>
@@ -218,6 +228,9 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                         pendingOnSecure = report.PendingOnSecure,
                         pendingOnSecureUnknown = report.PendingOnSecureUnknown,
                         pendingOnSecureLabel = PendingOnSecureLabel,
+                        pendingOnRestricted = report.PendingOnRestricted,
+                        pendingOnRestrictedUnknown = report.PendingOnRestrictedUnknown,
+                        pendingOnRestrictedLabel = PendingOnRestrictedLabel,
                         overflowMarkers = report.OverflowMarkers,
                         unreadableMarkers = report.UnreadableMarkers,
                     },
@@ -264,7 +277,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 var backfill = await mirror.BackfillAsync(communication.Id, apply, ct).ConfigureAwait(false);
                 var enriched = await enrichment.EnrichAsync(backfill, ct).ConfigureAwait(false);
                 var pendingOnSecure = await enrichment.PendingOnSecureAsync(backfill.MarkerPending, ct).ConfigureAwait(false);
-                report.Add(communication.Id, stamp, backfill, enriched, pendingOnSecure);
+                var pendingOnRestricted = await enrichment.PendingOnRestrictedAsync(backfill.MarkerPending, ct).ConfigureAwait(false);
+                report.Add(communication.Id, stamp, backfill, enriched, pendingOnSecure, pendingOnRestricted);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -275,7 +289,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 if (stamp is not null)
                 {
                     report.Add(communication.Id, stamp, new EmailDocumentBackfillResult { CommunicationId = communication.Id, Applied = apply },
-                        new Dictionary<Guid, EmailDocumentEnrichment>(), default);
+                        new Dictionary<Guid, EmailDocumentEnrichment>(), default, default);
                 }
 
                 _logger.LogWarning(ex, "{Prefix} Manual run: communication {CommunicationId} faulted and is counted as failed. correlationId={CorrelationId}",
@@ -349,6 +363,11 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public int PendingOnSecureUnknown { get; private set; }
 
+        // Task 158 round 6 (item 3): the proxy sub-count of pending documents filed to an effectively Restricted record.
+        public int PendingOnRestricted { get; private set; }
+
+        public int PendingOnRestrictedUnknown { get; private set; }
+
         // Task 158 round 5f (item 1): the markers' "unfiled at create" entries, apart from the pending documents.
         public int CreateEntries { get; private set; }
 
@@ -387,7 +406,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public void Add(
             Guid communicationId, ArchiveChildStampResult stamp, EmailDocumentBackfillResult backfill,
-            IReadOnlyDictionary<Guid, EmailDocumentEnrichment> enriched, PendingOnSecureCount pendingOnSecure)
+            IReadOnlyDictionary<Guid, EmailDocumentEnrichment> enriched, PendingOnSecureCount pendingOnSecure,
+            PendingOnRestrictedCount pendingOnRestricted)
         {
             Stamp.Add(stamp);
             if (stamp.Skipped == BackfillSkipReason.Submission)
@@ -433,6 +453,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                     PendingDocuments += backfill.MarkerPending.Count;
                     PendingOnSecure += pendingOnSecure.OnSecure;
                     PendingOnSecureUnknown += pendingOnSecure.Unknown;
+                    PendingOnRestricted += pendingOnRestricted.OnRestricted;
+                    PendingOnRestrictedUnknown += pendingOnRestricted.Unknown;
                     break;
                 case BackfillMarkerPending.Overflow:
                     OverflowMarkers++;
@@ -494,6 +516,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 pending = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? backfill.MarkerPending.Count : (int?)null,
                 pendingOnSecure = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.OnSecure : (int?)null,
                 pendingOnSecureUnknown = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.Unknown : (int?)null,
+                pendingOnRestricted = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnRestricted.OnRestricted : (int?)null,
+                pendingOnRestrictedUnknown = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnRestricted.Unknown : (int?)null,
                 createEntries = backfill.MarkerPendingState == BackfillMarkerPending.None ? (int?)null : backfill.MarkerCreateEntries,
                 targets = backfill.Targets.Select(t => new { column = t.Column, table = t.Table, record = t.RecordId }).ToArray(),
                 stamp = stamp.Documents.Select(d => new { id = d.DocumentId, outcome = Camel(d.Outcome) }).ToArray(),

@@ -26,7 +26,9 @@
     skipped and counted. For a communication skipped for its retry marker, the report counts the pending documents the marker
     lists, per communication and in total, and of them pendingOnSecure (proxy: may over-count; a person may be needed): those
     owned in the Secure Record business unit, which the scheduled retry (no person) may not be able to move (the BFF reads
-    them; nothing is written). A document saved under an .eml archive with no communication link is linked to its communication.
+    them; nothing is written), and pendingOnRestricted (proxy: may over-count; a person may be needed): those filed to an
+    effectively Restricted record, which the scheduled retry holds for a person. A document saved under an .eml archive with no
+    communication link is linked to its communication.
     A write can change the document's owner (a Secure team or the parents' team) and the file may move containers afterwards
     (the relocator moves it); the report counts both.
 
@@ -103,6 +105,8 @@ $Outcomes = 'filled', 'wouldFill', 'reshaped', 'wouldReshape', 'leftEqual', 'lef
 $WrittenOutcomes = 'filled', 'wouldFill', 'reshaped', 'wouldReshape'
 # Task 158 round 5e (item 2, uac-r2 option b): the label of the pending-on-secure sub-count, as the BFF names it.
 $PendingOnSecureLabel = 'pendingOnSecure (proxy: may over-count; a person may be needed)'
+# Task 158 round 6 (item 3, uac-r2): the label of the pending-on-Restricted sub-count, as the BFF names it.
+$PendingOnRestrictedLabel = 'pendingOnRestricted (proxy: may over-count; a person may be needed)'
 $TypedRootColumns = 'sprk_matter', 'sprk_project', 'sprk_workassignment', 'sprk_relatedmatter', 'sprk_relatedproject', 'sprk_relatedworkassignment'
 $SummaryColumns = 'sprk_matter', 'sprk_project', 'sprk_workassignment', 'sprk_invoice', 'sprk_relatedmatter', 'sprk_relatedproject',
     'sprk_relatedworkassignment', 'sprk_relatedinvoice', 'sprk_relatedevent', 'sprk_relatedorganization', 'sprk_relatedcontact',
@@ -213,7 +217,8 @@ function Merge-Runs($Runs) {
         enrichment = [ordered]@{ external = 0; externalUnknown = 0; restrictedTarget = 0; restrictedUnknown = 0
             crossSecureContainer = 0; willRelocate = 0; containerUndecided = 0; noFile = 0 }
         definitions = $null
-        pending = [ordered]@{ documents = 0; createEntries = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0; overflowMarkers = 0; unreadableMarkers = 0 }
+        pending = [ordered]@{ documents = 0; createEntries = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0; pendingOnRestricted = 0
+            pendingOnRestrictedUnknown = 0; overflowMarkers = 0; unreadableMarkers = 0 }
         pendingByCommunication = [ordered]@{}
         ids = [ordered]@{}
         stampIds = [ordered]@{}
@@ -256,6 +261,8 @@ function Merge-Runs($Runs) {
                     pending = Get-Prop $c 'pending'
                     pendingOnSecure = Get-Prop $c 'pendingOnSecure'
                     pendingOnSecureUnknown = Get-Prop $c 'pendingOnSecureUnknown'
+                    pendingOnRestricted = Get-Prop $c 'pendingOnRestricted'
+                    pendingOnRestrictedUnknown = Get-Prop $c 'pendingOnRestrictedUnknown'
                     createEntries = Get-Prop $c 'createEntries'
                 }
             }
@@ -317,6 +324,9 @@ function New-FullReport($M, [string] $Sha, [string] $Commit) {
                 pendingOnSecure = $M.pending.pendingOnSecure
                 pendingOnSecureLabel = $PendingOnSecureLabel
                 pendingOnSecureUnknown = $M.pending.pendingOnSecureUnknown
+                pendingOnRestricted = $M.pending.pendingOnRestricted
+                pendingOnRestrictedLabel = $PendingOnRestrictedLabel
+                pendingOnRestrictedUnknown = $M.pending.pendingOnRestrictedUnknown
                 overflowMarkers = $M.pending.overflowMarkers
                 unreadableMarkers = $M.pending.unreadableMarkers
             }
@@ -378,7 +388,7 @@ function New-Summary($M) {
     $lines.Add("- **Retry marker (task 154):** communications skipped, left to the scheduled retry: **$($M.skips.marker)**.")
     $perCommunication = @($M.pendingByCommunication.Values | Where-Object { $_.markerPending -eq 'listed' } | ForEach-Object { [int]$_.pending })
     $perText = if ($perCommunication.Count -gt 0) { $perCommunication -join ', ' } else { 'none' }
-    $lines.Add("- **Pending documents in those retry markers:** **$($M.pending.documents)** (per communication: $perText); $($PendingOnSecureLabel): **$($M.pending.pendingOnSecure)** (not known: $($M.pending.pendingOnSecureUnknown)); unfiled-at-create entries (documents created unfiled that the retry files; never in pendingOnSecure): **$($M.pending.createEntries)**. Markers that list no documents: overflow $($M.pending.overflowMarkers); unreadable $($M.pending.unreadableMarkers).")
+    $lines.Add("- **Pending documents in those retry markers:** **$($M.pending.documents)** (per communication: $perText); $($PendingOnSecureLabel): **$($M.pending.pendingOnSecure)** (not known: $($M.pending.pendingOnSecureUnknown)); $($PendingOnRestrictedLabel): **$($M.pending.pendingOnRestricted)** (not known: $($M.pending.pendingOnRestrictedUnknown)); unfiled-at-create entries (documents created unfiled that the retry files; never in pendingOnSecure): **$($M.pending.createEntries)**. Markers that list no documents: overflow $($M.pending.overflowMarkers); unreadable $($M.pending.unreadableMarkers).")
     $lines.Add("- **Fill empty only:** documents left because they are already filed elsewhere: **$($M.backfill.leftFiled)**; already aligned: **$($M.backfill.leftEqual)**; left in all: **$($M.backfill.leftFiled + $M.backfill.leftEqual)**.")
     $lines.Add("- **Hand-linked documents** (never written): **$($M.backfill.linkedOnly)**.")
     $lines.Add("- **Unconfirmed communications** (only Resolved is confirmed; nothing is written for any other status): Suggested **$($M.skips.suggested)**; Pending Review **$($M.skips.pendingReview)**; Unresolved **$($M.skips.unresolved)**; Ambiguous **$($M.skips.ambiguous)**; no status **$($M.skips.noStatus)**; another status value **$($M.skips.otherStatus)**.")

@@ -43,12 +43,23 @@ internal sealed record EmailDocumentEnrichment(
 /// to move them); <paramref name="Unknown"/>: their owner could not be read or the Secure Record unit could not be decided.</summary>
 internal readonly record struct PendingOnSecureCount(int OnSecure, int Unknown);
 
+/// <summary>Task 158 round 6 (item 3, uac-r2): the pending documents of one marked communication filed now to an effectively
+/// Restricted record (<see cref="EmailDocumentFilingMirror.EffectivelyRestrictedAsync"/>), which the no-person retry holds for a
+/// person (<paramref name="OnRestricted"/>: a proxy, it may over-count — the move may keep the document on that record);
+/// <paramref name="Unknown"/>: the document's filing, or whether one of its records is Restricted, could not be read.</summary>
+internal readonly record struct PendingOnRestrictedCount(int OnRestricted, int Unknown);
+
 /// <summary>The Dataverse reads the enrichment makes, as delegates so a test stands its own records behind them.</summary>
 /// <param name="SecureBusinessUnit">Task 158 round 5e (item 2): THE Secure Record business unit
 /// (<see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>); <see langword="null"/>: not composed, every pending
 /// document is counted as not known.</param>
 /// <param name="OwningBusinessUnitOfDocument">Task 158 round 5e (item 2): a document's <c>owningbusinessunit</c> (app-only, read
 /// only); <see langword="null"/>: not composed.</param>
+/// <param name="FiledRecordsOfDocument">Task 158 round 6 (item 3): the records a document is filed to now, through every filing
+/// link (<see cref="EmailDocumentFilingMirror.FiledRecordsOf"/>; app-only, read only); <see langword="null"/>: not composed.</param>
+/// <param name="EffectivelyRestricted">Task 158 round 6 (item 3): whether a record is effectively Restricted, THE mirror's own
+/// answer (<see cref="EmailDocumentFilingMirror.EffectivelyRestrictedAsync"/>; <see langword="null"/> answer: could not be read);
+/// <see langword="null"/>: not composed.</param>
 internal sealed record EmailDocumentEnrichmentSources(
     Func<ExternalGrantRootType, Guid, CancellationToken, Task<bool>> HasActiveGrantOnRoot,
     Func<Guid, CancellationToken, Task<Guid?>> RequesterOfServiceRequest,
@@ -56,7 +67,9 @@ internal sealed record EmailDocumentEnrichmentSources(
     Func<string, Guid, CancellationToken, Task<ContainerDecision>> ContainerOf,
     Func<string, Guid, CancellationToken, Task<int?>> AccessPermissionOf,
     Func<CancellationToken, Task<(Guid? Id, bool Ambiguous)>>? SecureBusinessUnit = null,
-    Func<Guid, CancellationToken, Task<Guid?>>? OwningBusinessUnitOfDocument = null)
+    Func<Guid, CancellationToken, Task<Guid?>>? OwningBusinessUnitOfDocument = null,
+    Func<Guid, CancellationToken, Task<IReadOnlySet<(string Table, Guid Id)>>>? FiledRecordsOfDocument = null,
+    Func<string, Guid, CancellationToken, Task<bool?>>? EffectivelyRestricted = null)
 {
     /// <summary>Task 158 round 5e (item 2): these sources with the two pending-owner reads through <paramref name="appOnly"/> (the
     /// BFF's own identity; reads only): the Secure Record unit by <see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>
@@ -75,6 +88,24 @@ internal sealed record EmailDocumentEnrichmentSources(
             },
         };
     }
+
+    /// <summary>Task 158 round 6 (item 3): these sources with the two pending-on-Restricted reads through <paramref name="appOnly"/>
+    /// (the BFF's own identity; reads only): a document's filing links, and THE mirror's effective-Restricted answer.</summary>
+    internal EmailDocumentEnrichmentSources WithPendingRestrictedReads(IGenericEntityService appOnly, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(appOnly);
+        ArgumentNullException.ThrowIfNull(logger);
+        return this with
+        {
+            FiledRecordsOfDocument = async (document, ct) =>
+            {
+                var row = await appOnly.RetrieveAsync("sprk_document", document, [.. EmailDocumentFilingMirror.FilingLinkColumns], ct)
+                    .ConfigureAwait(false);
+                return EmailDocumentFilingMirror.FiledRecordsOf(row);
+            },
+            EffectivelyRestricted = (table, id, ct) => EmailDocumentFilingMirror.EffectivelyRestrictedAsync(appOnly, logger, table, id, ct),
+        };
+    }
 }
 
 /// <summary>
@@ -91,9 +122,11 @@ internal sealed record EmailDocumentEnrichmentSources(
 /// system user), so holding an active grant IS what makes a contact external here. A document counts when ANY record its write sets
 /// — its governing record in the direct column or a record in a <c>sprk_related*</c> column — has such a path. An invoice, an event,
 /// an organization or a contact is no grant root and has none.</para>
-/// <para><b>Restricted.</b> The mirror and the document write path hold NO Restricted veto (a document filed to a Restricted record
-/// is written like any other; only <c>Follows</c> decides which documents move). The report only COUNTS the documents whose written
-/// records hold <c>sprk_accesspermission</c> = Restricted, as information.</para>
+/// <para><b>Restricted.</b> The mirror and the document write path hold NO Restricted veto on a TARGET (a document filed to a
+/// Restricted record is written like any other; only <c>Follows</c> decides which documents move). The report only COUNTS the
+/// documents whose written records hold <c>sprk_accesspermission</c> = Restricted, as information. A move with no person OFF an
+/// effectively Restricted record is held for a person (task 158 round 6 item 3); <see cref="PendingOnRestrictedAsync"/> counts
+/// the pending documents it may hold.</para>
 /// <para><b>Container.</b> The container the new filing belongs in is <c>RecordContainerResolver.ResolveForRecordAsync</c> over the
 /// records the write sets that are ownership parents (a secure one wins; two different secure ones are undecided; with none secure,
 /// the governing record's fallback container). It is compared with the document's current <c>sprk_graphdriveid</c>. The file itself is
@@ -114,6 +147,7 @@ internal sealed class EmailDocumentBackfillEnrichment
     private readonly Dictionary<Guid, Task<Read<bool>>> _externalByContact = new();
     private readonly Dictionary<(string Table, Guid Id), Task<Read<int?>>> _accessByRecord = new();
     private readonly Dictionary<(string Table, Guid Id), Task<Read<ContainerDecision>>> _containerByRecord = new();
+    private readonly Dictionary<(string Table, Guid Id), Task<Read<bool?>>> _restrictedByRecord = new();
     private Task<Read<(Guid? Id, bool Ambiguous)>>? _secureBusinessUnit;
 
     /// <summary>What one read answered: <paramref name="Known"/> false = it threw (logged), so nothing is known.</summary>
@@ -134,7 +168,8 @@ internal sealed class EmailDocumentBackfillEnrichment
         IGenericEntityService appOnly,
         IConfiguration configuration,
         ILogger<EmailDocumentBackfillEnrichment> logger)
-        : this(Production(dataverse, external, containers, appOnly).WithPendingOwnerReads(appOnly, configuration), logger)
+        : this(Production(dataverse, external, containers, appOnly).WithPendingOwnerReads(appOnly, configuration)
+            .WithPendingRestrictedReads(appOnly, logger), logger)
     {
     }
 
@@ -229,6 +264,65 @@ internal sealed class EmailDocumentBackfillEnrichment
         }
 
         return new PendingOnSecureCount(onSecure, unknown);
+    }
+
+    /// <summary>
+    /// Task 158 round 6 (item 3, uac-r2 ruling): of <paramref name="pending"/> (the documents a marked communication's retry marker
+    /// lists), how many are filed now to at least one effectively Restricted record — THE mirror's answer
+    /// (<see cref="EmailDocumentFilingMirror.EffectivelyRestrictedAsync"/>), read once per record per run. The no-person retry holds
+    /// a move off such a record for a person, so these may need one. A proxy: it may over-count (the move may keep the document on
+    /// that record). Reads only, app-only; nothing is written. A document whose filing cannot be read, or one with no Restricted
+    /// record but a record whose answer cannot be read, is counted <see cref="PendingOnRestrictedCount.Unknown"/>, never dropped
+    /// and never silently counted as Restricted. Never throws (cancellation aside).
+    /// </summary>
+    internal async Task<PendingOnRestrictedCount> PendingOnRestrictedAsync(IReadOnlyList<Guid> pending, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        if (pending.Count == 0)
+            return default;
+
+        if (_sources.FiledRecordsOfDocument is not { } filedRecordsOf || _sources.EffectivelyRestricted is not { } effectivelyRestricted)
+        {
+            _logger.LogWarning("Email-document backfill report: whether the pending documents are on a Restricted record is not read in "
+                + "this composition; {Count} reported as not known.", pending.Count);
+            return new PendingOnRestrictedCount(0, pending.Count);
+        }
+
+        var onRestricted = 0;
+        var unknown = 0;
+        foreach (var document in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            var filed = await ReadAsync(() => filedRecordsOf(document, ct), "filing", document).ConfigureAwait(false);
+            if (!filed.Known)
+            {
+                unknown++;
+                continue;
+            }
+
+            var restricted = false;
+            var notKnown = false;
+            foreach (var (table, id) in filed.Value)
+            {
+                var read = await Cached(_restrictedByRecord, (table, id), () => effectivelyRestricted(table, id, ct), "effective Restricted", id)
+                    .ConfigureAwait(false);
+                if (read.Known && read.Value == true)
+                {
+                    restricted = true;
+                    break;
+                }
+
+                if (!read.Known || read.Value is null)
+                    notKnown = true;
+            }
+
+            if (restricted)
+                onRestricted++;
+            else if (notKnown)
+                unknown++;
+        }
+
+        return new PendingOnRestrictedCount(onRestricted, unknown);
     }
 
     private static bool IsFillOrReshape(BackfillDocumentOutcome outcome) =>

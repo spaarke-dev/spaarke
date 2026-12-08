@@ -297,4 +297,43 @@ public sealed class EmailDocumentBackfillEnrichmentTests
 
         enriched[Doc1].Container.Should().Be(DocumentContainerFinding.NoFile);
     }
+
+    [Fact]
+    public async Task Round6_Item3_PendingOnRestricted_CountsADocumentOnARestrictedRecord_AndAnUnreadableAnswerAsNotKnown()
+    {
+        // Round 6 item 3 (uac-r2): Doc1 is filed to a Restricted matter (and an ordinary one); Doc2 only to the ordinary one; a third
+        // to a record whose answer could not be read (null), never counted as Restricted, never dropped. Each record is asked once.
+        var doc3 = Guid.NewGuid();
+        var unreadable = Guid.NewGuid();
+        var asked = new List<Guid>();
+        var filing = new Dictionary<Guid, IReadOnlySet<(string Table, Guid Id)>>
+        {
+            [Doc1] = new HashSet<(string, Guid)> { ("sprk_matter", Matter), ("sprk_matter", OtherMatter) },
+            [Doc2] = new HashSet<(string, Guid)> { ("sprk_matter", OtherMatter) },
+            [doc3] = new HashSet<(string, Guid)> { ("sprk_matter", OtherMatter), ("sprk_project", unreadable) },
+        };
+        var sources = new Reads().Sources with
+        {
+            FiledRecordsOfDocument = (document, _) => Task.FromResult(filing[document]),
+            EffectivelyRestricted = (_, id, _) =>
+            {
+                asked.Add(id);
+                return Task.FromResult<bool?>(id == Matter ? true : id == unreadable ? null : false);
+            },
+        };
+        var enrichment = new EmailDocumentBackfillEnrichment(sources, NullLogger<EmailDocumentBackfillEnrichment>.Instance);
+
+        var count = await enrichment.PendingOnRestrictedAsync([Doc1, Doc2, doc3], CancellationToken.None);
+
+        count.Should().Be(new PendingOnRestrictedCount(1, 1));
+        asked.Should().OnlyHaveUniqueItems("one read per record per run");
+    }
+
+    [Fact]
+    public async Task Round6_Item3_PendingOnRestricted_WithoutItsReads_CountsEveryPendingDocumentAsNotKnown()
+    {
+        var count = await Enrichment(new Reads()).PendingOnRestrictedAsync([Doc1, Doc2], CancellationToken.None);
+
+        count.Should().Be(new PendingOnRestrictedCount(0, 2), "never dropped");
+    }
 }

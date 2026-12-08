@@ -22,7 +22,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// THE per-document write (<see cref="WriteDocumentAsync"/>: task 159's core with no person, one update at the document's row
     /// version). Un-filing never loosens: no person, so the owner is kept (<see cref="UnfiledOwnership.KeepCreator"/>) and decided
     /// only through the resolver; its stored secure flag and Access Permission stay; a move off a SECURE record needs a person's
-    /// F3 rights, so it is held (a Warning with the ids and the code; the document stays, fail closed). No retry entry is written.
+    /// F3 rights, so it is held (a Warning with the ids and the code; the document stays, fail closed), and so is a move off an
+    /// effectively Restricted record (round 6 item 3). No retry entry is written.
     /// <see langword="true"/> when the document is off that filing (un-filed now, or filed to nothing already): its secure sharee
     /// sync is not run by the create. Never throws.
     /// </summary>
@@ -72,6 +73,14 @@ public sealed partial class EmailDocumentFilingMirror
                     _logger.LogWarning(
                         "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
                         + "created on its filing; the document stays on its secure record: un-filing it needs a person (the "
+                        + "re-file log gives the code).", communicationId, documentId);
+                    return false;
+                case DocumentWrite.HeldRestrictedExit:
+                    // Task 158 round 6 (item 3, uac-r2): a move with no person off an effectively Restricted record waits for a
+                    // person, as a secure exit does.
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                        + "created on its filing; the document stays on its Restricted record: un-filing it needs a person (the "
                         + "re-file log gives the code).", communicationId, documentId);
                     return false;
                 default:

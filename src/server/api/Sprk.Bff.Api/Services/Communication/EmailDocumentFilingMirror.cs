@@ -135,6 +135,10 @@ public sealed partial class EmailDocumentFilingMirror
     internal const string TargetUncheckedReason =
         "whether the caller may file the communication's email documents under its records could not be checked; nothing was written";
 
+    /// <summary>Task 158 round 6 (item 3, uac-r2): the code a move with no person logs when it would take a document off an
+    /// effectively Restricted record (<see cref="EffectivelyRestrictedAsync"/>): the move waits for a person, as a secure exit does.</summary>
+    internal const string RestrictedExitNeedsPersonReasonCode = "sdap.restricted.exit_needs_person";
+
     private const string CommunicationTable = "sprk_communication";
     private const string DocumentTable = "sprk_document";
     private const string DocumentEntitySet = "sprk_documents";
@@ -174,6 +178,10 @@ public sealed partial class EmailDocumentFilingMirror
         .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
         .Append((CanonicalDocumentColumn, DocumentTable))
         .ToArray();
+
+    /// <summary>Task 158 round 6 (item 3): the columns of every filing link (<see cref="FilingLinks"/>), for a reader that hands a
+    /// document row to <see cref="FiledRecordsOf"/> (the backfill report's pending-on-Restricted count).</summary>
+    internal static IReadOnlyList<string> FilingLinkColumns { get; } = FilingLinks.Select(l => l.Column).Distinct().ToArray();
 
     private static readonly string[] DocumentColumns = EmailDocumentFilingMap.OwnedColumns
         .Concat(FilingLinks.Select(l => l.Column))
@@ -683,6 +691,8 @@ public sealed partial class EmailDocumentFilingMirror
                         DocumentWrite.Written => fill ? BackfillDocumentOutcome.Filled : BackfillDocumentOutcome.Reshaped,
                         DocumentWrite.HeldSecureExit => BackfillDocumentOutcome.HeldSecureExit,
                         DocumentWrite.Conflict => BackfillDocumentOutcome.Conflict,
+                        // HeldRestrictedExit too, which a fill (filed to nothing) or a reshape (C's records kept) never meets: it
+                        // leaves no record.
                         _ => BackfillDocumentOutcome.Failed,
                     };
                     if (write == DocumentWrite.Written)
@@ -1388,6 +1398,11 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>The core refused a move out of a secure record because no person's F3 rights are available (nothing written).</summary>
         HeldSecureExit,
 
+        /// <summary>Task 158 round 6 (item 3, uac-r2): a move with no person would take the document off an effectively Restricted
+        /// record (<see cref="EffectivelyRestrictedAsync"/>, or one that could not be read): held for a person, as a secure exit is
+        /// (nothing written).</summary>
+        HeldRestrictedExit,
+
         /// <summary>The row version moved since the listing, or the core answered with an outcome this code does not recognise (a
         /// denial, another refusal): nothing written, never retried here (uac-r2's #3789 will add "record changed since the plan").</summary>
         Conflict,
@@ -1423,6 +1438,16 @@ public sealed partial class EmailDocumentFilingMirror
                 "Email-document mirror: the change to document {DocumentId} of communication {CommunicationId} was refused ({Code}); "
                 + "nothing was written.", document.Id, communicationId, refused.RefusalCode);
             return DocumentWrite.Failed;
+        }
+
+        // Task 158 round 6 (item 3, uac-r2 ruling): a move with no person never takes a document off an effectively Restricted
+        // record — it waits for a person, as a secure exit does (the core refuses that one below). Same Warning shape, its own code.
+        if (refiler is null && await LeavesRestrictedRecordAsync(document, changes).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "Email-document mirror: document {DocumentId} of communication {CommunicationId} was not re-filed ({Code}).",
+                document.Id, communicationId, RestrictedExitNeedsPersonReasonCode);
+            return DocumentWrite.HeldRestrictedExit;
         }
 
         try
@@ -1477,6 +1502,67 @@ public sealed partial class EmailDocumentFilingMirror
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Task 158 round 6 (item 3, uac-r2 ruling): whether <paramref name="changes"/> take <paramref name="document"/> off a record
+    /// (one it is filed to now through any filing link, <see cref="FiledRecordsOf"/>, and not after the change) that is
+    /// effectively Restricted (<see cref="EffectivelyRestrictedAsync"/>). A record whose answer could not be read counts as
+    /// Restricted (fail closed).
+    /// </summary>
+    private async Task<bool> LeavesRestrictedRecordAsync(Entity document, IReadOnlyDictionary<string, EntityReference?> changes)
+    {
+        var after = new HashSet<(string Table, Guid Id)>();
+        foreach (var (column, table) in FilingLinks)
+        {
+            var held = changes.TryGetValue(column, out var changed) ? changed : document.GetAttributeValue<EntityReference>(column);
+            if (held is not null && held.Id != Guid.Empty)
+                after.Add(PriorFiling.KeyOf(table, held.Id));
+        }
+
+        foreach (var (table, id) in FiledRecordsOf(document).Where(r => !after.Contains(r)))
+        {
+            if (await EffectivelyRestrictedAsync(_appOnly, _logger, table, id, CancellationToken.None).ConfigureAwait(false) ?? true)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Task 158 round 6 (item 3, uac-r2 ruling): whether <paramref name="table"/> <paramref name="recordId"/> is effectively
+    /// Restricted, by the rule the BFF enforces (owner round 84, #1478, #3705), in the shape provisioning reads it: its OWN
+    /// <c>sprk_accesspermission</c> ranks as Restricted (<see cref="InheritedAccessPermission.RanksAsRestricted"/>; read only on a
+    /// table that carries the column), or it is Restricted through what it is filed under
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.EffectiveRootFlags.RestrictedThroughFilingAsync"/>, the call
+    /// <c>SecureRootInheritance.IsRestrictedThroughFilingAsync</c> makes, over the app-only reader). <see langword="null"/> when
+    /// that could not be read: the mirror holds the move (fail closed), the backfill report counts it as not known. Reads only;
+    /// never throws a read fault.
+    /// </summary>
+    internal static async Task<bool?> EffectivelyRestrictedAsync(
+        IGenericEntityService appOnly, ILogger logger, string table, Guid recordId, CancellationToken ct)
+    {
+        if (InheritedAccessPermission.SourceCarriesColumn(table))
+        {
+            int? own;
+            try
+            {
+                var row = await appOnly.RetrieveAsync(table, recordId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+                own = row?.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Email-document mirror: the Access Permission of {Table} {RecordId} could not be read.",
+                    table, recordId);
+                return null;
+            }
+
+            if (InheritedAccessPermission.RanksAsRestricted(own))
+                return true;
+        }
+
+        return await Sprk.Bff.Api.Infrastructure.ExternalAccess.EffectiveRootFlags
+            .RestrictedThroughFilingAsync(appOnly, logger, table, recordId, ct).ConfigureAwait(false);
     }
 
     /// <summary>

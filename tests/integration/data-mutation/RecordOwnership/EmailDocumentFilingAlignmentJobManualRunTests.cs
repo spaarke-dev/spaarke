@@ -132,7 +132,9 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         if (pendingOwnerReads)
         {
             sources = sources.WithPendingOwnerReads(_world.AppOnly.Object, new ConfigurationBuilder().AddInMemoryCollection(
-                new Dictionary<string, string?> { ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName }).Build());
+                new Dictionary<string, string?> { ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName }).Build())
+                // Round 6 item 3: the pending-on-Restricted reads as production composes them (app-only, THE mirror's answer).
+                .WithPendingRestrictedReads(_world.AppOnly.Object, NullLogger.Instance);
         }
 
         var services = new ServiceCollection();
@@ -376,6 +378,49 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         c.GetProperty("pendingOnSecure").GetInt32().Should().Be(1);
         json.GetProperty("enrichment").GetProperty("definitions").GetProperty("pendingOnSecure").GetString()
             .Should().StartWith("pendingOnSecure (proxy: may over-count; a person may be needed)");
+    }
+
+    private static readonly Guid PendingOnARestrictedRecord = Guid.Parse("15415415-0000-4000-8000-000000000a21");
+    private static readonly Guid PendingOnAnOrdinaryRecord = Guid.Parse("15415415-0000-4000-8000-000000000a22");
+    private static readonly Guid PendingUnreadable = Guid.Parse("15415415-0000-4000-8000-000000000a23");
+
+    [Fact]
+    public async Task Round6_Item3_AMarkedC_CountsItsPendingDocumentsOnARestrictedRecord_AndAFailedReadAsNotKnown_ReadingOnly()
+    {
+        // Round 6 item 3 (uac-r2): a Resolved C skipped for its marker, which lists one pending document filed to a Restricted
+        // matter, one filed to an ordinary matter, and one whose filing cannot be read. The dry run counts 1 under the proxy label
+        // and 1 not known (a failed read is never dropped, and never counted as Restricted); nothing is written.
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)],
+            [PendingOnARestrictedRecord, PendingOnAnOrdinaryRecord, PendingUnreadable]).Value!;
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved)));
+        _world.Directory.Update("sprk_matter", OldMatter,
+            new Dictionary<string, object> { ["sprk_accesspermission"] = new OptionSetValue(Restricted) });
+        _world.Directory.WithRecord("sprk_document", PendingOnARestrictedRecord, OwnershipDirectory.ChildBu,
+            owningTeam: OwnershipDirectory.ChildTeam, extra: new Dictionary<string, object> { ["sprk_matter"] = MatterRef(OldMatter) });
+        _world.Directory.WithRecord("sprk_document", PendingOnAnOrdinaryRecord, OwnershipDirectory.ChildBu,
+            owningTeam: OwnershipDirectory.ChildTeam, extra: new Dictionary<string, object> { ["sprk_matter"] = MatterRef(NewMatter) });
+        _world.AppOnly
+            .Setup(e => e.RetrieveAsync("sprk_document", PendingUnreadable, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("test: the document cannot be read"));
+        var attempts = ThrowOnAnyWrite();
+
+        var (_, json) = await ManualAsync(NewJob(), mode: "report");
+
+        attempts.Should().BeEmpty("reads only: no document, no marker");
+        _world.MarkerWrites.Should().BeEmpty();
+        var pending = json.GetProperty("pending");
+        pending.GetProperty("documents").GetInt32().Should().Be(3);
+        pending.GetProperty("pendingOnRestricted").GetInt32().Should().Be(1, "the one filed to the Restricted matter");
+        pending.GetProperty("pendingOnRestrictedUnknown").GetInt32().Should().Be(1, "the one whose filing could not be read");
+        pending.GetProperty("pendingOnRestrictedLabel").GetString()
+            .Should().Be("pendingOnRestricted (proxy: may over-count; a person may be needed)");
+        var c = json.GetProperty("communications").EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == Before2);
+        c.GetProperty("pendingOnRestricted").GetInt32().Should().Be(1);
+        c.GetProperty("pendingOnRestrictedUnknown").GetInt32().Should().Be(1);
+        json.GetProperty("enrichment").GetProperty("definitions").GetProperty("pendingOnRestricted").GetString()
+            .Should().StartWith("pendingOnRestricted (proxy: may over-count; a person may be needed)");
     }
 
     [Fact]
