@@ -26,7 +26,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 004 | Migration spike steps 4–7: US blocks, cycles, US signal map, EP/PCT slice | 0 | 🔲 [open] | 001, 003 | W02b | true | opus / high | FULL | migration, backend | FR-11, FR-05, FR-29, FR-40 | startable after deps |
 | 005 | Migration spike steps 8–10: gap decisions, coverage, regression, note | 0 | 🔲 [open] | 002, 004 | W03c | true | opus / high | STANDARD | migration | FR-11, FR-40 | owner accepts schema gap decisions (schema v1 gate) |
 | 006 | Migration spike step 11: Excel report reconciliation | 0 | 🔲 [open] | 003 | blocked | true | sonnet / high | STANDARD | migration | FR-11 | **blocked**: owner supplies Excel report (U-10) |
-| 007 | NodaTime on .NET 10 check | 0 | 🔲 [open] | none | W01a | true | sonnet / high | STANDARD | backend, config | FR-02, NFR-11 | startable |
+| 007 | NodaTime on .NET 10 check | 0 | ✅ [done] | none | W01a | true | sonnet / high | STANDARD | backend, config | FR-02, NFR-11 | startable |
 | 008 | Todo-rules schema fit check | 0 | 🔲 [open] | 001 | W02b | true | sonnet / high | MINIMAL | backend | FR-40 | startable after 001 |
 | 009 | Policy-store fit and ontology agreement | 0 | 🔲 [open] | 001 | W02b | true | opus / high | STANDARD | dataverse | FR-13–15, FR-40 | ontology owner sign-off (U-06) |
 | 010 | Block-id decision and field-write inventory | 0 | ✅ [done] | none | W01a | true | sonnet / high | MINIMAL | dataverse, fields | FR-05, FR-17, FR-40 | startable; owner picks trust order (U-05) |
