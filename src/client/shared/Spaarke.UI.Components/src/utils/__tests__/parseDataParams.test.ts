@@ -42,6 +42,13 @@ describe('parseDataParams — a launch value is decoded exactly once', () => {
     expect(Object.keys(params).sort()).toEqual(['bffBaseUrl', 'entityId', 'entityType', 'recordName']);
   });
 
+  it('reads an envelope the launcher encoded whole before navigateTo (WorkspaceGrid, subgrid commands, search)', () => {
+    // `navigateTo({ data: encodeURIComponent(dataString) })`: the platform encodes the already-encoded string again.
+    const dataString = `entityType=sprk_matter&entityId=${ID}&recordName=${encodeURIComponent('Smith & Jones')}`;
+    const params = parseDataParams(`?data=${encodeURIComponent(encodeURIComponent(dataString))}`);
+    expect(params).toEqual({ entityType: 'sprk_matter', entityId: ID, recordName: 'Smith & Jones' });
+  });
+
   it('still reads a plain Xrm data envelope and raw URL parameters', () => {
     expect(parseDataParams('?data=mode%3Dedit%26id%3D42')).toEqual({ mode: 'edit', id: '42' });
     expect(parseDataParams('?documentId=abc-123&matterId=def-456')).toEqual({
