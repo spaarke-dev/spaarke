@@ -948,3 +948,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - A filed communication does not record its own narrowing. Only `sprk_document` does (D7). The stamp path and the reconciler keep a filed communication's value equal to its roots, so "the most restrictive of C's stored and inherited value" is the roots' value.
   - `ExternalDocumentNarrowing` covers the window before the reconciler resets a hand-set value.
   - Condition: every document 155 creates carries the link to C that the narrowing follows, set in the same create. Must-fire and must-not-fire tests.
+- **#3963 edge-column probe (79cc1ec5f5): CHANGES REQUESTED, 2026-12-08.**
+  - The design meets the condition 9 list.
+  - Fixes:
+    - (1) Query only the two Dataverse URL settings, not the full app-settings list.
+    - (2) `Deploy-Release.ps1` passes `-DataverseUrl` through, or every release target is shown to hold a plain URL.
+    - (3) Before merge, run `-ProbeOnly` on every target the script deploys to, the ACME demo first, so a sign-in gap isn't found mid-deploy.
+  - Dev's two URL settings are plain (checked kind only).
+  - Accepted known limit: the rollback path also runs the probe.
