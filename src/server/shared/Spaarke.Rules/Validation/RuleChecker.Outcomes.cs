@@ -1,0 +1,192 @@
+using Spaarke.Rules.Model;
+
+namespace Spaarke.Rules.Validation;
+
+// Typed outcomes (RV05x references, RV07x). Schema: $defs/outcome. Which outcome types a rule type may use is RV022 (header file);
+// reserved types are RV012 (markers). Here: each type's own patterns, gates, references and value rules.
+internal sealed partial class RuleChecker
+{
+    private void CheckOutcomes()
+    {
+        if (_doc.Outcomes is not { } outcomes || _doc.RuleType == RuleType.CycleSchedule)
+        {
+            return;
+        }
+
+        CheckCount(outcomes.Count, 1, 20, "/outcomes", "outcomes");
+        for (var i = 0; i < outcomes.Count; i++)
+        {
+            CheckOutcome(outcomes[i], Item("/outcomes", i));
+        }
+    }
+
+    private void CheckOutcome(RuleOutcome outcome, string pointer)
+    {
+        switch (outcome)
+        {
+            case CreateEventOutcome create:
+                ActionCode(create.ActionTypeCode, Child(pointer, "actionTypeCode"), "actionTypeCode");
+                break;
+
+            case CloseEventOutcome close:
+                CheckTaskTypes(close.TaskTypes, pointer);
+                if (close.CloseOutcome is not (ContentCompletionOutcome.Completed or ContentCompletionOutcome.NotApplicable))
+                {
+                    Error(
+                        DiagnosticCodes.NarrowedValueNotAllowed,
+                        Child(pointer, "closeOutcome"),
+                        "a CloseEvent outcome closes as Completed or NotApplicable, not " + close.CloseOutcome,
+                        close.CloseOutcome.ToString());
+                }
+
+                break;
+
+            case SupersedeEventOutcome supersede:
+                CheckTaskTypes(supersede.TaskTypes, pointer);
+                break;
+
+            case UpdateFieldOutcome update:
+                CheckUpdateField(update, pointer);
+                break;
+
+            case CreateRecordOutcome record:
+                RequireGate(record, ContentGate.Confirm, pointer, "CreateRecord");
+                Matches(record.RecordKind, ContentPatterns.Code, Child(pointer, "recordKind"), "recordKind");
+                if (record.FilingTypeCode is not null)
+                {
+                    Matches(record.FilingTypeCode, ContentPatterns.HyphenCode, Child(pointer, "filingTypeCode"), "filingTypeCode");
+                }
+
+                Matches(record.Relation, ContentPatterns.Code, Child(pointer, "relation"), "relation");
+                break;
+
+            case CreateFamilyMembersOutcome family:
+                CheckFamilyMembers(family, pointer);
+                break;
+
+            case NotifyOutcome notify:
+                Matches(notify.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
+                Matches(notify.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                break;
+
+            case EmailOutcome email:
+                RequireGate(email, ContentGate.Draft, pointer, "Email");
+                Matches(email.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
+                Matches(email.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                break;
+        }
+    }
+
+    private void RequireGate(RuleGatedOutcome outcome, ContentGate required, string pointer, string type)
+    {
+        if (outcome.Gate != required)
+        {
+            Error(
+                DiagnosticCodes.OutcomeGateInvalid,
+                Child(pointer, "gate"),
+                type + " outcomes have the " + required + " gate" + (required == ContentGate.Draft ? " (R1 sends no email without a human)" : " (a person confirms every created record)") + "; this one is " + outcome.Gate,
+                outcome.Gate.ToString());
+        }
+    }
+
+    private void CheckTaskTypes(IReadOnlyList<string> taskTypes, string pointer)
+    {
+        var listPointer = Child(pointer, "taskTypes");
+        CheckCount(taskTypes.Count, 1, 20, listPointer, "taskTypes");
+        CheckUnique(taskTypes, listPointer, "taskTypes");
+        for (var i = 0; i < taskTypes.Count; i++)
+        {
+            TaskCode(taskTypes[i], Item(listPointer, i), "taskType");
+        }
+    }
+
+    private void CheckUpdateField(UpdateFieldOutcome update, string pointer)
+    {
+        var fieldPointer = Child(pointer, "field");
+        if (Matches(update.Field, ValidationPatterns.FieldPath, fieldPointer, "field")
+            && Have("field allow-list", _ctx.UpdatableFields is not null, fieldPointer)
+            && !_ctx.UpdatableFields!.Contains(update.Field, StringComparer.Ordinal))
+        {
+            Error(DiagnosticCodes.FieldNotAllowed, fieldPointer, "field '" + update.Field + "' is not on the UpdateField allow-list (design 8.2)", update.Field);
+        }
+
+        if (update.ValueKind == RuleValueKind.Date)
+        {
+            if (update.Formula is null)
+            {
+                Error(DiagnosticCodes.UpdateFieldValueInvalid, Child(pointer, "formula"), "a date UpdateField is computed by a 'formula'");
+            }
+            else
+            {
+                CheckFormula(update.Formula, Child(pointer, "formula"));
+            }
+
+            if (update.Value is not null)
+            {
+                Error(DiagnosticCodes.UpdateFieldValueInvalid, Child(pointer, "value"), "a date UpdateField takes a 'formula', not a 'value'");
+            }
+
+            return;
+        }
+
+        if (update.Formula is not null)
+        {
+            Error(DiagnosticCodes.UpdateFieldValueInvalid, Child(pointer, "formula"), "only a date UpdateField takes a 'formula'");
+        }
+
+        if (update.Value is not { } value)
+        {
+            Error(DiagnosticCodes.UpdateFieldValueInvalid, Child(pointer, "value"), "a " + update.ValueKind.ToString().ToLowerInvariant() + " UpdateField takes a 'value'");
+            return;
+        }
+
+        var valuePointer = Child(pointer, "value");
+        switch (update.ValueKind)
+        {
+            case RuleValueKind.Code:
+                if (value.Text is null)
+                {
+                    Error(DiagnosticCodes.UpdateFieldValueInvalid, valuePointer, "a code UpdateField takes a code (a string)");
+                }
+                else
+                {
+                    Matches(value.Text, ContentPatterns.Code, valuePointer, "value");
+                }
+
+                break;
+            case RuleValueKind.Boolean when value.Boolean is null:
+                Error(DiagnosticCodes.UpdateFieldValueInvalid, valuePointer, "a boolean UpdateField takes true or false");
+                break;
+            case RuleValueKind.Integer when value.Integer is null:
+                Error(DiagnosticCodes.UpdateFieldValueInvalid, valuePointer, "an integer UpdateField takes an integer");
+                break;
+        }
+    }
+
+    private void CheckFamilyMembers(CreateFamilyMembersOutcome family, string pointer)
+    {
+        RequireGate(family, ContentGate.Confirm, pointer, "CreateFamilyMembers");
+        Matches(family.Purpose, ValidationPatterns.PurposeKey, Child(pointer, "purpose"), "purpose");
+
+        var sourcePointer = Child(pointer, "memberSource");
+        var source = CheckFactPath(family.MemberSource, sourcePointer, "memberSource");
+        if (source is not null && source.Type != CatalogFactType.CodeList)
+        {
+            Error(DiagnosticCodes.FactTypeMismatch, sourcePointer, "memberSource '" + family.MemberSource + "' lists the members, so it is a code list; it is " + FactTypeName(source.Type), family.MemberSource);
+        }
+
+        Matches(family.FilingTypeCode, ContentPatterns.HyphenCode, Child(pointer, "filingTypeCode"), "filingTypeCode");
+        Matches(family.Relation, ContentPatterns.Code, Child(pointer, "relation"), "relation");
+
+        if (family.FilingTypeOverrides is { } overrides)
+        {
+            var listPointer = Child(pointer, "filingTypeOverrides");
+            CheckCount(overrides.Count, 1, 50, listPointer, "filingTypeOverrides");
+            for (var i = 0; i < overrides.Count; i++)
+            {
+                Matches(overrides[i].Office, ValidationPatterns.OfficeCode, Child(Item(listPointer, i), "office"), "office");
+                Matches(overrides[i].FilingTypeCode, ContentPatterns.HyphenCode, Child(Item(listPointer, i), "filingTypeCode"), "filingTypeCode");
+            }
+        }
+    }
+}

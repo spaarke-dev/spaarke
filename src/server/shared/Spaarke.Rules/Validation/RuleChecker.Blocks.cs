@@ -1,0 +1,241 @@
+using Spaarke.Rules.Model;
+
+namespace Spaarke.Rules.Validation;
+
+// DeadlineFamily members and closure groups, Watch and CycleSchedule (RV05x references, RV06x). Schema: $defs/member, activation,
+// closingAction, blockClosingAction, closureGroup, watch, cycle.
+//
+// Not here, by design: chained memberDate anchors (SV-21), one terminal member per firstCompletes group, unclosable groups, loops
+// and overlap are static analysis (tasks 110 and 111). This pass checks that what a rule names exists and that each object obeys its
+// own conditional rules.
+internal sealed partial class RuleChecker
+{
+    private void CheckMembersAndGroups()
+    {
+        var members = _doc.Members;
+        var groups = _doc.ClosureGroups;
+
+        if (members is not null)
+        {
+            CheckCount(members.Count, 1, 20, "/members", "members");
+            for (var i = 0; i < members.Count; i++)
+            {
+                var keyPointer = Child(Item("/members", i), "key");
+                Matches(members[i].Key, ContentPatterns.MemberKey, keyPointer, "member key");
+                if (!_memberKeys.Add(members[i].Key))
+                {
+                    Error(DiagnosticCodes.DuplicateValue, keyPointer, "member key '" + members[i].Key + "' is used by more than one member", members[i].Key);
+                }
+            }
+        }
+
+        if (groups is not null)
+        {
+            CheckCount(groups.Count, 1, 10, "/closureGroups", "closureGroups");
+            for (var i = 0; i < groups.Count; i++)
+            {
+                var codePointer = Child(Item("/closureGroups", i), "code");
+                Matches(groups[i].Code, ValidationPatterns.GroupCode, codePointer, "closure group code");
+                if (!_groupCodes.Add(groups[i].Code))
+                {
+                    Error(DiagnosticCodes.DuplicateValue, codePointer, "closure group code '" + groups[i].Code + "' is used by more than one group", groups[i].Code);
+                }
+            }
+        }
+
+        for (var i = 0; members is not null && i < members.Count; i++)
+        {
+            CheckMember(members[i], Item("/members", i));
+        }
+
+        for (var i = 0; groups is not null && i < groups.Count; i++)
+        {
+            CheckClosureGroup(groups[i], Item("/closureGroups", i));
+        }
+
+        if (_doc.BlockClosingActions is { } blockClosing)
+        {
+            CheckCount(blockClosing.Count, 1, 10, "/blockClosingActions", "blockClosingActions");
+            for (var i = 0; i < blockClosing.Count; i++)
+            {
+                var pointer = Item("/blockClosingActions", i);
+                ActionCode(blockClosing[i].ActionTypeCode, Child(pointer, "actionTypeCode"), "actionTypeCode");
+                if (blockClosing[i].CloseOutcome is not (ContentCompletionOutcome.Completed or ContentCompletionOutcome.NotApplicable))
+                {
+                    Error(
+                        DiagnosticCodes.NarrowedValueNotAllowed,
+                        Child(pointer, "closeOutcome"),
+                        "a block-closing Action closes as Completed or NotApplicable, not " + blockClosing[i].CloseOutcome,
+                        blockClosing[i].CloseOutcome.ToString());
+                }
+            }
+        }
+    }
+
+    private void CheckMember(RuleTaskMember member, string pointer)
+    {
+        TaskCode(member.TaskType, Child(pointer, "taskType"), "taskType");
+
+        var groupPointer = Child(pointer, "closureGroup");
+        if (Matches(member.ClosureGroup, ValidationPatterns.GroupCode, groupPointer, "closureGroup")
+            && _doc.ClosureGroups is not null
+            && !_groupCodes.Contains(member.ClosureGroup))
+        {
+            Error(DiagnosticCodes.UnknownClosureGroup, groupPointer, "closureGroup '" + member.ClosureGroup + "' is not a closure group of this rule", member.ClosureGroup);
+        }
+
+        CheckDecisionFlow(member.CloseMode == ContentCloseMode.Decision, member.DecisionFlow, Child(pointer, "decisionFlow"));
+        CheckActivation(member.Activation, Child(pointer, "activation"));
+        CheckFormula(member.Formula, Child(pointer, "formula"));
+
+        if (member.FinalDueMember is not null)
+        {
+            MemberRef(member.FinalDueMember, Child(pointer, "finalDueMember"), "finalDueMember");
+        }
+
+        if (member.Reminders is not null)
+        {
+            ReminderSet(member.Reminders, Child(pointer, "reminders"));
+        }
+    }
+
+    /// <summary>A decision close takes a decision flow, and only a decision close does.</summary>
+    private void CheckDecisionFlow(bool isDecision, string? flow, string flowPointer)
+    {
+        if (isDecision && flow is null)
+        {
+            Error(DiagnosticCodes.DecisionFlowMismatch, flowPointer, "a decision close names its guided flow in 'decisionFlow'");
+        }
+        else if (!isDecision && flow is not null)
+        {
+            Error(DiagnosticCodes.DecisionFlowMismatch, flowPointer, "'decisionFlow' is only for a decision close", flow);
+        }
+        else if (flow is not null)
+        {
+            Matches(flow, ContentPatterns.Code, flowPointer, "decisionFlow");
+        }
+    }
+
+    private void CheckActivation(RuleActivation activation, string pointer)
+    {
+        switch (activation)
+        {
+            case ActionActivation action:
+                ActionCode(action.ActionTypeCode, Child(pointer, "actionTypeCode"), "activation actionTypeCode");
+                break;
+            case MissedActivation missed:
+                MemberRef(missed.Member, Child(pointer, "member"), "activation member");
+                break;
+            case OutcomeActivation outcome:
+                MemberRef(outcome.Member, Child(pointer, "member"), "activation member");
+                break;
+        }
+    }
+
+    private void CheckClosureGroup(RuleClosureGroup group, string pointer)
+    {
+        if (group.CloseGate is not (ContentGate.Auto or ContentGate.Confirm))
+        {
+            Error(
+                DiagnosticCodes.NarrowedValueNotAllowed,
+                Child(pointer, "closeGate"),
+                "the gate on the automatic closes of a group is Auto or Confirm, not " + group.CloseGate,
+                group.CloseGate.ToString());
+        }
+
+        if (group.Policy == RuleClosurePolicy.ClosedByAction && (group.ClosingActions is null || group.ClosingActions.Count == 0))
+        {
+            Error(DiagnosticCodes.ClosureGroupInvalid, Child(pointer, "closingActions"), "a closedByAction group lists the Actions that close it in 'closingActions'");
+        }
+
+        if (group.Reviewed && !group.Inferred)
+        {
+            Error(DiagnosticCodes.ClosureGroupInvalid, Child(pointer, "reviewed"), "'reviewed' confirms an inferred group; this group is not 'inferred'");
+        }
+
+        if (group.Inferred && !group.Reviewed && group.CloseGate != ContentGate.Confirm)
+        {
+            Error(DiagnosticCodes.ClosureGroupInvalid, Child(pointer, "closeGate"), "an inferred group nobody has reviewed closes in Confirm mode (design 12.1)", group.CloseGate.ToString());
+        }
+
+        if (group.ClosingActions is not { } closing)
+        {
+            return;
+        }
+
+        var closingPointer = Child(pointer, "closingActions");
+        CheckCount(closing.Count, 1, 10, closingPointer, "closingActions");
+        for (var i = 0; i < closing.Count; i++)
+        {
+            var itemPointer = Item(closingPointer, i);
+            var action = closing[i];
+            ActionCode(action.ActionTypeCode, Child(itemPointer, "actionTypeCode"), "closing actionTypeCode");
+
+            if (action.CloseOutcome is not (ContentCompletionOutcome.Completed or ContentCompletionOutcome.NotApplicable or ContentCompletionOutcome.Extended))
+            {
+                Error(
+                    DiagnosticCodes.NarrowedValueNotAllowed,
+                    Child(itemPointer, "closeOutcome"),
+                    "a closing Action closes as Completed, NotApplicable or Extended, not " + action.CloseOutcome,
+                    action.CloseOutcome.ToString());
+            }
+
+            if (action.CloseOutcome == ContentCompletionOutcome.Extended && action.Target != RuleClosingTarget.EarliestOpen)
+            {
+                Error(DiagnosticCodes.ClosureGroupInvalid, Child(itemPointer, "target"), "an Extended close targets earliestOpen: the current tier closes and the next becomes the working date", action.Target.ToString());
+            }
+        }
+    }
+
+    private void CheckWatch(RuleWatch watch)
+    {
+        TaskCode(watch.TaskType, "/watch/taskType", "watch taskType");
+
+        if (watch.CloseMode == ContentCloseMode.Decision)
+        {
+            Error(DiagnosticCodes.NarrowedValueNotAllowed, "/watch/closeMode", "a watch closes quick or confirm, not decision", watch.CloseMode.ToString());
+        }
+
+        CheckFormula(watch.Formula, "/watch/formula");
+
+        CheckCount(watch.ConfirmingActions.Count, 1, 10, "/watch/confirmingActions", "confirmingActions");
+        CheckUnique(watch.ConfirmingActions, "/watch/confirmingActions", "confirmingActions");
+        for (var i = 0; i < watch.ConfirmingActions.Count; i++)
+        {
+            ActionCode(watch.ConfirmingActions[i], Item("/watch/confirmingActions", i), "confirming Action");
+        }
+
+        if (watch.LapseAction is not null)
+        {
+            ActionCode(watch.LapseAction, "/watch/lapseAction", "lapseAction");
+        }
+
+        if (watch.Reminders is not null)
+        {
+            ReminderSet(watch.Reminders, "/watch/reminders");
+        }
+    }
+
+    /// <summary>
+    /// The cycle's own conditions (one of period or instalments, a stop, the instruction fields, decisionFlow, the roll calendar) are
+    /// checked while loading it (<see cref="ParametersCycleScheduleLoader"/>); here only what it refers to is checked.
+    /// </summary>
+    private void CheckCycle(ParametersCycleSchedule cycle)
+    {
+        TaskCode(cycle.DueTaskType, "/cycle/dueTaskType", "dueTaskType");
+        if (cycle.InstructionTaskType is not null)
+        {
+            TaskCode(cycle.InstructionTaskType, "/cycle/instructionTaskType", "instructionTaskType");
+        }
+
+        if (cycle.Roll.Calendar is not null)
+        {
+            CalendarId(cycle.Roll.Calendar, "/cycle/roll/calendar");
+        }
+
+        if (cycle.Reminders is not null)
+        {
+            ReminderSet(cycle.Reminders, "/cycle/reminders");
+        }
+    }
+}

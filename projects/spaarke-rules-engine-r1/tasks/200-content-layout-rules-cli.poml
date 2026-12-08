@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 105">Scope: release validation. Load catalog, parameters and calendars, then validate at the Publish stage (RuleValidator), and call ContentReleaseValidator.CheckCatalog and CheckSignalMaps once per release. Run Ajv (JSON Schema draft 2020-12) over every content file in the CLI/CI: the core has no JSON Schema engine (owner question Q-105-1; ADR-029), and the typed model reports only the first schema error per document. UpdatableFields is caller-supplied until U-05 is decided.</constraint>
     <constraint source="project">Scope: `src/server/tools/Spaarke.Rules.Cli/**`. The CLI may do file I/O; the core (`Spaarke.Rules`) may not (purity ArchTest from task 100). Exit codes: 0 clean, 1 errors, 2 usage.</constraint>
     <constraint source="ADR-029">Scope: package references. No new package. Use `System.CommandLine` only if it is already in `Directory.Packages.props`; otherwise hand-parse the arguments.</constraint>
     <constraint source="project">Scope: `content/docketing/`. Each area's catalog and signal-map are separate files so content tasks never edit the same file; only `GENERIC.json` is shared.</constraint>

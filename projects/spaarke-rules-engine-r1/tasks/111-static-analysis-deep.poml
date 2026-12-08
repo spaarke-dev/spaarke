@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 105">Scope: static analysis beyond the validator. Task 105 (Validation/, codes RV001-RV114 in DiagnosticCodes.cs) only checks that referenced members and groups exist. Yours: chained memberDate anchors (SV-21), exactly one terminal member per closure group, unclosable groups, loops, overlap and gaps between rules, unsatisfiable tests. Add codes in the same registry style (stable id, severity, summary, a must-fire and a must-not-fire case each; tests match code and pointer, never message text).</constraint>
     <constraint source="project">Scope: overlap detection. Exact, not sampled: normalise conditions to a normal form and decide satisfiability of the conjunction over the closed condition language.</constraint>
     <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
     <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
