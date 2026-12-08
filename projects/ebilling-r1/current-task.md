@@ -16,6 +16,7 @@
     - Conditions: Router and Client lint green on that head. A new head means uac-r2 re-checks only that diff.
     - Nit: a double blank line after ProcessPendingInvoicesAsync; fix it only if Format flags it.
     - The owner said "Yes, merge when green" on 2026-12-08, and auto-merge (`--merge --auto`) is set at bd43ddd1e9. Do NOT push to the branch.
+    - Once it merges, send the master SHA to uac-r2. It goes into candidate 67; the deploy needs the owner's go in uac-r2's session. After that, checklist AL (task 199) can run.
     - Branch `fix/ebilling-todo-rule4`, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
   - **Done:**
     - Code and tests: 127/127 filtered; ArchTests 124/124.
