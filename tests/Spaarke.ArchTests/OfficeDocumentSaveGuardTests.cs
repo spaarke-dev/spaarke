@@ -365,7 +365,7 @@ public class OfficeDocumentSaveGuardTests
     private static readonly HashSet<string> ServerOnlyNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "GraphDriveId", "GraphItemId", "DriveId", "ItemId", "FilePath", "GraphItemIdBound", "FilePointer",
-        "ParentDocumentLookup",
+        "ParentDocumentLookup", "RelatedFiling",
         "AccessPermission", "AccessInheritance", "AccessInheritanceRecord", "RestrictedBySubmission", "RelatedCommunicationId",
         "OwningTeamId", "OwnerId", "OwningBusinessUnit", "CreatedByPersonId",
         "Id", "DocumentId", "PreAssignedDocumentId",
@@ -435,6 +435,17 @@ public class OfficeDocumentSaveGuardTests
         Assert.Equal(
             BindableCreateMembers.OrderBy(n => n, StringComparer.Ordinal).ToList(),
             BindableMembers(typeof(Spaarke.Dataverse.CreateDocumentRequest)));
+
+    [Fact(DisplayName = "Task 155a G4: CreateDocumentRequest.RelatedFiling exists, is [JsonIgnore] and has no public setter")]
+    public void G4_RelatedFiling_IsServerOnly_NeverBoundFromABody()
+    {
+        var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(
+            "RelatedFiling", BindingFlags.Public | BindingFlags.Instance);
+
+        Assert.NotNull(property);
+        Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        Assert.False(property.SetMethod is { IsPublic: true }, "the related filing is set only through EmailDocumentFilingMap.TryApply");
+    }
 
     [Fact(DisplayName = "Task 030b G4: the Office save body carries no pointer, narrowing, owner or new-document id")]
     public void G4_TheOfficeSaveBody_NamesNoServerOnlyColumn()
