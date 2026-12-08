@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Model;
@@ -11,6 +12,12 @@ namespace Spaarke.Rules.Cli;
 /// <param name="ParseError">Why the file does not parse, or null when it does.</param>
 internal sealed record RuleFile(string Source, string Json, RuleDocument? Document, RuleModelException? ParseError);
 
+/// <summary>One release content file as read: its kind (<see cref="ReleaseArtifactKinds"/>), its path relative to the content folder and its text.</summary>
+/// <param name="Kind">One of <see cref="ReleaseArtifactKinds"/>.</param>
+/// <param name="Source">The path relative to the content folder, with <c>/</c> separators.</param>
+/// <param name="Json">The file text.</param>
+internal sealed record ContentFile(string Kind, string Source, string Json);
+
 /// <summary>
 /// The content folder read into the core's typed models (this is where the file I/O of the content tools lives; the core reads no
 /// file, NFR-01). Layout (README "Folder map"): <c>catalog/*.json</c>, <c>signal-map/*.json</c>, <c>parameters/*.json</c>,
@@ -21,6 +28,8 @@ internal sealed record RuleFile(string Source, string Json, RuleDocument? Docume
 /// </summary>
 internal sealed partial class ContentTree
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private ContentTree(string root)
     {
         Root = root;
@@ -49,6 +58,12 @@ internal sealed partial class ContentTree
 
     /// <summary>Every rule file, in ordinal path order.</summary>
     public IReadOnlyList<RuleFile> Rules { get; private set; } = [];
+
+    /// <summary>
+    /// Every release content file that was read (calendars, catalogs, parameter sets, signal maps and rules), loaded or not, in the
+    /// order read. The release bundle (task 201) packs exactly these; a file that did not load is also a finding, so no bundle is built.
+    /// </summary>
+    public List<ContentFile> Artifacts { get; } = [];
 
     /// <summary>The relative path of a file under <paramref name="root"/>, with <c>/</c> separators.</summary>
     public static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -94,10 +109,54 @@ internal sealed partial class ContentTree
             return [];
         }
 
-        return Directory.EnumerateFiles(directory, "*.json", option)
+        // Every file is looked at, not only "*.json": the pattern is case-insensitive on Windows and case-sensitive on Linux, so a
+        // file named X.JSON would be in the release on one machine and out of it on the other, with the same commit and no finding.
+        var found = new List<(string Source, string Path)>();
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Select(path => (Source: Relative(Root, path), Path: path))
-            .OrderBy(file => file.Source, StringComparer.Ordinal)
-            .ToList();
+            .OrderBy(file => file.Source, StringComparer.Ordinal))
+        {
+            var extension = Path.GetExtension(file.Path);
+            if (!string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // documentation (SOURCES.md) and .gitkeep are not content
+            }
+
+            if (!string.Equals(extension, ".json", StringComparison.Ordinal))
+            {
+                Findings.Add(CliFinding.Layout("LAYOUT-FILE-EXTENSION", file.Source, "A content file ends in exactly '.json' (lower case); '" + extension + "' would be read on some systems and skipped on others."));
+            }
+            else if (option == SearchOption.TopDirectoryOnly && file.Source.Count(c => c == '/') > 1)
+            {
+                Findings.Add(CliFinding.Layout("LAYOUT-FILE-NESTED", file.Source, "Files of '" + folder + "/' sit directly in it; this nested file is not part of any release."));
+            }
+            else
+            {
+                found.Add(file);
+            }
+        }
+
+        return found;
+    }
+
+    // Reads a content file once and remembers it as a release artifact, so the bundle builder never opens a file itself.
+    private string Read(string kind, (string Source, string Path) file)
+    {
+        string json;
+        try
+        {
+            json = File.ReadAllText(file.Path, StrictUtf8);
+        }
+        catch (DecoderFallbackException)
+        {
+            // A lenient read would turn a stray byte into U+FFFD and ship it: two different files, one hash. The run fails; the lenient
+            // text is read only so the loaders can report their own findings too.
+            Findings.Add(CliFinding.Layout("LAYOUT-FILE-ENCODING", file.Source, "The file is not valid UTF-8 (JSON content is UTF-8)."));
+            json = File.ReadAllText(file.Path);
+        }
+
+        Artifacts.Add(new ContentFile(kind, file.Source, json));
+        return json;
     }
 
     private void LoadCalendars()
@@ -108,7 +167,7 @@ internal sealed partial class ContentTree
             return;
         }
 
-        var result = CalendarSet.Load(files.Select(file => new CatalogSource(file.Source, File.ReadAllText(file.Path))));
+        var result = CalendarSet.Load(files.Select(file => new CatalogSource(file.Source, Read(ReleaseArtifactKinds.Calendar, file))).ToList());
         Findings.AddRange(result.Diagnostics.Select(CliFinding.From));
         Calendars = result.Value;
     }
@@ -126,7 +185,7 @@ internal sealed partial class ContentTree
             return;
         }
 
-        var result = CatalogSet.Load(files.Select(file => new CatalogSource(file.Source, File.ReadAllText(file.Path))));
+        var result = CatalogSet.Load(files.Select(file => new CatalogSource(file.Source, Read(ReleaseArtifactKinds.Catalog, file))).ToList());
         Findings.AddRange(result.Diagnostics.Select(CliFinding.From));
         Catalog = result.Value;
         CatalogNames = files.Select(file => file.Source).ToList();
@@ -153,7 +212,7 @@ internal sealed partial class ContentTree
         var loaded = new List<ParametersDocument>();
         foreach (var (source, path) in Files("parameters", SearchOption.TopDirectoryOnly))
         {
-            var result = ParametersLoader.Load(File.ReadAllText(path), source);
+            var result = ParametersLoader.Load(Read(ReleaseArtifactKinds.Parameters, (source, path)), source);
             Findings.AddRange(result.Diagnostics.Select(CliFinding.From));
             if (result.Value is not null)
             {
@@ -175,7 +234,7 @@ internal sealed partial class ContentTree
                 Findings.Add(CliFinding.Layout("LAYOUT-SIGNALMAP-NAME", source, "A signal-map file is signal-map/{JUR}-{AREA}.json (upper-case, hyphenated); '" + stem + "' is not."));
             }
 
-            var result = SignalMapLoader.Load(File.ReadAllText(path), source);
+            var result = SignalMapLoader.Load(Read(ReleaseArtifactKinds.SignalMap, (source, path)), source);
             Findings.AddRange(result.Diagnostics.Select(CliFinding.From));
             if (result.Value is not null)
             {
@@ -197,7 +256,7 @@ internal sealed partial class ContentTree
                 Findings.Add(CliFinding.Layout("LAYOUT-RULE-PATH", source, "A rule file is rules/{JUR}/{AREA}/{file}.json."));
             }
 
-            var json = File.ReadAllText(path);
+            var json = Read(ReleaseArtifactKinds.Rule, (source, path));
             loaded.Add(RuleJson.TryParse(json, out var document, out var error)
                 ? new RuleFile(source, json, document, null)
                 : new RuleFile(source, json, null, error));

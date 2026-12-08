@@ -42,6 +42,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 201">Scope: seed release. Build the 2027.Q1-draft release with the build-bundle command line in notes/task-201-release-bundle.md; do not hand-assemble a bundle.</constraint>
     <constraint source="ADR-015">Scope: `content/docketing/releases/**`. The release label contains `draft`; every rule is `migrated-draft` and the manifest shows zero `verified` artifacts.</constraint>
     <constraint source="project">Scope: the release folder. Build with the task 201 builder only; do not hand-edit `bundle.json` or `manifest.json`.</constraint>
     <constraint source="project">Scope: error findings. Any error-severity analysis finding blocks the release; do not suppress or downgrade a check to pass.</constraint>

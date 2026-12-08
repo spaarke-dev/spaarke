@@ -4,7 +4,7 @@
     <title>Release bundle builder (deterministic, manifest, hash)</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>startable after 200</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New command and shared model with more than 6 steps; determinism and hash integrity are release-critical (task-create Step 3.5.5).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -105,7 +105,10 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>The `ReleaseManifest` type is the contract between 201 and 210; keep it in the core so both share it.</notes>
+  <notes>The `ReleaseManifest` type is the contract between 201 and 210; keep it in the core so both share it.
+Done 2026-12-08: CLI `build-bundle` (validate at Publish, then bundle.json + manifest.json, byte-identical for identical input), `ReleaseManifest` in the core with `Parse`, `Validate`, `ToUtf8` and `FindBundleMismatch` (size, hash, then the manifest's claims against the bundle). 37 CLI tests and 33 core manifest tests; purity ArchTest 13/13. Details, decisions, hand-offs and owner questions OQ-201-1/2: notes/task-201-release-bundle.md. TASK-INDEX.md and the drift check are left to the main session (dispatch rule).
+One adversarial pass found 2 F1, 1 F4, 2 F2 (all fixed) and K-class items (listed in the note); `ContentTree` now reads strict UTF-8 and flags files that would be skipped on some systems, which also tightens validate and analyze.
+rework: fix-round-1 task 201</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

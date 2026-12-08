@@ -233,6 +233,9 @@ internal static class IpFactMapper
             "asset.markForm" or "asset.kindOfMark" => Applies(Text("asset.ipType"), "TRADEMARK"),
             "asset.status.closedReasonCode" or "asset.status.closedReasonContinued" => Applies(Text("asset.status.lifecycle"), "CLOSED"),
             "asset.dates.designation" => Applies(Text("asset.filingType.routeCode"), "MADRID_DESIGNATION", "HAGUE_DESIGNATION"),
+
+            // Contract 1.4.0: null on every route except the two PCT phase routes, never falling back to dates.filing.
+            "asset.dates.nationalPhaseEntry" => Applies(Text("asset.filingType.routeCode"), "PCT_NATIONAL_PHASE", "REGIONAL_PCT_PHASE"),
             _ => NullFactMeaning.Unknown,
         };
     }

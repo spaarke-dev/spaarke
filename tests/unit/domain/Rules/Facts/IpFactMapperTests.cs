@@ -68,6 +68,20 @@ public sealed class IpFactMapperTests
     }
 
     [Theory]
+    [InlineData("NATIONAL", NullFactMeaning.NotApplicable)]
+    [InlineData("MADRID_DESIGNATION", NullFactMeaning.NotApplicable)]
+    [InlineData("PCT_NATIONAL_PHASE", NullFactMeaning.Unknown)]
+    [InlineData("REGIONAL_PCT_PHASE", NullFactMeaning.Unknown)]
+    public void Map_NullNationalPhaseEntry_IsNotApplicableOffThePctPhaseRoutes(string route, NullFactMeaning expected)
+    {
+        var snapshot = Map($$"""
+            "ipType": "PATENT", "filingType": { "routeCode": "{{route}}" }, "dates": { "filing": "2024-01-02", "nationalPhaseEntry": null }
+            """);
+
+        snapshot.NullFacts.Single(f => f.Name == "asset.dates.nationalPhaseEntry").Meaning.Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData("PENDING", NullFactMeaning.NotApplicable)]
     [InlineData("CLOSED", NullFactMeaning.Unknown)]
     public void Map_NullClosedReason_IsNotApplicableUnlessTheRightIsClosed(string lifecycle, NullFactMeaning expected)
