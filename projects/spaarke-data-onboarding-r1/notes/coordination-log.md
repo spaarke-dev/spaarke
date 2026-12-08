@@ -306,3 +306,66 @@ Fixes (agent `fix014r2`):
 6. Census KNOWN LIMITS lines.
 
 Accepted: the Seam entry, the computed-table rule, the scanner fix, and the baseline, on condition of a GitHub issue for ebilling cited in the reason (number requested from ebilling-r1). uac-r2 re-checks the fix diff, scoped, with CI green.
+
+## 2026-12-08 — uac-r2: stage-run create is Routed; 021 Assign on processingjob with conditions
+
+1. The stage run (`ImportBatchStageRuns.StartAsync`) is Routed like `IntakeRunStore`: `ForChild` over the `sprk_importbatch` lookup, a stable exception on refusal, ownerid stamped. No waiver.
+   - 036a adds `sprk_importbatch` to `OwnershipParentEntities`, together with the no-core rule.
+   - No `SecureChildLineage` entry for the processingjob→batch link: a batch is not a secure root.
+2. One answer per batch: the Decision Record, the StoredFile and the stage runs are all owned by the approver team. Operators see run status through a BFF endpoint authorised on the batch, not through Xrm reads.
+   - **Open:** who creates `sprk_importbatch` itself? There is no create in code yet, and no task POML names one. The BFF's records-are-team-owned rule applies, and the census must count that create.
+3. The migration role gets Assign at Deep on `sprk_processingjob`, on three conditions:
+   - (a) the no-core rule refuses an approver team outside the customer unit's subtree (sent to 036a);
+   - (b) the 021 preflight checks that the approver team holds Read on `sprk_processingjob`;
+   - (c) the job's processing-job writer never sends an AssignRequest or an ownerid update, and only creates or updates its own type-8 runs for its batch. Pinned with a must-fire seed.
+4. The person who started a run:
+   - **BFF start:** stamp `sprk_createdbyperson` with the authenticated caller (census `PersonBearingWriters`); set `sprk_initiatedby` from the same server-side value.
+   - **Job start:** no person (`PersonLessWriters` reason).
+   - **Four-eyes** reads the stager from stored rows.
+
+uac-r2 reviews the 036a/036b diff before merge.
+
+## 2026-12-08 — uac-r2 on the 021 round-1 questions
+
+- **Reserved units by name:** accepted as a known limit, matched exactly as provisioning does it. Names come from the BFF's per-environment config. Read EVERY unit that answers each name (case- and accent-insensitive, capped) and compare ids. A missing name is refused.
+- **Inherited Delete/Share from the default team:** REFUSE at every depth, computed from the effective member-privilege inheritance. If it fires on a real stamp, that is an owner escalation; never weaken the check.
+
+Both are with `fix021` round 2, together with Assign at Deep on `sprk_processingjob` and the approver-team Read preflight.
+
+## 2026-12-08 — rules-engine-r1 on D-ON-17 (Signals and Decision Records off for imports)
+
+1. **Initial docket build:** open Tasks only, for what is open at cutover. On the reference firm that is about 221k (base) to 442k (stress). These are real work, not history.
+   - It creates no To Dos (out of R1), no Signals, no outbound messages and no TaskMissed.
+   - Items already past due go to a "verify" list.
+   - One approval Decision Record per change set.
+   - The build is staged, reconciled, then applied as one change set that can be rolled back.
+2. **No Off/On switch for the build:** it is already opt-in. Its options are scope: nothing, open future deadlines (default), the cutover date, a per-firm cut-off, and auto-accept per IP type. It advises against "everything".
+3. **Keep the settings separate:**
+   - The `sprk_importbatch` Off/Baseline/On setting governs live paths. The engine's live evaluation will honour it, so Off means no live firing on batch rows, even after release.
+   - The docket build is a separate run.
+   - **Caveat:** Off suppresses only the rows the batch loaded. New activity after cutover on an imported record (e.g. a new Action next month) must fire normally, or deadlines are silently lost.
+4. **Fits the row-16 guard:** migrated rows carry the batch id. Docket-build rows carry source = docket-build plus the run id, and the guard suppresses per-item Signals and Decision Records for them whatever the batch setting. The engine principal is the actor code "Rules engine" plus the run id (app-only BFF MI), not a person.
+
+## 2026-12-08 — ontology-r1 on D-ON-17 (per-batch Signals setting)
+
+**How evaluation works:** it is state-based (the nightly `SignalReevaluationJob` plus event triggers, both through `SignalEpisodePlanner`). Nothing records which writer caused a hit.
+
+- **Q1, per-batch guard:** yes, as one more term in the D-240 `PredicateCompiler` guard. Conditions:
+  - (a) every landed row of every policy-subject table carries the batch lookup;
+  - (b) the guard also covers the related tables that Existence rules read (e.g. migrated communications as witnesses on a live matter).
+- **Q2, "Off":** NOT enforceable as worded. No triggering-writer fact exists: users edit in the MDA, and system writes move `modifiedon`. As a permanent exclusion it would also hide real post-release work. **Recommendation: drop Off. Baseline is the default for an initial import; On for small Delta batches.**
+- **Q3, "Baseline":** feasible.
+  - Schema: a new `sprk_resolutiontype` value `Baselined` (owner OK).
+  - It is a Resolved state: never a Work Item, no Decision Record, part of `SystemResolutions`.
+  - A later hit re-raises only on new evidence (Decide) or a due-date change (Do).
+  - **Do-lane caveat:** baseline only Do-lane subjects whose date is already past at release; open future-dated items stay live.
+  - The evaluator writes the baseline in a per-batch baseline mode through `SignalWriter` (single path).
+  - Batch states: unreleased → baselining → released, with release only after the baseline pass succeeds. It is idempotent and bounded (cursor plus run cap); tell uac-r2 the row count (D-61).
+  - Skip the task 232 finance roll-up during the pass, or the owner accepts those writes.
+- **Q4, other Decision Records:**
+  - Do-lane ConditionCleared Decision Records (task 153) would flood under On, but not under Baseline;
+  - human resolutions: one per action;
+  - ebilling Procedure Decision Records only if import goes through ebilling's service (confirm with ebilling-r1);
+  - invoice compliance runs only on submission (confirm with ebilling-r1);
+  - the gate Decision Record and AssignTask email: permanent skip.
+- **Process:** the `Services/Signals/**` change is reviewed by ontology-r1; the schema value needs the owner; deploy schema before the BFF.

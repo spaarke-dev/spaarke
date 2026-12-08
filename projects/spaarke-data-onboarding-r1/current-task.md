@@ -11,6 +11,12 @@
 | **Step** | Wave 2 verified and committed; messages to uac-r2 (014 diff), field-mapping-r1 (061 visibility), ebilling-r1 (InvoiceLifecycleService baseline) |
 | **Status** | in-progress |
 | **Next Action** | When 036 and 021 report: verify, run two adversarial passes on 036 (auth) and one on 021, measure the BFF publish delta for 036, then commit. Then 016 (after 036: both touch `Spaarke.Dataverse/Onboarding/`; 016 overlaps open PRs #3907, #1507 and #3805 in the communication, notification and ebilling Signals code, so coordinate first). 030 waits on 015 (its descriptors need registry names), 015 on Q-O1, 020 on the SQL approval. Wave 2 verification (2026-12-08): builds clean; job 149/0; Pester 26/4/22; ArchTests 3,100/0; BFF unit 60,786 pass, 10 fail = 2 `DataverseEntitySchemaTests` failing on master too (claimed by quality-alert #2060) + 8 load flakes that pass alone (233/0). 014 publish delta +57 KB. |
+### Follow-ups queued from uac-r2 rulings (2026-12-08; coordination-log)
+- **036b round 2, after 036a:** route the `ImportBatchStageRuns` create (ForChild, refusal exception, ownerid); census entry Routed. Person: `sprk_createdbyperson` + `sprk_initiatedby` from the server-side caller on the BFF path; none on the job path (census `PersonBearingWriters` / `PersonLessWriters`). Guard: the processing-job writer never assigns or updates ownerid, and touches only type-8 runs of its batch.
+- **021 round 2** running (`fix021`): Assign at Deep on `sprk_processingjob`; approver-team Read preflight; reserved units resolved by every match and id (names from BFF config); inherited Delete/Share refused (effective member inheritance).
+- **Open design item:** who creates `sprk_importbatch` rows (no task names it). The owner must be the approver team (records are team-owned) and the create must be counted in the census. Decide before 031 or 036c.
+- **014 round 2** running (`fix014r2`): deep-copy of SDK values, no Upsert in the writer. Then uac-r2 PASS once CI is green.
+
 ### Task 014 unblocked by the owning projects (2026-12-08)
 - uac-r2 ruled, and field-mapping-r1 agreed: the existing `Seam` census disposition (no waiver) and Upsert resolved to Create or Update(storedRow) before checks. Contract **rev. 4** is pushed (bd39d8079d), and both projects were sent it.
 - **Rework list:** `tasks/014-BLOCKED.md` "RESOLVED" (items 1–7). Fold it into the Wave 2 review-fix agent, then send the code diff to uac-r2 (census and scanner) and tell field-mapping-r1 if the scanner fix exposes the writer to Task 061. When the rework is green, delete `014-BLOCKED.md`.
@@ -57,12 +63,12 @@
 - **Q-O1:** approve the WP-7 amendment. It now also covers rules-engine runs.
 - **Q-O2:** unfiled legacy communications. Reject (recommended) or use a holding record?
 - **Q-O3:** confirm secure records load later via the BFF single path.
-- **Q-O4:** confirm ontology D-240 "until release".
+- **Q-O4 (superseded by D-ON-17):** the owner wants Signals and Decision Records switchable off for new customer imports so history creates no worklist flood, also after release. Shape to settle with ontology-r1 and rules-engine-r1 (asked 2026-12-08), then confirm with the owner.
 - **Q-O5:** drop `sprk_externalidentifier` from R1 (recommended, ebilling agrees)? Decide before the 012 apply: its script currently adds landing columns + a second key to that table.
 - **Q-O6:** may the import report and approval Decision Record carry one aggregate count of secure items (uac-r2: never names or values)?
-- **Q-O7b:** where "staged by" comes from for four-eyes (recommended: the Stage run's `sprk_initiatedby`, set by the job from the starting operator) and whether an unknown stager refuses approval (recommended: fail closed).
-- **Q-021-3:** reference taxonomy loaded by the reference-pack seeder (recommended) or by the onboarding job?
-- **Q-O7:** four-eyes: bar the operator who staged a batch from approving it (uac-r2 recommends yes)?
+- ~~Q-O7b~~ answered D-ON-18.
+- ~~Q-021-3~~ answered D-ON-19: seeder.
+- ~~Q-O7~~ answered D-ON-18: four-eyes as a switch (not required); unknown stager refuses while on.
 - **Q-F3:** legacy matter/project/event numbers. Keep (needs a non-colliding shape or a moved seed) or platform-assigned?
 - Earlier items:
   - 054 is beyond FR-22.
