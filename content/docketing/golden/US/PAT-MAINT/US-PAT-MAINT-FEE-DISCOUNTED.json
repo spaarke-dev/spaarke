@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-MAINT-FEE-DISCOUNTED",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "cases": [
+    {
+      "key": "p1-small-holiday-roll",
+      "title": "3.5-year fee, small entity: due 2027-02-15 (Washington's Birthday) rolls to 2027-02-16; grace end Sunday 2027-08-15 rolls to 2027-08-16; window opens Saturday 2026-08-15 (golden case-028 dates)",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-08-15"
+      },
+      "asOf": "2023-08-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2023-08-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE.DISCOUNTED",
+            "class": "Mandatory",
+            "computed": "2027-02-15",
+            "due": "2027-02-16",
+            "finalDue": "2027-08-16"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-08-15",
+            "basisDateKind": "GRANT",
+            "due": "2027-02-16",
+            "graceEnd": "2027-08-16",
+            "windowOpen": "2026-08-15",
+            "nextRenewal": "2027-02-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p1-micro-same-dates-as-large",
+      "title": "3.5-year fee, micro entity: the same dates as the large-entity case p1-large-due-and-grace-roll of US-PAT-MAINT-FEE (entity size changes the fee, never a date)",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "MICRO",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE.DISCOUNTED",
+            "class": "Mandatory",
+            "computed": "2026-12-13",
+            "due": "2026-12-14",
+            "finalDue": "2027-06-14"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-06-13",
+            "basisDateKind": "GRANT",
+            "due": "2026-12-14",
+            "graceEnd": "2027-06-14",
+            "windowOpen": "2026-06-13",
+            "nextRenewal": "2026-12-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p3-small-imported-mid-life",
+      "title": "Small entity imported mid-life, no renewal history: current period 3, due 2027-07-06 (rolled), grace end 2028-01-05",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2016-01-05"
+      },
+      "asOf": "2026-12-09",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2016-01-05",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "PAT.MAINT.FEE.DISCOUNTED",
+            "class": "Mandatory",
+            "computed": "2027-07-05",
+            "due": "2027-07-06",
+            "finalDue": "2028-01-05"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2016-01-05",
+            "basisDateKind": "GRANT",
+            "due": "2027-07-06",
+            "graceEnd": "2028-01-05",
+            "windowOpen": "2027-01-05",
+            "nextRenewal": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-large-other-variant",
+      "title": "Large entity: this rule plans nothing; US-PAT-MAINT-FEE takes it",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-08-15"
+      },
+      "asOf": "2023-08-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-08-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "neg-entity-not-recorded-other-variant",
+      "title": "Entity size not recorded (null): this rule plans nothing; US-PAT-MAINT-FEE takes it",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-08-15"
+      },
+      "asOf": "2023-08-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": null,
+        "asset.dates.grant": "2023-08-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "p1-small-stage-grant-fee-due",
+      "title": "Small entity, the stage still at GRANT_FEE_DUE when the grant is recorded: the fee is planned",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-08-15"
+      },
+      "asOf": "2023-08-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANT_FEE_DUE",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2023-08-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE.DISCOUNTED",
+            "class": "Mandatory",
+            "computed": "2027-02-15",
+            "due": "2027-02-16",
+            "finalDue": "2027-08-16"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-08-15",
+            "basisDateKind": "GRANT",
+            "due": "2027-02-16",
+            "graceEnd": "2027-08-16",
+            "windowOpen": "2026-08-15",
+            "nextRenewal": "2027-02-16"
+          }
+        ]
+      }
+    }
+  ]
+}

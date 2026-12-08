@@ -4,7 +4,7 @@
     <title>US pack: patent maintenance fees, term and entity size</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Authors legal content with more than 6 steps; a wrong deadline reading ships a wrong date (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -106,7 +106,7 @@
     <criterion testable="true">Negative: no fee-calculation logic exists in the content, and no rule is labelled `verified`.</criterion>
   </acceptance-criteria>
 
-  <notes>Grace and surcharge windows are data; the amounts are reference parameters only.</notes>
+  <notes>Grace and surcharge windows are data; the amounts are reference parameters only. 2026-12-08: 8 rules (incl. reissue), catalog, parameters, 49 golden cases; live golden needs the RuleGoldenSuite RaiseRenewal patch (D-206-2); month-end defect D-206-1 open. See notes/task-206-us-pat-maint.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

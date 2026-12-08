@@ -55,6 +55,7 @@
 - **Q-204-3** WIPO 2027–28 lists only Easter days (annual list not yet published), so a roll there can land on an unlisted closure. Keep provisional days, or end WIPO coverage at 2026 so rolls return OutsideCalendarCoverage? Same for EPO 2028 discretionary days.
 - **Q-204-4/5** `recordedAt` conventions (USPTO notice signature date; PCT Newsletter month end); the case-013 `recordedAt` change.
 - **Task 004 counsel questions** (`notes/migration-spike.md` §14): tier close outcome, Section 71, Form 2310 (2 days vs 2 months, MS-12), signal tie-break, trademark signal kind.
+- **Q-206-1..6** US maintenance fees (`notes/task-206-us-pat-maint.md`): stop the 11.5-year fee at term end (`until: asset.dates.expiry`, IP OQ-3); patent-term computation needs PTA/PTE/terminal-disclaimer facts the contract lacks (escalation; backlog); grace as one Task with the grace end as final due (chosen) vs a separate grace Task (Q-109-7); restoration watch after a lapse instruction (37 CFR 1.378); fee amounts are reference parameters to update with the fee schedule; reissue counts the original's paid fees.
 - **Golden cases** 011, 012, 017, 030, 031, 032 (unconfirmed; skipped until confirmed).
 - **Task 103** anniversary semantics (`anniversary.strict` undefined) and months-then-days order for mixed periods.
 - **OQ-110-1..6** static-analysis readings (closure path, creation-time asset dates, terminal members in `firstCompletes`, IP code lists, `ruleOutput` anchors in R1, default severities).
