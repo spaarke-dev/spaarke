@@ -59,6 +59,20 @@ public static partial class DeepChecks
             return;
         }
 
+        // Rules that read cycle dates computed from different cycle parameters (R3b-13): their windows are on different dates of one
+        // right, and a hull over the cycle dimensions would invent gaps between them, so the slot is not judged.
+        if (space.CycleDatesDiffer)
+        {
+            context.Add(
+                rules[0],
+                GapAnalysisIncomplete,
+                "/slot",
+                "the gap analysis of slot '" + slot + "' (trigger " + trigger + ") did not compare the windows of rules that read cycle dates computed from different cycle parameters"
+                + ": they are different dates of one right; the slot is not proved free of gaps",
+                slot);
+            return;
+        }
+
         // A rule whose box is empty on some fact matches no Action of this trigger (its tests contradict each other or the trigger): it
         // handles nothing, so its other tests must not widen the hull.
         var boxes = rules.Select(r => space.Accepts(r.Condition)).Where(box => !box.Any(b => b.IsEmpty)).ToList();
@@ -172,7 +186,7 @@ public static partial class DeepChecks
         {
             if (!box[d].Equals(hull[d]))
             {
-                parts.Add(space.Facts[d] + "=" + ConditionSpace.Render(space.Values[d][box[d].First()]));
+                parts.Add(RuleCondition.DimensionName(space.Facts[d]) + "=" + ConditionSpace.Render(space.Values[d][box[d].First()]));
             }
         }
 
@@ -182,7 +196,7 @@ public static partial class DeepChecks
             {
                 if (!string.Equals(space.Facts[d], Evaluation.FactReader.ActionTypeCode, StringComparison.Ordinal))
                 {
-                    parts.Add(space.Facts[d] + "=" + ConditionSpace.Render(space.Values[d][box[d].First()]));
+                    parts.Add(RuleCondition.DimensionName(space.Facts[d]) + "=" + ConditionSpace.Render(space.Values[d][box[d].First()]));
                 }
             }
         }

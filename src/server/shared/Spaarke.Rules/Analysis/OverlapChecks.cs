@@ -79,7 +79,7 @@ public static partial class DeepChecks
             for (var j = i + 1; j < versions.Count; j++)
             {
                 if (versions[i].Rule.Cycle is not { } earlier || versions[j].Rule.Cycle is not { } later
-                    || CycleDateParameterDiffers(earlier, later) is not { } member)
+                    || CycleDateParameters.FirstDifference(earlier, later) is not { } member)
                 {
                     continue;
                 }
@@ -157,6 +157,8 @@ public static partial class DeepChecks
     /// True when one Action can match both rules: equal triggers and, for every fact either reads, a value both accept. <paramref name="witness"/>
     /// names one such value per fact the rules test (invariant text; for messages only). Null when no enumerated fact separates the rules
     /// but a code-list fact was not enumerated (<see cref="ConditionSpace.IncompleteFacts"/>): then <paramref name="witness"/> names that fact.
+    /// Also null, with no such fact, when the rules read cycle dates computed from different cycle parameters (<see cref="ConditionSpace.CycleDatesDiffer"/>):
+    /// each reads its own date of the right, so the two windows say nothing about each other, and no other fact separates the rules.
     /// </summary>
     private static bool? Overlaps(DeepRule a, DeepRule b, out string witness)
     {
@@ -172,7 +174,8 @@ public static partial class DeepChecks
         var parts = new List<string>();
         for (var d = 0; d < space.Facts.Count; d++)
         {
-            if (space.IsIncomplete(d))
+            // A code-list fact that was not enumerated, and the cycle dates of two different cycle parameters (R3b-13), cannot be compared.
+            if (space.IsIncomplete(d) || (space.CycleDatesDiffer && space.CycleDateFacts.Contains(space.Facts[d], StringComparer.Ordinal)))
             {
                 continue;
             }
@@ -185,11 +188,11 @@ public static partial class DeepChecks
 
             if (!string.Equals(space.Facts[d], Evaluation.FactReader.ActionTypeCode, StringComparison.Ordinal))
             {
-                parts.Add(space.Facts[d] + " = " + ConditionSpace.Render(space.Values[d][both.First()]));
+                parts.Add(RuleCondition.DimensionName(space.Facts[d]) + " = " + ConditionSpace.Render(space.Values[d][both.First()]));
             }
         }
 
-        if (space.IncompleteFacts.Count > 0)
+        if (space.IncompleteFacts.Count > 0 || space.CycleDatesDiffer)
         {
             witness = string.Join(", ", space.IncompleteFacts);
             return null;
@@ -202,88 +205,26 @@ public static partial class DeepChecks
     /// <summary>SA209 on both rules: the same finding whichever check asked (slot overlap or field writes), so the report holds it once.</summary>
     private static void AddOverlapIncomplete(DeepContext context, DeepRule a, DeepRule b, string facts)
     {
+        var reasons = new List<string>();
+        if (facts.Length > 0)
+        {
+            reasons.Add("test the code-list fact " + facts + " with more than " + Number(ConditionSpace.MaxListCodes) + " codes between them");
+        }
+
+        if (a.Condition.CycleDate is { } left && b.Condition.CycleDate is { } right && !string.Equals(left, right, StringComparison.Ordinal))
+        {
+            reasons.Add("read cycle dates computed from different cycle parameters, which are different dates of one right");
+        }
+
         foreach (var (self, other) in new[] { (a, b), (b, a) })
         {
             context.Add(
                 self,
                 OverlapAnalysisIncomplete,
                 "/match",
-                self.Name + " and " + other.Name + " test the code-list fact " + facts + " with more than " + Number(ConditionSpace.MaxListCodes)
-                + " codes between them, so whether one Action matches both was not decided",
+                self.Name + " and " + other.Name + " " + string.Join(", and ", reasons) + ", so whether one Action matches both was not decided",
                 other.Rule.RuleKey);
         }
-    }
-
-    /// <summary>
-    /// The first <c>cycle</c> member (schema name) that moves the cycle date and differs between two versions, or null when none does.
-    /// The cycle date is the unrolled due date of the period each version plans (<c>CycleGoverning</c>): the base, the term numbering
-    /// and offsets, the stop, the grace (it selects the period with no renewal history), the end of month, the roll (it selects the
-    /// period at the edge of the as-of date), the terms accumulated at grant, the block size, the inherited paid terms and the
-    /// granularity (a series per item is not evaluated, so no date). Task members, the window opening and the regime range do not.
-    /// </summary>
-    private static string? CycleDateParameterDiffers(ParametersCycleSchedule a, ParametersCycleSchedule b)
-    {
-        if (a.Granularity != b.Granularity)
-        {
-            return "granularity";
-        }
-
-        if (a.Base != b.Base)
-        {
-            return "base";
-        }
-
-        if (a.FirstTermNumber != b.FirstTermNumber)
-        {
-            return "firstTermNumber";
-        }
-
-        if (a.FirstPeriod != b.FirstPeriod)
-        {
-            return "firstPeriod";
-        }
-
-        if (a.Period != b.Period)
-        {
-            return "period";
-        }
-
-        if (!a.Instalments.SequenceEqual(b.Instalments))
-        {
-            return "instalments";
-        }
-
-        if (a.Until != b.Until)
-        {
-            return "until";
-        }
-
-        if (a.Grace?.Period != b.Grace?.Period)
-        {
-            return "grace";
-        }
-
-        if (a.EndOfMonth != b.EndOfMonth)
-        {
-            return "endOfMonth";
-        }
-
-        if (a.Roll != b.Roll)
-        {
-            return "roll";
-        }
-
-        if (a.AccumulatedAtGrant != b.AccumulatedAtGrant)
-        {
-            return "accumulatedAtGrant";
-        }
-
-        if (a.TermsPerBlock != b.TermsPerBlock)
-        {
-            return "termsPerBlock";
-        }
-
-        return a.InheritPaidTermsFromParent != b.InheritPaidTermsFromParent ? "inheritPaidTermsFromParent" : null;
     }
 
     /// <summary>Every unordered pair of rules with different rule keys (versions of one key never compete: one is in force on a date).</summary>

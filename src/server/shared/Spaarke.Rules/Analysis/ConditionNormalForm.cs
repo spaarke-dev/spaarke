@@ -14,8 +14,9 @@ namespace Spaarke.Rules.Analysis;
 /// <item>the offices: <c>asset.office.st3Code in [offices]</c>, unless the scope says ANY (then the office is not read);</item>
 /// <item>the IP types: <c>asset.ipType in [types]</c> (schema names);</item>
 /// <item>the effective window: a range on the governing date, <c>[from, to]</c> inclusive (design 7.1). The Action's base date is the
-/// fact <c>action.baseDate</c>; an asset date is its own fact; a cycle date is a dimension of its own (<see cref="CycleDateFact"/>)
-/// because its meaning belongs to the CycleSchedule evaluator (task 109).</item>
+/// fact <c>action.baseDate</c>; an asset date is its own fact; a cycle date is a dimension of its own per set of cycle parameters
+/// (<see cref="CycleDateFactOf"/>) because its meaning belongs to the CycleSchedule evaluator (task 109) and each rule reads the date
+/// its own parameters compute.</item>
 /// </list>
 /// A null fact fails <c>in</c> (and the matcher leaves a rule whose office, IP type or governing date is null undecided, never hit), so
 /// the two agree on every value. Tests on different facts are independent: a conjunction of two normal forms is satisfiable exactly when
@@ -38,18 +39,36 @@ internal sealed class RuleCondition
     /// <summary>The fact the matcher reads for the IP type (task 107).</summary>
     internal const string IpTypeFact = "asset.ipType";
 
-    /// <summary>The dimension of a <c>cycleDate</c> governing date. Not a fact path (it cannot collide with one: fact paths start with a letter).</summary>
+    /// <summary>
+    /// The start of the dimension of a <c>cycleDate</c> governing date (<see cref="CycleDateFactOf"/>). Not a fact path (it cannot
+    /// collide with one: fact paths start with a letter).
+    /// </summary>
     internal const string CycleDateFact = "~cycleDate";
 
     private const string AnyOffice = "ANY";
 
-    private RuleCondition(string? trigger, bool neverApplies, IReadOnlyList<FactTests> facts, IReadOnlyList<string> listFacts)
+    private RuleCondition(string? trigger, bool neverApplies, IReadOnlyList<FactTests> facts, IReadOnlyList<string> listFacts, string? cycleDate)
     {
         Trigger = trigger;
         NeverApplies = neverApplies;
         Facts = facts;
         ListFacts = listFacts;
+        CycleDate = cycleDate;
     }
+
+    /// <summary>
+    /// The cycle-date dimension the rule's governing date is read from, or null when it is not governed by <c>cycleDate</c>. Each rule
+    /// reads its OWN cycle date, computed from its cycle parameters, so two rules share the dimension only when those parameters agree
+    /// (<see cref="CycleDateParameters.Key"/>; R3b-13).
+    /// </summary>
+    internal string? CycleDate { get; }
+
+    /// <summary>The dimension of the cycle date <paramref name="rule"/> reads: <see cref="CycleDateFact"/>, then <c>#</c> and the key of its cycle parameters.</summary>
+    internal static string CycleDateFactOf(RuleDocument rule) =>
+        rule.Cycle is { } cycle ? CycleDateFact + "#" + CycleDateParameters.Key(cycle) : CycleDateFact;
+
+    /// <summary>The name of a dimension as a message shows it: the cycle-date dimensions are all "cycleDate".</summary>
+    internal static string DimensionName(string fact) => fact.StartsWith(CycleDateFact, StringComparison.Ordinal) ? "cycleDate" : fact;
 
     /// <summary>The facts the rule tests that are code lists (ordinal): <see cref="ContractCodeListFacts"/> and the trigger's declared <c>codeList</c> facts.</summary>
     internal IReadOnlyList<string> ListFacts { get; }
@@ -100,7 +119,7 @@ internal sealed class RuleCondition
 
         tests.Add(new InTest { Attr = IpTypeFact, Values = rule.Scope.IpTypes.Select(t => RuleTestValue.FromText(ContentEnumNames.ToSchemaName(t))).ToList() });
 
-        var governing = GoverningFact(rule.GoverningDate);
+        var governing = GoverningFact(rule);
         if (governing is null)
         {
             neverApplies = true;
@@ -128,15 +147,15 @@ internal sealed class RuleCondition
         var declaredLists = catalog?.FindActionType(trigger)?.Facts.Where(f => f.Type == CatalogFactType.CodeList).Select(f => "action." + f.Name) ?? [];
         var lists = new HashSet<string>(ContractCodeListFacts.Concat(declaredLists), StringComparer.Ordinal);
         var listFacts = facts.Select(f => f.Fact).Where(lists.Contains).ToList();
-        return new RuleCondition(trigger, neverApplies, facts, listFacts);
+        return new RuleCondition(trigger, neverApplies, facts, listFacts, governing is not null && rule.GoverningDate.Kind == RuleGoverningDateKind.CycleDate ? governing : null);
     }
 
     /// <summary>The fact the governing date is read from; null when it names none (the matcher then leaves the rule undecided).</summary>
-    internal static string? GoverningFact(RuleGoverningDate governing) => governing.Kind switch
+    internal static string? GoverningFact(RuleDocument rule) => rule.GoverningDate.Kind switch
     {
         RuleGoverningDateKind.ActionBaseDate => FactReader.ActionBaseDate,
-        RuleGoverningDateKind.CycleDate => CycleDateFact,
-        RuleGoverningDateKind.AssetDate => governing.Fact,
+        RuleGoverningDateKind.CycleDate => CycleDateFactOf(rule),
+        RuleGoverningDateKind.AssetDate => rule.GoverningDate.Fact,
         _ => null,
     };
 }
@@ -205,7 +224,18 @@ internal sealed class ConditionSpace
 
         Values = values;
         IncompleteFacts = incomplete;
+        CycleDateFacts = Facts.Where(f => f.StartsWith(RuleCondition.CycleDateFact, StringComparison.Ordinal)).ToList();
     }
+
+    /// <summary>
+    /// The cycle-date dimensions (<see cref="RuleCondition.CycleDateFactOf"/>), one per distinct set of cycle parameters. With two or
+    /// more of them the windows on them are windows on different dates of one right, so no answer that compares them is exact:
+    /// callers report the question undecided (<see cref="CycleDatesDiffer"/>), as for <see cref="IncompleteFacts"/>.
+    /// </summary>
+    internal IReadOnlyList<string> CycleDateFacts { get; }
+
+    /// <summary>True when the conditions read cycle dates computed from different cycle parameters (R3b-13).</summary>
+    internal bool CycleDatesDiffer => CycleDateFacts.Count > 1;
 
     /// <summary>The dimensions: every fact some condition tests, ordinal.</summary>
     internal IReadOnlyList<string> Facts { get; }

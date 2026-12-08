@@ -114,6 +114,17 @@ internal static class DeepCases
 
     private static Place InCycleVersion2(string pointer) => new(CycleVersion2File, CycleKey, pointer);
 
+    internal const string CycleRivalKey = "US-PAT-MAINTENANCE-B";
+    internal const string CycleRivalFile = "US-PAT-MAINTENANCE-B.json";
+
+    private static Place InCycle(string pointer) => new(ReleaseFixture.CycleFile, CycleKey, pointer);
+
+    private static Place InCycleRival(string pointer) => new(CycleRivalFile, CycleRivalKey, pointer);
+
+    /// <summary>A second rule key in the CycleSchedule rule's slot (Unique), with the same trigger, scope, tests and cycle unless edited.</summary>
+    private static Action<ReleaseFixture> CycleRival(params (string Pointer, string Json)[] edits) =>
+        AddCopy(Cy, CycleRivalFile, [("/ruleKey", "\"" + CycleRivalKey + "\""), .. edits]);
+
     /// <summary>A second version of the CycleSchedule rule.</summary>
     private static Action<ReleaseFixture> CycleVersion2(params (string Pointer, string Json)[] edits) =>
         AddCopy(Cy, CycleVersion2File, [("/version", "2"), .. edits]);
@@ -195,6 +206,36 @@ internal static class DeepCases
             f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["C00", "C01", "C02", "C03", "C04"] }"""),
             Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "in", "values": ["C05", "C06", "C07", "C08", "C09"] }"""))),
             DeepChecks.UniqueOverlap),
+
+        // R3b-13: two rule keys governed by cycleDate each read THEIR OWN cycle date, so with different cycle parameters the two dates are
+        // different values of one right and a comparison of their windows decides nothing: undecided (SA209), never an overlap or a pass.
+        Fire(DeepChecks.OverlapAnalysisIncomplete, "cycleDate rules of one slot with different periods and windows that do not meet", InCycle("/match"), CycleRivalKey, Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2019-12-31" }"""),
+            CycleRival(("/effective", """{ "from": "2020-01-01" }"""), ("/cycle/period", "\"P5Y\""))),
+            DeepChecks.GapAnalysisIncomplete),
+        Fire(DeepChecks.OverlapAnalysisIncomplete, "the rival of the pair is reported too", InCycleRival("/match"), CycleKey, Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2019-12-31" }"""),
+            CycleRival(("/effective", """{ "from": "2020-01-01" }"""), ("/cycle/period", "\"P5Y\""))),
+            DeepChecks.GapAnalysisIncomplete),
+        Fire(DeepChecks.OverlapAnalysisIncomplete, "cycleDate rules of one slot with different graces and windows that meet", InCycle("/match"), CycleRivalKey,
+            CycleRival(("/cycle/grace", """{ "period": "P3M", "asTier": true }""")),
+            DeepChecks.GapAnalysisIncomplete),
+        Quiet(DeepChecks.UniqueOverlap, "cycleDate rules with different cycle parameters whose windows meet are undecided, not overlapping",
+            CycleRival(("/cycle/grace", """{ "period": "P3M", "asTier": true }""")),
+            DeepChecks.OverlapAnalysisIncomplete, DeepChecks.GapAnalysisIncomplete),
+        Quiet(DeepChecks.OverlapAnalysisIncomplete, "cycleDate rules of one slot with the same cycle parameters and contiguous windows", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2019-12-31" }"""),
+            CycleRival(("/effective", """{ "from": "2020-01-01" }""")))),
+        Quiet(DeepChecks.OverlapAnalysisIncomplete, "cycleDate rules that differ only in what does not move the cycle date (gate, window opening)",
+            CycleRival(("/cycle/gate", "\"Confirm\""), ("/cycle/windowOpenBefore", "\"P3M\"")),
+            DeepChecks.UniqueOverlap),
+        Quiet(DeepChecks.OverlapAnalysisIncomplete, "cycleDate rules with different cycle parameters that another fact separates",
+            CycleRival(("/cycle/period", "\"P5Y\""), ("/match/tests/0", """{ "attr": "asset.filingType.subtypeCode", "test": "in", "values": ["PROVISIONAL"] }""")),
+            DeepChecks.GapAnalysisIncomplete),
+        Quiet(DeepChecks.OverlapAnalysisIncomplete, "versions of ONE cycleDate key with different periods are SA204's alone", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/period", "\"P5Y\""))),
+            DeepChecks.VersionWindowsOverlap),
 
         // ── SA202 PriorityTie ────────────────────────────────────────────────────────────────────────────────────────────
         Fire(DeepChecks.PriorityTie, "two Priority rules of one slot at the same priority", InDeadline("/priority"), CopyKey, Many(
@@ -281,6 +322,15 @@ internal static class DeepCases
         Fire(DeepChecks.GapAnalysisIncomplete, "a slot whose uncovered region splits past the bound", InFile(FragmentedSlot.FirstFile, FragmentedSlot.FirstKey, "/slot"), FragmentedSlot.Slot,
             FragmentedSlot.Add(FragmentedSlot.RuleCount)),
         Quiet(DeepChecks.GapAnalysisIncomplete, "the same shape with few rules finishes (and finds the gap)", FragmentedSlot.Add(3), DeepChecks.CoverageGap),
+
+        Fire(DeepChecks.GapAnalysisIncomplete, "a slot of cycleDate rules with different cycle parameters is not proved free of gaps", InCycle("/slot"), CycleKey, Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2019-12-31" }"""),
+            CycleRival(("/effective", """{ "from": "2020-01-01" }"""), ("/cycle/period", "\"P5Y\""))),
+            DeepChecks.OverlapAnalysisIncomplete),
+        Quiet(DeepChecks.GapAnalysisIncomplete, "a slot of cycleDate rules with the same cycle parameters and a year between the windows is judged (a gap)", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2018-12-31" }"""),
+            CycleRival(("/effective", """{ "from": "2020-01-01" }"""))),
+            DeepChecks.CoverageGap),
 
         // ── SA221 WatchLapseIsTrigger ────────────────────────────────────────────────────────────────────────────────────
         Fire(DeepChecks.WatchLapseIsTrigger, "the watch lapses by recording its own trigger", InWatch("/watch/lapseAction"), "WO.DES.IR.PUBLISHED",

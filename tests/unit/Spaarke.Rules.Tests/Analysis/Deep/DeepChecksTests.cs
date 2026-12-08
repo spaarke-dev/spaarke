@@ -252,6 +252,68 @@ public sealed class DeepChecksTests
         Assert.Equal(ContentSeverity.Warning, finding.Severity);
     }
 
+    // ── The cycle-date dimension (R3b-13) ────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The CycleSchedule rule and a second key in its slot, the second with one cycle member edited.</summary>
+    private static ReleaseFixture CycleRivalFixture(string pointer, string json)
+    {
+        var fixture = new ReleaseFixture();
+        var rival = fixture.Cycle.DeepClone().AsObject();
+        JsonEdit.Set(rival, "/ruleKey", JsonEdit.Parse("\"" + DeepCases.CycleRivalKey + "\""));
+        JsonEdit.Set(rival, pointer, JsonEdit.Parse(json));
+        fixture.AddRule(DeepCases.CycleRivalFile, rival);
+        return fixture;
+    }
+
+    // One row per member of the SA204 comparison list (CycleDateParameters.Members): each moves the cycle date, so each gives the rival
+    // its own cycle-date dimension; the pair is then undecided (SA209), never an overlap (SA201).
+    [Theory(DisplayName = "Each cycle member that moves the cycle date gives a second rule key its own cycle-date dimension")]
+    [InlineData("/cycle/granularity", "\"designItem\"")]
+    [InlineData("/cycle/base", """{ "kind": "actionBaseDate" }""")]
+    [InlineData("/cycle/firstTermNumber", "2")]
+    [InlineData("/cycle/firstPeriod", "\"P4Y\"")]
+    [InlineData("/cycle/period", "\"P5Y\"")]
+    [InlineData("/cycle/until", """{ "kind": "count", "count": 4 }""")]
+    [InlineData("/cycle/grace", """{ "period": "P3M", "asTier": true }""")]
+    [InlineData("/cycle/endOfMonth", "true")]
+    [InlineData("/cycle/roll", """{ "mode": "none" }""")]
+    [InlineData("/cycle/termsPerBlock", "5")]
+    [InlineData("/cycle/inheritPaidTermsFromParent", "true")]
+    public void EachDateMemberSeparatesTheCycleDateDimension(string pointer, string json)
+    {
+        var report = DeepChecks.Run(CycleRivalFixture(pointer, json).Build());
+
+        Assert.True(report.Has(DeepChecks.OverlapAnalysisIncomplete), pointer + ": " + Describe(report));
+        Assert.False(report.Has(DeepChecks.UniqueOverlap), pointer + ": " + Describe(report));
+    }
+
+    [Theory(DisplayName = "Each cycle member that does not move the cycle date leaves the two keys on one dimension (an overlap, as before)")]
+    [InlineData("/cycle/gate", "\"Confirm\"")]
+    [InlineData("/cycle/windowOpenBefore", "\"P3M\"")]
+    [InlineData("/cycle/grace/asTier", "false")]
+    [InlineData("/cycle/dueTaskType", "\"PAT.MAINT.FEE.B\"")]
+    public void TaskMembersDoNotSeparateTheCycleDateDimension(string pointer, string json)
+    {
+        var report = DeepChecks.Run(CycleRivalFixture(pointer, json).Build());
+
+        Assert.False(report.Has(DeepChecks.OverlapAnalysisIncomplete), pointer + ": " + Describe(report));
+        Assert.True(report.Has(DeepChecks.UniqueOverlap), pointer + ": " + Describe(report));
+    }
+
+    [Theory(DisplayName = "The cycle-date analysis does not depend on the current culture")]
+    [InlineData("tr-TR")]
+    [InlineData("ar-SA")]
+    public void CycleDateAnalysisDoesNotDependOnTheCulture(string culture)
+    {
+        var fixture = CycleRivalFixture("/cycle/period", "\"P5Y\"");
+        var invariant = CultureScope.Run("", () => DeepChecks.Run(fixture.Build()).Findings.Select(Describe1).ToList());
+
+        var other = CultureScope.Run(culture, () => DeepChecks.Run(fixture.Build()).Findings.Select(Describe1).ToList());
+
+        Assert.NotEmpty(invariant);
+        Assert.Equal(invariant, other);
+    }
+
     // ── Determinism ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A release with findings of most deep checks in several files.</summary>
