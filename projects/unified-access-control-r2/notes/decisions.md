@@ -913,3 +913,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **188 r4e allow-list: OK for `PlaybookRunRecordStore::UpdateIfUnchangedAsync`** (specialist-legal-agents-contracts-r2, local e35472f6e3, 2026-12-08).
   - Why: it is private; it writes run and node-run status, completed-on, duration and error columns only; and the write is conditional on row version.
   - Condition: a new column or a non-private method comes back to my gate.
+- **#3958 (ebilling 202b) APPROVED at f4e7bd4ee4.**
+  - `createdby` = the job identity, from the existing `GetCurrentIdentityIdAsync`. An unreadable identity closes nothing. The must-fire test is seeded.
+  - Closed with status Completed (2), their owner's choice.
+  - Conditions: Router and Client lint green; the merge is their owner's go; it rides the next candidate after it merges.
