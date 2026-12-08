@@ -375,6 +375,7 @@ Design defaults carried in (not re-asked):
 - [ ] **U-11 Interpreter minimum sample and thresholds per Action type** - Blocks: FR-33 acceptance numbers (set in Phase 0 from the corpus size).
 - [ ] **U-12 USPTO ODP / TSDR terms for automated polling and rate limits** - Blocks: FR-30 poll schedule.
 - [ ] **U-13 Historical dockets for differential testing** — the legacy snapshots hold rule definitions, not outcomes (legacy review R15). Can the owner or a design partner supply historical US dockets? - Blocks: the FR-12 differential test only; until then the bar is official worked examples.
+- [ ] **U-15 IP fact contract v1.1 asks** — milestone Action types for late-arriving asset dates, the legacy-review facts (national-phase entry date, allowance date, maximum term, SPC / PTE and regulatory approval, applicant residency, `priorityElseFiling`), and the "does not apply" vs "unknown" null distinction. Sent to `spaarke-ip-module-r1` on 2026-12-07; that session holds them for the owner's later review (it adopted only R-01 to R-04 so far). - Blocks: the FR-04 milestone and anchor-recalculation acceptance and the FR-03 null semantics; until settled, core work runs on fact fixtures (A8).
 - [ ] **U-14 Scope of contentious proceedings (55 legacy rules) and domain names (59 legacy rules)** — in or out of the R1 US pack? - Blocks: FR-11 coverage targets and FR-12 scope.
 
 ---

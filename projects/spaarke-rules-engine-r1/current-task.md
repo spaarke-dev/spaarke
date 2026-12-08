@@ -58,6 +58,11 @@ Owner raised:
 - Onboarding R1 now loads the OLD DOCKET (migrated sprk_event, sprk_source=Migration, sprk_legacytypelabel) plus a signed legacy docket crosswalk; design §8.4 step 5 and FR-25 updated. Answers sent: crosswalk targets event types now, Task type codes + ruleKey/memberKey once the first US release bundle exists; build identity = same bulk-work profile, decided by Phase 0 M5 / D-DK-19; WP-7 amendment + invariant-registry contract REVIEWED and answered 2026-12-07 (Q-R1: bulk entry + new EngineRun principal; agree in principle, conditional on amendment scope covering engine runs; see spec U-07 status). Onboarding applied both conditions (contract rev. 2, verified). Engine = 5 is our schema task's; owners come through the BFF batch owner route. Still open: field-mapping-r1's review and the owner's approval of the amendment.
 - IP session task 001 waits on the OWNER's OK to create spike tables in dev and delete them after.
 
+## IP module alignment (2026-12-07)
+
+- Owner adopted IP review R-01 to R-04 (identity discriminator, wizard-run idempotency + duplicate check, route-completed closed reasons + National phase stage, Planned-right approval facts). Design §8.6 idempotency key updated. IP session will send the exact identity key and stage / closed-reason codes after its v0.4.2 / fact contract v1.1.0 commit; align FR-25 and §8.6 then.
+- Fact-contract asks (milestone Actions, R17 facts, null distinction) wait for the IP owner's later review: spec U-15.
+
 ## Next action
 
 Owner (2026-12-07): keep ALL Phase 0 spikes (spec unchanged on that), and approved Fable reviews to fully vet both projects. Three Fable agents running (2026-12-07), output in notes/: review-legacy-rules-2026-12.md (legacy rule DB vs schema/triggers/facts/signal map/US pack sizing), review-helios-docketing-2026-12.md (Helios DocketEngine/IDE/annuity/holiday/intake/volume), review-helios-records-for-ip-module-2026-12.md (for the IP module; relay to its session). Legacy DB decoded to JSON in session scratchpad legacy-json/ (skip tblAppToken/tblUserInfo/Sessions). Then: fold findings into design.md + spec.md, answer U-01, run /project-pipeline.

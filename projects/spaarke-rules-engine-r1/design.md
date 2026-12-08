@@ -564,7 +564,7 @@ Many triggers create **records, not only tasks**, and the engine must create the
 3. **Then each child's own rules.** Each new member gets its creating Action (e.g. "National phase entered" with its base date), so the engine evaluates that jurisdiction's rules and creates its tasks. A national entry into 20 countries therefore creates 20 applications and each one's deadlines.
 4. **Preview, then one change set.**
    - Before commit the user sees: N records × copied fields × tasks per record, including "cannot evaluate" members (e.g. a missing attribute for one office).
-   - The commit is one change set with an idempotency key of (parent, purpose, member key), so a retry never creates a duplicate country.
+   - The commit is one change set whose idempotency key is the **wizard run** (or engine run) plus the member key, so a retry never creates a duplicate country, while a legitimate second divisional or continuation from the same parent is still allowed. A separate **duplicate check** against existing rights (IP module identity key with its discriminator) warns before commit. (IP module R-01 and R-02, adopted by the owner 2026-12-07; the earlier key of parent, purpose and member key refused a second divisional.)
    - Standard-table bulk writes roll back the whole request on any error, so records are validated before writing, then written in batches.
 5. **Across members, after creation.** A change on the parent or on one member must sometimes reach the others: an applicant name change, a recorded assignment, a new priority claim.
    - **`UpdateRecordFamily`** propagates these, using the framework's **update-time push path**, which is a manual ribbon action today.
