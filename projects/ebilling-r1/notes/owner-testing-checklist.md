@@ -381,7 +381,9 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Two invoices with the same name, both In Review: each gets its own to-dos.
 - [ ] Dismiss one of those to-dos: it does not come back on the next pass.
 - [ ] An invoice with no stored approvers: one to-do goes to the matter's default person, as before.
-- Not yet on dev: closing these to-dos automatically once the invoice leaves In Review (task 202b, in build). Until then they stay open after approval.
+- [ ] (task 202b, merged b67ce2a17a; test once uac-r2 says the BFF candidate carrying it is live) Approve one of those invoices. After the next pass, its approvers' "Invoice Pending" to-dos show as Completed. The same happens for Sent to AP, Paid, Rejected and Returned to Firm.
+- [ ] (202b) A to-do you created yourself for that invoice, in the Console or on the to-do form, stays open after approval.
+- [ ] (202b) A superseded invoice: its to-dos stay open (it can be reopened), as designed.
 
 ## AM. Financials section control (task 200, PR #3915, tip 2cd0c4f4a9 with the lint and chart dark-mode fixes): set to merge when CI is green (your renewed go 2026-12-08); not deployed. Test after the dev deploy and form placement (both need your go)
 

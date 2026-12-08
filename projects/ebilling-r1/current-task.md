@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-08 (202 merged; 202b in progress in C:\wt202b; #3915 auto-merge waiting)
+> **Last Updated:** 2026-12-08 (202 and 202b merged; #3915 blocked on a stale-suppression lint check)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -11,12 +11,9 @@
 
 ## Now — read first
 
-- **ACTIVE: TASK 202b (FULL, sonnet/high, directional).** Closes open Rule 4 "Invoice Pending" to-dos once the invoice leaves In Review. The owner said "Yes, close them" on 2026-12-08 (item 4). uac-r2 agreed the scope the same day; it is in `notes/202-todo-rule4.md` "Task 202b". One review pass at uac-r2's gate.
-  - Worktree C:\wt202b, branch `fix/ebilling-todo-rule4-close` from origin/master dfba1b9fd2 (contains #3942).
-  - Code: `CloseSettledInvoiceTodosAsync` + `ReadSettledInvoicesAsync` in TodoGenerationService, run first inside Rule 4 after the switch. Tests: `Rule4Close_*` in TodoGenerationAssignedToTests.
-  - **PR #3958 APPROVED by uac-r2's gate at head f4e7bd4ee4.** Conditions: Router + Client lint green on that head; master merge on the owner's go (`gh pr merge 3958 --merge --auto`); send uac-r2 the merge SHA for its next BFF candidate. Then: TASK-INDEX 202b ✅, POML completed, checklist entry, remove C:wt202b via Remove-WorktreeSafe, portfolio sync.
-- **Task 202 DONE:** PR #3942 merged 20dc923205 (2026-12-08). #3935 closed, ISS-068 Done, C:\wt202 removed (C:\wt202m removal ran; check it is gone). uac-r2 candidate 67 (875882bc14) deploy to dev started 2026-12-08 on the owner's go there; after its LIVE notice, checklist AL (task 199) can run. Portfolio sync still to do.
-- **PR #3915 (task 200):** auto-merge set at tip 2cd0c4f4a9 on the owner's renewed go. Do NOT push to it.
+- **Task 202b DONE:** PR #3958 merged b67ce2a17a (2026-12-08 21:55Z) after uac-r2's gate approved f4e7bd4ee4; closing status Completed (owner). TASK-INDEX ✅, POML completed, checklist AN has the 202b checks, C:\wt202b removed. uac-r2 has the SHA: it is NOT in candidate 68 (4db44d0870, live ~22:02Z, gate passed) and goes in candidate 69, which needs the owner's go in uac-r2's session.
+- **Task 202 DONE:** PR #3942 merged 20dc923205, live on dev with candidate 67 (875882bc14) and kept in candidate 68. Checklist AN and AL are ready to test.
+- **PR #3915 (task 200): BLOCKED on Client lint (ui-components).** The only failure is stale suppressions: the PR fixed lint warnings whose entries are still in `scripts/quality/client-lint/eslint-suppressions.json`, so the check asks for a prune. A full prune in C:\wt200 touched many other packages (no local install there); only a `prune --package ui-components` diff is acceptable. Auto-merge is set, so pushing the prune commit needs the owner's go (disable auto-merge, push, re-arm `--merge --auto`).
   - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.
   - Ask the owner for the dev deploy go (pcf-deploy, own solution, Import-SolutionScoped).
   - Form placement on Matter and Project: the control is the only content of `tab_billing_section_financials` with showlabel false, and the two Matter SubgridRollup handlers are removed in the same change. Otherwise the form XML goes to task 153.
@@ -36,7 +33,7 @@
   - Task 201: design note to ontology-r1 first.
   - ISS-065 #3859; PR #3805 (owner's call).
   - Task 163 first half; status report §11 note.
-  - AL testing after a uac-r2 candidate carrying 3b22ef8c0d.
+  - Checklists AL and AN (task 202 part) are live on dev for the owner; AN 202b part after candidate 69.
   - Checklists AJ and AK are live on dev for the owner.
 - **ACME "eBilling on" (owner 2026-12-01, relayed to provisioning-r1):** order sent (1.3.4.0 → file store + settings → CU resource/defaults/analyzers/role/endpoint → BFF → `Set-BffDecisionRecordReaderRole.ps1` → `Ebilling__Enabled=true` last → W5 `-Billing -WhatIf` then real). provisioning-r1 asked its owner: wire file store + CU into provisioning (closes #2232, #1915) or do them by hand on ACME. Each live step needs the owner's OK in provisioning-r1's session.
 - **Dev:** BFF 849ad73a4c live 2026-12-01 ~23:03Z (uac-r2; rollback f796f0f763). Theme work #3516 merged (e767345bdc, hide-until-hover scrollbar); uac-r2 rebuilds the listed pages/PCFs from it on the owner's go in its session. Not ebilling work.
