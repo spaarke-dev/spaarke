@@ -7,12 +7,12 @@
 |----|-------|-------|--------|--------------|----------|---------------|
 | 001 | Measure the dev baseline after candidate 66 | 0 | 🟡 [blocked] | none | Group A | sonnet / high |
 | 002 | Generalise DecisionCommitCallProfile into a route call profile | 0 | ✅ [done] | none | Group A | sonnet / high |
-| 003 | Per-route call-count budget tests with ratchet baseline | 0 | 🔄 [wip] | 002 | Group B | sonnet / high |
+| 003 | Per-route call-count budget tests with ratchet baseline | 0 | ✅ [done] | 002 | Group B | sonnet / high |
 | 004 | Emit create and send step timings as metrics | 0 | 🔲 [open] | 010 | Group D | sonnet / high |
 | 005 | Spike: Document Intelligence Retry-After | 0 | ✅ [done] | none | Group A | sonnet / high |
 | 010 | Widen RecordOwnerLookupCache to the send and its job run | 1 | 🔲 [open] | 003, 021 | Group C | opus / high |
 | 011 | Route chat tool metadata reads through CallerMetadataReadMemo | 1 | 🔄 [wip] | none | Group A | opus / high |
-| 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | 🔲 [open] | 005 | Group B | sonnet / high |
+| 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | 🔄 [wip] | 005 | Group B | sonnet / high |
 | 020 | Post-send job parity for interactive sends | 2 | 🔄 [wip] | none | Group A | opus / high |
 | 021 | Defer the post-send tail for interactive sends | 2 | 🔲 [open] | 020 | Group B | opus / high |
 | 030 | Attach endpoint enqueues app-only indexing; failure bell | 3 | 🔄 [wip] | none | Group A | opus / high |
@@ -54,10 +54,10 @@ Tasks in the same group can run simultaneously once prerequisites are met.
 | Group | Tasks | Prerequisite | Files Touched | Safe to Parallelize |
 |-------|-------|--------------|---------------|---------------------|
 | A | 001, 002, 005, 011, 020, 030 | none | notes; tests/integration Signals; notes/spikes; Services/Ai/Handlers; CommunicationPostSendJobHandler; DataverseDocumentsEndpoints + RagIndexingJobHandler + NotificationKind + Spaarke.Notifications types + PostUploadIndexingEnqueuer | ✅ Yes |
-| B | 003, 012, 021, 031 | 002, 005, 020, 030 | tests/integration/performance; TextExtractorService; CommunicationService + SendCommunicationRequest; EntityCreationService + wizard callers | ✅ Yes |
+| B | 003, 012, 021, 031 | 002, 005, 020, 030 | tests/integration/data-mutation/RouteBudgets; TextExtractorService; CommunicationService + SendCommunicationRequest; EntityCreationService + wizard callers | ✅ Yes |
 | C | 010, 032, 034 | 003, 021, 031 | RecordOwnershipResolver + CommunicationService + PostSend handler + budget json; EntityCreationService; useRegardingPoll + messaging spec | ✅ Yes |
 | D | 004, 033 | 010, 032 | RecordCreationService + CommunicationService + PostSend handler + Telemetry; wizard Finish sequences + AI.Widgets | ✅ Yes |
 
-**Hot files (serialised by dependency, never in one wave):** `CommunicationService.cs` 021 → 010 → 004; `CommunicationPostSendJobHandler.cs` 020 → 010 → 004; `EntityCreationService.ts` 031 → 032 (→ 033 reads it); `route-call-budgets.json` 003 → 010.
+**Hot files (serialised by dependency, never in one wave):** `CommunicationService.cs` 021 → 010 → 004; `CommunicationPostSendJobHandler.cs` 020 → 010 → 004; `EntityCreationService.ts` 031 → 032 (→ 033 reads it); `tests/integration/data-mutation/RouteBudgets/route-call-budgets.json` (the ratchet baseline, created by 003): 030 (attach gains one queued job), 021 (send: fewer Dataverse calls, one more Service Bus job) and 010 each lower or adjust it as a reviewed edit, one at a time.
 
 **How to execute a group:** confirm all prerequisites are complete → invoke the Agent tool with one task-execute subagent per task in ONE message (model = the task's `<model-tier>`) → wait for all to finish → verify the build (`dotnet build src/server/api/Sprk.Bff.Api/`; `npm run build` in `@spaarke/ui-components`) before the next group.
