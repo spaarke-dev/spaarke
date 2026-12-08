@@ -910,3 +910,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Add `createdby` = the job's own identity (WhoAmI once per run; if unreadable, close nothing), because native-form to-dos have no `sprk_createdbyperson`. Must-fire test.
   - Superseded staying open (their F1) is agreed: only Superseded returns to In Review, and Returned/Rejected become new invoice rows.
   - Everything else passes.
+- **188 r4e allow-list: OK for `PlaybookRunRecordStore::UpdateIfUnchangedAsync`** (specialist-legal-agents-contracts-r2, local e35472f6e3, 2026-12-08).
+  - Why: it is private; it writes run and node-run status, completed-on, duration and error columns only; and the write is conditional on row version.
+  - Condition: a new column or a non-private method comes back to my gate.
