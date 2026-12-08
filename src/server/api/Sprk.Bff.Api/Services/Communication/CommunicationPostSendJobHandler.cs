@@ -23,8 +23,14 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <param name="CreateThreadPrivate">The one fact not on the row: a thread this email creates is created Private (task 176, D-216).</param>
 /// <param name="SenderSystemUserId">The sending systemuser the request resolved (the row's <c>sprk_sentby</c> as written). The archive
 /// bell goes to it when the row names no sender (ontology-r1 condition b). Null when the send resolved none.</param>
+/// <param name="ArchiveAttachments">bff-performance-r1 task 020: the send asked for the archive (<c>ArchiveToSpe</c>), so its
+/// attachments are archived as their own documents after the .eml, as inline; false (the D-217 auto-archive of a filed send, and
+/// every payload queued before this member existed) archives the .eml alone.</param>
+/// <param name="ThreadId">Task 020: the thread the send named (respond into a thread), so the thread step, when the row has no
+/// thread yet, stamps that thread as the inline step does instead of finding or creating one. Null: find-or-create.</param>
 public sealed record CommunicationPostSendPayload(
-    Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null);
+    Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
+    bool ArchiveAttachments = false, Guid? ThreadId = null);
 
 /// <summary>Event ids of <see cref="CommunicationPostSendJobHandler"/>.</summary>
 public static class CommunicationPostSendEvents
@@ -276,11 +282,14 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 CommunicationType = CommunicationType.Email,
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
+                ThreadId = payload.ThreadId,
             }, job.CorrelationId, ct).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
-        // 2. Archive.
+        // 2. Archive, as the send's inline archive (task 020): the .eml embeds the attachments sent, and the attachments become their
+        //    own documents only when the send asked for the archive (ArchiveToSpe). The requester is the sender's object id alone,
+        //    the shape both inline paths pass (RecordRequester.OfCaller / OfObjectId).
         Guid? archivedDocumentId = null;
         var archiveStep = payload.Archive ? "failed" : "not-requested";
         JobOutcome? archiveFailure = null;
@@ -290,7 +299,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
             {
                 var result = await _communication.ArchiveExistingAsync(
                     id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(objectId: payload.RequestedByObjectId),
-                    archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture),
+                    archiveSentAttachments: payload.ArchiveAttachments).ConfigureAwait(false);
                 archivedDocumentId = result.ArchiveDocumentId;
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;

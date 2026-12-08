@@ -282,9 +282,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="requestedBy">Task 146 c1-r1: the caller asking for the archive, recorded on the documents it creates.</param>
     /// <param name="archiveLockOwner">ISS-010 part E (Q3): who holds the archive lock (the job id, or the request's trace id); a new id when null.</param>
+    /// <param name="archiveSentAttachments">bff-performance-r1 task 020: null for the on-demand archive (unchanged). Set by the
+    /// <c>CommunicationPostSend</c> job archiving a SENT email, so its output is the send's inline archive: the .eml embeds the
+    /// attachments the send transmitted (read again, app-only, from the source documents its attachment rows name), the
+    /// on-demand attachment pass does not run, and <c>true</c> (the send asked for the archive, <c>ArchiveToSpe</c>) also saves
+    /// each attachment as its own document after the .eml; <c>false</c> (the D-217 auto-archive of a filed send) creates the
+    /// .eml alone.</param>
     public async Task<ArchiveCommunicationResult> ArchiveExistingAsync(
         Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
-        string? archiveLockOwner = null)
+        string? archiveLockOwner = null, bool? archiveSentAttachments = null)
     {
         // 1. Load the persisted communication.
         DataverseEntity record;
@@ -313,7 +319,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // 2. Archive any attachments that lack a Document — run INDEPENDENTLY of the .eml
         // gate so an attachment added after a prior archive is still picked up on a later
         // call (code-review W3/S5). Each created Document is linked back onto its attachment.
-        var (attachmentsCreated, attachmentsRefused) = await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy);
+        // Task 020: not for a sent email archived by its post-send job — the send's inline archive never runs this pass.
+        var (attachmentsCreated, attachmentsRefused) = archiveSentAttachments is null
+            ? await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy)
+            : (0, 0);
 
         // 3. Idempotency for the .eml archive — already archived? Return the existing archive
         // Document (plus any newly-archived attachments above), no .eml duplicate.
@@ -394,13 +403,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             From = from,
         };
 
+        // Task 020: a sent email's post-send job embeds the bytes the send transmitted, as the inline archive does (Review F1b). They
+        // are read again from the source documents the attachment rows name: app-only through SpeFileStore (ADR-007), behind the
+        // same pointer check as the send's download. A read that fails is an archive fault (the job retries it, then bells).
+        var sent = archiveSentAttachments is null ? null : await DownloadSentAttachmentsAsync(communicationId, ct);
+
         // 5. Archive the .eml (reuses the same path as send-side archival; ADR-045 archiver seam),
         // stamping the correct direction on the archive Document.
         Guid archiveDocumentId;
         try
         {
             archiveDocumentId = await ArchiveToSpeAsync(
-                request, response, communicationId, ct, emailDirection, requestedBy, filedCommunication: record, recheckBeforeCreate: true);
+                request, response, communicationId, ct, emailDirection, requestedBy, sent?.Attachments, sent?.Sources,
+                filedCommunication: record, recheckBeforeCreate: true);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException refused)
         {
@@ -426,6 +441,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // with the outbound-send path (SendAsync) and the auto-inbound path (UAT #5). Best-effort/non-fatal —
         // EnqueueDocumentAnalysisAsync swallows and logs any failure internally.
         await EnqueueDocumentAnalysisAsync(archiveDocumentId, Guid.NewGuid().ToString(), ct);
+
+        // Task 020: the send's ArchiveToSpe rule (review F1a). Only when the send asked for the archive, and only by the call that
+        // archived the .eml, as inline: each attachment is saved as its own new file and document. Best-effort, as inline. A
+        // repeat never makes a second copy: the copy uploads refuse an existing file (ConflictBehavior.Fail), and a redelivery
+        // finds the .eml archived above and stops there.
+        if (archiveSentAttachments == true && sent is { Attachments.Count: > 0 })
+        {
+            try
+            {
+                await ArchiveOutboundAttachmentsAsync(
+                    communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), ct, requestedBy);
+            }
+            catch (Exception attArchEx) when (attArchEx is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    attArchEx,
+                    "Outbound attachment archival failed (non-fatal) | CommunicationId: {CommunicationId}",
+                    communicationId);
+            }
+        }
 
         return new ArchiveCommunicationResult
         {
@@ -4289,6 +4324,37 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct);
 
     /// <summary>
+    /// bff-performance-r1 task 020: the attachments a SENT email transmitted, for its post-send job's archive — the source
+    /// document each <c>sprk_communicationattachment</c> row names (the send writes one row per attached document, in the
+    /// order sent), downloaded through the send's own <see cref="DownloadAndBuildAttachmentsAsync"/> (app-only, the same pointer
+    /// check and limits). None when the send had none. A failed read throws, as it does for the send.
+    /// </summary>
+    private async Task<PreparedAttachments> DownloadSentAttachmentsAsync(Guid communicationId, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_communicationattachment")
+        {
+            ColumnSet = new ColumnSet("sprk_document"),
+            Criteria =
+            {
+                Conditions = { new ConditionExpression("sprk_communication", ConditionOperator.Equal, communicationId) },
+            },
+        };
+        query.AddOrder("createdon", OrderType.Ascending);
+
+        var rows = await _genericEntityService.RetrieveMultipleAsync(query, ct);
+        var documentIds = rows.Entities
+            .Select(row => row.GetAttributeValue<EntityReference>("sprk_document")?.Id)
+            .OfType<Guid>()
+            .Where(id => id != Guid.Empty)
+            .Select(id => id.ToString())
+            .ToArray();
+
+        return documentIds.Length == 0
+            ? new PreparedAttachments([], [])
+            : await DownloadAndBuildAttachmentsAsync(documentIds, communicationId.ToString(), ct);
+    }
+
+    /// <summary>
     /// Fetches each attachment's bytes from SPE — via its own <c>sprk_graphdriveid</c>/<c>sprk_graphitemid</c>,
     /// through the <see cref="SpeFileStore"/> facade (ADR-007, never a raw Graph client) — and projects them to
     /// <see cref="EmlAttachment"/> for embedding in the archived .eml (UAT #4 faithful original). Best-effort per
@@ -4747,6 +4813,24 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     internal static readonly TimeSpan PostSendEnqueueTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// The <c>CommunicationPostSend</c> payload of a sent email (ids and flags only, ADR-004): the archive decision already made,
+    /// the request's <c>ArchiveToSpe</c> (whether the attachments are archived as their own documents too, task 020) and its
+    /// explicit thread, and the sender's object id, which the job passes as the archive's requester exactly as the inline path
+    /// does (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId"/>).
+    /// </summary>
+    internal static CommunicationPostSendPayload PostSendPayloadFor(
+        Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId) =>
+        new(
+            communicationId,
+            Guid.TryParse(requestedByObjectId, out var oid) && oid != Guid.Empty ? oid : null,
+            Archive: archive,
+            Enrich: request.SystemMail is null && request.ServerSend is null,
+            CreateThreadPrivate: request.CreateThreadPrivate,
+            SenderSystemUserId: senderSystemUserId is { } sender && sender != Guid.Empty ? sender : null,
+            ArchiveAttachments: request.ArchiveToSpe,
+            ThreadId: request.ThreadId);
+
+    /// <summary>
     /// ISS-010 part E (#3184): queues the <c>CommunicationPostSend</c> job for a sent, persisted email
     /// (<see cref="SendCommunicationRequest.DeferPostSend"/>). True when it was queued. False when the queue faulted or did not answer
     /// within <see cref="PostSendEnqueueTimeout"/>: one Warning with the communication id, and the caller runs today's inline tail, so
@@ -4762,14 +4846,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string correlationId)
     {
         var job = CommunicationPostSendJobHandler.CreateJob(
-            new CommunicationPostSendPayload(
-                communicationId,
-                Guid.TryParse(requestedByObjectId, out var oid) && oid != Guid.Empty ? oid : null,
-                Archive: archive,
-                Enrich: request.SystemMail is null && request.ServerSend is null,
-                CreateThreadPrivate: request.CreateThreadPrivate,
-                SenderSystemUserId: senderSystemUserId is { } sender && sender != Guid.Empty ? sender : null),
-            correlationId);
+            PostSendPayloadFor(communicationId, archive, request, requestedByObjectId, senderSystemUserId), correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
         try

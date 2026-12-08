@@ -4,7 +4,7 @@
     <title>Post-send job parity for interactive sends</title>
     <phase>2 Communications send</phase>
     <gate>startable (R1 recorded)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code on the shared send path (tag bff-api); plan Risk Register item 1</rigor-reason>
     <model-tier>opus</model-tier>
@@ -90,6 +90,14 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta reported.</criterion>
     <criterion testable="true">Test scope: one parity test per case listed plus redelivery; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08. Job payload gains ArchiveAttachments and ThreadId (defaults keep queued jobs unchanged); ArchiveExistingAsync
+    takes archiveSentAttachments (embed the sent bytes; copies only when ArchiveToSpe). No stage needs the caller's token; today's
+    deferred senders unchanged. Parity table: notes/p1-tail-parity.md; decisions, known limits and results: notes/task-020-notes.md.
+    TASK-INDEX.md not edited (parallel-run rule; coordinator updates it). Independent adversarial review pending for the coordinator.
+    rework: fix-round-1 task 020
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

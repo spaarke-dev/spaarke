@@ -48,6 +48,19 @@ public class CommunicationPostSendTests
     private const string SharedMailbox = "noreply@contoso.com";
     private const string UserMailbox = "author@contoso.com";
     private const int EmailArchiveSourceType = 659490003;
+    private const int EmailAttachmentSourceType = 659490004;
+
+    /// <summary>Task 020: the drive of the documents a send attaches (a business-unit container the pointer check honours).</summary>
+    private const string SourceDrive = "drive-src";
+
+    /// <summary>Task 020: a document a send attaches — its row, its file and the bytes the file holds.</summary>
+    private sealed record SourceDocument(Guid Id, string Name, string ItemId, byte[] Content);
+
+    private static readonly SourceDocument[] SourceDocuments =
+    [
+        new(Guid.Parse("d0c00000-0000-4000-8000-000000000201"), "brief.pdf", "item-brief", Encoding.UTF8.GetBytes("BRIEF-BYTES")),
+        new(Guid.Parse("d0c00000-0000-4000-8000-000000000202"), "exhibit.docx", "item-exhibit", Encoding.UTF8.GetBytes("EXHIBIT-BYTES")),
+    ];
 
     private static readonly Guid MatterId = Guid.Parse("a1a1a1a1-0000-0000-0000-0000000000e1");
 
@@ -813,6 +826,160 @@ public class CommunicationPostSendTests
         handler.Arrived.Should().Be(0, "the fallback emitted arrived");
     }
 
+    // ── bff-performance-r1 task 020: the job produces what the inline tail produces (the sends task 021 will defer) ──────────
+    //
+    // Each test runs one send twice: inline (the reference), and with the request doing everything but the archive (row,
+    // attachment rows, thread: the shape task 021 queues), its tail then run by the job with the payload the send builds.
+
+    private static SendCommunicationRequest WithAttachments(SendCommunicationRequest request, bool archiveToSpe) =>
+        request with { AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(), ArchiveToSpe = archiveToSpe };
+
+    private static async Task<(Harness Inline, Harness Job, JobContract Work, Guid Oid)> InlineAndJobAsync(
+        SendCommunicationRequest request, Action<Harness>? arrangeInline = null, Func<SendCommunicationRequest, SendCommunicationRequest>? payloadOf = null)
+    {
+        var oid = Guid.NewGuid();
+        var inline = Build();
+        arrangeInline?.Invoke(inline);
+        await inline.Sut.SendAsync(request, UserContext(oid));
+
+        var h = Build(archiveOptIn: false);
+        var id = (await h.Sut.SendAsync(request, UserContext(oid))).CommunicationId!.Value;
+        var row = h.Rows[id];
+        var job = CommunicationPostSendJobHandler.CreateJob(
+            CommunicationService.PostSendPayloadFor(
+                id, CommunicationService.ShouldArchiveOutgoing(request, row), payloadOf?.Invoke(request) ?? request, oid.ToString(),
+                row.GetAttributeValue<EntityReference>("sprk_sentby")?.Id),
+            "job-corr");
+        return (inline, h, job, oid);
+    }
+
+    private static List<Sprk.Bff.Api.Services.Dataverse.RecordRequester> Requesters(Harness h, int skip = 0) =>
+        h.Ownership.Requests.Skip(skip).Select(r => r.RequestedBy).OfType<Sprk.Bff.Api.Services.Dataverse.RecordRequester>().Distinct().ToList();
+
+    [Theory]
+    [InlineData(SendMode.SharedMailbox)]
+    [InlineData(SendMode.User)]
+    public async Task Parity_AttachmentsWithArchiveToSpe_TheJobArchivesTheEmlWithThem_AndTheirDocuments_OwnedAsInline(SendMode mode)
+    {
+        var request = WithAttachments(AssignTaskShape(defer: false) with { SendMode = mode }, archiveToSpe: true);
+        var (inline, h, job, oid) = await InlineAndJobAsync(request);
+        var askedBeforeJob = h.Ownership.Requests.Count;
+        h.ArchivedEmls.Should().BeEmpty("the precondition: the request archived nothing");
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        inline.ArchivedEmls.Should().ContainSingle();
+        h.ArchivedEmls.Should().ContainSingle();
+        foreach (var doc in SourceDocuments)
+        {
+            var embedded = Convert.ToBase64String(doc.Content);
+            inline.EmlText.Should().Contain(doc.Name).And.Contain(embedded, "the reference: the inline .eml embeds the bytes sent");
+            h.EmlText.Should().Contain(doc.Name).And.Contain(embedded, "the job's .eml embeds the same attachments");
+        }
+
+        var names = SourceDocuments.Select(d => d.Name).ToArray();
+        inline.AttachmentDocuments.Select(d => d.Entity.GetAttributeValue<string>("sprk_filename")).Should().BeEquivalentTo(names);
+        h.AttachmentDocuments.Select(d => d.Entity.GetAttributeValue<string>("sprk_filename")).Should().BeEquivalentTo(names,
+            "ArchiveToSpe: each attachment is saved as its own document, as inline");
+        h.AttachmentDocuments.Should().OnlyContain(d => d.Entity.GetAttributeValue<string>("sprk_graphitemid") != SourceDocuments[0].ItemId
+            && d.Entity.GetAttributeValue<string>("sprk_graphitemid") != SourceDocuments[1].ItemId, "a copy names its own new file, never the source's");
+
+        // Ownership: every row the archive creates is asked about with the requester the inline path passes (the caller's object id).
+        var expected = new Sprk.Bff.Api.Services.Dataverse.RecordRequester(null, oid);
+        Requesters(inline).Should().Equal(expected);
+        Requesters(h, askedBeforeJob).Should().Equal(expected);
+        h.Ownership.Requests.Count.Should().BeGreaterThan(askedBeforeJob);
+    }
+
+    [Fact]
+    public async Task Parity_AFiledSendWithoutArchiveToSpe_TheJobArchivesTheEmlAlone_NoAttachmentDocuments()
+    {
+        // D-217: the send is filed to a matter, so it is archived, but ArchiveToSpe was not asked for.
+        var request = WithAttachments(AssignTaskShape(defer: false), archiveToSpe: false);
+        var (inline, h, job, _) = await InlineAndJobAsync(request);
+        var payload = job.Payload!.Deserialize<CommunicationPostSendPayload>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        payload.Archive.Should().BeTrue("the precondition: D-217 archives a filed send");
+        payload.ArchiveAttachments.Should().BeFalse();
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        inline.ArchivedEmls.Should().ContainSingle();
+        h.ArchivedEmls.Should().ContainSingle();
+        inline.AttachmentDocuments.Should().BeEmpty("the reference");
+        h.AttachmentDocuments.Should().BeEmpty("the D-217 auto-archive creates the .eml alone");
+        h.UploadPaths.Should().ContainSingle().Which.Should().EndWith(".eml");
+        foreach (var doc in SourceDocuments)
+            h.EmlText.Should().Contain(doc.Name, "the .eml itself still carries what was sent, as the inline .eml does");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Parity_TheJobNeverReThreadsARowThatHasAThread_AndStampsTheSendsOwnThreadWhenTheInlineStepLeftNone(bool rowHasThread)
+    {
+        var explicitThread = Guid.NewGuid();
+        var (_, h, job, _) = await InlineAndJobAsync(
+            AssignTaskShape(defer: false), payloadOf: rowHasThread ? null : r => r with { ThreadId = explicitThread });
+        var id = Guid.Parse(job.SubjectId!);
+        var threadBefore = h.Rows[id].GetAttributeValue<EntityReference>("sprk_communicationthread");
+        threadBefore.Should().NotBeNull("the precondition: the request threaded the row (the step stays inline)");
+        if (!rowHasThread)
+            h.Rows[id].Attributes.Remove("sprk_communicationthread"); // the inline stamp did not land
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.ThreadCalls.Should().ContainSingle("only the request's own step: the job never finds or creates a second thread");
+        var explicitLines = h.Log.Lines.Where(l => l.Message.Contains("xplicit thread", StringComparison.Ordinal)).ToList();
+        if (rowHasThread)
+        {
+            h.Rows[id].GetAttributeValue<EntityReference>("sprk_communicationthread").Should().Be(threadBefore);
+            explicitLines.Should().BeEmpty();
+        }
+        else
+        {
+            explicitLines.Should().ContainSingle("the job stamps the thread the send named, as the inline step does")
+                .Which.Message.Should().Contain(explicitThread.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Parity_UserMode_TheArchiveFailsForGood_TheSenderIsTold_TheBellGoesToTheirSystemUser()
+    {
+        // Inline, the caller (who is the sender) reads the archival warning; deferred, the job's one bell goes to the same person.
+        var request = WithAttachments(AssignTaskShape(defer: false) with { SendMode = SendMode.User }, archiveToSpe: true);
+        var (inline, h, job, _) = await InlineAndJobAsync(request, arrangeInline: i => i.UploadFails = true);
+        var id = Guid.Parse(job.SubjectId!);
+        h.Rows[id].GetAttributeValue<EntityReference>("sprk_sentby").Id.Should().Be(h.SenderSystemUserId,
+            "the precondition: the row names the caller's systemuser as its sender");
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        h.UploadFails = true;
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+
+        inline.AttachmentDocuments.Should().BeEmpty("the reference: no attachment documents without the .eml");
+        h.AttachmentDocuments.Should().BeEmpty();
+        h.Bells.Should().ContainSingle().Which.Entity.GetAttributeValue<EntityReference>("ownerid")
+            .Should().Be(new EntityReference("systemuser", h.SenderSystemUserId));
+    }
+
+    [Fact]
+    public async Task Parity_Redelivery_WithAttachments_CreatesNoSecondArchive_NoSecondAttachmentDocument_AndNoBell()
+    {
+        var request = WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true);
+        var (_, h, job, _) = await InlineAndJobAsync(request);
+        var handler = h.Handler();
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        h.Idempotency.Forget(); // the cache lost every entry (it fails open, #984): only the durable guards remain
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.ArchivedEmls.Should().ContainSingle();
+        h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length);
+        h.UploadPaths.Should().HaveCount(1 + SourceDocuments.Length, "one .eml and one copy per attachment, once");
+        h.Bells.Should().BeEmpty();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -839,12 +1006,12 @@ public class CommunicationPostSendTests
         DeferPostSend = defer,
     };
 
-    private static HttpContext UserContext() => new DefaultHttpContext
+    private static HttpContext UserContext(Guid? oid = null) => new DefaultHttpContext
     {
         User = new ClaimsPrincipal(new ClaimsIdentity(new[]
         {
             new Claim("preferred_username", UserMailbox),
-            new Claim("oid", Guid.NewGuid().ToString()),
+            new Claim("oid", (oid ?? Guid.NewGuid()).ToString()),
         }, "Test")),
     };
 
@@ -866,6 +1033,9 @@ public class CommunicationPostSendTests
         public required Func<int> SendCount { get; init; }
         public required ListLogger<CommunicationService> Log { get; init; }
         public required ScriptedProbe Probe { get; init; }
+
+        /// <summary>The owner resolver every content row asks (task 020: the requester the archive passes).</summary>
+        public required RecordOwnershipResolverDouble Ownership { get; init; }
         public bool UploadFails { get; set; }
 
         /// <summary>Thrown by every SPE upload when set (and <see cref="UploadFails"/> is false).</summary>
@@ -915,6 +1085,29 @@ public class CommunicationPostSendTests
                         .Where(c => c.Entity.LogicalName == "sprk_document"
                                     && c.Entity.GetAttributeValue<OptionSetValue>("sprk_sourcetype")?.Value == EmailArchiveSourceType)
                         .ToList();
+            }
+        }
+
+        /// <summary>Task 020: the documents an outbound attachment archive created (Email Attachment source type).</summary>
+        public List<(Entity Entity, Guid Id)> AttachmentDocuments
+        {
+            get
+            {
+                lock (Created)
+                    return Created
+                        .Where(c => c.Entity.LogicalName == "sprk_document"
+                                    && c.Entity.GetAttributeValue<OptionSetValue>("sprk_sourcetype")?.Value == EmailAttachmentSourceType)
+                        .ToList();
+            }
+        }
+
+        /// <summary>Task 020: the archived .eml's bytes, as text (the one upload whose path ends in .eml).</summary>
+        public string EmlText
+        {
+            get
+            {
+                lock (UploadPaths)
+                    return Encoding.UTF8.GetString(UploadedBytes[UploadPaths.FindIndex(p => p.EndsWith(".eml", StringComparison.Ordinal))]);
             }
         }
 
@@ -1037,7 +1230,11 @@ public class CommunicationPostSendTests
     /// <summary>The stub scope (SPE store, container resolvers) plus the idempotency cache, as the BFF's scope serves them.</summary>
     private static IServiceScopeFactory ScopeFactory(SpeFileStore spe, IIdempotencyService idempotency)
     {
-        var inner = SpeScopeFactoryStub.Create(spe, SpeScopeFactoryStub.NonSecureContainerResolver());
+        // Task 020: the root business unit stamps its own container, so the archive can decide that an attached (unfiled) source
+        // is not secure and copy it to the communication's container (as OutboundAttachmentArchiveTests' world does).
+        var world = new TestRecordContainerResolver.DocumentPointerWorld { RootClaims = c => c.StartsWith("drive-", StringComparison.Ordinal) };
+        world.BusinessUnits[TestRecordContainerResolver.PointerWorldRootBusinessUnit] = (null, "drive-bu-root");
+        var inner = SpeScopeFactoryStub.Create(spe, SpeScopeFactoryStub.NonSecureContainerResolver(), world.Build());
         var provider = new Mock<IServiceProvider>();
         provider.Setup(p => p.GetService(It.IsAny<Type>()))
             .Returns((Type t) => t == typeof(IIdempotencyService) ? idempotency : inner.CreateScope().ServiceProvider.GetService(t));
@@ -1051,8 +1248,11 @@ public class CommunicationPostSendTests
     /// <param name="postSendSubmit">How the queue answers a <c>CommunicationPostSend</c> submit (null: it accepts); the Q4 tests throw or hang.</param>
     /// <param name="realCache">True: the REAL owner-based <see cref="IdempotencyService"/> over an in-memory distributed cache.</param>
     /// <param name="arrived">True: the send path's communication-arrived producer is composed; its emits land in <see cref="Harness.ArrivedEmits"/>.</param>
+    /// <param name="archiveOptIn">The sender accounts' <c>ArchiveOutgoingOptIn</c>. Task 020: false makes the request do everything
+    /// but the archive (row, attachment rows, thread), so the job archives the very send the inline path would have.</param>
     private static Harness Build(
-        Exception? sendFault = null, Func<CancellationToken, Task>? postSendSubmit = null, bool realCache = false, bool arrived = false)
+        Exception? sendFault = null, Func<CancellationToken, Task>? postSendSubmit = null, bool realCache = false, bool arrived = false,
+        bool archiveOptIn = true)
     {
         var arrivedEmits = new List<Guid>();
         var options = new CommunicationOptions
@@ -1100,9 +1300,19 @@ public class CommunicationPostSendTests
                         "sprk_emailreviewlog" => created.Where(c => c.Entity.LogicalName == "sprk_emailreviewlog"
                             && c.Entity.GetAttributeValue<EntityReference>("sprk_communication")?.Id
                                 == (Guid)q.Criteria.Conditions.First(x => x.AttributeName == "sprk_communication").Values[0]),
+                        // Task 020: the attachment rows the send wrote, in the order it wrote them (the query orders by createdon).
+                        "sprk_communicationattachment" => created.Where(c => c.Entity.LogicalName == "sprk_communicationattachment"
+                            && c.Entity.GetAttributeValue<EntityReference>("sprk_communication")?.Id
+                                == (Guid)q.Criteria.Conditions.First(x => x.AttributeName == "sprk_communication").Values[0]),
                         _ => [],
                     };
-                    return new EntityCollection(match.Select(c => new Entity(c.Entity.LogicalName, c.Id)).ToList());
+                    return new EntityCollection(match.Select(c =>
+                    {
+                        var answer = new Entity(c.Entity.LogicalName, c.Id);
+                        if (c.Entity.LogicalName == "sprk_communicationattachment")
+                            foreach (var attribute in c.Entity.Attributes) answer[attribute.Key] = attribute.Value;
+                        return answer;
+                    }).ToList());
                 }
             });
         entities
@@ -1145,7 +1355,7 @@ public class CommunicationPostSendTests
             Name = address,
             EmailAddress = address,
             SendEnabled = true,
-            ArchiveOutgoingOptIn = true,
+            ArchiveOutgoingOptIn = archiveOptIn,
         }).ToArray();
         var accountCache = new Mock<IDistributedCache>();
         accountCache.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1168,6 +1378,13 @@ public class CommunicationPostSendTests
                 NullLogger<IdempotencyService>.Instance)
             : idempotency;
         var log = new ListLogger<CommunicationService>();
+
+        // Task 020: the document read of an attached document (its own drive and item), at send time and in the job.
+        var documents = new Mock<IDocumentDataverseService>();
+        foreach (var doc in SourceDocuments)
+            documents.Setup(d => d.GetDocumentAsync(doc.Id.ToString(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new DocumentEntity { Id = doc.Id.ToString(), Name = doc.Name, GraphDriveId = SourceDrive, GraphItemId = doc.ItemId });
+        var ownership = new RecordOwnershipResolverDouble();
 
         var jobs = new List<JobContract>();
         var threadCalls = new List<ThreadResolutionRequest>();
@@ -1207,13 +1424,13 @@ public class CommunicationPostSendTests
             senderValidator,
             communicationLookup,
             entities.Object,
-            Mock.Of<IDocumentDataverseService>(),
+            documents.Object,
             accountService,
             BuildJobQueue(jobs, postSendSubmit),
             enrichment.Object,
             Microsoft.Extensions.Options.Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),
-            new RecordOwnershipResolverDouble(),
+            ownership,
             log,
             threadResolver: threads.Object,
             scopeFactory: ScopeFactory(spe.Object, cache),
@@ -1236,6 +1453,7 @@ public class CommunicationPostSendTests
             ArrivedEmits = arrivedEmits,
             Log = log,
             Probe = new ScriptedProbe(),
+            Ownership = ownership,
             SendCount = () => sendCount,
             SenderSystemUserId = senderSystemUserId,
         };
@@ -1273,6 +1491,12 @@ public class CommunicationPostSendTests
         var metadataCache = new GraphMetadataCache(
             new MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions())),
             Mock.Of<ILogger<GraphMetadataCache>>());
+        // Task 020: the attached documents' files — their metadata through the real cache-aside read, their bytes from the download.
+        foreach (var doc in SourceDocuments)
+            metadataCache.SetFileMetadataAsync(SourceDrive, doc.ItemId, new FileHandleDto(
+                Id: doc.ItemId, Name: doc.Name, ParentId: null, Size: doc.Content.Length,
+                CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
+                ETag: null, IsFolder: false, WebUrl: null)).GetAwaiter().GetResult();
         var gcf = Mock.Of<IGraphClientFactory>();
         var speMock = new Mock<SpeFileStore>(
             MockBehavior.Loose,
@@ -1283,28 +1507,43 @@ public class CommunicationPostSendTests
             null!);
 
         speMock
-            .Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string driveId, string path, Stream content, CancellationToken ct) =>
+            .Setup(s => s.DownloadFileAsync(SourceDrive, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string itemId, CancellationToken _) =>
+                (Stream)new MemoryStream(SourceDocuments.Single(d => d.ItemId == itemId).Content));
+
+        var stored = new HashSet<(string Drive, string Path)>();
+        async Task<FileHandleDto?> Upload(string driveId, string path, Stream content, ConflictBehavior? behavior, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested(); // the doubles honour the token, as Graph does
+            if (uploadGate() is { } gate)
+                await gate();
+            if (uploadFault() is { } fault)
+                throw fault;
+            using var copy = new MemoryStream();
+            content.CopyTo(copy);
+            int count;
+            lock (uploadPaths)
             {
-                ct.ThrowIfCancellationRequested(); // the doubles honour the token, as Graph does
-                if (uploadGate() is { } gate)
-                    await gate();
-                if (uploadFault() is { } fault)
-                    throw fault;
-                using var copy = new MemoryStream();
-                content.CopyTo(copy);
-                int count;
-                lock (uploadPaths)
-                {
-                    uploadPaths.Add(path);
-                    uploadedBytes.Add(copy.ToArray());
-                    count = uploadPaths.Count;
-                }
-                return new FileHandleDto(
-                    Id: $"item-{count}", Name: path, ParentId: null, Size: 1,
-                    CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
-                    ETag: null, IsFolder: false, WebUrl: null, DriveId: driveId);
-            });
+                // Task 020: an upload that must not replace (the attachment copies) is refused when the file exists, as Graph does.
+                if (!stored.Add((driveId, path)) && behavior == ConflictBehavior.Fail)
+                    throw new HttpRequestException("nameAlreadyExists");
+                uploadPaths.Add(path);
+                uploadedBytes.Add(copy.ToArray());
+                count = uploadPaths.Count;
+            }
+            return new FileHandleDto(
+                Id: $"item-{count}", Name: path, ParentId: null, Size: 1,
+                CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
+                ETag: null, IsFolder: false, WebUrl: null, DriveId: driveId);
+        }
+
+        speMock
+            .Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns((string driveId, string path, Stream content, CancellationToken ct) => Upload(driveId, path, content, null, ct));
+        speMock
+            .Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<ConflictBehavior>(), It.IsAny<CancellationToken>()))
+            .Returns((string driveId, string path, Stream content, ConflictBehavior behavior, CancellationToken ct) =>
+                Upload(driveId, path, content, behavior, ct));
 
         return speMock;
     }
