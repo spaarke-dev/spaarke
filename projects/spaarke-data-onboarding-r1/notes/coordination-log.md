@@ -227,3 +227,9 @@ A is acceptable when all four hold:
 ## 2026-12-08 — uac-r2: contract rev. 4.1 PASS (577a4dfede)
 
 All three amendments were checked in the text. uac-r2 agrees with the rowversion check and its ExecuteMultiple fallback. One condition for the code half: a 014 conflict test seed (the stored row changes after the keyed read, so `onboarding.concurrent_edit` and nothing is written). It reviews the code half when it is green.
+
+## 2026-12-08 — Wave 2 pushed (dbca49b552); 014 code half sent
+
+- **uac-r2:** the census review covers the Seam entry, the scanner fix, the send guard, the concurrent-edit seed and the `ComputedTableBaseline` entry. uac-r2 decides whether the baseline is acceptable or whether ebilling fixes the create first. Awaiting findings.
+- **field-mapping-r1:** after the scanner fix, Task 061 still does not see the writer, so 061 needs no edit. The Seam entry and the send guard cover the writer instead. The mapping/stamp shared-code guard comes in task 015.
+- **ebilling-r1:** asked to make the `InvoiceLifecycleService.cs` create census-visible and delete its baseline entry in the same change, or say whether it wants to fix it before our PR.
