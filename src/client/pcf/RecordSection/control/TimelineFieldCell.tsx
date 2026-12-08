@@ -6,13 +6,14 @@
  * draws it with `BarChart` from `@spaarke/visuals` (ADR-012 reuse; no chart is
  * written here). An empty or malformed value shows "No timeline", never the raw
  * JSON and never a throw. Read-only: the figures are stored server-side values.
+ * The chart sits in `ChartThemeBridge` so its chrome follows the v9 theme.
  *
  * Fluent v9 tokens only (ADR-021); React 16/17 safe.
  */
 
 import * as React from 'react';
 import { makeStyles, tokens } from '@fluentui/react-components';
-import { BarChart } from '@spaarke/visuals';
+import { BarChart, ChartThemeBridge } from '@spaarke/visuals';
 import type { IAggregatedDataPoint } from '@spaarke/visuals';
 import { parseTimelineSeries } from '@spaarke/ui-components/dist/utils/timelineSeries';
 import type { RecordSectionTimelineConfig } from './recordSectionConfig';
@@ -89,7 +90,11 @@ export const TimelineFieldCell: React.FC<ITimelineFieldCellProps> = ({ label, sp
           {NO_TIMELINE_TEXT}
         </div>
       ) : (
-        <BarChart data={data} height={TIMELINE_CHART_HEIGHT} showLegend={false} />
+        // The bridge makes react-charting's v8-styled chrome (axis text, gridlines,
+        // tooltip) follow the active v9 theme: light, dark or high contrast.
+        <ChartThemeBridge>
+          <BarChart data={data} height={TIMELINE_CHART_HEIGHT} showLegend={false} />
+        </ChartThemeBridge>
       )}
     </div>
   );

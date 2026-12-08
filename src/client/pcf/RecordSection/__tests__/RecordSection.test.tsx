@@ -260,6 +260,12 @@ describe('cells', () => {
     expect(screen.queryByText(HISTORY)).toBeNull();
   });
 
+  it('wraps the timeline chart in the v9 chart theme bridge', async () => {
+    renderHost(undefined);
+    const chart = await screen.findByTestId('visuals-bar-chart');
+    expect(chart.closest('[data-testid="visuals-chart-theme-bridge"]')).not.toBeNull();
+  });
+
   it.each([
     ['malformed JSON', '{oops'],
     ['an empty value', null],
