@@ -66,7 +66,7 @@ public sealed class PlaybookRunRecordStore
 
     // specialist-legal-agents-contracts-r2 task 012 (FR-05, FR-06, FR-10, FR-13; columns confirmed by mcp-r2 2026-12-07).
     internal const string ProfileVersionColumn = "sprk_profileversion";
-    internal const string ProfileHashColumn = "sprk_profilehash"; // owner decision 2026-12-08 (FR-15); pending mcp-r2 confirmation
+    internal const string ProfileHashColumn = "sprk_profilehash"; // owner decision 2026-12-08 (FR-15); confirmed by mcp-r2 2026-12-08
     internal const string GateDecisionColumn = "sprk_gatedecision";
     internal const string RouteCodeColumn = "sprk_routecode";
     internal const string ReviewRefColumn = "sprk_reviewref";
