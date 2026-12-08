@@ -48,6 +48,10 @@
     <constraint source="ADR-015">New log lines carry identifiers, timings and outcome codes only.</constraint>
     <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
     <constraint source="project">This task changes the solution XML and script only; dev column creation needs the owner's go (task 034).</constraint>
+    <constraint source="project">Scope: schema (mcp-r2 agreed 2026-12-08). Make sprk_triggeredby optional; add trigger source as sprk_triggersource, a local choice Person, Schedule, Intake, AppOnly, System, written on every row; a missing value reads as Person (no backfill). Keep PlaybookRunKind at Engine, Prompted, Coded.</constraint>
+    <constraint source="project">Scope: staleness (mcp-r2 watch 1). The #3178 read rule (StoredRunStaleness / AsTimedOutIfStale, 60 min) must not report a legitimate long System or app-only run as TimedOut: update modifiedon during long runs, or make the limit per trigger source.</constraint>
+    <constraint source="project">Scope: volume (mcp-r2 watch 2). The System-run switch defaults OFF until run-record retention (owner item A11 / #3179) is decided; turning it ON needs a reason stated in the PR.</constraint>
+    <constraint source="project">Scope: notice. Send mcp-r2 the PR number when it opens; it reviews the MCP-facing parts.</constraint>
   </constraints>
 
   <knowledge>
@@ -110,6 +114,9 @@
     <criterion testable="true">Negative: GetOwnedRunAsync returns null for a row with no sprk_triggeredby.</criterion>
     <criterion testable="true">Entity.xml shows sprk_triggeredby RequiredLevel none and the trigger-source column, and none of the six specialist columns.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">A row written without a trigger source reads as Person; every new row carries sprk_triggersource.</criterion>
+    <criterion testable="true">A System run longer than 60 min that is still running does not read as TimedOut.</criterion>
+    <criterion testable="true">The System-run switch defaults OFF.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-14, NFR-02; plan.md R3. Bulk-upload measurement: task 034.</notes>

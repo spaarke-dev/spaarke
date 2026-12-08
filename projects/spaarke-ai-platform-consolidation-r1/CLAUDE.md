@@ -42,7 +42,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 
 ## 4. Coordination
 
-- **mcp-r2** (`spaarkeai-mcp-bff-api-r2`) owns the MCP server and `sprk_playbookrun` columns: told **before** any `spaarke_run_playbook` argument change or `sprk_playbookrun` column change (tasks 030, 061, 062); agrees the schema changes.
+- **mcp-r2** (`spaarkeai-mcp-bff-api-r2`) owns the MCP server and `sprk_playbookrun` columns: told **before** any `spaarke_run_playbook` argument change or `sprk_playbookrun` column change (tasks 030, 061, 062); agrees the schema changes. **Agreed 2026-12-08** (conditions written into 030, 031, 034, 061, 062): `sprk_triggersource` (choice Person/Schedule/Intake/AppOnly/System; missing reads as Person), `sprk_onbehalfofuser` (lookup to systemuser); System-run writes default OFF until run-record retention (A11 / #3179) is decided; send mcp-r2 the PR numbers for 030, 031 and 061.
 - **intake-pipeline-r1** owns `Services/Intake/**`, the NDA standard and the `agreement-edit-plan` prompt: agrees every `Services/Intake/**` change (063), D7-2 (025) and D7-4 (026). Its PR #3857 touches the same harness and prompt files: 026 and 063 start after it merges.
 - **specialist-legal-agents-r1 / contracts-r2**: own the positions schema (027 waits on it); add six optional `sprk_playbookrun` columns (`sprk_profileversion`, `sprk_gatedecision`, `sprk_routecode`, `sprk_reviewref`, `sprk_conversationhash`, `sprk_agenthash`); use the FR-14 writer (D-A7). Tell them when FR-14 merges.
 - **acclerator-r1**: owns the engines and skill text; agrees D7-2 and D7-4.

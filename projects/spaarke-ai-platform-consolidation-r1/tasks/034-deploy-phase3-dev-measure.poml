@@ -42,6 +42,7 @@
     <constraint source="ADR-052">Nothing in this task changes where any workload runs.</constraint>
     <constraint source="project">No production action of any kind.</constraint>
     <constraint source="ADR-015">The measurement notes record counts, timings and identifiers only.</constraint>
+    <constraint source="project">Scope: retention (mcp-r2 watch 2). The measurement feeds owner item A11 / #3179 (run-record retention, proposed 90 days); the System-run switch is left OFF after the measurement unless the owner has decided retention or approves ON with a stated reason.</constraint>
   </constraints>
 
   <knowledge>
@@ -64,7 +65,7 @@
     <step order="3">Send uac-r2 the SHA and the deploy request with System-run writes switched OFF; wait for the owner's go and uac-r2's confirmation.</step>
     <step order="4">Baseline: run a dev bulk upload of a fixed set of documents; record total time, per-file time, Dataverse 429 count.</step>
     <step order="5">Through uac-r2 with the owner's go, switch System-run writes ON; repeat the same bulk upload; record the same figures.</step>
-    <step order="6">If the ON run is materially slower or shows 429s, switch System-run writes OFF again through uac-r2 and escalate; otherwise leave them ON.</step>
+    <step order="6">If the ON run is materially slower or shows 429s, switch System-run writes OFF again through uac-r2 and escalate; otherwise switch them back OFF unless the owner has decided retention (A11 / #3179) or approves ON.</step>
     <step order="7">Smoke checks: a scheduled or app-only run writes a row with trigger source; a reader with document access reads it; a user without access is denied; profiling leaves no empty analysis row.</step>
     <step order="8">Write notes/phase3-dev-deploy.md with SHA, figures and smoke results.</step>
     <step order="9">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
@@ -91,6 +92,7 @@
     <criterion testable="true">Smoke: a System run on dev writes a row with trigger source; an allowed reader reads it; a user without document access is denied.</criterion>
     <criterion testable="true">Smoke: dev profiling of a document leaves no empty sprk_analysis row.</criterion>
     <criterion testable="true">Negative: no deploy or setting change happened without a recorded owner go.</criterion>
+    <criterion testable="true">The measurement notes give the System-row volume per day in a form the A11 / #3179 retention decision can use.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md NFR-02, FR-14 to FR-17; plan.md R3. The new file is a notes record, not product surface.</notes>

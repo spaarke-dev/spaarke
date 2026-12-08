@@ -49,6 +49,10 @@
     <constraint source="project">Scope: "on behalf of". Never caller-supplied; refused as an argument at declaration and at start (FR-24a). Rows without a version read as v0; no backfill.</constraint>
     <constraint source="project">Scope: coordination (CLAUDE.md §4). Tell mcp-r2 before the spaarke_run_playbook argument and sprk_inputcontextjson changes; record its agreement in the PR. No Services/Intake/** change.</constraint>
     <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: spaarke_run_playbook (mcp-r2 agreed 2026-12-08). The model-visible input schema stays backward compatible: playbookId, documentIds, parameters, instructions and idempotencyKey keep working; the description stays at or under 1,024 characters and any change is told to mcp-r2 (routing-eval run D).</constraint>
+    <constraint source="project">Scope: validation errors. A typed-argument failure returns an isError result through McpToolResults with a REST-equal reasonCode (playbook.arguments.invalid) and a one-line, model-safe message naming only the missing or invalid argument; the run is not started.</constraint>
+    <constraint source="project">Scope: idempotency. RunPlaybookTool fingerprints the normalised arguments (FingerprintOf), so a retry with the same arguments replays and does not start a second run.</constraint>
+    <constraint source="project">Scope: stored arguments. v1 sprk_inputcontextjson holds references and small values only; argument values never appear in get_playbook_run or get_playbook_run_results model-visible text; a v0 row reads as before; the conformance host (tests/integration/Mcp.Conformance.Host) stays green. Send mcp-r2 the PR number when it opens.</constraint>
   </constraints>
 
   <knowledge>
@@ -108,6 +112,9 @@
     <criterion testable="true">The same argument document starts an in-request run (the runner half is 063's).</criterion>
     <criterion testable="true">DurableWorkflowRoutingGuardTests fails planted BffRunner workflows declaring fan-out and a durable timer, passes on master; seeding proof in notes. Every registered workflow declares a host.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">An invalid typed argument over MCP returns isError with reasonCode playbook.arguments.invalid, and no run row or job is created.</criterion>
+    <criterion testable="true">Two spaarke_run_playbook calls with the same idempotencyKey and equivalent arguments start one run.</criterion>
+    <criterion testable="true">A v0 sprk_inputcontextjson row reads as before.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-24, FR-24a, FR-26; design §5.6. File names may change in review with intake-r1; keep them under Services/Ai/DurableWorkflows.</notes>

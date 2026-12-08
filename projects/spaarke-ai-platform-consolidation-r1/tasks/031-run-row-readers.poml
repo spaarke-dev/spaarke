@@ -44,6 +44,10 @@
     <constraint source="project">Only System-triggered runs get the document branch; a Person run stays readable by its starter and admins only. The starter's response is byte-identical to today's.</constraint>
     <constraint source="project">mcp-r2's run tools read through GetOwnedRunLinkAsync and GetOwnedCodedRunAsync: tell mcp-r2 before changing either and wait for its reply (CLAUDE.md §4).</constraint>
     <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: decision placement (mcp-r2 condition 1). The read decision lives in the store reads (GetOwnedRunAsync, GetOwnedRunLinkAsync, GetOwnedCodedRunAsync) or one shared method they call, not only in the REST path. Pass the request's ClaimsPrincipal (MCP gets it from IHttpContextAccessor), never a token; app-only Dataverse reads stay as they are.</constraint>
+    <constraint source="project">Scope: MCP outcomes (mcp-r2 condition 2). A denied caller gets today's unknown-run outcome (the #3178 sentence) and never learns the run exists; the starter's MCP answers stay byte-identical. RouteAuthorizationGuardTests.Mcp*.cs does not change without telling mcp-r2 first.</constraint>
+    <constraint source="project">Scope: budget (mcp-r2 condition 3). The extra document or matter check fits the 30 s tool budget: one access check per read (the first document id and the regarding record, or a capped list), never a loop over all of sprk_inputcontextjson.</constraint>
+    <constraint source="project">Scope: notice. Send mcp-r2 the PR number when it opens.</constraint>
   </constraints>
 
   <knowledge>
@@ -103,6 +107,8 @@
     <criterion testable="true">Negative: a non-admin non-starter gets the unknown-run answer for a Person run, even with document access.</criterion>
     <criterion testable="true">Security check: a seeding proof shows the denial test fails when the document branch is forced to allow, then passes after restore.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">For each of spaarke_get_playbook_run, spaarke_get_playbook_run_results and the playbook-run widget: the starter's answer is unchanged; a denied caller gets the unknown-run answer; a reader of the document of a System run gets its status.</criterion>
+    <criterion testable="true">A System run is readable or unknown identically over REST and MCP for the same caller.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-15, "ADR Tensions" ADR-008. The "on behalf of" column is task 062.</notes>

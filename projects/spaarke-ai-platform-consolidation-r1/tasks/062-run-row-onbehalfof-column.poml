@@ -44,6 +44,7 @@
     <constraint source="project">Scope: environments. This task changes the solution XML and script only; creating the column on dev needs the owner's go (task 068).</constraint>
     <constraint source="ADR-028">Scope: identity. The column carries no token and authorizes nothing beyond FR-15 row reads; logs carry identifiers only (ADR-015).</constraint>
     <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: column (mcp-r2 agreed 2026-12-08). Name sprk_onbehalfofuser, display "On Behalf Of User", a lookup to systemuser, RequiredLevel none, modelled on sprk_triggeredby. Not sprk_onbehalfof (confused with the platform's CreatedOnBehalfBy / ModifiedOnBehalfBy).</constraint>
   </constraints>
 
   <knowledge>
@@ -106,6 +107,7 @@
     <criterion testable="true">Negative: a caller-supplied on-behalf-of value (argument or request body) does not reach the column.</criterion>
     <criterion testable="true">Entity.xml shows the agreed column, RequiredLevel none, and Add-PlaybookRunColumns.ps1 creates it idempotently.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">spaarke_run_playbook ignores or refuses sprk_onbehalfofuser (or an on-behalf-of key) passed in parameters; only the server sets the column.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-24a, FR-15. Record the agreed name in notes/decisions.md. Not one of the specialist's six columns. Dev creation: 068.</notes>
