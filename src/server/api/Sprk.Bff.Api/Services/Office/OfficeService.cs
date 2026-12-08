@@ -1316,7 +1316,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     return await CompleteVersionSaveAsync(
                         versionTarget, request, userId, httpContext, jobId, jobRecord, idempotencyKey,
-                        correlationId, contentStream, fileName, fileSize, cancellationToken);
+                        correlationId, contentStream, fileName, fileSize, initiatedBySystemUserId, cancellationToken);
                 }
 
                 // ══ TASK 025 (spaarkeai-word-add-in-r1) — REFUSE-BEFORE-UPLOAD, DOCUMENT CREATES ══════
@@ -2637,6 +2637,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         Stream content,
         string sanitizedFileName,
         long fileSize,
+        Guid? callerSystemUserId,
         CancellationToken cancellationToken)
     {
         var driveId = target.DriveId!;
@@ -2676,8 +2677,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         jobRecord = jobRecord with { Status = JobStatus.Running, Progress = 30, CurrentPhase = "FileUploaded" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);
 
+        // GitHub #3677: the version is a change the signed-in person made; the row's modifiedby is the application user (this write is
+        // app-only), so the person is recorded beside it. null (the caller did not resolve to a systemuser) writes nothing.
         var metadataRefreshed = await _documentPersistence.RecordNewVersionAsync(
-            target, write.ItemName, write.WebUrl, fileSize, cancellationToken);
+            target, write.ItemName, write.WebUrl, fileSize, cancellationToken, modifiedByPersonId: callerSystemUserId);
 
         jobRecord = jobRecord with { Progress = 50, CurrentPhase = "RecordsCreated" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);
