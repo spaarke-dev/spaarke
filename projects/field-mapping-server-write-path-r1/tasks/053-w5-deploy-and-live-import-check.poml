@@ -4,7 +4,7 @@
     <title>W5 deploy to dev + live import of 5 rows repaired within 10 minutes (FR-24, FR-25)</title>
     <phase>5 W5 Records created outside the product</phase>
     <gate>051+052 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Deploys the BFF and Dataverse customizations and writes live test data (deployment gate for a security-sensitive job).</rigor-reason>
     <model-tier>sonnet</model-tier>
