@@ -810,3 +810,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **IP §3c (ip-module-r1, owner answer 2026-12-08, their 23c4aa427a):** walled records are treated like any other record; outputs are trimmed per reader; no aggregate count. uac-r2 conditions, gated with task 030:
   - absent everywhere: no total, rank gap or summary counts a walled item; notifications are built per recipient after trimming; an outsider/insider equality test;
   - stored outputs about a walled record are its children, owned through RecordOwnershipResolver; combined outputs are trimmed at read time and never stored combined.
+- **rules-engine-r1 Q2 (relayed by ip-module-r1, 2026-12-08): one approval Decision Record per access partition.**
+  - The partitions: the non-secure items (owned by the approver team through the no-core rule), plus one per secure family (owned through RecordOwnershipResolver).
+  - Each Decision Record references only its own partition and names or counts no rights.
+  - Apply (416) checks each right as the approver at apply time. A lost right is refused and reported. The app writes only after that check (G5).
+  - A partition with no approver who holds Write waits; it never falls back to the general team.
+  - Their rule-2 redesigns (401, 413/416, 414, 513/419, 412 digests) are consistent with the IP 3c conditions; the code comes to my gate.
