@@ -4,7 +4,7 @@
     <title>Cancel a run as the caller from any instance</title>
     <phase>1 Defects</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Task tags include bff-api and api; adds a facade member and an owner check on a route</rigor-reason>
     <model-tier>opus</model-tier>
