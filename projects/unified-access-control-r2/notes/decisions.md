@@ -878,3 +878,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Guards are code-derived, plus a test that a record on a budget or revision under a Secure matter resolves as secure.
   - `sprk_memo` is dropped from the flag tables; no action from me.
 - **Owner 2026-12-08 (in uac-r2): "Yes, it's mine"**, about the local session `provisioning-r1 [9a11f3]`. The held §7.7 checklist note was sent to it.
+- **data-onboarding 036a import-report StoredFile (2026-12-08): option (B).** The batch is the ownership parent of its own report StoredFile, Routed through RecordOwnershipResolver to the approver team. This matches my task 036 ruling ("StoredFile copy is Routed with the same team"). Q2's "a batch files nothing" meant not a secure root and not a lineage target.
+  - The batch lookup stays out of `SecureChildLineage`, and `sprk_storedfile` stays dark for flagged-external roles.
+  - A missing or ambiguous team refuses, with no fallback.
+  - The six Q2 tests are updated to expect the approver team.
+  - Must-not-fire: a StoredFile with no batch lookup is unchanged.
+  - 099b F4 passes with no census edit. I review 036a and 036b together.
