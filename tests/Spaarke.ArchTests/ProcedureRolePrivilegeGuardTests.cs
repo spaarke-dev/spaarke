@@ -39,8 +39,9 @@ namespace Spaarke.ArchTests;
 /// role file carrying its name. The agreed list names no external role, so a role file is covered by the rule above; the JSON file is
 /// checked by <see cref="ExternalRoleGrants"/>.</item>
 /// </list>
-/// Enforced by: this guard. Maintenance: a new grant on these tables is added to <see cref="AgreedGrants"/> only with uac-r2's written
-/// agreement, cited beside the entry; a grant on the Stored File needs a separate uac-r2 agreement that also retires
+/// Enforced by: this guard. Maintenance: a new grant on these tables is added to <c>config/billing-admin-role-grants.json</c>
+/// <c>procedureGrants</c> (which <see cref="AgreedGrants"/> reads) only with uac-r2's written agreement, cited in the row's <c>reason</c>;
+/// a grant on the Stored File needs a separate uac-r2 agreement that also retires
 /// <see cref="AnyOnStoredFile"/>.
 /// </summary>
 /// <remarks>
@@ -57,18 +58,12 @@ public class ProcedureRolePrivilegeGuardTests
 
     /// <summary>
     /// Every privilege a source role may hold on the three Procedure tables: (role name, privilege, depth), all exact (the privilege name
-    /// case-insensitive, as the scan). See the class summary.
+    /// case-insensitive, as the scan). Read from <c>config/billing-admin-role-grants.json</c> <c>procedureGrants</c>, the list
+    /// <c>scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1</c> applies; each row cites its agreement in its <c>reason</c> (task 121,
+    /// D-76: uac-r2 e876f5b6ff; task 084f, EB-D-220, kept by uac-r2 condition 3 as clarified in ca894866e3). See the class summary.
     /// </summary>
     private static readonly (string Role, string Privilege, string Level)[] AgreedGrants =
-    {
-        // Task 121, D-76: uac-r2 e876f5b6ff
-        (BillingAdministrator, "prvCreatesprk_procedure", "Global"),
-        (BillingAdministrator, "prvReadsprk_procedure", "Global"),
-        (BillingAdministrator, "prvWritesprk_procedure", "Global"),
-        (BillingAdministrator, "prvReadsprk_procedureversion", "Global"),
-        // Task 084f, EB-D-220 (uac-r2 agreed 2026-11-12); kept by uac-r2 condition 3 as clarified in ca894866e3
-        (BillingAdministrator, "prvReadsprk_procedureassignment", "Deep"),
-    };
+        BillingAdminRoleGrants.Live.ProcedureGrants.Select(g => (BillingAdminRoleGrants.Live.RoleName, g.Privilege, g.Depth)).ToArray();
 
     /// <summary>The tables an external role never reaches (uac-r2 condition 2).</summary>
     private static readonly string[] ExternalNeverTables = { "sprk_procedure", "sprk_procedureversion", "sprk_procedureassignment", "sprk_storedfile" };
@@ -152,8 +147,11 @@ public class ProcedureRolePrivilegeGuardTests
             Assert.Empty(Violations(Role(roleName, (privilege, level))));
         }
 
-        // must-fire (uac-r2 condition 6, option A): Core User's O-6 Reads are applied by script only, never shipped in a role file
-        Assert.Equal(2, Violations(Role(CoreUser, ("prvReadsprk_procedure", "Global"), ("prvReadsprk_procedureversion", "Global"))).Count);
+        // must-fire (uac-r2 condition 6, option A): Core User's O-6 Reads (the grants file's coreUser.grants) are applied by script
+        // only, never shipped in a role file
+        var o6 = BillingAdminRoleGrants.Live.CoreUserGrants.Select(g => (g.Privilege, g.Depth)).ToArray();
+        Assert.NotEmpty(o6);
+        Assert.Equal(o6.Length, Violations(Role(BillingAdminRoleGrants.Live.CoreUserRoleName, o6)).Count);
         Assert.Empty(Violations(Role(BillingAdministrator, AgreedGrants.Where(a => a.Role == BillingAdministrator).Select(a => (a.Privilege, a.Level)).ToArray())));
 
         // must-not-fire: an agreed grant spelled in another case (role files and exports vary the table part's casing)
@@ -206,6 +204,98 @@ public class ProcedureRolePrivilegeGuardTests
 
         Assert.Single(Violations(Role(ExternalCollaboratorRoleGuardTests.RoleName, ("prvReadsprk_storedfile", "Basic"))));
     }
+
+    [Fact(DisplayName = "121 O-6: the grants file gives Core User exactly Read Global on the Procedure and the Procedure Version")]
+    public void TheFileGivesCoreUserExactlyTheTwoO6Reads()
+    {
+        var g = BillingAdminRoleGrants.Live;
+        Assert.Equal(CoreUser, g.CoreUserRoleName);
+        Assert.Equal(AgreedCoreUserGrants.Length, g.CoreUserGrants.Count);
+        var findings = CoreUserGrantFindings(g);
+        Assert.True(findings.Count == 0,
+            $"config/{BillingAdminRoleGrants.FileName} coreUser.grants differs from the O-6 agreement (uac-r2 e876f5b6ff, condition 1: Read at "
+            + "Global on sprk_procedure and sprk_procedureversion, nothing else). A change needs uac-r2's written agreement and a change to "
+            + "AgreedCoreUserGrants:\n  " + string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "121 O-6 must-fire: a Core User row beyond, missing from or repeating the two O-6 Reads is reported")]
+    public void CoreUserGrantFindingsFireOnEveryDifference()
+    {
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Empty(CoreUserGrantFindings(BillingAdminRoleGrants.Parse(good))); // must-not-fire: the live file
+
+        foreach (var (change, expected) in new (Action<JsonObject>, string)[]
+        {
+            (f => ((JsonArray)f["coreUser"]!["grants"]!).Add(GrantRow("sprk_procedure", "Write", "Global")), "not agreed (O-6 is two Reads at Global): Write Global on sprk_procedure"),
+            (f => ((JsonArray)f["coreUser"]!["grants"]!).Add(GrantRow("sprk_procedureassignment", "Read", "Deep")), "not agreed (O-6 is two Reads at Global): Read Deep on sprk_procedureassignment"),
+            (f => f["coreUser"]!["grants"]![0]!["depth"] = "Deep", "missing: Read Global on sprk_procedure"),
+            (f => ((JsonArray)f["coreUser"]!["grants"]!).RemoveAt(1), "missing: Read Global on sprk_procedureversion"),
+            (f => ((JsonArray)f["coreUser"]!["grants"]!).Add(GrantRow("sprk_procedure", "Read", "Global")), "repeated: Read Global on sprk_procedure"),
+        })
+        {
+            var findings = CoreUserGrantFindings(BillingAdminRoleGrants.Parse(BillingAdminRoleGrantsFileGuardTests.Mutate(good, change)));
+            Assert.Contains(expected, findings);
+        }
+    }
+
+    [Fact(DisplayName = "081/121: no row of the grants file breaks a never-rule (Create/Write on a version or an assignment, anything on the Stored File)")]
+    public void NoGrantsFileRowBreaksANeverRule()
+    {
+        var g = BillingAdminRoleGrants.Live;
+        Assert.NotEmpty(g.ProcedureGrants); // non-vacuity: both lists are scanned
+        Assert.NotEmpty(g.CoreUserGrants);
+
+        var findings = FileNeverRuleFindings(g);
+
+        Assert.True(findings.Count == 0,
+            $"config/{BillingAdminRoleGrants.FileName} asks the script to grant what no agreement allows (ebilling-r1 081; uac-r2 condition 4). "
+            + "Remove the row:\n  " + string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "081/121 must-fire: a never-rule grant in procedureGrants or coreUser.grants is reported")]
+    public void FileNeverRuleFindingsFireOnEveryList()
+    {
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Empty(FileNeverRuleFindings(BillingAdminRoleGrants.Parse(good))); // must-not-fire: the live file
+
+        foreach (var (list, table, verb, expected) in new[]
+        {
+            ("coreUser", "sprk_procedureversion", "Create", "never"),
+            ("coreUser", "sprk_procedureassignment", "Write", "never"),
+            ("coreUser", "sprk_storedfile", "Read", "Stored File"),
+            ("procedureGrants", "sprk_procedureversion", "Write", "never"),
+            ("procedureGrants", "sprk_procedureassignment", "Create", "never"),
+            ("procedureGrants", "sprk_storedfile", "Read", "Stored File"),
+        })
+        {
+            var bad = BillingAdminRoleGrantsFileGuardTests.Mutate(good, f =>
+                ((JsonArray)(list == "coreUser" ? f["coreUser"]!["grants"]! : f["procedureGrants"]!)).Add(GrantRow(table, verb, "Global")));
+            var finding = Assert.Single(FileNeverRuleFindings(BillingAdminRoleGrants.Parse(bad)));
+            Assert.Contains($"prv{verb}{table} (Global)", finding, StringComparison.Ordinal);
+            Assert.Contains(expected, finding, StringComparison.Ordinal);
+            Assert.StartsWith(list == "coreUser" ? CoreUser : BillingAdministrator, finding, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact(DisplayName = "121: the grants file's placement-check tables are exactly the tables an external role never reaches")]
+    public void ThePlacementCheckTablesAreTheExternalNeverTables()
+    {
+        var findings = PlacementTableFindings(BillingAdminRoleGrants.Live);
+        Assert.True(findings.Count == 0,
+            $"config/{BillingAdminRoleGrants.FileName} placementCheckTables and ExternalNeverTables (uac-r2 condition 2) disagree. Change both "
+            + "together, with uac-r2's agreement:\n  " + string.Join("\n  ", findings));
+
+        // must-fire: a table dropped from, or added to, the file's list
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Equal("placementCheckTables lacks sprk_procedureassignment, which ExternalNeverTables names", Assert.Single(PlacementTableFindings(
+            BillingAdminRoleGrants.Parse(BillingAdminRoleGrantsFileGuardTests.Mutate(good, f => ((JsonArray)f["placementCheckTables"]!).RemoveAt(2))))));
+        Assert.Equal("placementCheckTables names sprk_matter, which ExternalNeverTables does not", Assert.Single(PlacementTableFindings(
+            BillingAdminRoleGrants.Parse(BillingAdminRoleGrantsFileGuardTests.Mutate(good, f =>
+                ((JsonArray)f["placementCheckTables"]!).Add(new JsonObject { ["logicalName"] = "sprk_matter", ["kind"] = "procedure" }))))));
+    }
+
+    private static JsonObject GrantRow(string table, string verb, string depth) =>
+        new() { ["table"] = table, ["verb"] = verb, ["depth"] = depth, ["reason"] = "seeded" };
 
     [Fact(DisplayName = "121: the External Collaborator definition grants nothing on the Procedure tables or the Stored File")]
     public void TheExternalCollaboratorDefinitionGrantsNothingOnTheProcedureTables()
@@ -336,22 +426,73 @@ public class ProcedureRolePrivilegeGuardTests
         var found = new List<string>();
         foreach (var (roleName, name, level) in Grants(roleXml))
         {
-            if (CreateOrWriteOnVersionOrAssignment.IsMatch(name))
+            if (NeverRuleViolation(roleName, name, level) is { } never)
             {
-                found.Add($"{roleName}: {name} ({level}) — never (the version's Procedure link cannot be field-secured)");
+                found.Add(never);
             }
             else if (AnyOnProcedureTables.IsMatch(name)
                 && !AgreedGrants.Any(a => a.Role == roleName && string.Equals(a.Privilege, name, StringComparison.OrdinalIgnoreCase) && a.Level == level))
             {
                 found.Add($"{roleName}: {name} ({level}) — not an agreed Procedure grant (task 121, uac-r2)");
             }
-            else if (AnyOnStoredFile.IsMatch(name))
-            {
-                found.Add($"{roleName}: {name} ({level}) — no role holds a Stored File privilege until a separate uac-r2 agreement");
-            }
         }
 
         return found;
+    }
+
+    /// <summary>The rules no agreement lifts, for any role: never Create / Write on a version or an assignment, and nothing on the
+    /// Stored File (until a separate uac-r2 agreement). Null when the privilege breaks neither.</summary>
+    private static string? NeverRuleViolation(string roleName, string name, string level)
+    {
+        if (CreateOrWriteOnVersionOrAssignment.IsMatch(name))
+            return $"{roleName}: {name} ({level}) — never (the version's Procedure link cannot be field-secured)";
+        if (AnyOnStoredFile.IsMatch(name))
+            return $"{roleName}: {name} ({level}) — no role holds a Stored File privilege until a separate uac-r2 agreement";
+        return null;
+    }
+
+    /// <summary>
+    /// The never-rules (<see cref="NeverRuleViolation"/>) run over EVERY row the grants file asks a script to apply: the Billing
+    /// Administrator's <c>procedureGrants</c> and Core User's <c>coreUser.grants</c>. The role-file scan above cannot see these rows
+    /// (Core User's are applied per environment only), so a widening edit to the file would otherwise reach Dataverse with no test failing.
+    /// </summary>
+    internal static List<string> FileNeverRuleFindings(BillingAdminRoleGrants g) =>
+        g.ProcedureGrants.Select(r => (Role: g.RoleName, Row: r))
+            .Concat(g.CoreUserGrants.Select(r => (Role: g.CoreUserRoleName, Row: r)))
+            .Select(x => NeverRuleViolation(x.Role, x.Row.Privilege, x.Row.Depth))
+            .OfType<string>()
+            .ToList();
+
+    /// <summary>
+    /// Core User's O-6 grants (task 121; uac-r2 e876f5b6ff, condition 1): exactly Read at Global on the Procedure and on the Procedure
+    /// Version, nothing else. Hard-coded here, independently of the grants file, so a widening edit to <c>coreUser.grants</c> fails.
+    /// </summary>
+    internal static readonly (string Table, string Verb, string Depth)[] AgreedCoreUserGrants =
+    {
+        ("sprk_procedure", "Read", "Global"),
+        ("sprk_procedureversion", "Read", "Global"),
+    };
+
+    /// <summary>Every way the file's <c>coreUser.grants</c> differ from <see cref="AgreedCoreUserGrants"/>: a row missing, a row beyond
+    /// them (another verb, table or depth), or a repeated row.</summary>
+    internal static List<string> CoreUserGrantFindings(BillingAdminRoleGrants g)
+    {
+        var rows = g.CoreUserGrants.Select(r => (r.Table, r.Verb, r.Depth)).ToList();
+        var findings = new List<string>();
+        findings.AddRange(AgreedCoreUserGrants.Where(a => !rows.Contains(a)).Select(a => $"missing: {a.Verb} {a.Depth} on {a.Table}"));
+        findings.AddRange(rows.Where(r => !AgreedCoreUserGrants.Contains(r)).Select(r => $"not agreed (O-6 is two Reads at Global): {r.Verb} {r.Depth} on {r.Table}"));
+        findings.AddRange(rows.GroupBy(r => r).Where(x => x.Count() > 1).Select(x => $"repeated: {x.Key.Verb} {x.Key.Depth} on {x.Key.Table}"));
+        return findings;
+    }
+
+    /// <summary>The tables the grants file names for the placement checks (<c>placementCheckTables</c>) against
+    /// <see cref="ExternalNeverTables"/>: each table one side names and the other does not.</summary>
+    internal static List<string> PlacementTableFindings(BillingAdminRoleGrants g)
+    {
+        var file = g.ProcedureTables.Append(g.StoredFileTable).ToList();
+        return file.Where(t => !ExternalNeverTables.Contains(t, StringComparer.Ordinal)).Select(t => $"placementCheckTables names {t}, which ExternalNeverTables does not")
+            .Concat(ExternalNeverTables.Where(t => !file.Contains(t, StringComparer.Ordinal)).Select(t => $"placementCheckTables lacks {t}, which ExternalNeverTables names"))
+            .ToList();
     }
 
     /// <summary>
