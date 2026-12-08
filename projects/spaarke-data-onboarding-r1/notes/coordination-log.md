@@ -369,3 +369,13 @@ Both are with `fix021` round 2, together with Assign at Deep on `sprk_processing
   - invoice compliance runs only on submission (confirm with ebilling-r1);
   - the gate Decision Record and AssignTask email: permanent skip.
 - **Process:** the `Services/Signals/**` change is reviewed by ontology-r1; the schema value needs the owner; deploy schema before the BFF.
+
+## 2026-12-08 — rules-engine-r1 on the trigger policy
+
+Agreed, with refinements recorded in `notes/trigger-policy-and-importer-identity.md` §3.1:
+- the policy bounds the docket build, which may only narrow it;
+- record-date criteria are separate from the build's cutover instant (default: release time);
+- consumers snapshot the policy version;
+- the predicate set is closed and typed.
+
+It folds this into its tasks after the owner approves the shape. Owed: the final contract name and path.

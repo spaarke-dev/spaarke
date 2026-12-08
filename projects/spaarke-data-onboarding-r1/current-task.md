@@ -1,32 +1,30 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-08 (checkpoint at 85% context)
+> **Last Updated**: 2026-12-08 (checkpoint at 86% context, after D-ON-17..21)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 3a running: 036 split into a/b/c (036-BLOCKED.md); 036a (opus, platform) + 036b (sonnet, state model) + 021 re-run (opus) + 014 review fixes `fix014r2` (opus) running. 036c waits on 036a, 036b and Q-O7b. 018 BFF Reader grant committed. |
-| **Step** | Wave 2 verified and committed; messages to uac-r2 (014 diff), field-mapping-r1 (061 visibility), ebilling-r1 (InvoiceLifecycleService baseline) |
+| **Task** | Wave 3a. Running: 036a only (agent `task036a`, opus: DR-only map, AppendTo guard and role XML, the resolver's no-core `sprk_importbatch` rule, `OwnershipParentEntities`, approver-team helper, schema section `-IncludeDecisionRecordLookup`). Committed today: Wave 2 (dbca49b552); 014 rounds 1 and 2 (0af416cda0, c57720a224); 021 rounds 1 and 2; 018 BFF Reader grant; the copy nit (latest commit). |
 | **Status** | in-progress |
-| **Next Action** | When 036 and 021 report: verify, run two adversarial passes on 036 (auth) and one on 021, measure the BFF publish delta for 036, then commit. Then 016 (after 036: both touch `Spaarke.Dataverse/Onboarding/`; 016 overlaps open PRs #3907, #1507 and #3805 in the communication, notification and ebilling Signals code, so coordinate first). 030 waits on 015 (its descriptors need registry names), 015 on Q-O1, 020 on the SQL approval. Wave 2 verification (2026-12-08): builds clean; job 149/0; Pester 26/4/22; ArchTests 3,100/0; BFF unit 60,786 pass, 10 fail = 2 `DataverseEntitySchemaTests` failing on master too (claimed by quality-alert #2060) + 8 load flakes that pass alone (233/0). 014 publish delta +57 KB. |
-### Follow-ups queued from uac-r2 rulings (2026-12-08; coordination-log)
-- **036b round 2, after 036a:** route the `ImportBatchStageRuns` create (ForChild, refusal exception, ownerid); census entry Routed. Person: `sprk_createdbyperson` + `sprk_initiatedby` from the server-side caller on the BFF path; none on the job path (census `PersonBearingWriters` / `PersonLessWriters`). Guard: the processing-job writer never assigns or updates ownerid, and touches only type-8 runs of its batch.
-- **021 round 2** running (`fix021`): Assign at Deep on `sprk_processingjob`; approver-team Read preflight; reserved units resolved by every match and id (names from BFF config); inherited Delete/Share refused (effective member inheritance).
-- **Open design item:** who creates `sprk_importbatch` rows (no task names it). The owner must be the approver team (records are team-owned) and the create must be counted in the census. Decide before 031 or 036c.
-- **014 round 2** running (`fix014r2`): deep-copy of SDK values, no Upsert in the writer. Then uac-r2 PASS once CI is green.
+| **Uncommitted** | 036a's files (in progress); 036b's files: `src/server/shared/Spaarke.Dataverse/Onboarding/*`, `src/server/api/Sprk.Bff.Api/Models/ProcessingJob.cs` (`OnboardingStage = 8`), `tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs`, `notes/task-036b-state-model.md`, `tasks/036-BLOCKED.md`; `tests/Spaarke.ArchTests/Adr032/AsymmetricRegistrationTests.cs` (my `AddImportBatchState` row); `notes/trigger-policy-and-importer-identity.md` §6 + this file. |
+| **Next Action** | 1) When 036a reports: verify (BFF build, ArchTests, Pester), one adversarial pass (two for auth), commit 036a + 036b together. Send uac-r2 (resolver, `OwnershipParentEntities`, census) and ontology-r1 (map, column, guard) the diff. 2) 036b round 2 (sonnet): route the stage-run create through the resolver (census Routed); `sprk_createdbyperson`/`sprk_initiatedby` from stored `sprk_stagedby` (BFF path) / none (job path); writer never assigns; add the `Baselining` state and the person columns once the owner confirms the trigger policy. 3) Ask the owner to confirm the trigger-policy shape (`notes/trigger-policy-and-importer-identity.md` §3, §3.1, §6) and choose ontology gap 2 (recommended: admin "baseline for this policy" action) and gap 3 (recommended: inert history, no Delete). 4) Then amend 011 (batch columns: policy, person columns field-locked, Baselining status) and create the new tasks (baseline pass in `Services/Signals/**`, policy `IsLive` + validator, BFF stage-start route + job-start Azure role). 036c after 036a/036b. |
 
-### Task 014 unblocked by the owning projects (2026-12-08)
-- uac-r2 ruled, and field-mapping-r1 agreed: the existing `Seam` census disposition (no waiver) and Upsert resolved to Create or Update(storedRow) before checks. Contract **rev. 4** is pushed (bd39d8079d), and both projects were sent it.
-- **Rework list:** `tasks/014-BLOCKED.md` "RESOLVED" (items 1–7). Fold it into the Wave 2 review-fix agent, then send the code diff to uac-r2 (census and scanner) and tell field-mapping-r1 if the scanner fix exposes the writer to Task 061. When the rework is green, delete `014-BLOCKED.md`.
-- Q-B1 and Q-B2 are settled by uac-r2 and field-mapping-r1; the owner still approves the amendment as a whole (Q-O1).
-### Wave 1 verification (2026-12-08)
-- All review findings fixed (1–4 and 6 by the `wave1fix` agent, rechecked; 5 by the main session).
-- BFF unit 60,435 pass. Two timing flakes under load (ProvisionProjectIdempotencyTests container timeout, ChatMessageStreamingContractTests) pass alone; they are not from this wave.
-- ArchTests 3,088/0. Job 43/0. Pester: role check 22/0, schema 4/0, ebilling stored-file 76/0. Task-status drift: none.
-- Stage registration is now keyed (`AddOnboardingStage<T>(name)`); the constraint is added to POMLs 031, 034, 037, 038, 052, 053, 056.
+### State of peer reviews (2026-12-08)
+- **uac-r2:** 014 PASS at round 2, pending green CI and the owner's merge go. The 036/036b/021 rulings and the D-ON-18/20 conditions are in `coordination-log.md` and the proposal note §6. 021 round 2 is committed and not yet re-checked by uac-r2: send it the round-2 commit.
+- **ontology-r1:** Option B (DR-only map). The trigger-policy shape is right, with four gaps (proposal §6).
+- **rules-engine-r1:** agrees; refinements in §3.1. Owed: the final policy contract name and path.
+- **ebilling-r1:** #3934 tracks the census baseline entry. Asked two Decision Record checks (Procedure Decision Records and invoice compliance on imported rows); no answer yet.
+- **field-mapping-r1:** no action.
+- **Master PR:** not opened (owner go). When it opens, send its number to ebilling-r1, provisioning-r1 and uac-r2.
 
+### Owner decisions today: D-ON-17 to D-ON-21 (`notes/decisions.md`)
+- D-ON-17/21: per-batch trigger policy (closed predicates per table), Baseline-based. Off is dropped.
+- D-ON-18: four-eyes is a switch, default ON.
+- D-ON-19: the seeder loads reference data.
+- D-ON-20: the importing person is recorded.
 ### Owner directive for this run (2026-12-07)
 - "Proceed and continue to work on any work items that you can that do not require my input or other projects"; coordinate with other sessions by message.
 - **No live changes** (DEV schema, Azure, deploys, loads, role assignments), no merge to master, no pushes to other repos. Agents stop at the live step and report "pending owner OK".

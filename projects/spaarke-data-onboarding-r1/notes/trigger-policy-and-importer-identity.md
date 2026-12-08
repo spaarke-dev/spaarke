@@ -61,6 +61,21 @@ What this needs:
 | Row count of the baseline pass, for uac-r2's per-pass limit (D-61) | us, to uac-r2 | |
 | Docket-build scope reads the same policy | rules-engine-r1 | |
 
+### 3.1 Rules engine refinements (rules-engine-r1, 2026-12-08)
+
+1. **The policy bounds the docket build, and the build may only narrow it.** A row the policy leaves baselined gets no engine Tasks, because a later Task fires reminders. The build's own choices only narrow the live set; widening needs a policy change.
+2. **Two dates, not one.**
+   - The policy's date criteria are about the RECORD (filing date or status date ≥ cutoff).
+   - The build's cutover is the INSTANT a deadline counts as open. It defaults to the batch release time.
+   - Each date is stated once.
+3. **Snapshot and record.** Consumers record the policy id plus version or hash as of release. The engine's idempotency key is (asset, release, cutover, policy version). A later policy edit shows as a new diff and never silently changes an applied build. Live evaluation reads the same policy version.
+4. **A closed, typed predicate set, with no free expressions.** Per table:
+   - status in;
+   - date field ≥ value;
+   - type in / not in.
+
+   It is evaluated in the job/BFF layer against resolved facts, so every outcome can be explained ("not docketed: excluded by policy P v3, rule 'type not in TM-WATCH'").
+
 ## 4. Importer identity (D-ON-20)
 
 - **Batch person columns** (task 011 amendment), each a `systemuser` lookup set server-side from the authenticated caller, never from the request:
@@ -87,3 +102,55 @@ What this needs:
   - the trigger-policy editor and validator;
   - the BFF stage-start endpoint.
 - **080 runbook:** presets and how to choose them.
+
+## 6. Review input received (2026-12-08)
+
+### ontology-r1: the shape is right; four gaps
+- **Mechanics.** The policy is ONE pure function, `IsLive(table, row)`, in a shared place that the BFF and the docket build both call. We own it.
+  - The baseline pass runs each enabled policy ONCE with the batch visible: a guard term, "batch X counts as released for this pass".
+  - It writes, as Baselined, only the hits that the policy makes not live.
+  - It takes neither a list of ids (Service Bus size limit; ids go stale) nor a filter language.
+- **Build.** We build `Services/Signals/**` on our branch. ontology-r1 reviews the Signals parts; uac-r2 reviews the writer, lineage and owner parts. In the same PR:
+  - the `Baselined` value in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Signal/Entity.xml`;
+  - a test pairing the constant with the schema;
+  - `dotnet test --filter Signals`, which includes the contract baselines.
+  - The live schema add needs owner approval and deploys before the BFF.
+- **Gap 1, hits that combine rows from several tables.**
+  - A hit is live only if its subject is live AND, for an Existence rule with dated witnesses, at least one witness is live: live in the batch, or not in the batch at all.
+  - So the pass also covers subjects outside the batch that are hits only because the batch's rows became visible.
+  - Do-lane and Threshold hits are decided by the subject alone.
+- **Gap 2, a new policy enabled after release.** It has no baseline, so it would raise on all history. Choose one:
+  - (a) an admin action, "baseline released batches for this policy", run before enabling the policy (recommended);
+  - (b) accept it as a known limit.
+  - A new VERSION of an existing policy is fine.
+- **Gap 3, rollback after Baselining.** Choose one:
+  - (a) Baselined Signals on rolled-back subjects stay as inert resolved history (recommended: no new Delete right);
+  - (b) rollback deletes them, which needs Delete on `sprk_signal` for the writer, a role change.
+- **Gap 4, count the live side.**
+  - The pass reports "baselined N, will raise M".
+  - The batch stops at Baselining until a person confirms M.
+  - M and N go to uac-r2 (per-pass limit, D-61).
+- **Smaller points.**
+  - The nightly treats Baselining batches as unreleased.
+  - The pass takes a lease (`IScheduledJobLease`, as WorklistRefresh does).
+  - Event triggers on baselined rows follow the same planner rules.
+
+### uac-r2: D-ON-20 and D-ON-18 agreed, with conditions
+- **Person columns.** `sprk_stagedby`, `sprk_releasedby` and `sprk_rolledbackby` are set only server-side from the caller's resolved systemuser, and are FIELD-LOCKED: field security, or the `sprk_issecure` pattern.
+- **The BFF admin route.**
+  - A record check, which `RouteAuthorizationGuardTests` enforces.
+  - The caller must be an internal systemuser AND a member of the batch's owner team, checked server-side.
+  - An unknown batch and a denied batch get the same answer.
+  - §10 and §11 justification, plus the publish delta.
+- **Order.** The person is committed BEFORE the job execution starts. If the start fails, the batch shows "start failed" with no run.
+- **The job's input.** The job gets the batch id ONLY, re-reads the batch and refuses an unexpected state. It stamps the run's person from the stored `sprk_stagedby`. A run the job starts by itself carries no person (PersonLessWriter).
+- **The Azure role.** A custom role on the ONE job resource: `Microsoft.App/jobs/start/action`, `jobs/read`, and executions read; add `jobs/stop/action` only for cancel. Never Contributor. Through Bicep with the owner's go.
+- **Four-eyes switch (default ON).**
+  - It is per-environment server config, read at approval.
+  - Turning it OFF is an owner decision, recorded in the deployment guide.
+  - While ON, an unknown stager refuses.
+  - While OFF, both people are still recorded, and the approval Decision Record states that four-eyes was off.
+- **The batch row** is created by the admin route, owned by the approver team (no-core rule), carries the person in `sprk_createdbyperson`, and is counted in the census.
+- **014 round 2: PASS.** Merging needs the owner's go and green CI.
+
+### rules-engine-r1: see §3.1
