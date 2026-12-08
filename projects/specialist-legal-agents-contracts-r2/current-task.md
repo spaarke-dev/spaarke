@@ -30,17 +30,19 @@
 
 | From | What | Sent |
 |---|---|---|
-| intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Facade diff approved 2026-12-08. Owed to them: notice before any PR opens. They relay any owner amendment of the shape | 2026-12-08 |
-| intake-r1 | Task 014 operation contract: A (engine side), B (BFF side), queue choice (same queue routed by operation, recommended); python-docx in the image; addendum: fourth operation `review-segment` for contract-review segmentation | 2026-12-08 |
+| intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Facade diff approved; owner confirmed the shape 2026-12-08 ("Yes, new method"). Owed to them: notice before any PR opens | 2026-12-08 |
+| intake-r1 | Task 014 operation contract: A (engine side), B (BFF side), queue choice (same queue routed by operation, recommended); python-docx in the image (must land before or with the renderer move); does any image check import every engine; addendum: fourth operation `review-segment` for contract-review segmentation | 2026-12-08 |
 | Owner | Key Vault secret `Agent-Run-Header-Hash-Key` and app setting `AgentRuns__HeaderHashKey` (Key Vault reference); go for task 040 (DEV columns incl. `sprk_profilehash`, plus the `agreement-position-plan` Action and Binding rows) | 2026-12-08 |
-| acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Agree schema location `src/accelerators/core/schemas/agent-positions.schema.json` (closes 001); fix 66 joined seed positions (FR-12); doc-check engines (024); renderer placement (014) | 2026-12-06 |
+| acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Answered 2026-12-08: schema location agreed (001), renderer moves to `core/engines/` with a CLI after their side-list PR (014). Seed fixes (FR-12) and doc-check engines (024) unscheduled; they take them to the owner | 2026-12-06 |
 | acclerator-r1 | PR (B) widening `review_basis.side` in both `edit-plan.schema.json` copies (intake reviews); they notify on open and merge | 2026-12-08 |
 
 mcp-r2 and consolidation-r1 approved the #1576 run-store condition (2026-12-08). consolidation-r1's task 013 (cancel as caller, unpushed) also edits `PlaybookRunRecordStore.cs`; they check overlap when it lands, and whichever PR merges second rebases.
 
 ## Open owner questions
 
-None. Decided 2026-12-07/08: Read privilege User (Basic); role layer by lookup on the person row; one firm row for Phase 1; run row stores `sprk_profilehash` (FR-15). See `notes/decisions.md`.
+- Task 001: acclerator-r1 invites our PR to add `src/accelerators/core/schemas/agent-positions.schema.json`; our standing rule forbids editing `src/accelerators/**`. Exception for this one file, or acclerator-r1 adds it?
+
+Earlier: Decided 2026-12-07/08: Read privilege User (Basic); role layer by lookup on the person row; one firm row for Phase 1; run row stores `sprk_profilehash` (FR-15). See `notes/decisions.md`.
 
 ---
 
