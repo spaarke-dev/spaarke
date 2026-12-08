@@ -7,11 +7,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 1 close-out. All Wave 1 tasks reported; task 010 is waiting on the owner |
-| **Step** | Wave 1 verified and committed; next: master merge, push, publish-size delta |
+| **Task** | Wave 2 committed (012, 014, 018, 019 + review fixes) |
+| **Step** | Wave 2 verified and committed; messages to uac-r2 (014 diff), field-mapping-r1 (061 visibility), ebilling-r1 (InvoiceLifecycleService baseline) |
 | **Status** | in-progress |
-| **Next Action** | (1) `git merge origin/master` (brings 8489a2081b) and rebuild; (2) push; (3) the BFF publish-size delta vs a fresh master build (commands in `notes/task-013-bulk-message-primitives.md`); (4) send ebilling-r1 the SHA for their F1 re-check; (5) update the TASK-INDEX gate for 015: "unblocked: field-mapping landed (8489a2081b)". Then Wave 2 where unblocked (012, 014, 018, 019): code and dry runs only. |
-
+| **Next Action** | Wave 3 where unblocked, code and dry runs only: 016, 021, 030, 036. 015 waits on 010 (owner); 020 waits on SQL approval. Wave 2 verification (2026-12-08): builds clean; job 149/0; Pester 26/4/22; ArchTests 3,100/0; BFF unit 60,786 pass, 10 fail = 2 `DataverseEntitySchemaTests` failing on master too (claimed by quality-alert #2060) + 8 load flakes that pass alone (233/0). 014 publish delta +57 KB. |
+### Task 014 unblocked by the owning projects (2026-12-08)
+- uac-r2 ruled, and field-mapping-r1 agreed: the existing `Seam` census disposition (no waiver) and Upsert resolved to Create or Update(storedRow) before checks. Contract **rev. 4** is pushed (bd39d8079d), and both projects were sent it.
+- **Rework list:** `tasks/014-BLOCKED.md` "RESOLVED" (items 1–7). Fold it into the Wave 2 review-fix agent, then send the code diff to uac-r2 (census and scanner) and tell field-mapping-r1 if the scanner fix exposes the writer to Task 061. When the rework is green, delete `014-BLOCKED.md`.
+- Q-B1 and Q-B2 are settled by uac-r2 and field-mapping-r1; the owner still approves the amendment as a whole (Q-O1).
 ### Wave 1 verification (2026-12-08)
 - All review findings fixed (1–4 and 6 by the `wave1fix` agent, rechecked; 5 by the main session).
 - BFF unit 60,435 pass. Two timing flakes under load (ProvisionProjectIdempotencyTests container timeout, ChatMessageStreamingContractTests) pass alone; they are not from this wave.
@@ -55,7 +58,7 @@
 - **Q-O2:** unfiled legacy communications. Reject (recommended) or use a holding record?
 - **Q-O3:** confirm secure records load later via the BFF single path.
 - **Q-O4:** confirm ontology D-240 "until release".
-- **Q-O5:** drop `sprk_externalidentifier` from R1 (recommended, ebilling agrees)?
+- **Q-O5:** drop `sprk_externalidentifier` from R1 (recommended, ebilling agrees)? Decide before the 012 apply: its script currently adds landing columns + a second key to that table.
 - **Q-F3:** legacy matter/project/event numbers. Keep (needs a non-colliding shape or a moved seed) or platform-assigned?
 - Earlier items:
   - 054 is beyond FR-22.
@@ -74,5 +77,5 @@ All replies are in `notes/coordination-log.md`, and POML constraints have been a
 
 ## Quick Reference
 - `CLAUDE.md` · `tasks/TASK-INDEX.md` · `spec.md` · `plan.md` · `notes/coordination-log.md` · `notes/invariant-registry-contract.md`
-- Issue #3911, Epic #1300. Branch last pushed at e36cfd251a; all Wave 1 work is uncommitted.
+- Issue #3911, Epic #1300. Waves 1 and 2 are committed and pushed.
 - Exec brief for agents: `C:\Users\RALPHS~1\AppData\Local\Temp\claude\s\465336233770\scratchpad\exec-brief.md`

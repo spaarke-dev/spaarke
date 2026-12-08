@@ -83,6 +83,8 @@ public class AsymmetricRegistrationTests
     {
         ["ToolFrameworkExtensions.cs::AddToolHandler"] =
             "Public library helper (AddToolHandler<T>/AddToolHandler(Type)); the BFF registers its handlers by reflection through AddToolHandlersFromAssembly inside AddToolFramework, whose gate (analysis && docIntel) is the only one that matters and is covered by the runtime oracle.",
+        ["BulkRecordWriterModule.cs::AddBulkRecordWriter"] =
+            "Shared-library registrar for the bulk writer (spaarke-data-onboarding-r1 task 014). The BFF deliberately never calls it: its callers are the onboarding job host (task 037) and the rules engine's docket build, each with its own Dataverse client. It registers unconditionally (no gate), so there is no asymmetry to check.",
     };
 
     /// <summary>Type names that exist more than once in the BFF, so a registration of that name cannot be resolved to one constructor.</summary>

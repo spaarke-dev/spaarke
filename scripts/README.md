@@ -93,6 +93,14 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFil
 pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile           # live (owner OK); run twice, the 2nd run changes nothing
 ```
 
+### `dataverse/Setup-OnboardingLandingSchema.ps1`
+**Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the eight R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_externalidentifier`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
+```
+
 ### `Setup-InsightsEngineSchema.ps1`
 **Purpose:** Idempotent setup for Insights Engine Dataverse schema + lookup-target dispatch rows. Creates `sprk_executoractiontype` (Whole Number) on `sprk_analysisactiontype` if missing, backfills existing rows to 0 (AiAnalysis), and seeds the 7 Insights ActionType lookup rows (60 - Agent Service, 70 - Grounding Verify, 80 - Live Fact Resolver, 90 - Index Retrieve, 100 - Evidence Sufficiency, 110 - Decline to Find, 120 - Return Insight Artifact).
 **Usage:** 🟢 Active - Run on a new Dataverse environment after `git pull` to bring it up to Wave B baseline

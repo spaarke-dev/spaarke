@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "8456013403836476052"
+      "templateHash": "13005970748706989912"
     }
   },
   "parameters": {
@@ -248,6 +248,48 @@
       "defaultValue": true,
       "metadata": {
         "description": "Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep)."
+      }
+    },
+    "deployOnboardingJob": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. No queues. Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call)."
+      }
+    },
+    "onboardingJobImage": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Onboarding job image pinned by digest ({loginServer}/sprk-onboarding-job@sha256:{digest}, from the manifest build-onboarding-job-image.yml publishes). Empty = deploy the identity, environment and staging container WITHOUT the Job, because Job creation validates the image pull and the identity's AcrPull on the platform ACR is granted after this deployment. Deploy again with the image to create or upgrade the Job."
+      }
+    },
+    "onboardingJobRegistryLoginServer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Login server of the platform ACR that holds the onboarding job image (platform-controlplane.bicep output acrLoginServer). When set, onboardingJobRegistryName is ignored and AcrPull on the platform ACR is granted to output onboardingJobIdentityObjectId."
+      }
+    },
+    "onboardingJobRegistryName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Name of an EXISTING Azure Container Registry in the stamp resource group (only when onboardingJobRegistryLoginServer is empty, e.g. a Model 2 stamp with an imported image). Never created here."
+      }
+    },
+    "onboardingJobGrantAcrPull": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Grant the onboarding job identity AcrPull on onboardingJobRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep)."
+      }
+    },
+    "onboardingDataverseServiceUrl": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "The stamp's Dataverse environment URL (https), passed to the job as Dataverse__ServiceUrl. Empty = not set; only the `noop` stage starts without it. Not a secret."
       }
     },
     "deployEbilling": {
@@ -524,6 +566,107 @@
         "parameters": {
           "name": {
             "value": "[format('mi-spaarke-{0}-{1}-intake-engine', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "9540690764789504680"
+            }
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128,
+              "metadata": {
+                "description": "Name of the User-Assigned Managed Identity (per-customer). Recommended pattern: sprk-{env}-{customerId}-uami. Case-insensitive; 3-128 chars."
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the UAMI. Defaults to resource group location."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tag envelope applied to the UAMI. Spaarke standard: env, customerId, owner. Do NOT hardcode - always pass from caller."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            }
+          ],
+          "outputs": {
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the UAMI. Consumed by App Service identity.userAssignedIdentities map key (task 029) and by App Service keyVaultReferenceIdentity PATCH (task 029 + H4). Also POML step 2 \"resourceId\"."
+              },
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name'))]"
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the UAMI resource. Convenience for downstream logging + Dataverse env-var writes."
+              },
+              "value": "[parameters('name')]"
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal (object) ID of the UAMI service principal. Consumed by ALL role assignments in task 030 (Key Vault Secrets User, Storage Blob Data Contributor, Cognitive Services User, Cosmos DB Data Contributor, etc.) + Graph app-role grants (H10)."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), '2023-01-31').principalId]"
+            },
+            "clientId": {
+              "type": "string",
+              "metadata": {
+                "description": "Client (application) ID of the UAMI. Consumed by Graph token acquisition scope (H10 app-only Graph client) + Dataverse App User application ID field (H10 registration) + BFF shared-lib MI migration (task 011 #3b)."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), '2023-01-31').clientId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployOnboardingJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('uami-onboarding-job-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('mi-spaarke-{0}-{1}-onboarding-job', parameters('customerId'), parameters('environmentName'))]"
           },
           "location": {
             "value": "[parameters('location')]"
@@ -5517,6 +5660,490 @@
       ]
     },
     {
+      "condition": "[parameters('deployOnboardingJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('onboarding-staging-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName'))), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "jobPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "14676010686829279878"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing stamp storage account, in the resource group this module deploys into."
+              }
+            },
+            "containerName": {
+              "type": "string",
+              "defaultValue": "onboarding-staging",
+              "metadata": {
+                "description": "Name of the private staging container (the onboarding job reads it from configuration: Onboarding__StagingContainer)."
+              }
+            },
+            "jobPrincipalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Principal (object) id of the onboarding job identity (customer.bicep uamiOnboardingJob). Granted Storage Blob Data Contributor on this container only. Never the stamp UAMI."
+              }
+            }
+          },
+          "variables": {
+            "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "properties": {
+                "publicAccess": "None",
+                "metadata": {
+                  "purpose": "data-onboarding-staging"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), parameters('jobPrincipalId'), variables('storageBlobDataContributorRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]",
+                "principalId": "[parameters('jobPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Data onboarding job: staging container only (container scope; spaarke-data-onboarding-r1 task 018)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "containerName": {
+              "type": "string",
+              "value": "[parameters('containerName')]"
+            },
+            "blobEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').primaryEndpoints.blob]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName')))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployOnboardingJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('onboarding-job-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environmentName": {
+            "value": "[format('sprk-{0}-{1}-onb-cae', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "jobName": {
+            "value": "[format('sprk-{0}-{1}-onb-job', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName'))), '2025-04-01').outputs.logAnalyticsId.value]"
+          },
+          "identityResourceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01').outputs.id.value]"
+          },
+          "identityPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "identityClientId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01').outputs.clientId.value]"
+          },
+          "registryLoginServer": {
+            "value": "[parameters('onboardingJobRegistryLoginServer')]"
+          },
+          "registryName": {
+            "value": "[parameters('onboardingJobRegistryName')]"
+          },
+          "grantAcrPull": {
+            "value": "[parameters('onboardingJobGrantAcrPull')]"
+          },
+          "image": {
+            "value": "[parameters('onboardingJobImage')]"
+          },
+          "stagingStorageAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName'))), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "stagingContainerName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('onboarding-staging-{0}', variables('baseName'))), '2025-04-01').outputs.containerName.value]"
+          },
+          "dataverseServiceUrl": {
+            "value": "[parameters('onboardingDataverseServiceUrl')]"
+          },
+          "appInsightsConnectionString": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName'))), '2025-04-01').outputs.connectionString.value]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "12866032450426244900"
+            }
+          },
+          "parameters": {
+            "environmentName": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps environment name."
+              }
+            },
+            "jobName": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 32,
+              "metadata": {
+                "description": "Container Apps Job name (2-32 characters)."
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the environment and job."
+              }
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the stamp Log Analytics workspace (monitoring.bicep logAnalyticsId). The environment sends its console and system logs there through a diagnostic setting."
+              }
+            },
+            "identityResourceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the Job's OWN user-assigned managed identity (customer.bicep uamiOnboardingJob). Never the stamp UAMI."
+              }
+            },
+            "identityPrincipalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Principal (object) id of the Job identity, for its RBAC grants."
+              }
+            },
+            "identityClientId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Client id of the Job identity, exposed to the container as AZURE_CLIENT_ID so the job selects it."
+              }
+            },
+            "registryLoginServer": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Login server of a registry OUTSIDE this resource group (the platform ACR: platform-controlplane.bicep output acrLoginServer). When set, registryName is ignored, no lookup is made here, and the AcrPull grant is made on that registry by provisioning. Empty = use registryName in this resource group."
+              }
+            },
+            "registryName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Name of an EXISTING Azure Container Registry in this resource group (only when registryLoginServer is empty). Never created here."
+              }
+            },
+            "grantAcrPull": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Grant the identity AcrPull on registryName (local registry only; ignored when registryLoginServer is set)."
+              }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Full image reference pinned by digest: {loginServer}/sprk-onboarding-job@sha256:{digest}, read from the digest manifest build-onboarding-job-image.yml publishes. EMPTY = deploy everything except the Job: Container Apps validates the image pull when the Job is created, so the Job identity's AcrPull on the platform ACR must exist first, and that grant is made after this deployment creates the identity. Deploy again with the image to create (or upgrade) the Job."
+              }
+            },
+            "stagingStorageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Stamp storage account name; the staging container lives in it (onboarding-staging-storage.bicep)."
+              }
+            },
+            "stagingContainerName": {
+              "type": "string",
+              "defaultValue": "onboarding-staging",
+              "metadata": {
+                "description": "Staging container name (onboarding-staging-storage.bicep)."
+              }
+            },
+            "dataverseServiceUrl": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "The stamp's Dataverse environment URL (https). Passed as Dataverse__ServiceUrl when set. Empty = the variable is not set and only the `noop` stage can start (the job refuses to start any other stage without it)."
+              }
+            },
+            "appInsightsConnectionString": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Application Insights connection string (monitoring.outputs.connectionString), the same value the BFF gets. Held as a Job secret."
+              }
+            },
+            "replicaTimeoutSeconds": {
+              "type": "int",
+              "defaultValue": 43200,
+              "minValue": 60,
+              "metadata": {
+                "description": "Hard stop per execution, in seconds. 43200 = 12 hours (stages run for hours, spec NFR-01). A Job execution that exceeds it is stopped by the platform."
+              }
+            },
+            "stageTimeoutMinutes": {
+              "type": "int",
+              "defaultValue": 660,
+              "minValue": 1,
+              "maxValue": 1440,
+              "metadata": {
+                "description": "Cap on one stage inside the job (Onboarding__StageTimeoutMinutes, 1..1440). Keep it BELOW replicaTimeoutSeconds so a long stage ends with a logged timeout and a result instead of being killed. 660 = 11 hours, one hour under the default replica timeout."
+              }
+            },
+            "cpu": {
+              "type": "string",
+              "defaultValue": "2.0",
+              "metadata": {
+                "description": "Container CPU cores (Consumption profile: 0.25 to 4.0, memory at twice the cores in Gi)."
+              }
+            },
+            "memory": {
+              "type": "string",
+              "defaultValue": "4Gi",
+              "metadata": {
+                "description": "Container memory (Consumption profile: up to 8Gi, paired with the cpu value)."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for all resources."
+              }
+            }
+          },
+          "variables": {
+            "deployJob": "[not(empty(parameters('image')))]",
+            "acrPullRoleId": "7f951dda-4ed3-4680-a7ca-43fe172d538d",
+            "useLocalRegistry": "[empty(parameters('registryLoginServer'))]",
+            "baseEnv": [
+              {
+                "name": "AZURE_CLIENT_ID",
+                "value": "[parameters('identityClientId')]"
+              },
+              {
+                "name": "Dataverse__EnableAffinityCookie",
+                "value": "false"
+              },
+              {
+                "name": "Onboarding__StageTimeoutMinutes",
+                "value": "[string(parameters('stageTimeoutMinutes'))]"
+              },
+              {
+                "name": "Onboarding__StagingBlobEndpoint",
+                "value": "[format('https://{0}.blob.{1}', parameters('stagingStorageAccountName'), environment().suffixes.storage)]"
+              },
+              {
+                "name": "Onboarding__StagingContainer",
+                "value": "[parameters('stagingContainerName')]"
+              },
+              {
+                "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+                "secretRef": "appinsights-connection-string"
+              }
+            ],
+            "dataverseEnv": "[if(empty(parameters('dataverseServiceUrl')), createArray(), createArray(createObject('name', 'Dataverse__ServiceUrl', 'value', parameters('dataverseServiceUrl'))))]"
+          },
+          "resources": [
+            {
+              "condition": "[and(variables('useLocalRegistry'), parameters('grantAcrPull'))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), parameters('identityPrincipalId'), variables('acrPullRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('acrPullRoleId'))]",
+                "principalId": "[parameters('identityPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Data onboarding Job pulls the job image (spaarke-data-onboarding-r1 task 018)"
+              }
+            },
+            {
+              "type": "Microsoft.App/managedEnvironments",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('environmentName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "appLogsConfiguration": {
+                  "destination": "azure-monitor"
+                },
+                "workloadProfiles": [
+                  {
+                    "name": "Consumption",
+                    "workloadProfileType": "Consumption"
+                  }
+                ],
+                "zoneRedundant": false
+              }
+            },
+            {
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+              "name": "to-log-analytics",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceId')]",
+                "logs": [
+                  {
+                    "category": "ContainerAppConsoleLogs",
+                    "enabled": true
+                  },
+                  {
+                    "category": "ContainerAppSystemLogs",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+              ]
+            },
+            {
+              "condition": "[variables('deployJob')]",
+              "type": "Microsoft.App/jobs",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('jobName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityResourceId'))]": {}
+                }
+              },
+              "properties": {
+                "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+                "workloadProfileName": "Consumption",
+                "configuration": {
+                  "triggerType": "Manual",
+                  "replicaTimeout": "[parameters('replicaTimeoutSeconds')]",
+                  "replicaRetryLimit": 0,
+                  "manualTriggerConfig": {
+                    "parallelism": 1,
+                    "replicaCompletionCount": 1
+                  },
+                  "registries": [
+                    {
+                      "server": "[if(variables('useLocalRegistry'), reference(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), '2023-07-01').loginServer, parameters('registryLoginServer'))]",
+                      "identity": "[parameters('identityResourceId')]"
+                    }
+                  ],
+                  "secrets": [
+                    {
+                      "name": "appinsights-connection-string",
+                      "value": "[parameters('appInsightsConnectionString')]"
+                    }
+                  ]
+                },
+                "template": {
+                  "containers": [
+                    {
+                      "name": "onboarding-job",
+                      "image": "[parameters('image')]",
+                      "resources": {
+                        "cpu": "[json(parameters('cpu'))]",
+                        "memory": "[parameters('memory')]"
+                      },
+                      "env": "[concat(variables('baseEnv'), variables('dataverseEnv'))]"
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[extensionResourceId(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), parameters('identityPrincipalId'), variables('acrPullRoleId')))]",
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "environmentName": {
+              "type": "string",
+              "value": "[parameters('environmentName')]"
+            },
+            "environmentId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+            },
+            "jobName": {
+              "type": "string",
+              "value": "[if(variables('deployJob'), parameters('jobName'), '')]"
+            },
+            "jobId": {
+              "type": "string",
+              "value": "[if(variables('deployJob'), resourceId('Microsoft.App/jobs', parameters('jobName')), '')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('onboarding-staging-{0}', variables('baseName')))]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName')))]"
+      ]
+    },
+    {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('kvSecrets-{0}', variables('baseName'))]",
@@ -6144,6 +6771,14 @@
     "intakeStagingContainerName": {
       "type": "string",
       "value": "[coalesce(tryGet(if(parameters('deployIntakeEngine'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('intake-staging-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'containerName', 'value'), '')]"
+    },
+    "onboardingJobIdentityObjectId": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployOnboardingJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'principalId', 'value'), '')]"
+    },
+    "onboardingJobIdentityClientId": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployOnboardingJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'clientId', 'value'), '')]"
     }
   }
 }

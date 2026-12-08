@@ -13,14 +13,14 @@
 | 004 | Measure Phase 0 and decide defaults | 0 | 🔲 [open] | 001, 002, 003 | serial | opus / high | STANDARD | owner OK: customer-sized env (D-ON-09) |
 | 010 | WP-7 amendment and invariant registry contract | 1 | 🔄 [wip] | none | serial (.claude/) | opus / high | STANDARD | owner + write-path owners agree |
 | 011 | Schema: `sprk_importbatch` and `sprk_processingjob` additions | 1 | 🔄 [wip] | none | Group A | sonnet / high | STANDARD | script + docs + stored-file BFF change done; DEV live apply pending owner OK |
-| 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔲 [open] | 011 | Group B | sonnet / high | STANDARD | startable after 011 |
+| 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔄 [wip] | 011 | Group B | sonnet / high | STANDARD | script, Pester and docs done; live apply after 011 and owner Q-O5 |
 | 013 | Bulk-message primitives on `IGenericEntityService` | 1 | ✅ [done] | none | Group A | opus / high | FULL | startable |
-| 014 | `IBulkRecordWriter` with ledger and resume | 1 | 🔲 [open] | 013 | Group B | opus / high | FULL | startable after 013 |
-| 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | unblocked by field-mapping: `RecordCreationService` landed (8489a2081b, merged here 2026-12-08); waits on 010 (owner) and 014 |
+| 014 | `IBulkRecordWriter` with ledger and resume | 1 | ✅ [done] | 013 | Group B | opus / high | FULL | rev. 4 rework done (keyed read, Create/Update builders, owner seam, send guard, census green); publish delta +57 KB |
+| 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | unblocked by field-mapping: `RecordCreationService` landed (8489a2081b, merged here 2026-12-08); 014 done; waits on 010 (owner) |
 | 016 | `MigrationGuard`, consumer checks and ArchTest | 1 | 🔲 [open] | 011 | Group C | opus / high | FULL | startable after 011 |
 | 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔄 [wip] | none | Group A | sonnet / high | FULL | code, tests, ArchTest, Dockerfile, workflow done; image build, in-image noop run and Trivy not run (no Docker here) - first CI run covers them |
-| 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔲 [open] | 017 | Group B | sonnet / high | STANDARD | startable after 017 |
-| 019 | `IStagingStore` and Blob implementation | 1 | 🔲 [open] | 017 | Group B | sonnet / high | FULL | startable after 017 |
+| 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔄 [wip] | 017 | Group B | sonnet / high | STANDARD | modules and customer.bicep wiring done offline; what-ifs need owner OK (notes/018) |
+| 019 | `IStagingStore` and Blob implementation | 1 | ✅ [done] | 017 | Group B | sonnet / high | FULL | code, 180 tests on Azurite + in-memory, workflow Azurite step; first CI run pending (notes/019) |
 | 020 | SQL staging store and Azure SQL Bicep module | 1 | 🔲 [open] | 018, 019 | Group C | sonnet / high | FULL | owner approves Azure SQL resource type (D-ON-06) |
 | 021 | Migration identity, application user and role scripts | 1 | 🔲 [open] | 011, 012 | Group C | opus / high | FULL | startable after 012 |
 | 022 | Deploy Phase 1 to DEV | 1 | 🔲 [open] | 012, 016, 018, 021 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |

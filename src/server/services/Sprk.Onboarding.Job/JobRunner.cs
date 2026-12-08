@@ -87,12 +87,13 @@ internal static class JobRunner
             // Starts hosted services and runs ValidateOnStart: invalid options stop the job before any stage runs.
             await host.StartAsync();
         }
-        catch (OptionsValidationException ex)
+        catch (Exception ex) when (TryGetOptionsFailures(ex, out var failures))
         {
-            // Failure messages name the option, never its value.
+            // Failure messages name the option, never its value. Several options classes (the job's, the staging store's) each
+            // validate on start: the host reports them together as an AggregateException.
             logger.LogError(
                 "Job configuration is invalid. Failures={Failures} CorrelationId={CorrelationId}",
-                string.Join(" | ", ex.Failures), correlationId);
+                string.Join(" | ", failures), correlationId);
             return JobExitCodes.Failure;
         }
         catch (Exception ex)
@@ -156,5 +157,25 @@ internal static class JobRunner
         }
 
         return exitCode;
+    }
+
+    /// <summary>True when <paramref name="ex"/> is an options-validation failure, or an aggregate of only those (several ValidateOnStart options).</summary>
+    private static bool TryGetOptionsFailures(Exception ex, out IReadOnlyList<string> failures)
+    {
+        var all = new List<string>();
+        var inner = ex is AggregateException aggregate ? aggregate.Flatten().InnerExceptions : [ex];
+        foreach (var item in inner)
+        {
+            if (item is not OptionsValidationException validation)
+            {
+                failures = [];
+                return false;
+            }
+
+            all.AddRange(validation.Failures);
+        }
+
+        failures = all;
+        return all.Count > 0;
     }
 }

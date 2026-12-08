@@ -266,6 +266,9 @@ public class StageDispatcherTests
     {
         ["Dataverse:ServiceUrl"] = "https://stamp.crm.example.invalid",
         ["AZURE_CLIENT_ID"] = "22222222-2222-2222-2222-222222222222",
+        // Staging (task 019): required for every stage except noop.
+        ["Staging:BlobEndpoint"] = "https://stamp.blob.core.windows.net",
+        ["Staging:Container"] = "onboarding-staging",
     };
 
     /// <summary>Registers a stage whose dependency cannot be built (the shape of a stage that injects Dataverse with no configuration).</summary>

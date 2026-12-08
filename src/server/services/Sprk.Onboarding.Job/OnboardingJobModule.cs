@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job;
 
@@ -23,6 +24,22 @@ public static class OnboardingJobModule
     /// <summary>True when Application Insights telemetry will be exported for this run.</summary>
     public static bool IsTelemetryConfigured(IConfiguration configuration)
         => !string.IsNullOrWhiteSpace(configuration[ConnectionStringConfigKey]);
+
+    /// <summary>
+    /// The configuration the job's Dataverse client reads: the process configuration plus the job's own overrides, added LAST so they
+    /// win over any environment value. <c>Dataverse:MaxRetryCount</c> is 0 because the bulk writer (task 014) owns retries and
+    /// Retry-After pacing: an SDK resend of an already-applied CreateMultiple comes back as a duplicate-key fault and would leave
+    /// written rows reported as Failed for good.
+    /// </summary>
+    internal static IConfiguration BuildDataverseConfiguration(IConfiguration configuration)
+        => new ConfigurationBuilder()
+            .AddConfiguration(configuration)
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Graph:ManagedIdentity:Enabled"] = "true",
+                [DataverseServiceClientImpl.MaxRetryCountConfigKey] = "0",
+            })
+            .Build();
 
     public static IServiceCollection AddOnboardingJob(this IServiceCollection services, IConfiguration configuration)
     {
@@ -52,12 +69,8 @@ public static class OnboardingJobModule
         // Dataverse:ServiceUrl and selects the managed-identity path from Graph:ManagedIdentity:Enabled.
         services.AddSingleton(sp =>
         {
-            var dataverseConfiguration = new ConfigurationBuilder()
-                .AddConfiguration(configuration)
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["Graph:ManagedIdentity:Enabled"] = "true" })
-                .Build();
             return new DataverseServiceClientImpl(
-                dataverseConfiguration,
+                BuildDataverseConfiguration(configuration),
                 sp.GetRequiredService<ILogger<DataverseServiceClientImpl>>(),
                 confidentialClients: null,
                 managedIdentityCredential: sp.GetRequiredService<TokenCredential>());
@@ -73,6 +86,7 @@ public static class OnboardingJobModule
         // Stages. One registration line per stage extension (each calls AddOnboardingStage<T>(name), which registers the stage as a
         // KEYED service so only the selected stage is ever built); later tasks add theirs below this marker.
         services.AddOnboardingStage<NoopStage>(StageNames.Noop);
+        services.AddStagingStore(configuration); // task 019: IStagingStore, selected by Staging:Kind
         services.AddSingleton<StageDispatcher>();
 
         return services;

@@ -4,7 +4,7 @@
     <title>Bicep: onboarding job, identity and staging modules</title>
     <phase>1 Platform foundation</phase>
     <gate>startable after 017</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new infrastructure files (two Bicep modules) and edits `customer.bicep` behind an opt-in flag. No application code; ADR-028 and ADR-052 constraints apply; deploy surface, but no deploy in this task.</rigor-reason>
     <model-tier>sonnet</model-tier>

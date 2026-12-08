@@ -11,7 +11,8 @@
 # references src/server/shared/Spaarke.Dataverse, so an edit there rebuilds this image too).
 #
 # Order, all before any push:
-#   1. dotnet test of the job's unit-test project (argument parsing, dispatch, options, exit codes).
+#   1. dotnet test of the job's unit-test project (argument parsing, dispatch, options, exit codes, and the staging
+#      store's contract suite against an Azurite container started just before it, task 019).
 #   2. Image build (local only).
 #   3. The `noop` stage and a usage-error run INSIDE the built image, and a non-root check.
 #   4. Trivy: a reporting scan (every HIGH/CRITICAL incl. unfixed -> SARIF, never fails) and a gate on FIXABLE
@@ -103,7 +104,28 @@ jobs:
         with:
           dotnet-version: '10.x'
 
-      - name: Unit tests (argument parsing, dispatch, options, exit codes)
+      # Azurite (the Azure Blob emulator) for the staging store's contract tests (task 019). Started with `docker run`
+      # because a service container cannot pass command arguments. --skipApiVersionCheck keeps a newer Azure.Storage.Blobs
+      # working against an older emulator image. No key or connection string: the tests use the emulator's built-in
+      # development-storage address. Waits at most 30 s for the blob port, then fails the job.
+      - name: Start Azurite (Blob contract tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name azurite -p 10000:10000 mcr.microsoft.com/azure-storage/azurite:3.38.0 \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          for _ in $(seq 1 30); do
+            if (exec 3<>/dev/tcp/127.0.0.1/10000) 2>/dev/null; then echo "Azurite is listening."; exit 0; fi
+            sleep 1
+          done
+          docker logs azurite || true
+          echo "::error::Azurite did not start within 30 s."
+          exit 1
+
+      - name: Unit tests (argument parsing, dispatch, options, staging store contract, exit codes)
+        env:
+          # The Blob contract tests must run here: an unreachable Azurite fails them instead of skipping them.
+          ONBOARDING_REQUIRE_AZURITE: 'true'
         run: dotnet test "$TEST_PROJECT" --configuration Release --verbosity minimal
 
       - name: Compute image tags

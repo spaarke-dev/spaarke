@@ -1,0 +1,207 @@
+namespace Spaarke.Dataverse.Bulk;
+
+/// <summary>What became of one input row of a <see cref="IBulkRecordWriter.WriteAsync"/> call.</summary>
+public enum BulkWriteRowStatus
+{
+    /// <summary>Dataverse confirmed it created the row.</summary>
+    Created,
+
+    /// <summary>Dataverse confirmed it updated the row (an upsert matched the landing key).</summary>
+    Updated,
+
+    /// <summary>The writer or the invariant registry refused the row; it was never sent (FR-09, FR-14). Also a row whose Update
+    /// failed its row-version check (<see cref="BulkWriteCodes.ConcurrentEdit"/>): Dataverse wrote nothing.</summary>
+    Rejected,
+
+    /// <summary>The row was sent and not written, or Dataverse did not confirm it (see <see cref="BulkWriteRowResult.Code"/>).</summary>
+    Failed,
+
+    /// <summary>The row needed no send: an earlier duplicate of a later row, or its chunk is complete in the ledger.</summary>
+    Skipped,
+}
+
+/// <summary>
+/// One input row's outcome.
+/// </summary>
+/// <param name="InputIndex">The row's position in <see cref="BulkWriteRequest.Rows"/>.</param>
+/// <param name="SourceId">The row's source id as given (so a caller can report a bad row by name).</param>
+/// <param name="Status">What became of it.</param>
+/// <param name="Id">The record id Dataverse returned for a created or updated row.</param>
+/// <param name="Code">A stable code (<see cref="BulkWriteCodes"/>, an invariant code <c>invariant.*</c>, or a
+/// <see cref="BulkFaultCodes"/> value) for every status but Created and Updated.</param>
+/// <param name="Column">The column at fault, when known.</param>
+/// <param name="Reason">An explanation. It may quote row values: callers store it with the batch report and never log it
+/// (NFR-07).</param>
+/// <param name="ErrorCode">Dataverse's own error code for a faulted row.</param>
+public sealed record BulkWriteRowResult(
+    int InputIndex,
+    string? SourceId,
+    BulkWriteRowStatus Status,
+    Guid? Id = null,
+    string? Code = null,
+    string? Column = null,
+    string? Reason = null,
+    int? ErrorCode = null);
+
+/// <summary>
+/// Pacing and failure facts for one call (NFR-09): ids, counts, codes and durations only.
+/// </summary>
+public sealed record BulkWriteMetrics
+{
+    /// <summary>Chunks the deduplicated, key-valid rows were split into.</summary>
+    public int ChunkCount { get; init; }
+
+    /// <summary>Chunks the ledger already held as complete, so not sent.</summary>
+    public int ChunksSkippedFromLedger { get; init; }
+
+    /// <summary>Chunks recorded in the ledger as complete by this call.</summary>
+    public int ChunksRecorded { get; init; }
+
+    /// <summary>Chunks that ended with at least one row unconfirmed (not recorded; resent on the next run).</summary>
+    public int ChunksIncomplete { get; init; }
+
+    /// <summary>Requests sent to Dataverse (each resend counts).</summary>
+    public int Requests { get; init; }
+
+    /// <summary>Requests that failed as a whole and were split or sent row by row.</summary>
+    public int FailedRequests { get; init; }
+
+    /// <summary><c>ExecuteMultiple</c> continue-on-error requests sent.</summary>
+    public int ExecuteMultipleRequests { get; init; }
+
+    /// <summary>True when the table did not support the bulk message and the writer fell back to <c>ExecuteMultiple</c>.</summary>
+    public bool FellBackToExecuteMultiple { get; init; }
+
+    /// <summary>Service-protection refusals (HTTP 429 / SDK throttle faults) that reached the writer.</summary>
+    public int ThrottleCount { get; init; }
+
+    /// <summary>Keyed reads of stored rows (one per pending chunk, plus one per unknown-outcome reconciliation).</summary>
+    public int KeyedReads { get; init; }
+
+    /// <summary>Total time the writer waited on <c>Retry-After</c>.</summary>
+    public TimeSpan RetryAfterTotal { get; init; }
+
+    /// <summary>The first DOP hint the writer adopted; null when the server gave none.</summary>
+    public int? InitialDopHint { get; init; }
+
+    /// <summary>The concurrency cap in force at the end (the hint, lowered by options).</summary>
+    public int FinalDopCap { get; init; }
+
+    /// <summary>Wall time of the call, from the writer's <see cref="TimeProvider"/>.</summary>
+    public TimeSpan Elapsed { get; init; }
+}
+
+/// <summary>
+/// The result of one <see cref="IBulkRecordWriter.WriteAsync"/> call: one row result per input row, in input order.
+/// </summary>
+public sealed record BulkWriteResult
+{
+    /// <summary>One result per input row; <c>Rows[i].InputIndex == i</c>.</summary>
+    public required IReadOnlyList<BulkWriteRowResult> Rows { get; init; }
+
+    /// <summary>Pacing and failure facts.</summary>
+    public required BulkWriteMetrics Metrics { get; init; }
+
+    /// <summary>Rows Dataverse confirmed created.</summary>
+    public int CreatedCount => Count(BulkWriteRowStatus.Created);
+
+    /// <summary>Rows Dataverse confirmed updated.</summary>
+    public int UpdatedCount => Count(BulkWriteRowStatus.Updated);
+
+    /// <summary>Rows refused before any send.</summary>
+    public int RejectedCount => Count(BulkWriteRowStatus.Rejected);
+
+    /// <summary>Rows sent and not written or not confirmed.</summary>
+    public int FailedCount => Count(BulkWriteRowStatus.Failed);
+
+    /// <summary>Rows not sent because they were duplicates or already complete in the ledger.</summary>
+    public int SkippedCount => Count(BulkWriteRowStatus.Skipped);
+
+    /// <summary>Rows this call changed in Dataverse (created plus updated). A re-run of a loaded batch reports 0 (NFR-05).</summary>
+    public int ChangedCount => CreatedCount + UpdatedCount;
+
+    private int Count(BulkWriteRowStatus status) => Rows.Count(r => r.Status == status);
+}
+
+/// <summary>Stable codes the writer returns or refuses with. Callers branch on these, never on a message.</summary>
+public static class BulkWriteCodes
+{
+    /// <summary>The invariant registry has no entry for the table (contract §2.4); the whole request is refused before any I/O.</summary>
+    public const string TableUnregistered = "onboarding.table_unregistered";
+
+    /// <summary>The table is not in the BFF's record-table list (<c>RecordTableRules.All</c>, answered through the registry seam);
+    /// the whole request is refused before any I/O (contract §2.8 "Tables").</summary>
+    public const string TableNotARecordTable = "onboarding.table_not_record_table";
+
+    /// <summary>The table is <c>GenericCreateRefused</c> (a writer-only table such as Signal or Decision Record); the whole request is
+    /// refused before any I/O (contract §2.8 "Tables").</summary>
+    public const string TableGenericCreateRefused = "onboarding.table_generic_create_refused";
+
+    /// <summary>The request's import batch row (<c>sprk_importbatch</c>) does not exist; nothing is sent, so no chunk is recorded
+    /// against a batch every row would fault on.</summary>
+    public const string ImportBatchMissing = "onboarding.import_batch_missing";
+
+    /// <summary>The keyed read could not decide Create or Update for the row (the read failed, two stored rows hold the key, or the
+    /// stored row has no row version). Rejected, never sent; its chunk is not recorded, so the next run reads it again (contract
+    /// §2.1 rev. 4).</summary>
+    public const string OperationUndecided = "onboarding.operation_undecided";
+
+    /// <summary>The stored row changed after the keyed read (the row-version check failed): rejected, never retried blindly; its
+    /// chunk is not recorded, so the next run reads it again (contract §2.7).</summary>
+    public const string ConcurrentEdit = "onboarding.concurrent_edit";
+
+    /// <summary>The stored row holding the landing key was written by a different import batch (or by none): a batch writes only its
+    /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership).</summary>
+    public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
+
+    /// <summary>A Create row with no <c>ownerid</c> bind: the Create seam refuses it and never sends it (contract §2.8; until task
+    /// 015's batch owner route exists, every Create row is refused this way).</summary>
+    public const string OwnerUnbound = "onboarding.owner_unbound";
+
+    /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>
+    public const string LedgerInputMismatch = "ledger-input-mismatch";
+
+    /// <summary>The table has a <c>sprk_source</c> column whose metadata does not list the Migration value; nothing is sent.</summary>
+    public const string SourceOptionMissing = "source-option-missing";
+
+    /// <summary>The row's source id is missing, blank or longer than 100 characters.</summary>
+    public const string SourceIdInvalid = "sourceid-invalid";
+
+    /// <summary>The row's source id contains a character that breaks access by key.</summary>
+    public const string SourceIdReservedCharacter = "sourceid-reserved-character";
+
+    /// <summary>The request's source system is missing, blank, longer than 50 characters, or not a code of <c>[a-z0-9-]</c>.</summary>
+    public const string SourceSystemInvalid = "sourcesystem-invalid";
+
+    /// <summary>The request's source system contains a character that breaks access by key.</summary>
+    public const string SourceSystemReservedCharacter = "sourcesystem-reserved-character";
+
+    /// <summary>A column value is of a type the writer cannot hash into <c>sprk_sourceetag</c>.</summary>
+    public const string ValueUnsupported = "row-value-unsupported";
+
+    /// <summary>A later row in the same call has the same landing key; this one was not sent.</summary>
+    public const string DuplicateKey = "duplicate-key";
+
+    /// <summary>The row's chunk is complete in the ledger; it was not resent.</summary>
+    public const string LedgerCompleted = "ledger-completed";
+
+    /// <summary>The registry proposed a value for a column the row supplied (or, on Update, the stored row holds), for
+    /// <c>ownerid</c>, or for a writer-owned column; the row is refused.</summary>
+    public const string DerivationConflict = "invariant-derivation-conflict";
+}
+
+/// <summary>
+/// A whole-request refusal before any row was sent: a table the registry does not admit, an invalid source system, a ledger
+/// mismatch, a missing Migration option, a missing import batch. <see cref="Code"/> is a <see cref="BulkWriteCodes"/> value.
+/// </summary>
+public sealed class BulkWriteRefusedException : Exception
+{
+    /// <summary>Creates the refusal.</summary>
+    public BulkWriteRefusedException(string code, string message) : base(message)
+    {
+        Code = code;
+    }
+
+    /// <summary>The stable refusal code.</summary>
+    public string Code { get; }
+}

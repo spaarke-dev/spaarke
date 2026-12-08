@@ -4,7 +4,7 @@
     <title>`IBulkRecordWriter` with ledger and resume</title>
     <phase>1 Platform foundation</phase>
     <gate>startable after 013</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New shared C# service in `Spaarke.Dataverse` ("create service"), more than 6 steps, and data-loss risks: duplicate or missing rows on resume, and invariants skipped on the bulk path (ADR-002).</rigor-reason>
     <model-tier>opus</model-tier>

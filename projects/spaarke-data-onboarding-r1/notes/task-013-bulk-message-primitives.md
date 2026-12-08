@@ -52,9 +52,11 @@ Seeding proof: removing the id-count check in `MapCreateMultipleResponse` and ig
 
 Shared library `Spaarke.Dataverse`, on the existing `IGenericEntityService` / `DataverseServiceClientImpl` seam (reuse-scan row 1: extend the entity service). Callers: the onboarding job's bulk writer (014), the BFF, and the rules-engine docket build (D-DK-22). No endpoint, DI registration, background work or package is added to the BFF.
 
-## Publish-size delta — PENDING
+## Publish-size delta — MEASURED (2026-12-08)
 
-Not measured in this run: the rule needs two fresh worktrees (master and branch) at short paths, which is a git state change the run brief forbids, and other agents are building concurrently. Expected delta: a few KB (code only, no package). Command for the main session after the wave commit:
+**Result:** master 8ac3a23122 zip 44,157,701 bytes, 186 files; branch 59d0cefab7 (Wave 1 = tasks 011 + 013 BFF changes, master merged) zip 44,169,215 bytes, 186 files. **Delta +11,514 bytes (+0.011 MB)**, no new file, no new package. Branch total 42.12 MB (thresholds: +5 MB per task, 55 MB review, 60 MB stop). The master build is an ancestor of the branch, so the delta is this branch only.
+
+Method (run by the main session after the wave commit; the agent run could not create worktrees):
 
 ```powershell
 git worktree add C:\wt013m origin/master; git worktree add C:\wt013b work/spaarke-data-onboarding-r1

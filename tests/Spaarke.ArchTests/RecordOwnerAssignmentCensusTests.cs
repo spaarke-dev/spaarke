@@ -523,6 +523,13 @@ public class RecordOwnerAssignmentCensusTests
         // ISS-005 (#1673 review F1): the invite's contact create binds the customer business unit's default team, or refuses.
         // Slice C2c: that create is the binder's guarded invite create (the invite service calls it).
         new OwnerSeam("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", Refusal),
+        // spaarke-data-onboarding-r1 task 014 (invariant registry contract rev. 4.1 §2.8): the onboarding bulk writer builds its
+        // Create target ONLY here. It refuses a row with no team/systemuser owner bound (the registry binds it; the row is then
+        // rejected onboarding.owner_unbound and never sent) and binds the owner as given. The writer's table is the request's
+        // (computed), so the child census and the task 061 registry scan cannot see this create; this entry and
+        // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
+        new OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner),
+        new OwnerSeam("BulkRecordWriter.cs", "RequireOwner", RefusesAnUnboundOwner),
     };
 
     /// <summary>The refusal every seam throws: "... refusing to create ... app-owned ..." (a stray throw elsewhere in
@@ -676,6 +683,9 @@ public class RecordOwnerAssignmentCensusTests
             + "creates (first sign-in, licensed-user link) are owned by the same team, resolved by the same binder lookup and "
             + "refused the same way when it does not resolve; a binder over ANOTHER environment binds none. The rule is "
             + "plane-independent (the CIAM plane creates nothing today); CreatePayload throws on an empty team on any plane."),
+        new OwnerWriteEntry("BulkRecordWriter.cs", "BuildCreateTarget", 1, OwnerWriteKind.Seam,
+            "spaarke-data-onboarding-r1 task 014: the owner the invariant registry bound on the onboarding row (a team or system "
+            + "user) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
         new OwnerWriteEntry("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", 1, OwnerWriteKind.Seam,
             "ISS-005 (#1673 review F1; slice C2c moved the create into the binder's guarded invite create, which checks for a "
             + "removal immediately before it writes): the invite's new contact is owned by the default team of the customer business unit "
@@ -2907,8 +2917,41 @@ public class RecordOwnerAssignmentCensusTests
 
     /// <summary>An external payload builder that refuses an empty team (<c>RequireOwner(owningTeamId, …)</c>) AND writes
     /// <c>[OwnerBindKey] = $"/teams({owningTeamId})"</c> — the very team it was handed, onto the payload it returns.</summary>
+    /// <remarks>spaarke-data-onboarding-r1 task 014: or the SDK shape of the same rule — <c>RequireOwner(…, out var o)</c> refuses
+    /// an unbound owner and the builder writes <c>[OwnerColumn] = o;</c>, the very owner the check returned.</remarks>
     private static Regex RefusesAndBindsTheOwner => new(
-        @"(?s)^(?=.*\bRequireOwner\s*\(\s*owningTeamId\b)(?=.*\[\s*OwnerBindKey\s*\]\s*=\s*\$""/teams\(\{owningTeamId\}\)"")");
+        @"(?s)^(?:(?=.*\bRequireOwner\s*\(\s*owningTeamId\b)(?=.*\[\s*OwnerBindKey\s*\]\s*=\s*\$""/teams\(\{owningTeamId\}\)"")"
+        + @"|(?=.*\bRequireOwner\s*\([^;]*?\bout\s+var\s+(?<owner>\w+)\s*\)\s*is\s*\{\s*\}\s*\w+\s*\)\s*\{[^}]*?\breturn\s+null\s*;)"
+        + @"(?=.*\[\s*OwnerColumn\s*\]\s*=\s*\k<owner>\s*;))");
+
+    /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check accepts only a team or system user with a
+    /// non-empty id, and otherwise answers the stable refusal code.</summary>
+    private static Regex RefusesAnUnboundOwner => new(
+        @"(?s)^(?=.*LogicalName\s*:\s*""team""\s+or\s+""systemuser"")(?=.*\.Id\s*!=\s*Guid\.Empty)(?=.*\breturn\s+BulkWriteCodes\.OwnerUnbound\s*;)");
+
+    [Fact(DisplayName = "Task 014: the owner-seam guards fire on the bulk writer's SDK shape and on nothing weaker")]
+    public void OwnerSeamGuards_MatchTheSdkShapeOnly()
+    {
+        const string seam = "private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal) {"
+            + " if (RequireOwner(row.Attributes, out var owner) is { } code) { refusal = code; return null; }"
+            + " var target = new Entity(run.Request.Table); CopyPayload(run, row, target); target[OwnerColumn] = owner; refusal = null; return target; }";
+        Assert.Matches(RefusesAndBindsTheOwner, seam);                                                       // must not fire
+
+        // Must fire: the bind dropped, another value bound, the refusal ignored, or no check at all.
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(" target[OwnerColumn] = owner;", ""));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("target[OwnerColumn] = owner;", "target[OwnerColumn] = fallback;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("refusal = code; return null;", "refusal = code;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("if (RequireOwner(row.Attributes, out var owner) is { } code) { refusal = code; return null; }",
+            "var owner = row.Attributes[OwnerColumn];"));
+
+        const string check = "private static string? RequireOwner(IReadOnlyDictionary<string, object?> attributes, out EntityReference owner) {"
+            + " if (attributes.TryGetValue(OwnerColumn, out var value) && value is EntityReference { LogicalName: \"team\" or \"systemuser\" } bound"
+            + " && bound.Id != Guid.Empty) { owner = bound; return null; } owner = null!; return BulkWriteCodes.OwnerUnbound; }";
+        Assert.Matches(RefusesAnUnboundOwner, check);                                                         // must not fire
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace(" && bound.Id != Guid.Empty", ""));            // must fire
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ LogicalName: \"team\" or \"systemuser\" } ", ""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("return BulkWriteCodes.OwnerUnbound;", "return null;"));
+    }
 
 
     /// <summary>A resolver call — the ONE owner (task 146 constraint: no writer computes a team itself). Field-mapping task
@@ -4003,8 +4046,133 @@ public class RecordOwnerAssignmentCensusTests
         // Every table here is a census child table, so each assertion can fire.
         Assert.Single(sites[("Writer.cs", "sprk_storedfile")]);           // must fire: A resolved in StoredFileSchema
         Assert.False(sites.ContainsKey(("Writer.cs", "sprk_document")));   // never OtherSchema.Entity (same name, another type)
-        // A did not take the local const; B (a type no file declares) falls back to it, as before this fix.
-        Assert.Single(sites[("Writer.cs", "sprk_todo")]);
+        // A did not take the local const. Task 014: neither does B — a type no file declares resolves to nothing (a computed
+        // table), where it used to fall back to the local const by its last segment.
+        Assert.False(sites.ContainsKey(("Writer.cs", "sprk_todo")));
+        var computed = new List<(string File, int Index)>();
+        ScanSiteIndexes(files, computed: computed);
+        Assert.Equal(new[] { "Writer.cs" }, computed.Select(c => c.File).Distinct());
+        Assert.Single(computed);
+    }
+
+    // =============================================================================================
+    // spaarke-data-onboarding-r1 task 014: a create whose table the scanner cannot resolve is a known limit — never silent.
+    // ---------------------------------------------------------------------------------------------
+    // The census and the task 061 registry scan count creates by table. A create that names its table through a parameter, a
+    // local or a member access (`new Entity(run.Request.Table)`) has no table to count, so it is invisible to both. Each such
+    // file must therefore be a NAMED writer: an OwnerSeam (its owner rule pinned by method) or an UnscannedWriter (its
+    // resolver call pinned). A part of a partial class (`X.Part.cs`) is named through its main file (`X.cs`).
+    // Scope: the Entity-construction shapes. A Web API POST's first argument is a URL, almost always computed (probes,
+    // `$ref` associations), so a computed one stays the census's existing known limit rather than a named-file demand.
+    // Ratchet: ComputedTableBaseline lists the files that already had such a create when the rule landed, each with its
+    // reason; a new file fails, and a baseline file that no longer has one fails until its entry is removed.
+    // =============================================================================================
+
+    /// <summary>Files that already built a computed-table create when the task 014 rule landed (ratchet; work down, never add).</summary>
+    private static readonly IReadOnlyDictionary<string, string> ComputedTableBaseline = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["InvoiceLifecycleService.cs"] =
+            "ebilling-r1 task 014's BuildInvoiceCreateRequest copies the caller's sprk_invoice row (new Entity(invoice.LogicalName, "
+            + "invoice.Id)) into a CreateRequest. Its one caller is InvoiceSubmissionPersister (an UnscannedWriter, which applies the "
+            + "resolver's owner to every row). Before task 014 the scanner read invoice.LogicalName as an unrelated column const, so "
+            + "this create was never seen; naming it is a follow-up for the ebilling owner (spaarke-data-onboarding-r1 task 014 notes).",
+    };
+
+    [Fact(DisplayName = "Task 014: every create of a computed table is in a file named in Seams or UnscannedWriters")]
+    public void EveryComputedTableCreateIsInANamedFile()
+    {
+        var files = ServerFiles();
+        var named = Seams.Select(s => s.FileName).Concat(UnscannedWriters.Select(w => w.FileName)).ToHashSet(StringComparer.Ordinal);
+        var problems = ComputedTableProblems(files, named)
+            .Where(p => !ComputedTableBaseline.ContainsKey(p[..p.IndexOf(" line ", StringComparison.Ordinal)]))
+            .ToList();
+        var stale = ComputedTableBaseline.Keys
+            .Where(f => !ComputedTableProblems(files, named).Any(p => p.StartsWith(f + " line ", StringComparison.Ordinal)))
+            .ToList();
+
+        Assert.True(problems.Count == 0,
+            "A create whose table the census scanner cannot resolve (a parameter, a local or a member access of no declaring type) "
+            + "is invisible to the child census and the task 061 registry scan. Name its table with a literal or a findable "
+            + "Type.Const, or list the file as an OwnerSeam (with its owner guard) or an UnscannedWriter (it must call the "
+            + "resolver):\n  " + string.Join("\n  ", problems));
+        Assert.True(stale.Count == 0,
+            "ComputedTableBaseline entries with no computed-table create left (remove them; the ratchet only shrinks): "
+            + string.Join(", ", stale));
+        Assert.All(ComputedTableBaseline.Values, reason => Assert.True(reason.Trim().Length >= 60, "every baseline entry carries its reason"));
+    }
+
+    [Fact(DisplayName = "Task 014: controls — a member access is computed, not an unrelated const; a named file passes")]
+    public void ComputedTableControls()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["Decisions.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class DecisionStore", "{", "    private const string Table = \"sprk_todo\";",
+                "    public Entity Make() => new Entity(Table);", "}",
+            }),
+            ["BulkWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class BulkWriter", "{",
+                "    private static Entity Build(RunContext run) { var row = new Entity(run.Request.Table); return row; }", "}",
+            }),
+            ["Generic.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class Generic", "{",
+                "    public Task CreateAsync(string entityName) { var e = new Entity(entityName); return _svc.CreateAsync(e); }", "}",
+            }),
+        };
+
+        // The member access no longer reads as the other file's `Table` const: only Decisions.cs's bare const counts.
+        var sites = ScanSites(files);
+        Assert.Single(sites[("Decisions.cs", "sprk_todo")]);
+        Assert.False(sites.ContainsKey(("BulkWriter.cs", "sprk_todo")));
+
+        // Must fire: two computed-table files, neither named.
+        Assert.Equal(new[] { "BulkWriter.cs line 3", "Generic.cs line 3" },
+            ComputedTableProblems(files, new HashSet<string>(StringComparer.Ordinal)));
+
+        // Must not fire: both named; the literal-table file is never a problem.
+        Assert.Empty(ComputedTableProblems(files, new HashSet<string>(StringComparer.Ordinal) { "BulkWriter.cs", "Generic.cs" }));
+
+        // A partial-class part is named through its main file; a different type's file is not.
+        var parts = new Dictionary<string, string>
+        {
+            ["Generic.Mapping.cs"] = files["Generic.cs"],
+            ["GenericOther.cs"] = files["Generic.cs"],
+        };
+        Assert.Equal(new[] { "GenericOther.cs line 3" },
+            ComputedTableProblems(parts, new HashSet<string>(StringComparer.Ordinal) { "Generic.cs" }));
+
+        // Out of scope (known limit): a Web API POST to a computed URL is not an entity-table create.
+        var post = new Dictionary<string, string>
+        {
+            ["Probe.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class Probe", "{",
+                "    public Task RunAsync(string relativeUri) => _client.PostAsJsonAsync(relativeUri, body, ct);", "}",
+            }),
+        };
+        Assert.Empty(ComputedTableProblems(post, new HashSet<string>(StringComparer.Ordinal)));
+    }
+
+    /// <summary><c>X.Part.cs</c> → <c>X.cs</c> (a part of a partial class); any other name is returned unchanged.</summary>
+    private static string MainFileOfPartial(string fileName)
+    {
+        var segments = fileName.Split('.');
+        return segments.Length > 2 ? segments[0] + ".cs" : fileName;
+    }
+
+    private static List<string> ComputedTableProblems(IReadOnlyDictionary<string, string> files, IReadOnlySet<string> named)
+    {
+        var computed = new List<(string File, int Index)>();
+        ScanSiteIndexes(files, computed: computed);
+        return computed
+            .Where(c => !named.Contains(c.File) && !named.Contains(MainFileOfPartial(c.File)))
+            .Select(c => $"{c.File} line {SourceScan.LineOf(files[c.File], c.Index)}")
+            .Distinct()
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
     }
 
     [Fact(DisplayName = "Task 146 b2: negative control — a create-by-upsert or a fresh-id construction is a create; an update is not")]
@@ -4813,8 +4981,15 @@ public class RecordOwnerAssignmentCensusTests
     /// <summary>(file, table) → the character index of each create site.</summary>
     /// <remarks>Task 061 (FR-27): <paramref name="tables"/> is the set of tables whose creates are counted, <see cref="ChildTables"/> when
     /// <c>null</c> (every census caller); the registry guard passes the registry's tables.</remarks>
+    /// <remarks>spaarke-data-onboarding-r1 task 014: a qualified name (<c>X.Table</c>, <c>request.Table</c>) resolves ONLY in the type
+    /// it names. It used to fall back to any const of its last segment, so the bulk writer's <c>new Entity(run.Request.Table)</c>
+    /// read as a create of an unrelated <c>const string Table</c> (sprk_decisionrecord). A create whose table resolves to nothing
+    /// — a member access of no declaring type, a parameter, a local — is a COMPUTED table, the scanner's known limit; when
+    /// <paramref name="computed"/> is given, each such site is added to it so its file can be required to be named
+    /// (<see cref="EveryComputedTableCreateIsInANamedFile"/>).</remarks>
     private static Dictionary<(string File, string Table), List<int>> ScanSiteIndexes(
-        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
+        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null,
+        List<(string File, int Index)>? computed = null)
     {
         IReadOnlyCollection<string> counted = tables ?? ChildTables;
 
@@ -4844,9 +5019,18 @@ public class RecordOwnerAssignmentCensusTests
                     return m.Groups["lit"].Value;
                 var parts = m.Groups["id"].Value.Split('.');
                 var name = parts[^1];
-                if (parts.Length > 1 && typeConsts.TryGetValue(parts[^2], out var scoped) && scoped.TryGetValue(name, out var qualified))
-                    return qualified;
+                if (parts.Length > 1)
+                    return typeConsts.TryGetValue(parts[^2], out var scoped) && scoped.TryGetValue(name, out var qualified) ? qualified : null;
                 return localConsts.TryGetValue(name, out var v) ? v : globalConsts.GetValueOrDefault(name);
+            }
+
+            // A create whose table expression resolves to nothing is recorded as computed (task 014).
+            string? Track(Match m, int index)
+            {
+                var table = Resolve(m);
+                if (table is null && m.Groups["id"].Success)
+                    computed?.Add((fileName, index));
+                return table;
             }
 
             void Add(string? table, int index)
@@ -4860,7 +5044,7 @@ public class RecordOwnerAssignmentCensusTests
             }
 
             foreach (Match m in EntityCreate.Matches(code))
-                Add(Resolve(m), m.Index);
+                Add(Track(m, m.Index), m.Index);
 
             foreach (Match m in WebApiPost.Matches(code))
                 Add(TableOfEntitySet(Resolve(m), counted), m.Index);
@@ -4875,14 +5059,14 @@ public class RecordOwnerAssignmentCensusTests
             foreach (Match m in CreateByUpsert.Matches(code))
             {
                 if (IsFreshId(code, members, m.Index, m.Groups["rid"].Value))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
 
             // b2-r2 (verifier b2-r1 item 5 seed 4): a construction with a CALLER-CHOSEN id handed to a create is a create.
             foreach (Match m in FreshEntityCreate.Matches(code))
             {
                 if (IsFreshId(code, members, m.Index, m.Groups["rid"].Value) || HandedToACreate(code, members, m.Index))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
 
             // Task 146 b2-r1 (verifier b2 item 6): a construction that names its table through LogicalName — in its
@@ -4900,7 +5084,7 @@ public class RecordOwnerAssignmentCensusTests
                 var id = InitializerId.Match(initializer);
                 if (!id.Success || IsFreshId(code, members, m.Index, id.Groups["rid"].Value)
                     || HandedToACreate(code, members, m.Index))
-                    Add(Resolve(named), m.Index);
+                    Add(Track(named, m.Index), m.Index);
             }
 
             foreach (Match m in LogicalNameAssignment.Matches(code))
@@ -4918,7 +5102,7 @@ public class RecordOwnerAssignmentCensusTests
                 var id = Regex.Match(member, $@"\b{v}\s*\.\s*Id\s*=\s*(?<rid>Guid\.NewGuid\(\)|[A-Za-z_][\w\.]*)");
                 if (!id.Success || IsFreshId(code, members, m.Index, id.Groups["rid"].Value)
                     || HandedToACreate(code, members, m.Index, row: m.Groups["v"].Value))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
         }
 

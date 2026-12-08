@@ -1,0 +1,62 @@
+# Task 012 - landing columns, alternate keys, choice values, labels: notes
+
+Status 2026-12-08: script, fake-Dataverse tests and docs are done. **The DEV live apply is pending the owner's OK, and cannot start before task 011 is applied** (`sprk_importbatch` does not exist in DEV; the script refuses a live run with exit 2 until it does). Nothing was written to Dataverse.
+
+## Live state read (read-only Web API GET with Consistency: Strong; the Dataverse MCP `describe` was refused again: "not entitled")
+
+| Table | Rows | Existing alternate keys (status) | Name collision with the new columns, lookup or key |
+|---|---|---|---|
+| `sprk_organization` | 6 | none | none |
+| `contact` | 28 | `sprk_ExternalObjectIdUniqueKey` (Active) | none |
+| `sprk_matter` | 60 | `sprk_MatterNumber` (Active) | none |
+| `sprk_project` | 34 | `sprk_ProjectNumber` (Active) | none |
+| `sprk_externalidentifier` | 0 | `sprk_externalidentifier_firm_type_value_record` (Active) | none |
+| `sprk_event` | 143 | none | none |
+| `sprk_communication` | 425 | `sprk_InternetMessageIdKey` (Active) | none |
+| `sprk_document` | 744 | `sprk_ComposeTransientKey`, `sprk_EmailActivityKey`, `sprk_graphitemid_uk` (all Active) | none |
+| `sprk_importbatch` | absent | - | task 011 not applied |
+
+All eight tables are user-owned and exist; every one has far fewer than 10 keys, so a slot is free. The counts come from `$count` (exact below 5,000), so the key builds on DEV are small (hours-long builds are a customer-environment risk, not a DEV one). `sprk_event.sprk_source` is a **local** choice (`sprk_event_sprk_source`): 0 User, 1 System, 2 Workflow, 3 External; 4 is free. No column on `sprk_event` or `sprk_document` matches migrated / content / missing / legacy / label (`sprk_document` has only `sprk_sourcetype`, `sprk_sourcestandard`, `sprk_classificationsource`, which are different names). `sprk_event` carries 192 attributes and `sprk_document` 214. No landing, legacy-label or content-not-migrated name exists anywhere, so no POML escalation trigger fires.
+
+## Dry run (DEV, read calls only)
+
+`pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun` -> exit 0: **51 would-create** (8 tables x 5 = 40, plus `sprk_legacytypelabel`, `sprk_contentnotmigrated`, option 4, and 8 keys), 0 changed, 0 skipped; no write call; section 0 printed the table above and noted that `sprk_importbatch` is absent (the dry run assumes it will exist; a live run refuses). Keys are planned in design 6.2 order: organization, contact, matter, project, externalidentifier, event, communication, document.
+
+## Tests
+
+`tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1` (Pester 3.4, 26 tests) against a stateful fake Dataverse (`tests/scripts/fixtures/Invoke-OnboardingLandingSchemaAgainstFake.ps1`): dry run writes nothing and lists everything; a live run on a fresh world creates everything, waits, verifies, and **a second run writes nothing**; `sprk_sourceasof` is created with an explicit behaviour and Verify fails when it reads back otherwise; the empty-pair check reports PROVEN / NOT PROVABLE per table; exit 2 before any write for option 4 taken, label at another value, wrong existing DateTimeBehavior or length, missing batch table, a full key table, a key name used on other columns; exit 3 for a key that ends Failed (names the table) and for one that already is Failed (before any write); exit 4 for a key still building when the wait ends (no DELETE, no re-create). Mutation check: neutralising the DateTimeBehavior check and the exit-3 mapping made 4 tests fail; restored, 26 pass.
+
+## Decisions and deviations from the POML
+
+1. **Own key routine instead of `Add-AlternateKey`.** The shared module's helper waits a fixed 400 s and throws a plain error on Failed, so it cannot give "bounded by `-KeyWaitMinutes`", exit 3 naming the table, or exit 4. The script creates every key first (parents first), then polls all of them together, reporting each table's elapsed time and row count. Existing keys by name or by attribute set are recognised; a name used on other columns, or 10 keys already, exits 2.
+2. **Exit codes.** 0 done, 1 error or failed Verify, 2 escalation (before any write), 3 key Failed, 4 key not Active within `-KeyWaitMinutes` (new; the POML names 2 and 3 only). A key that is Pending or InProgress is only waited for.
+3. **Empty-pair check (ontology-r1 binding constraint) is in Verify, after the keys are Active.** Per table it counts rows with both `sprk_sourcesystem` and `sprk_sourceid` null; two or more such rows plus an Active key is PROVEN (the index built over them), fewer is reported NOT PROVABLE (a warning, not a failure). On DEV today every table except `sprk_externalidentifier` (0 rows) should prove it, because every existing row predates the columns. Precedent: the ebilling D-68 key on `sprk_externalidentifier` already accepted rows with empty key columns (checked live, see that page). Record each table's line here after the live run. The check covers existing rows; the writer must store **null, never an empty string** (documented in the contract page) so new native rows behave the same.
+4. **`DateTimeBehavior`.** Set to UserLocal in the create body, refused (exit 2) on an existing column with another behaviour, and read back on all eight tables in Verify (a created column that reads back otherwise fails the run with exit 1).
+5. **Second key on `sprk_externalidentifier`.** The table already has the D-68 key; the source key is a separate key beside it (documented on that page). Dataverse allows several keys per table.
+6. **Lookup relationship names** follow task 011's shape: `sprk_{table}_importbatch_importbatch` (`sprk_contact_importbatch_importbatch` for contact). The lookups are RemoveLink and have no Related-menu entry (DoNotDisplay) on the batch table.
+7. **One entity-scoped publish** of the eight tables when something changed; the local option on `sprk_event` is part of that publish.
+8. **Column security.** None of these columns is field-secured: Dataverse refuses an alternate key on a secured column. The columns are protected by the write path (only the onboarding writer writes them), as in the contract page. If uac-r2 later wants the lookup secured, the key columns must stay unsecured.
+9. **Key size.** The two key columns total at most 150 characters (300 bytes), far below the 900-byte index limit.
+
+## Pending owner OK: the live DEV apply
+
+Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup-OnboardingBatchSchema.ps1`, notes/011-batch-schema.md); the main session has recorded ontology-r1's answer on the column names in `notes/decisions.md` (the answer exists: coordination-log.md, reply from ontology-r1, 2026-12-07, "All four pointer columns match") and told spaarke-ip-module-r1 when `sprk_importbatch` lands.
+
+```
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun    # once more, after 011 is applied: the batch note disappears
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # live; waits up to 180 min for every key to be Active
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # 2nd run: must print "Nothing to create or change", exit 0
+```
+
+Then: copy the "Key build report" (per-table elapsed time and row count) and the empty-pair lines into this file (evidence for M-ON-5), read back one table with `describe`, update `docs/data-model/onboarding-landing-contract.md` status from Draft to Current, TASK-INDEX row 012 to `✅ [done]` and the POML status to `complete`.
+
+If a key reports Failed (exit 3) or is still building (exit 4): stop and report; do not delete rows or the key (POML escalation).
+
+## Noticed, not done (outside this task)
+
+- Dataverse MCP `describe` is refused for this user on DEV ("not entitled") - read-only Web API GETs were used instead (same as task 011).
+- Task 011's note asks to tell spaarke-ip-module-r1 when `sprk_importbatch` lands (coordination-log "ACTION"); that belongs to 011's live step.
+
+## Q-O5 dependency (main session, 2026-12-08)
+
+`$Targets` in `Setup-OnboardingLandingSchema.ps1` includes `sprk_externalidentifier`, as this POML required. The owner has not yet answered Q-O5 (recommended: drop `sprk_externalidentifier` from R1). **If the answer is "drop", remove it from `$Targets`, the contract page and `sprk_externalidentifier.md` BEFORE the DEV apply.** Columns and keys are hard to remove after a live apply.

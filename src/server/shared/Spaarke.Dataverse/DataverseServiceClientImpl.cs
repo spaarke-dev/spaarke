@@ -62,6 +62,78 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// </summary>
     public ServiceClient OrganizationService => _lazyServiceClient.Value;
 
+    /// <summary>The configuration key for <see cref="EnableAffinityCookie"/>.</summary>
+    public const string EnableAffinityCookieConfigKey = "Dataverse:EnableAffinityCookie";
+
+    /// <summary>
+    /// Whether THIS instance's <see cref="ServiceClient"/> keeps the affinity cookie (spaarke-data-onboarding-r1 task 014, FR-14).
+    /// Read from <see cref="EnableAffinityCookieConfigKey"/>; absent means true, the SDK default, so the BFF's interactive client is
+    /// unchanged. A bulk caller builds its own instance with <c>false</c>, so each request may route to any web server (higher
+    /// throughput; each service-protection limit is per server, research §2). It is applied to this instance's own client only.
+    /// </summary>
+    internal bool EnableAffinityCookie { get; }
+
+    /// <summary>
+    /// Pure: <see cref="EnableAffinityCookieConfigKey"/> as a flag. Absent or blank is true; <c>true</c>/<c>false</c> in any case
+    /// are read as such; any other value throws, so a typo cannot silently leave the bulk client on one server.
+    /// </summary>
+    internal static bool ReadEnableAffinityCookie(IConfiguration configuration)
+    {
+        var raw = configuration[EnableAffinityCookieConfigKey];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+
+        return bool.TryParse(raw.Trim(), out var enabled)
+            ? enabled
+            : throw new InvalidOperationException($"{EnableAffinityCookieConfigKey} must be true or false.");
+    }
+
+    /// <summary>The configuration key for <see cref="MaxRetryCount"/>.</summary>
+    public const string MaxRetryCountConfigKey = "Dataverse:MaxRetryCount";
+
+    /// <summary>
+    /// The SDK retry count for THIS instance's <see cref="ServiceClient"/> (task 014). Null (the key absent) leaves the SDK default,
+    /// so the BFF's interactive client is unchanged. A bulk caller sets 0: the SDK would otherwise absorb each 429 itself, so the
+    /// writer could not count it, honour its <c>Retry-After</c> under its own pacing, or report it (FR-14).
+    /// </summary>
+    internal int? MaxRetryCount { get; }
+
+    /// <summary>
+    /// Pure: <see cref="MaxRetryCountConfigKey"/> as a count. Absent or blank is null; a whole number of 0 or more is read as such;
+    /// anything else throws.
+    /// </summary>
+    internal static int? ReadMaxRetryCount(IConfiguration configuration)
+    {
+        var raw = configuration[MaxRetryCountConfigKey];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            ? count
+            : throw new InvalidOperationException($"{MaxRetryCountConfigKey} must be a whole number of 0 or more.");
+    }
+
+    /// <summary>
+    /// Pure: applies this instance's client settings through the given setters, changing only what was configured away from the SDK
+    /// default (the affinity cookie only when off; the retry count only when set).
+    /// </summary>
+    internal static void ApplyClientSettings(bool enableAffinityCookie, int? maxRetryCount, Action<bool> setAffinityCookie, Action<int> setMaxRetryCount)
+    {
+        if (!enableAffinityCookie)
+        {
+            setAffinityCookie(false);
+        }
+
+        if (maxRetryCount is { } count)
+        {
+            setMaxRetryCount(count);
+        }
+    }
+
     /// <param name="confidentialClients">
     /// Ordered credential provider (auth-v4 task 021/022), supplied by the BFF. Used ONLY in the
     /// managed-identity-disabled branch, where it replaces the <c>AuthType=ClientSecret</c> connection
@@ -91,6 +163,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         TokenCredential? managedIdentityCredential = null)
     {
         _logger = logger;
+        EnableAffinityCookie = ReadEnableAffinityCookie(configuration);
+        MaxRetryCount = ReadMaxRetryCount(configuration);
+        var enableAffinityCookie = EnableAffinityCookie;
+        var maxRetryCount = MaxRetryCount;
 
         var dataverseUrl = configuration["Dataverse:ServiceUrl"];
         if (string.IsNullOrEmpty(dataverseUrl))
@@ -215,6 +291,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                     _logger.LogError("Failed to connect Dataverse ServiceClient: {Error}", error);
                     throw new InvalidOperationException($"Failed to connect to Dataverse: {error}");
                 }
+
+                // Task 014: only an instance configured with Dataverse:EnableAffinityCookie / Dataverse:MaxRetryCount changes the
+                // SDK defaults.
+                ApplyClientSettings(
+                    enableAffinityCookie, maxRetryCount, on => client.EnableAffinityCookie = on, count => client.MaxRetryCount = count);
                 _logger.LogInformation("Dataverse ServiceClient connected successfully to {OrgName} ({OrgId})",
                     client.ConnectedOrgFriendlyName, client.ConnectedOrgId);
                 return client;
@@ -4280,6 +4361,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// <item>No fault (a timeout, a dropped connection): every row Failed, <see cref="BulkFaultCodes.OutcomeUnknown"/>.</item>
     /// <item>A service protection fault (in the fault or an inner fault): Dataverse refused the request before it ran — every row
     /// NotSent, <see cref="BulkFaultCodes.Throttled"/>, with the fault's <c>Retry-After</c> recorded.</item>
+    /// <item>A duplicate-key fault of a <paramref name="transactional"/> request: every row Failed,
+    /// <see cref="BulkFaultCodes.OutcomeUnknown"/>, not rolled back — the colliding row may be one an earlier attempt of the same
+    /// create wrote (task 014 review F2), so the caller reads the rows by key before deciding anything.</item>
     /// <item><paramref name="transactional"/> (<c>CreateMultiple</c> / <c>UpsertMultiple</c> on a standard table): Dataverse rolled the
     /// whole request back — every row Failed and <see cref="BulkMessageResult.RequestRolledBack"/> true, with
     /// <see cref="BulkFaultCodes.MessageNotSupported"/> when the table lacks the message, otherwise
@@ -4319,6 +4403,18 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             };
         }
 
+        // A duplicate key does NOT mean "nothing of these rows exists": this request was refused, but the key it collided with may
+        // be the row an earlier attempt of the same create wrote before its reply was lost (task 014 review F2). The rows' state is
+        // unknown until the caller reads them by key; never report it as a clean rollback the caller may resend as a create.
+        if (transactional && FindDuplicateKeyFault(fault) is { } duplicate)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                duplicate.ErrorCode,
+                $"The {messageName} request was refused on a duplicate key ({duplicate.Message}); a row holding that key exists and may be " +
+                "one an earlier attempt created, so whether each row is stored is unknown until it is read by key.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
         if (!transactional || fault.ErrorDetails?.ContainsKey("Plugin.BulkApiErrorDetails") == true)
         {
             return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
@@ -4348,6 +4444,23 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>Dataverse duplicate-key fault codes: <c>DuplicateRecord</c> (0x80040237, "SQL integrity violation"),
+    /// <c>DuplicateRecordEntityKey</c> (0x80060892, an alternate key violated) and <c>CrmSQLUniqueIndexOrConstraintViolation</c>
+    /// (0x80073002). Microsoft Learn, "Web service error codes".</summary>
+    internal static readonly IReadOnlySet<int> DuplicateKeyErrorCodes = new HashSet<int> { -2147220937, -2147088238, -2147012606 };
+
+    /// <summary>Pure: the fault (or inner fault) carrying a duplicate-key error code, or null.</summary>
+    internal static OrganizationServiceFault? FindDuplicateKeyFault(OrganizationServiceFault fault)
+    {
+        for (var current = fault; current is not null; current = current.InnerFault)
+        {
+            if (DuplicateKeyErrorCodes.Contains(current.ErrorCode))
+                return current;
+        }
+
+        return null;
     }
 
     /// <summary>Pure: the fault (or inner fault) carrying a service protection error code, or null.</summary>

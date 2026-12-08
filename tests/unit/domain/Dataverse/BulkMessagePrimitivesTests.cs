@@ -312,19 +312,40 @@ public class BulkMessagePrimitivesTests
     [InlineData("UpsertMultiple")]
     public void MapBulkMessageFailure_ForAStandardTableFault_FailsEveryRow_AndSaysTheRequestRolledBack(string message)
     {
-        var failure = Fault(-2147220937, "Duplicate record");
+        var failure = Fault(-2147220891, "A validation error");
 
         var result = DataverseServiceClientImpl.MapBulkMessageFailure(message, Table, 3, transactional: true, failure);
 
         result.Rows.Should().HaveCount(3).And.OnlyContain(r =>
             r.Kind == BulkRowOutcomeKind.Failed && r.FaultCode == BulkFaultCodes.BulkRequestFaulted
-            && r.ErrorCode == -2147220937 && r.Message == "Duplicate record");
+            && r.ErrorCode == -2147220891 && r.Message == "A validation error");
         result.Rows.Select(r => r.Index).Should().Equal(0, 1, 2);
         result.CreatedCount.Should().Be(0);
         result.UpdatedCount.Should().Be(0);
         result.RequestRolledBack.Should().BeTrue();
         result.RequestFaultCode.Should().Be(BulkFaultCodes.BulkRequestFaulted);
         result.OutcomeUnknown.Should().BeFalse();
+    }
+
+    /// <summary>Task 014 review F2: a duplicate key may be the row an earlier attempt of the same create wrote before its reply was
+    /// lost, so the rows' state is unknown — never "rolled back", which would invite a blind re-create.</summary>
+    [Theory]
+    [InlineData("CreateMultiple", -2147220937)]
+    [InlineData("CreateMultiple", -2147088238)]
+    [InlineData("UpsertMultiple", -2147012606)]
+    public void MapBulkMessageFailure_ForADuplicateKeyFault_IsOutcomeUnknown_NotRolledBack(string message, int errorCode)
+    {
+        var duplicate = new OrganizationServiceFault { ErrorCode = errorCode, Message = "Duplicate key" };
+        var failure = new FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = -2147220970, Message = "Outer", InnerFault = duplicate }, new FaultReason("Outer"));
+
+        var result = DataverseServiceClientImpl.MapBulkMessageFailure(message, Table, 2, transactional: true, failure);
+
+        result.RequestRolledBack.Should().BeFalse();
+        result.OutcomeUnknown.Should().BeTrue();
+        result.RequestFaultCode.Should().Be(BulkFaultCodes.OutcomeUnknown);
+        result.Rows.Should().HaveCount(2).And.OnlyContain(r =>
+            r.Kind == BulkRowOutcomeKind.Failed && r.FaultCode == BulkFaultCodes.OutcomeUnknown && r.ErrorCode == errorCode);
     }
 
     [Fact]

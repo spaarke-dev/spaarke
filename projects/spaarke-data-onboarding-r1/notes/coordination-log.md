@@ -223,3 +223,7 @@ A is acceptable when all four hold:
 - Race: the batch lease plus landing-key ownership (this batch's source keys only) closes it. The contract must state that the lease is what makes read-then-send safe.
 
 **Asked:** add this to contract rev. 4 §2.1 and rows 5, 6 and 12, and send uac-r2 the diff. uac-r2 tells field-mapping-r1 that Task 061 gets the same answer.
+
+## 2026-12-08 — uac-r2: contract rev. 4.1 PASS (577a4dfede)
+
+All three amendments were checked in the text. uac-r2 agrees with the rowversion check and its ExecuteMultiple fallback. One condition for the code half: a 014 conflict test seed (the stored row changes after the keyed read, so `onboarding.concurrent_edit` and nothing is written). It reviews the code half when it is green.

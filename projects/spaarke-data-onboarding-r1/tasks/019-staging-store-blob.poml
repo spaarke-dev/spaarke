@@ -4,7 +4,7 @@
     <title>`IStagingStore` and Blob implementation</title>
     <phase>1 Platform foundation</phase>
     <gate>startable after 017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (an interface, a Blob implementation and a DI registration) in the job. The store holds customer data, so path and overwrite rules are data-protection and data-loss risks (NFR-07).</rigor-reason>
     <model-tier>sonnet</model-tier>
