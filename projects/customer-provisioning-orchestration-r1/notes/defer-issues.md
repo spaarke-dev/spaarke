@@ -10,6 +10,45 @@
 
 ## Open (in priority order)
 
+### ISS-080 — BFF deploys through H9 and deploy-bff-api.yml skip the edge-column probe
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | data-onboarding-r1 at uac-r2's request (2026-12-08); PR #3963 adds the probe to `Deploy-BffApi.ps1` only |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3965 |
+
+**Description**
+
+PR #3963 makes `Deploy-BffApi.ps1` stop a deploy when a Dataverse column that the build's `RecordFamilyEdges` selects
+is missing on the target. Two other deploy paths have no such check. `H9BffDeployHandler` deploys stamps, ACME
+included, and `deploy-bff-api.yml` is the CI workflow. Concrete failure: a stamp gets a BFF whose edges select a
+column its SpaarkeMaster lacks, for example data-onboarding's import-batch edge before the batch columns are imported.
+Every Decision Record family read then fails on that stamp.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/` (H9, before the slot swap)
+- `.github/workflows/deploy-bff-api.yml`
+- `tools/BffEdgeColumns` and `scripts/Deploy-BffApi.ps1`, both from PR #3963 and not on master yet: the reflection
+  over `Sprk.Bff.Api.dll` to copy
+
+**Suggested fix**
+
+Before the swap, reflect over the downloaded artifact's `Sprk.Bff.Api.dll` the same way `tools/BffEdgeColumns` does.
+Then probe the column metadata under the control plane's identity and fail closed: a missing column, or a probe that
+cannot answer, is a refusal. uac-r2 gates the design.
+
+**Estimated effort**: 1–2 days
+**Blockers**: #3963 merged (owner)
+**Related**: hold agreed with uac-r2. No BFF build carrying the import-batch edge goes to ACME until SpaarkeMaster
+with the batch columns is imported there and `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes against ACME.
+uac-r2 holds this at its ACME gate.
+
+---
+
 ### ISS-079 — L2 does not apply or verify access-marker field security after a SpaarkeMaster import
 
 | Field | Value |
