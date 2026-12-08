@@ -134,7 +134,7 @@
 
 | ID | Task | FRs | Tier / effort | Rigor | Group | Deps | Status |
 |---|---|---|---|---|---|---|---|
-| 090 | [Project wrap-up (test diet, lessons, sync)](090-project-wrap-up.poml) | — | sonnet / medium | MINIMAL | none | 061, 062, 063, 076, 037, 038 | 🔲 |
+| 090 | [Project wrap-up (test diet, lessons, sync)](090-project-wrap-up.poml) | — | sonnet / medium | MINIMAL | none | 061, 062, 063, 076, 037, 038 | ✅ 2026-12-08: test diet, lessons, defer close-out; fixes PR #3922, docs PR #3917 |
 
 ## Parallel Execution Groups
 

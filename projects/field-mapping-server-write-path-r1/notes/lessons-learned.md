@@ -51,5 +51,7 @@ Candidate, not promoted (owner's call): a drift check for `notes/defer-issues.md
 | `/push` cost on large families (#2098, DI-045) | Next release |
 | Rollout beyond dev: the repair-pass go-live, `ExternalAccess:CustomerBusinessUnitId` per stamp, the Direct-pair thread check per environment (DI-026), and Sync Mode on existing Copy rules (`Set-FieldMappingRuleSyncMode.ps1`) | Each environment, with its owner's OK |
 | Field mapping on inbound system rows (DI-022) | Owner-accepted gap |
+| Removing the Assign privilege from Spaarke roles (the audit, #3245, is closed) | UAC-r2 follow-up; out of this project's scope |
+| Merge of PRs #3917 (docs) and #3922 (close-out fixes), then this branch's merge to master | Owner's go |
 | Open defer entries that are ours: DI-002, 006, 007, 010, 013, 015, 017, 018, 029 | `defer-issues.md` close-out table |
 | Historic backfill (the repair pass is forward-only) | Next release |
