@@ -2,7 +2,7 @@
 // GuestExternalFlagRejectionCodes.cs
 //
 // P2 B (H11b) — rejection codes and gate ids of the Model 1 guest external flag step. Each failure is recorded as the
-// failure marker "h11b-{code}" (cleared when H11b later succeeds); the manual gates (two for the flag pass, two for the
+// failure marker "h11b-{code}" (cleared when H11b later succeeds); the manual gates (three for the flag pass, two for the
 // P2-C switch write) are real gates whose verifier is H11b, so POST /api/runs/{id}/gates/{gateId}/advance re-runs the step
 // once a person has acted.
 // -----------------------------------------------------------------------------
@@ -71,6 +71,21 @@ public static class GuestExternalFlagRejectionCodes
 
     /// <summary>P2-C: on a stamp not proven fresh, the external-access settings could not be read.</summary>
     public const string SwitchSettingsReadFailed = "external-flag-switch-settings-read-failed";
+
+    /// <summary>
+    /// P2-C: the business-record (freshness) probe could not read the environment (a throttle, a server error, a timeout).
+    /// Nothing was written; resume re-probes. Not a gate: a gate is for a real finding, and the stamp is never "fresh" on it.
+    /// </summary>
+    public const string FreshnessReadFailed = "external-flag-freshness-read-failed";
+
+    /// <summary>
+    /// Graph's findTenantInformationByDomainName answered with a throttle (429), a server error (5xx) or timed out: the
+    /// guest's home directory is not known yet. Nothing was written; resume looks it up again (never "unresolved").
+    /// </summary>
+    public const string GraphTransient = "external-flag-graph-transient";
+
+    /// <summary>The run's customerStaffSystemUserIds value is malformed (defence in depth: POST /api/runs refuses it first).</summary>
+    public const string CustomerStaffIdsInvalid = "external-flag-customer-staff-ids-invalid";
 }
 
 /// <summary>H11b gate ids.</summary>
@@ -89,14 +104,37 @@ public static class GuestExternalFlagGates
     /// </summary>
     public const string GuestSystemUserMissing = "h11b-guest-systemuser-missing";
 
+    /// <summary>
+    /// Manual gate: one or more customer staffers (a guest whose home directory is a customer directory, or a listed
+    /// customerStaffSystemUserIds user) hold sprk_isexternal = true. H11b never clears a flag, and turns on no
+    /// external-access switch while one is set (the script's -Verify fails on it). Remedy:
+    /// <see cref="CustomerFlaggedExternalRemedy"/>.
+    /// </summary>
+    public const string CustomerGuestFlaggedExternal = "h11b-customer-guest-flagged-external";
+
+    /// <summary>The remedy of <see cref="CustomerGuestFlaggedExternal"/>.</summary>
+    public const string CustomerFlaggedExternalRemedy =
+        "A customer staffer holds sprk_isexternal = true (listed by systemuser id in this gate's evidence). On Model 1 customer " +
+        "staff are internal, and with the flag set the placement switch would move them into the External Collaborators unit. " +
+        "A person reviews each one: if the user is customer staff, set the flag back to No in Dataverse; if the user is in " +
+        "fact an outsider whose address resolves to a customer directory, correct the user's address or the run's " +
+        "customerWorkforceTenantIds. H11b never clears a flag and wrote no external-access switch. Then advance this gate.";
+
+    /// <summary>The remedy of <see cref="GuestUnresolved"/>.</summary>
+    public const string GuestUnresolvedRemedy =
+        "Each listed guest (by systemuser id) could not be classified. A person decides: an outsider gets sprk_isexternal = " +
+        "true in Dataverse (H11b keeps a stored true); customer staff are listed by systemuser id in the run's intake " +
+        "customerStaffSystemUserIds (the script's -InternalUserIds; a new run is needed to change intake). Then advance this gate.";
+
     /// <summary>Verified gate: H11b's last pass, with its evidence (counts and per-guest rows, ids only).</summary>
     public const string ExternalFlag = "h11b-guest-external-flag";
 
     /// <summary>
-    /// P2-C manual gate: the stamp is not proven fresh (intake provisionedOn, a business record, or a failed read), so
-    /// H11b writes no external-access switch. A person follows deployment guide §7.7 (report-only heartbeats, then steps
-    /// 6–8, each switch with the owner's go), then advances; the re-check passes, writing nothing, once all three switches
-    /// and step 8 read on, on both slots. Remedy: <see cref="ExternalAccessSwitches.OwnerGoRemedy"/>.
+    /// P2-C manual gate: the stamp is not proven fresh (intake provisionedOn, a business record, or a discovery that cannot
+    /// prove it), so H11b writes no external-access switch. A person follows deployment guide §7.7 (report-only heartbeats,
+    /// then steps 5–8, each switch with the owner's go), then advances; the re-check (field security first) passes, writing
+    /// nothing, once all three switches read on, on both slots — and step 8 too when this run flagged a user (#3943).
+    /// Remedy: <see cref="ExternalAccessSwitches.OwnerGoRemedy"/>.
     /// </summary>
     public const string SwitchesOwnerGo = "h11b-external-access-switches-owner-go";
 

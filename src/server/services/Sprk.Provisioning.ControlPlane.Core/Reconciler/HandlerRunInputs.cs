@@ -294,6 +294,9 @@ public static class HandlerRunInputs
                 // The customer directories (T255, validated at POST /api/runs; H4b writes them as the BFF's
                 // WorkforceIdentity__CustomerTenantIds__N) — a guest whose home directory is listed is never flagged.
                 RunInput.Intake(IntakeParameterCatalog.CustomerWorkforceTenantIds),
+                // Optional: guests a person confirmed are customer staff (the script's -InternalUserIds) — never flagged,
+                // never reviewed as unresolved (CustomerStaffSystemUsersRule, validated at POST /api/runs).
+                RunInput.Intake(IntakeParameterCatalog.CustomerStaffSystemUserIds, required: false),
                 // The environment H5 adopted, where H11 made each guest a systemuser.
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
                 // H11's own guest list — every one must have a systemuser, never only the #EXT# rows found.

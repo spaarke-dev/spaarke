@@ -6,7 +6,8 @@
 // internal test constructors.
 //
 //   Rules     UPN decoding, the two-domain check, the action table (never a clearing action), the customer-list refusals.
-//   Graph     403 → Forbidden (fail closed upstream), 401 → AuthFailed, 404 → NotResolved, 200 → Resolved; a quote in the
+//   Graph     403 → Forbidden (fail closed upstream), 401 → AuthFailed, 404/400 → NotResolved, 429/408/5xx, a timeout, a
+//             network error or a non-JSON answer → Transient (never NotResolved), 200 → Resolved; a quote in the
 //             domain is doubled before escaping.
 //   Dataverse the guest list filters on #EXT#, follows a same-host next page, refuses a foreign-host one; Find filters on
 //             the object id (never the alternate-key GET); PATCH writes only the flag, true, with If-Match the row's ETag;
@@ -60,17 +61,17 @@ public sealed class GuestExternalFlagClientsAndRulesTests
     [Theory]
     [InlineData("eve@lawfirm.com", "eve_lawfirm.com#EXT#@x.onmicrosoft.com", "lawfirm.com", null)]
     [InlineData("eve@LAWFIRM.com", "eve_lawfirm.COM#EXT#@x.onmicrosoft.com", "lawfirm.com", null)]
-    [InlineData("eve@lawfirm.com", "eve_other.com#EXT#@x.onmicrosoft.com", null, "different domains")]
+    [InlineData("eve@lawfirm.com", "eve_other.com#EXT#@x.onmicrosoft.com", "lawfirm.com,other.com", null)]   // both resolved, tenant ids compared
     [InlineData(null, "eve_lawfirm.com#EXT#@x.onmicrosoft.com", null, "internalemailaddress has no usable domain")]
     [InlineData("eve@lawfirm.com", null, null, "no #EXT# address")]
     [InlineData(null, null, null, "no usable email address")]
     [InlineData("eve@-lawfirm.com", "eve_-lawfirm.com#EXT#@x.onmicrosoft.com", null, "not a valid DNS name")]
     [InlineData("eve@lawfirm", "eve_lawfirm#EXT#@x.onmicrosoft.com", null, "not a valid DNS name")]
-    public void CheckDomains_NeedsBothDomains_Equal_AndADnsName(string? email, string? upn, string? domain, string? reason)
+    public void CheckDomains_NeedsBothDomains_AsDnsNames_AndListsEachDistinctOneToResolve(string? email, string? upn, string? domains, string? reason)
     {
         var check = GuestExternalFlagRules.CheckDomains(new GuestSystemUser(UserId, ObjectId, upn, email, null, false, "W/\"1\""));
 
-        check.Domain.Should().Be(domain);
+        check.Domains.Should().Equal(domains is null ? Array.Empty<string>() : domains.Split(','));
         if (reason is null)
         {
             check.UnresolvedReason.Should().BeNull();
@@ -129,7 +130,12 @@ public sealed class GuestExternalFlagClientsAndRulesTests
     [InlineData(HttpStatusCode.Forbidden, typeof(DomainTenantOutcome.Forbidden))]
     [InlineData(HttpStatusCode.Unauthorized, typeof(DomainTenantOutcome.AuthFailed))]
     [InlineData(HttpStatusCode.NotFound, typeof(DomainTenantOutcome.NotResolved))]
-    [InlineData(HttpStatusCode.InternalServerError, typeof(DomainTenantOutcome.NotResolved))]
+    [InlineData(HttpStatusCode.BadRequest, typeof(DomainTenantOutcome.NotResolved))]
+    [InlineData(HttpStatusCode.TooManyRequests, typeof(DomainTenantOutcome.Transient))]
+    [InlineData(HttpStatusCode.RequestTimeout, typeof(DomainTenantOutcome.Transient))]
+    [InlineData(HttpStatusCode.InternalServerError, typeof(DomainTenantOutcome.Transient))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, typeof(DomainTenantOutcome.Transient))]
+    [InlineData(HttpStatusCode.GatewayTimeout, typeof(DomainTenantOutcome.Transient))]
     public async Task Resolver_MapsTheStatus(HttpStatusCode status, Type expected)
     {
         var http = new FakeHttp(_ => new HttpResponseMessage(status) { Content = new StringContent("{}") });
@@ -159,6 +165,17 @@ public sealed class GuestExternalFlagClientsAndRulesTests
         var http = new FakeHttp(_ => Json(HttpStatusCode.OK, body));
         var outcome = await Resolver(http).ResolveAsync("lawfirm.com", TenantId, CancellationToken.None);
         outcome.Should().BeOfType<DomainTenantOutcome.NotResolved>();
+    }
+
+    [Fact]
+    public async Task Resolver_ATimeoutOrNetworkErrorOrNonJsonAnswer_IsTransient_NeverNotResolved()
+    {
+        (await Resolver(new FakeHttp(_ => throw new TaskCanceledException("timed out")))
+            .ResolveAsync("lawfirm.com", TenantId, CancellationToken.None)).Should().BeOfType<DomainTenantOutcome.Transient>();
+        (await Resolver(new FakeHttp(_ => throw new HttpRequestException("connection reset")))
+            .ResolveAsync("lawfirm.com", TenantId, CancellationToken.None)).Should().BeOfType<DomainTenantOutcome.Transient>();
+        (await Resolver(new FakeHttp(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") }))
+            .ResolveAsync("lawfirm.com", TenantId, CancellationToken.None)).Should().BeOfType<DomainTenantOutcome.Transient>();
     }
 
     [Fact]

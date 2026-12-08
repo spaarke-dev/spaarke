@@ -6,7 +6,9 @@
 //
 //   Rules   the field-security verdict (verified / unsecured / no sprk_accesspermission table / a script column missing),
 //           IsOn as the BFF parses it, and the two-slot check (a missing slot is "not on").
-//   Client  business records: one $top=1 GET per table, any row = present, any failure = Failure (never "none");
+//   Client  business records: a metadata discovery of every table carrying sprk_accesspermission (nothing found, a
+//           must-include table missing or an unsafe name = NotProven), then one $top=1 GET per discovered table; any row =
+//           present, any failure = Failure (never "none");
 //           field security: the discovery query per column, then one strong-consistency IsSecured GET per pair; a
 //           non-boolean IsSecured or a failed read is a Failure (never "secured"). Every request is a GET.
 // -----------------------------------------------------------------------------
@@ -90,28 +92,105 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
 
     // ---- business records -----------------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task Probe_NoRowAnywhere_IsNone_OneTopOneGetPerTable()
+    /// <summary>The metadata discovery: every must-include table, one more carrying table, and one that does not carry it.</summary>
+    private static string Discovery(IEnumerable<(string Set, string Key)>? tables = null)
     {
-        var http = new FakeHttp(_ => Json(HttpStatusCode.OK, "{\"value\":[]}"));
+        var carrying = (tables ?? ExternalAccessSwitches.BusinessRecordTables.Append(("sprk_newthings", "sprk_newthingid")))
+            .Select(t => $"{{\"LogicalName\":\"{t.Set.TrimEnd('s')}\",\"EntitySetName\":\"{t.Set}\",\"PrimaryIdAttribute\":\"{t.Key}\"," +
+                         "\"Attributes\":[{\"LogicalName\":\"sprk_accesspermission\"}]}")
+            .Append("{\"LogicalName\":\"account\",\"EntitySetName\":\"accounts\",\"PrimaryIdAttribute\":\"accountid\",\"Attributes\":[]}");
+        return $"{{\"value\":[{string.Join(",", carrying)}]}}";
+    }
+
+    private static bool IsDiscovery(HttpRequestMessage r) => r.RequestUri!.AbsolutePath.EndsWith("/EntityDefinitions", StringComparison.Ordinal);
+
+    [Fact]
+    public async Task Probe_NoRowAnywhere_IsNone_OneTopOneGetPerDiscoveredTable_IncludingOneOutsideTheSanitySet()
+    {
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r) ? Discovery() : "{\"value\":[]}"));
 
         var outcome = await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None);
 
-        outcome.Should().BeOfType<BusinessRecordProbeOutcome.None>();
-        http.Requests.Should().HaveCount(ExternalAccessSwitches.BusinessRecordTables.Count);
-        http.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get && r.Uri.Contains("$top=1"));
-        http.Requests[0].Uri.Should().Contain("/api/data/v9.2/sprk_matters?$select=sprk_matterid&$top=1");
+        var none = outcome.Should().BeOfType<BusinessRecordProbeOutcome.None>().Subject;
+        none.EntitySetsRead.Should().HaveCount(ExternalAccessSwitches.BusinessRecordTables.Count + 1).And.Contain("sprk_newthings");
+        none.EntitySetsRead.Should().NotContain("accounts", "a table without sprk_accesspermission is not probed");
+        http.Requests.Should().HaveCount(1 + ExternalAccessSwitches.BusinessRecordTables.Count + 1);
+        http.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "the probe is read-only");
+        http.Requests[0].Uri.Should().Contain("EntityDefinitions").And.Contain("EntitySetName").And.Contain("PrimaryIdAttribute")
+            .And.Contain("sprk_accesspermission");
+        http.Requests.Skip(1).Should().OnlyContain(r => r.Uri.Contains("$top=1"));
+        http.Requests.Should().Contain(r => r.Uri.Contains("/api/data/v9.2/sprk_matters?$select=sprk_matterid&$top=1"));
+        http.Requests.Should().Contain(r => r.Uri.Contains("/api/data/v9.2/sprk_newthings?$select=sprk_newthingid&$top=1"));
+    }
+
+    [Fact]
+    public async Task Probe_ARowInADiscoveredTableOutsideTheSanitySet_IsPresent()
+    {
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r)
+            ? Discovery()
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_newthings", StringComparison.Ordinal)
+                ? "{\"value\":[{\"sprk_newthingid\":\"aaaaaaaa-0000-4000-8000-000000000001\"}]}"
+                : "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.Present>().Which.EntitySets.Should().Equal("sprk_newthings");
     }
 
     [Fact]
     public async Task Probe_ARowInOneTable_IsPresent_NamingTheTable()
     {
-        var http = new FakeHttp(r => Json(HttpStatusCode.OK, r.RequestUri!.AbsolutePath.EndsWith("/sprk_documents", StringComparison.Ordinal)
-            ? "{\"value\":[{\"sprk_documentid\":\"aaaaaaaa-0000-4000-8000-000000000001\"}]}"
-            : "{\"value\":[]}"));
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r)
+            ? Discovery()
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_documents", StringComparison.Ordinal)
+                ? "{\"value\":[{\"sprk_documentid\":\"aaaaaaaa-0000-4000-8000-000000000001\"}]}"
+                : "{\"value\":[]}"));
 
         (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
             .Should().BeOfType<BusinessRecordProbeOutcome.Present>().Which.EntitySets.Should().Equal("sprk_documents");
+    }
+
+    [Fact]
+    public async Task Probe_ADiscoveryFindingNothing_IsNotProven_NeverNone()
+    {
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r) ? Discovery([]) : "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.NotProven>();
+        http.Requests.Should().ContainSingle("no table is probed when discovery finds none");
+    }
+
+    [Fact]
+    public async Task Probe_ADiscoveryMissingASanityTable_IsNotProven_NamingIt()
+    {
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r)
+            ? Discovery(ExternalAccessSwitches.BusinessRecordTables.Where(t => t.EntitySet != "sprk_events"))
+            : "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.NotProven>().Which.Reason.Should().Contain("sprk_events");
+    }
+
+    [Fact]
+    public async Task Probe_ACarryingTableWithAnUnsafeEntitySet_IsNotProven_AndIsNeverPutInAUrl()
+    {
+        var http = new FakeHttp(r => Json(HttpStatusCode.OK, IsDiscovery(r)
+            ? Discovery(ExternalAccessSwitches.BusinessRecordTables.Append(("bad?set", "badid")))
+            : "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.NotProven>();
+        http.Requests.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task Probe_AFailedDiscovery_IsFailure_NeverNone(HttpStatusCode status)
+    {
+        var http = new FakeHttp(r => IsDiscovery(r) ? Json(status, "{\"error\":{}}") : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.Failure>();
     }
 
     [Theory]
@@ -120,14 +199,15 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     public async Task Probe_AFailedRead_IsFailure_NeverNone(HttpStatusCode status)
     {
-        var http = new FakeHttp(r => r.RequestUri!.AbsolutePath.EndsWith("/sprk_projects", StringComparison.Ordinal)
-            ? Json(status, "{\"error\":{}}")
-            : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+        var http = new FakeHttp(r => IsDiscovery(r)
+            ? Json(HttpStatusCode.OK, Discovery())
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_projects", StringComparison.Ordinal)
+                ? Json(status, "{\"error\":{}}")
+                : Json(HttpStatusCode.OK, "{\"value\":[]}"));
 
         (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
             .Should().BeOfType<BusinessRecordProbeOutcome.Failure>().Which.Diagnostic.Should().Contain("sprk_projects");
     }
-
     [Fact]
     public async Task Probe_NoToken_IsFailure()
     {

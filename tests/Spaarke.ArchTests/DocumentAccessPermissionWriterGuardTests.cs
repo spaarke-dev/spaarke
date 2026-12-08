@@ -124,6 +124,9 @@ public class DocumentAccessPermissionWriterGuardTests
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.cs", "AccessPermissionColumn"),
         ("src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", "AccessPermissionColumn"), // task 130
+        // provisioning-r1 P2 (H11b freshness probe): read-only — a metadata discovery filter and messages; never a write key.
+        ("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/DataverseWebApiExternalAccessSwitchReader.cs",
+            "AccessPermissionColumn"),
     };
 
     [Fact(DisplayName = "Task 189: only the approved writers write a document's sprk_accesspermission (every writer is listed)")]

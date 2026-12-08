@@ -107,8 +107,17 @@ public abstract record DomainTenantOutcome
     /// <summary>The domain belongs to this Entra directory.</summary>
     public sealed record Resolved(Guid TenantId) : DomainTenantOutcome;
 
-    /// <summary>The domain does not resolve (unknown domain, no tenant id, or a lookup error) — the guest is unresolved.</summary>
+    /// <summary>
+    /// A real "no directory for this domain" answer (Graph 404 or another 4xx refusal of the domain, or an answer without
+    /// a tenant id) — the guest is unresolved.
+    /// </summary>
     public sealed record NotResolved(string Reason) : DomainTenantOutcome;
+
+    /// <summary>
+    /// The lookup did not get an answer: a throttle (429), a server error (5xx), a timeout or a network error. Never
+    /// "unresolved": the step refuses Resumable and a resume looks it up again.
+    /// </summary>
+    public sealed record Transient(string Detail) : DomainTenantOutcome;
 
     /// <summary>Graph returned 403: the Worker lacks CrossTenantInformation.ReadBasic.All. The step fails closed.</summary>
     public sealed record Forbidden(string Detail) : DomainTenantOutcome;

@@ -8,7 +8,10 @@
 //     200 + tenantId  -> Resolved
 //     403             -> Forbidden (the Worker lacks CrossTenantInformation.ReadBasic.All — the step fails closed)
 //     401 / no token  -> AuthFailed
-//     anything else   -> NotResolved (the guest is unresolved; the script's rule for a lookup failure)
+//     429 / 408 / 5xx, a timeout, a network error or an answer that is not JSON
+//                     -> Transient (no answer about the domain: H11b refuses Resumable, never "unresolved")
+//     any other 4xx (404: no directory for the domain), or 200 without a tenant id
+//                     -> NotResolved (the guest is unresolved)
 //
 // Permission: CrossTenantInformation.ReadBasic.All (application; least privileged per Microsoft Learn —
 // https://learn.microsoft.com/en-us/graph/api/tenantrelationship-findtenantinformationbydomainname), in
@@ -88,28 +91,48 @@ public sealed class GraphRestDomainTenantResolver : IDomainTenantResolver
             {
                 return new DomainTenantOutcome.AuthFailed($"401 Unauthorized. Body: {Truncate(body, 300)}");
             }
+            if (IsTransient(response.StatusCode))
+            {
+                return new DomainTenantOutcome.Transient($"lookup got no answer: {(int)response.StatusCode} {response.StatusCode}");
+            }
             if (!response.IsSuccessStatusCode)
             {
                 return new DomainTenantOutcome.NotResolved($"lookup failed: {(int)response.StatusCode} {response.StatusCode}");
             }
 
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            return doc.RootElement.TryGetProperty("tenantId", out var tid)
-                   && tid.ValueKind == JsonValueKind.String
-                   && Guid.TryParse(tid.GetString(), out var tenant)
-                   && tenant != Guid.Empty
-                ? new DomainTenantOutcome.Resolved(tenant)
-                : new DomainTenantOutcome.NotResolved("the response carries no tenant id");
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+            }
+            catch (JsonException)
+            {
+                return new DomainTenantOutcome.Transient("the lookup's answer is not JSON");
+            }
+            using (doc)
+            {
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                       && doc.RootElement.TryGetProperty("tenantId", out var tid)
+                       && tid.ValueKind == JsonValueKind.String
+                       && Guid.TryParse(tid.GetString(), out var tenant)
+                       && tenant != Guid.Empty
+                    ? new DomainTenantOutcome.Resolved(tenant)
+                    : new DomainTenantOutcome.NotResolved("the response carries no tenant id");
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new DomainTenantOutcome.NotResolved("the lookup timed out");
+            return new DomainTenantOutcome.Transient("the lookup timed out");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new DomainTenantOutcome.NotResolved($"lookup error: {ex.GetType().Name}");
+            return new DomainTenantOutcome.Transient($"lookup error: {ex.GetType().Name}");
         }
     }
+
+    /// <summary>429, 408 and every 5xx: Graph gave no answer about the domain (a resume asks again).</summary>
+    private static bool IsTransient(HttpStatusCode status)
+        => status is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout || (int)status >= 500;
 
     private static string Truncate(string s, int max)
         => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "...[truncated]";

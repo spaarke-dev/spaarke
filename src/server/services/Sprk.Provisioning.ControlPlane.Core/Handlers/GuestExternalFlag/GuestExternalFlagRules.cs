@@ -2,12 +2,15 @@
 // GuestExternalFlagRules.cs
 //
 // P2 B (H11b) — the pure rules of the Model 1 guest external flag, ported from scripts/Set-ExternalFlagForB2BGuests.ps1
-// (Get-UpnEmail, Get-EmailDomain, Get-GuestClass, Get-Plan and the -CustomerTenantIds guards), with one tightening: a
-// guest is classified from BOTH its internalemailaddress domain and its UPN domain, and when either is missing or the
-// two disagree the guest is UNRESOLVED (never "customer").
+// (Get-UpnEmail, Get-EmailDomain, Get-GuestClass, Get-Plan, -InternalUserIds and the -CustomerTenantIds guards), with one
+// tightening: a guest is classified from BOTH its internalemailaddress domain and its UPN domain (each must be present and
+// a valid DNS name), each resolved to its directory; when either is missing or invalid, a lookup finds no directory, or
+// the two resolve to DIFFERENT directories, the guest is UNRESOLVED (never "customer"). Two domains of one directory
+// classify normally (the script compares tenant ids, not domain strings).
 //
 //   class        decision
-//   customer     home directory listed -> never written (a stored true is reported for review, never cleared)
+//   customer     home directory listed, or the systemuser is listed in intake customerStaffSystemUserIds (the script's
+//                -InternalUserIds) -> never written (a stored true stops the switches at a review gate, never cleared)
 //   other        home directory resolved and not listed -> sprk_isexternal = true, unless it already is
 //   unresolved   never written; a stored true is kept (a person's decision); otherwise reviewed at a manual gate
 //
@@ -69,8 +72,17 @@ public abstract record CustomerTenantListOutcome
     public sealed record Refused(string RejectionCode, string Diagnostic) : CustomerTenantListOutcome;
 }
 
-/// <summary>The domain check of one guest: the single domain both addresses agree on, or why there is none.</summary>
-public sealed record GuestDomainCheck(string? Domain, string? UnresolvedReason);
+/// <summary>
+/// The domain check of one guest: the domain of internalemailaddress and the domain of the UPN (both valid DNS names, to be
+/// resolved and compared by TENANT ID, as the script does), or why there are not two.
+/// </summary>
+public sealed record GuestDomainCheck(string? EmailDomain, string? UpnDomain, string? UnresolvedReason)
+{
+    /// <summary>The distinct domains to resolve (one when both addresses name the same domain); empty when unresolved.</summary>
+    public IReadOnlyList<string> Domains => UnresolvedReason is not null || EmailDomain is null || UpnDomain is null
+        ? []
+        : string.Equals(EmailDomain, UpnDomain, StringComparison.Ordinal) ? [EmailDomain] : [EmailDomain, UpnDomain];
+}
 
 /// <summary>The pure rules of the guest external flag.</summary>
 public static class GuestExternalFlagRules
@@ -123,8 +135,10 @@ public static class GuestExternalFlagRules
     }
 
     /// <summary>
-    /// The domain of internalemailaddress and the domain of the UPN must BOTH be present, be valid DNS
-    /// names and be equal; otherwise the guest is unresolved.
+    /// The domain of internalemailaddress and the domain of the UPN must BOTH be present and be valid DNS names; otherwise
+    /// the guest is unresolved. Two different domains are not a refusal here: the caller resolves both and compares the
+    /// tenant ids (contoso.com and contoso.co.uk verified in one directory classify normally; two directories are
+    /// unresolved), as the script does.
     /// </summary>
     public static GuestDomainCheck CheckDomains(GuestSystemUser user)
     {
@@ -133,25 +147,27 @@ public static class GuestExternalFlagRules
         var upnDomain = EmailDomain(UpnEmail(user.DomainName));
         if (emailDomain is null && upnDomain is null)
         {
-            return new GuestDomainCheck(null, "no usable email address (internalemailaddress and the UPN both lack a domain)");
+            return Unresolved("no usable email address (internalemailaddress and the UPN both lack a domain)");
         }
         if (emailDomain is null)
         {
-            return new GuestDomainCheck(null, "internalemailaddress has no usable domain");
+            return Unresolved("internalemailaddress has no usable domain");
         }
         if (upnDomain is null)
         {
-            return new GuestDomainCheck(null, "the user principal name has no #EXT# address with a usable domain");
-        }
-        if (!string.Equals(emailDomain, upnDomain, StringComparison.Ordinal))
-        {
-            return new GuestDomainCheck(null, "internalemailaddress and the user principal name have different domains");
+            return Unresolved("the user principal name has no #EXT# address with a usable domain");
         }
         if (!DnsName.IsMatch(emailDomain))
         {
-            return new GuestDomainCheck(null, "the email domain is not a valid DNS name");
+            return Unresolved("the email domain of internalemailaddress is not a valid DNS name");
         }
-        return new GuestDomainCheck(emailDomain, null);
+        if (!DnsName.IsMatch(upnDomain))
+        {
+            return Unresolved("the email domain of the user principal name is not a valid DNS name");
+        }
+        return new GuestDomainCheck(emailDomain, upnDomain, null);
+
+        static GuestDomainCheck Unresolved(string reason) => new(null, null, reason);
     }
 
     /// <summary>The class of a resolved home directory.</summary>

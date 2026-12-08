@@ -9,8 +9,11 @@
 //
 // P2-C (the external-access switch write after a clean pass): fresh + secured → the three switches written on both slots
 // and read back (must-not-fire control); an unsecured, unverifiable or unreadable marker lock → the field-security gate,
-// no write; provisionedOn, a business record, or a failed business-record read → the owner-go gate, no write, whose
-// re-check passes (still writing nothing) only once all four settings are on; a not-clean pass and Model 2 → no switch
+// no write, on the fresh AND the owner-go path; provisionedOn, a business record, or a discovery that cannot prove
+// freshness → the owner-go gate, no write, whose re-check passes (still writing nothing) once the three switches are on —
+// and §7.7 step 8 too when the run flagged a user (any pass); a failed probe read → a Resumable refusal, never a gate; a
+// gate is Verified only by its own check; a customer staffer flagged true → its review gate; a Graph lookup with no answer
+// → a Resumable refusal; intake customerStaffSystemUserIds → customer, never written; a not-clean pass and Model 2 → no switch
 // call at all; a read-back mismatch or failure → refusal; a second run after success → no extra write. FakeSettings fails
 // any write naming more than the three switches (the FlaggedOfficeEdit pin on every path).
 // -----------------------------------------------------------------------------
@@ -82,7 +85,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>("a gate is not a failure");
         store.Writes.Should().BeEmpty();
-        resolver.Calls.Should().Equal("customer.com");   // the mismatched guest's domain is never looked up
+        resolver.Calls.Should().Equal("customer.com", "elsewhere.com");   // both domains are looked up, the tenant ids compared
         var run = repo.LastWrittenRun!;
         run.Status.Should().Be(RunStatus.WaitingOnGate);
         run.CurrentPhase.Should().Be(HandlerIds.H11b);
@@ -92,7 +95,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
         run.InterStepState.ExternalFlagCleanPass.Should().BeFalse();
         GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
         run.GateStates[GuestExternalFlagGates.GuestUnresolved].Evidence!.Value.GetRawText()
-            .Should().Contain("different domains").And.NotContain("eve@", "diagnostics never carry an address (D15)");
+            .Should().Contain("different directories").And.NotContain("eve@", "diagnostics never carry an address (D15)");
     }
 
     [Theory]
@@ -100,7 +103,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
     [InlineData("eve@lawfirm.com", "eve@lawfirm.com", "user principal name has no #EXT# address")]                   // missing UPN domain
     [InlineData("eve@lawfirm.com", "evelawfirm.com#EXT#@spaarke.onmicrosoft.com", "user principal name has no #EXT# address")]
     [InlineData(null, null, "no usable email address")]
-    [InlineData("eve@lawfirm_com", "eve_lawfirm_com#EXT#@spaarke.onmicrosoft.com", "different domains")]           // '_' splits the UPN at the last one
+    [InlineData("eve@lawfirm_com", "eve_lawfirm_com#EXT#@spaarke.onmicrosoft.com", "internalemailaddress is not a valid DNS name")]   // '_' is not DNS
     [InlineData("eve@-lawfirm.com", "eve_-lawfirm.com#EXT#@spaarke.onmicrosoft.com", "not a valid DNS name")]      // agree, but not a DNS name
     public async Task AMissingAddressOrDomain_IsUnresolved_NeverWritten(string? email, string? upn, string reason)
     {
@@ -145,23 +148,170 @@ public sealed class H11bGuestExternalFlagHandlerTests
     }
 
     [Fact]
-    public async Task AStoredTrue_IsNeverCleared_OnACustomerGuest_NorOnAnUnresolvedGuest()
+    public async Task AStoredTrue_OnAnUnresolvedGuest_IsKept_AndDoesNotHoldTheGate()
     {
-        // A customer staffer flagged true is reported for a person (never cleared); an unresolved guest a person already set
-        // true is kept (their decision) and does not hold the gate.
-        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com", isExternal: true);
+        // An unresolved guest a person already set true is kept (their decision) and does not hold the gate (must-not-fire).
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
         var decided = Guest(2, "eve@customer.com", "eve_elsewhere.com#EXT#@spaarke.onmicrosoft.com", isExternal: true);
         var (handler, repo, store, _) = Build(BuildRun(staff, decided), staff, decided);
 
         await handler.HandleAsync(Envelope(), CancellationToken.None);
 
         store.Writes.Should().BeEmpty("H11b never writes false and never re-writes a true");
-        store.Current(staff.SystemUserId).IsExternal.Should().BeTrue();
         store.Current(decided.SystemUserId).IsExternal.Should().BeTrue();
         var run = repo.LastWrittenRun!;
         run.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11b);
-        var evidence = run.GateStates[GuestExternalFlagGates.ExternalFlag].Evidence!.Value.GetRawText();
-        evidence.Should().Contain("\"customerFlaggedExternal\":1").And.Contain(nameof(GuestAction.KeptUnresolvedAlreadyExternal));
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.CustomerGuestFlaggedExternal);
+        run.GateStates[GuestExternalFlagGates.ExternalFlag].Evidence!.Value.GetRawText()
+            .Should().Contain(nameof(GuestAction.KeptUnresolvedAlreadyExternal)).And.Contain("\"customerFlaggedExternal\":0");
+    }
+
+    [Fact]
+    public async Task ACustomerStafferFlaggedTrue_StopsAtTheReviewGate_NeverCleared_AndNoSwitchIsChecked()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com", isExternal: true);
+        var other = Guest(3, "cy@customer.com", "cy_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var (handler, repo, store, _, dataverse, settings) = BuildWithSwitches(BuildRun(staff, other), staff, other);
+
+        var result = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>("a gate is not a failure");
+        store.Writes.Should().BeEmpty("H11b never clears a flag");
+        store.Current(staff.SystemUserId).IsExternal.Should().BeTrue();
+        settings.Writes.Should().BeEmpty();
+        settings.Reads.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(0, "the pass is not clean, so no switch step runs");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
+        var gate = run.GateStates[GuestExternalFlagGates.CustomerGuestFlaggedExternal];
+        gate.Status.Should().Be(GateState.Pending);
+        gate.VerifierHandler.Should().Be(HandlerIds.H11b);
+        var evidence = gate.Evidence!.Value.GetRawText();
+        evidence.Should().Contain(staff.SystemUserId.ToString("D")).And.NotContain("ada@", "ids only (D15)");
+        gate.Evidence!.Value.GetProperty("remedy").GetString().Should().Be(GuestExternalFlagGates.CustomerFlaggedExternalRemedy);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.GuestUnresolved);
+
+        store.SetByPerson(staff.SystemUserId, false);   // the person set it back to No, then advanced the gate
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var rerun = repo.LastWrittenRun!;
+        rerun.Status.Should().Be(RunStatus.Running);
+        rerun.GateStates[GuestExternalFlagGates.CustomerGuestFlaggedExternal].Status.Should().Be(GateState.Verified);
+        GuestExternalFlagCleanPass.IsClean(rerun).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TwoDomainsOfOneDirectory_ClassifyNormally_AsTheScriptComparesTenantIds()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.co.uk#EXT#@spaarke.onmicrosoft.com");
+        var outsider = Guest(2, "bob@lawfirm.com", "bob_lawfirm.co.uk#EXT#@spaarke.onmicrosoft.com");
+        var (handler, repo, store, resolver) = Build(BuildRun(staff, outsider), staff, outsider);
+        resolver.Outcomes["customer.co.uk"] = new DomainTenantOutcome.Resolved(CustomerTenant);
+        resolver.Outcomes["lawfirm.co.uk"] = new DomainTenantOutcome.Resolved(OtherTenant);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        resolver.Calls.Should().BeEquivalentTo("customer.com", "customer.co.uk", "lawfirm.com", "lawfirm.co.uk");
+        store.Writes.Should().Equal(outsider.SystemUserId);
+        store.Current(staff.SystemUserId).IsExternal.Should().BeNull("one customer directory reached from two domains");
+        GuestExternalFlagCleanPass.IsClean(repo.LastWrittenRun!).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OneDomainResolvingAndTheOtherNot_IsUnresolved_NeverWritten()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var guest = Guest(2, "bob@lawfirm.com", "bob_nowhere.example#EXT#@spaarke.onmicrosoft.com");
+        var (handler, repo, store, _) = Build(BuildRun(staff, guest), staff, guest);
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        store.Writes.Should().BeEmpty();
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.GuestUnresolved].Status.Should().Be(GateState.Pending);
+    }
+
+    [Theory]
+    [InlineData("429 TooManyRequests")]
+    [InlineData("503 ServiceUnavailable")]
+    [InlineData("the lookup timed out")]
+    public async Task AGraphLookupWithNoAnswer_IsAResumableRefusal_NotUnresolved_NothingWritten(string detail)
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var outsider = Guest(2, "bob@lawfirm.com", "bob_lawfirm.com#EXT#@spaarke.onmicrosoft.com");
+        var (handler, repo, store, resolver) = Build(BuildRun(outsider, staff), staff, outsider);
+        resolver.Outcomes["lawfirm.com"] = new DomainTenantOutcome.Transient(detail);
+
+        var result = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.GraphTransient);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        store.Writes.Should().BeEmpty("every guest is classified before anything is written");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.Failed);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.GuestUnresolved);
+    }
+
+    // ------------------------------------------------------------------ intake customerStaffSystemUserIds
+
+    [Fact]
+    public async Task AListedCustomerStaffer_IsCustomer_NeverWrittenNorReviewed_AndAListedNonGuestIsReported()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var listed = Guest(2, "kim@personal.example", "kim_personal.example#EXT#@spaarke.onmicrosoft.com");   // resolves nowhere
+        var notAGuest = Guid.Parse("dddddddd-0000-4000-8000-000000000009");
+        var run = BuildRun(staff, listed);
+        run.Parameters.NonSecret[IntakeParameterCatalog.CustomerStaffSystemUserIds] =
+            $"[\"{listed.SystemUserId:D}\",\"{notAGuest:D}\"]";
+        var (handler, repo, store, resolver) = Build(run, staff, listed);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        store.Writes.Should().BeEmpty();
+        resolver.Calls.Should().NotContain("personal.example", "a listed staffer is never looked up");
+        var written = repo.LastWrittenRun!;
+        written.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11b);
+        written.GateStates.Should().NotContainKey(GuestExternalFlagGates.GuestUnresolved);
+        var evidence = written.GateStates[GuestExternalFlagGates.ExternalFlag].Evidence!.Value;
+        evidence.GetProperty("customerStaffListed").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal(listed.SystemUserId.ToString("D"));
+        evidence.GetProperty("customerStaffIdsNotGuests").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal(notAGuest.ToString("D"));
+        evidence.GetRawText().Should().Contain("confirmed customer staff");
+    }
+
+    [Fact]
+    public async Task AListedCustomerStafferFlaggedTrue_StopsAtTheCustomerReviewGate()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var listed = Guest(2, "kim@personal.example", "kim_personal.example#EXT#@spaarke.onmicrosoft.com", isExternal: true);
+        var run = BuildRun(staff, listed);
+        run.Parameters.NonSecret[IntakeParameterCatalog.CustomerStaffSystemUserIds] = $"[\"{listed.SystemUserId:D}\"]";
+        var (handler, repo, store, _) = Build(run, staff, listed);
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        store.Writes.Should().BeEmpty();
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.CustomerGuestFlaggedExternal].Status.Should().Be(GateState.Pending);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("not json")]
+    [InlineData("[\"00000000-0000-0000-0000-000000000000\"]")]
+    public async Task AMalformedCustomerStaffList_IsRefused_BeforeAnyRead(string value)
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var run = BuildRun(staff);
+        run.Parameters.NonSecret[IntakeParameterCatalog.CustomerStaffSystemUserIds] = value;
+        var (handler, _, store, resolver) = Build(run, staff);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.CustomerStaffIdsInvalid);
+        store.ListCalls.Should().Be(0);
+        resolver.Calls.Should().BeEmpty();
     }
 
     // ------------------------------------------------------------------ H11's own list
@@ -529,7 +679,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
     }
 
     [Fact]
-    public async Task ProvisionedOnPresent_IsNotFresh_StopsAtTheOwnerGoGate_NothingWrittenOrCheckedFurther()
+    public async Task ProvisionedOnPresent_IsNotFresh_ChecksFieldSecurity_ThenStopsAtTheOwnerGoGate_NothingWritten()
     {
         var (handler, repo, dataverse, settings) = CleanPass(run =>
             run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "2026-11-01T00:00:00Z");
@@ -538,10 +688,11 @@ public sealed class H11bGuestExternalFlagHandlerTests
 
         settings.Writes.Should().BeEmpty();
         dataverse.ProbeCalls.Should().Be(0, "provisionedOn alone already makes the stamp existing");
-        dataverse.FieldSecurityCalls.Should().Be(0, "the field-security check guards a write, and none is due");
+        dataverse.FieldSecurityCalls.Should().Be(1, "field security is checked on every switch path, the owner-go path included");
         var run = repo.LastWrittenRun!;
         run.Status.Should().Be(RunStatus.WaitingOnGate);
         run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.AccessMarkerFieldSecurity);
         var evidence = Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo);
         evidence.Should().Contain("provisionedOn").And.NotContain("2026-11-01", "no intake value reaches the evidence");
         foreach (var name in ExternalAccessSwitches.OwnerGoSettings)
@@ -560,28 +711,196 @@ public sealed class H11bGuestExternalFlagHandlerTests
         await handler.HandleAsync(Envelope(), CancellationToken.None);
 
         settings.Writes.Should().BeEmpty();
-        dataverse.FieldSecurityCalls.Should().Be(0);
+        dataverse.FieldSecurityCalls.Should().Be(1);
         var run = repo.LastWrittenRun!;
         run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
         Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo).Should().Contain("sprk_matters").And.Contain("business records");
     }
 
     [Fact]
-    public async Task ABusinessRecordReadFailure_IsTreatedAsExisting_StopsAtTheOwnerGoGate_NothingWritten()
+    public async Task ABusinessRecordReadFailure_IsAResumableRefusal_NeverFresh_NeverAGate_NothingWritten()
     {
         var (handler, repo, dataverse, settings) = CleanPass();
         dataverse.Probe = new BusinessRecordProbeOutcome.Failure("GET sprk_matters ($top=1) failed: 503");
 
+        var result = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.FreshnessReadFailed);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        settings.Writes.Should().BeEmpty("a failed read is never 'fresh'");
+        settings.Reads.Should().BeEmpty();
+        dataverse.FieldSecurityCalls.Should().Be(0);
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.Failed);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.SwitchesOwnerGo);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ADiscoveryThatCannotProveFreshness_IsNotFresh_StopsAtTheOwnerGoGate_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.Probe = new BusinessRecordProbeOutcome.NotProven("the metadata discovery found no table carrying sprk_accesspermission");
+
         await handler.HandleAsync(Envelope(), CancellationToken.None);
 
-        settings.Writes.Should().BeEmpty("a failed read is never 'fresh'");
+        settings.Writes.Should().BeEmpty();
         var run = repo.LastWrittenRun!;
         run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
         Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo).Should().Contain("treated as existing");
     }
 
     [Fact]
-    public async Task TheOwnerGoGate_ReChecksWithoutWriting_AndPassesOnlyOnceAllFourSettingsAreOnOnBothSlots()
+    public async Task OnTheOwnerGoPath_AnUnsecuredMarkerColumn_StopsAtTheFieldSecurityGate_BeforeAnySettingIsRead()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass(run =>
+            run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x");
+        foreach (var name in ExternalAccessSwitches.OwnerGoSettings)
+        {
+            settings.SetEverywhere(name, "true");   // a person turned everything on, but the marker lock is missing
+        }
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Read(ExternalAccessSwitches.ScriptAccessMarkerPairs
+            .Select(p => new AccessMarkerColumnState(p.Table, p.Column, IsSecured: false)).ToList());
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty();
+        settings.Reads.Should().BeEmpty("the owner-go re-check never runs while field security fails");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b, "never owner-go-complete without field security");
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Pending);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.SwitchesOwnerGo);
+    }
+
+    [Fact]
+    public async Task APendingOwnerGoGate_IsNotVerified_ByAFieldSecurityStop_ItsOwnCheckNeverRan()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass(run =>
+            run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("timed out");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var run = repo.LastWrittenRun!;
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Pending);
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending,
+            "only the owner-go re-check passing may verify the owner-go gate");
+        settings.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APendingFieldSecurityGate_IsVerified_WhenTheOwnerGoPathPassesFieldSecurity()
+    {
+        var (handler, repo, dataverse, _) = CleanPass(run =>
+            run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x");
+        var secured = dataverse.FieldSecurity;
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("timed out");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        dataverse.FieldSecurity = secured;
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var run = repo.LastWrittenRun!;
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Verified);
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+    }
+
+    [Fact]
+    public async Task TheFreshnessProbe_RunsOnEveryPass_AStampThatGainedRecordsIsExisting()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        var secured = dataverse.FieldSecurity;
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("timed out");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);   // fresh, but held at field security
+
+        dataverse.FieldSecurity = secured;
+        dataverse.Probe = new BusinessRecordProbeOutcome.Present(["sprk_matters"]);   // records appeared meanwhile
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        dataverse.ProbeCalls.Should().Be(2, "no fresh verdict is cached across passes");
+        settings.Writes.Should().BeEmpty();
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+    }
+
+    [Fact]
+    public async Task OnAnExistingStamp_WithNoNewFlag_TheThreeSwitchesComplete_AndStep8IsRecordedNotRequired()
+    {
+        var outsiderFlagged = SwitchOutsider with { IsExternal = true };   // nothing to write in this run
+        var run = BuildRun(SwitchStaff, outsiderFlagged);
+        run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x";
+        var (handler, repo, store, _, _, settings) = BuildWithSwitches(run, SwitchStaff, outsiderFlagged);
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "true");
+        }
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        store.Writes.Should().BeEmpty();
+        settings.Writes.Should().BeEmpty();
+        var written = repo.LastWrittenRun!;
+        written.Status.Should().Be(RunStatus.Running);
+        written.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11b);
+        written.InterStepState.ExternalFlagWrittenSystemUserIds.Should().BeNull();
+        var evidence = written.GateStates[GuestExternalFlagGates.ExternalAccessSwitchesState].Evidence!.Value;
+        evidence.GetProperty("outcome").GetString().Should().Be("owner-go-complete");
+        evidence.GetProperty("step8On").GetBoolean().Should().BeFalse();
+        evidence.GetProperty("step8Required").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task OnAnExistingStamp_WithNoNewFlag_ASwitchOffOnOneSlot_HoldsTheOwnerGoGate()
+    {
+        var outsiderFlagged = SwitchOutsider with { IsExternal = true };
+        var run = BuildRun(SwitchStaff, outsiderFlagged);
+        run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x";
+        var (handler, repo, _, _, _, settings) = BuildWithSwitches(run, SwitchStaff, outsiderFlagged);
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "true");
+        }
+        settings.Slots["staging"][ExternalAccessSwitches.FlaggedUserPlacementWrites] = "false";
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var gated = repo.LastWrittenRun!;
+        gated.Status.Should().Be(RunStatus.WaitingOnGate);
+        var evidence = Evidence(gated, GuestExternalFlagGates.SwitchesOwnerGo);
+        evidence.Should().Contain("\"settingsOwedCount\":1").And.Contain(ExternalAccessSwitches.FlaggedUserPlacementWrites);
+        gated.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Evidence!.Value.GetProperty("settingsOwed").EnumerateArray()
+            .Select(e => e.GetString()).Should().Equal([ExternalAccessSwitches.FlaggedUserPlacementWrites], "step 8 is not owed without a new flag");
+    }
+
+    [Fact]
+    public async Task AFlagWrittenInAnEarlierPassOfTheRun_StillRequiresStep8_OnALaterPass()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass(run =>
+            run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x");
+        var secured = dataverse.FieldSecurity;
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("timed out");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);   // pass 1 flags the outsider, then holds
+        repo.LastWrittenRun!.InterStepState.ExternalFlagWrittenSystemUserIds.Should().Equal(SwitchOutsider.SystemUserId.ToString("D"));
+
+        dataverse.FieldSecurity = secured;
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "true");
+        }
+        await handler.HandleAsync(Envelope(), CancellationToken.None);   // pass 2 writes no new flag
+
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate, "the run flagged a user, so step 8 is owed (#3943)");
+        var evidence = Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo);
+        evidence.Should().Contain("\"settingsOwedCount\":1").And.Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+        evidence.Should().Contain("#3943").And.Contain("step 8");
+    }
+
+    [Fact]
+    public async Task TheOwnerGoGate_ReChecksWithoutWriting_AndWithANewFlagPassesOnlyOnceStep8IsOnOnBothSlots()
     {
         var (handler, repo, dataverse, settings) = CleanPass();
         dataverse.Probe = new BusinessRecordProbeOutcome.Present(["sprk_documents"]);
@@ -613,10 +932,11 @@ public sealed class H11bGuestExternalFlagHandlerTests
     }
 
     [Fact]
-    public async Task TheOwnerGoRemedy_NamesTheHeartbeats_Steps6To8_TheLaterFlagRunCase_And3943()
+    public async Task TheOwnerGoRemedy_NamesTheHeartbeats_Steps5To8_TheLaterFlagRunCase_And3943()
     {
         var remedy = ExternalAccessSwitches.OwnerGoRemedy;
-        remedy.Should().Contain("§7.7 steps 6–8").And.Contain("#3943").And.Contain("heartbeat");
+        remedy.Should().Contain("§7.7 steps 5–8").And.Contain("#3943").And.Contain("heartbeat");
+        remedy.Should().Contain("step 5").And.Contain("Set-AccessMarkerFieldSecurity.ps1 -Apply");
         remedy.Should().Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten).And.Contain("L2 never writes it");
         remedy.Should().Contain("owner's go").And.Contain("Set-ExternalFlagForB2BGuests.ps1 -Apply").And.Contain("later H11b run");
         remedy.Should().Contain("existing environment");
@@ -917,7 +1237,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
     /// <summary>The read-only Dataverse checks. Default: proven fresh (no record) and every marker column secured.</summary>
     private sealed class FakeSwitchDataverse : IExternalAccessSwitchDataverseReader
     {
-        public BusinessRecordProbeOutcome Probe { get; set; } = new BusinessRecordProbeOutcome.None();
+        public BusinessRecordProbeOutcome Probe { get; set; } = new BusinessRecordProbeOutcome.None(["sprk_matters"]);
 
         public AccessMarkerFieldSecurityReadOutcome FieldSecurity { get; set; } = new AccessMarkerFieldSecurityReadOutcome.Read(
             ExternalAccessSwitches.ScriptAccessMarkerPairs.Select(p => new AccessMarkerColumnState(p.Table, p.Column, true)).ToList());

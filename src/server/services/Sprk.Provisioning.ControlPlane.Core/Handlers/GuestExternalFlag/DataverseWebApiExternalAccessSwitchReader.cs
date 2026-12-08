@@ -5,7 +5,10 @@
 // DefaultAzureCredential, as the L2 Worker identity (the System Administrator application user H11b's store already
 // reads with). GET only; nothing here writes.
 //
-//   Business records:  GET {entityset}?$select={primarykey}&$top=1   for each ExternalAccessSwitches.BusinessRecordTables
+//   Business records:  GET EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute
+//                        &$expand=Attributes($select=LogicalName;$filter=LogicalName eq 'sprk_accesspermission')
+//                      (every table carrying it; none found, or one of ExternalAccessSwitches.BusinessRecordTables missing,
+//                      = not proven fresh), then GET {entityset}?$select={primarykey}&$top=1 for each table found
 //   Field security:    GET EntityDefinitions?$select=LogicalName&$expand=Attributes($select=LogicalName;$filter=LogicalName eq '{column}')
 //                      per access-marker column (the tables that carry it — the script's (p9) query), then
 //                      GET EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=IsSecured
@@ -64,8 +67,57 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
         try
         {
             var token = await AcquireTokenAsync(envUri, tenantId, cancellationToken).ConfigureAwait(false);
+
+            // Every table carrying sprk_accesspermission, with its entity set and primary key from the same metadata call.
+            var (found, discovery, discoveryError) = await GetJsonAsync(envUri, token,
+                "/api/data/v9.2/EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute" +
+                $"&$expand=Attributes($select=LogicalName;$filter=LogicalName%20eq%20'{AccessPermissionColumn}')",
+                strong: false, cancellationToken).ConfigureAwait(false);
+            if (!found)
+            {
+                return new BusinessRecordProbeOutcome.Failure(
+                    $"Finding the tables that carry {AccessPermissionColumn} failed: {discoveryError}");
+            }
+            if (!discovery.TryGetProperty("value", out var definitions) || definitions.ValueKind != JsonValueKind.Array)
+            {
+                return new BusinessRecordProbeOutcome.Failure(
+                    $"Finding the tables that carry {AccessPermissionColumn} returned no 'value' array.");
+            }
+            var tables = new List<(string EntitySet, string PrimaryKey)>();
+            foreach (var definition in definitions.EnumerateArray())
+            {
+                if (!definition.TryGetProperty("Attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Array
+                    || attributes.GetArrayLength() == 0)
+                {
+                    continue;
+                }
+                var entitySet = definition.TryGetProperty("EntitySetName", out var set) ? set.GetString() : null;
+                var primaryKey = definition.TryGetProperty("PrimaryIdAttribute", out var key) ? key.GetString() : null;
+                var logicalName = definition.TryGetProperty("LogicalName", out var name) ? name.GetString() : null;
+                if (!IsODataName(entitySet) || !IsODataName(primaryKey))
+                {
+                    return new BusinessRecordProbeOutcome.NotProven(
+                        $"the metadata of table '{logicalName}' carries {AccessPermissionColumn} but no usable entity set or primary key");
+                }
+                tables.Add((entitySet!, primaryKey!));
+            }
+            if (tables.Count == 0)
+            {
+                return new BusinessRecordProbeOutcome.NotProven($"the metadata found no table carrying {AccessPermissionColumn}");
+            }
+            var missing = ExternalAccessSwitches.BusinessRecordTables
+                .Where(required => !tables.Any(t => string.Equals(t.EntitySet, required.EntitySet, StringComparison.Ordinal)))
+                .Select(required => required.EntitySet).ToList();
+            if (missing.Count > 0)
+            {
+                return new BusinessRecordProbeOutcome.NotProven(
+                    $"the metadata discovery of {AccessPermissionColumn} missed {missing.Count} table(s) it must find: " +
+                    string.Join(", ", missing));
+            }
+
             var present = new List<string>();
-            foreach (var (entitySet, primaryKey) in ExternalAccessSwitches.BusinessRecordTables)
+            var read = new List<string>();
+            foreach (var (entitySet, primaryKey) in tables.Distinct().OrderBy(t => t.EntitySet, StringComparer.Ordinal))
             {
                 var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
                     $"/api/data/v9.2/{entitySet}?$select={primaryKey}&$top=1", strong: false, cancellationToken).ConfigureAwait(false);
@@ -77,12 +129,13 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
                 {
                     return new BusinessRecordProbeOutcome.Failure($"GET {entitySet} ($top=1) returned no 'value' array.");
                 }
+                read.Add(entitySet);
                 if (values.GetArrayLength() > 0)
                 {
                     present.Add(entitySet);
                 }
             }
-            return present.Count == 0 ? new BusinessRecordProbeOutcome.None() : new BusinessRecordProbeOutcome.Present(present);
+            return present.Count == 0 ? new BusinessRecordProbeOutcome.None(read) : new BusinessRecordProbeOutcome.Present(present);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -189,6 +242,12 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
         return await _credentialFactory(tenantId).GetTokenAsync(new TokenRequestContext([scope]), cancellationToken)
             .ConfigureAwait(false);
     }
+
+    private const string AccessPermissionColumn = "sprk_accesspermission";
+
+    /// <summary>An entity set or attribute name as metadata gives it (letters, digits, '_'): it goes into a request path.</summary>
+    private static bool IsODataName(string? value)
+        => !string.IsNullOrEmpty(value) && value.Length <= 128 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     private static string Truncate(string s, int max)
         => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "...[truncated]";

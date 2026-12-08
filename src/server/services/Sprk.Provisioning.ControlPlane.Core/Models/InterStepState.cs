@@ -509,6 +509,18 @@ public sealed class InterStepState
     public bool? ExternalFlagCleanPass { get; set; }
 
     /// <summary>
+    /// P2-C (H11b): the systemuser ids (GUID "D") on which H11b wrote <c>sprk_isexternal = true</c> in THIS run, in any
+    /// pass — kept across gate re-runs so a later pass still knows the run flagged someone. On a stamp not proven fresh a
+    /// non-empty list makes §7.7 step 8 a condition of the owner-go re-check (#3943). Ids only (D15). Null until H11b
+    /// first writes a flag.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagWrittenSystemUserIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagWrittenSystemUserIds { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.

@@ -45,9 +45,19 @@ public static class ExternalAccessSwitches
     public static readonly IReadOnlyList<string> OwnerGoSettings = [.. WrittenByL2, FlaggedOfficeEditNeverWritten];
 
     /// <summary>
-    /// The Dataverse tables whose rows make a stamp NOT fresh: every table that carries <c>sprk_accesspermission</c>
-    /// (scripts/Set-DocumentPointerFieldSecurity.ps1 -Target AccessMarkerColumns), as entity set and primary key.
-    /// WHY this set: these are the rows the three switches act on — the External-team share and the re-own sweep their
+    /// The §7.7 step 8 setting, for the re-run gate's read (never written; see <see cref="FlaggedOfficeEditNeverWritten"/>).
+    /// On a stamp that is not proven fresh it is required ON only when this run flagged a user external (a later flag on an
+    /// existing stamp, #3943); §7.7 step 8 lets a stamp with no newly flagged user leave it off until #3861.
+    /// </summary>
+    public static string Step8Setting => FlaggedOfficeEditNeverWritten;
+
+    /// <summary>
+    /// The must-include sanity set of the freshness probe: every table known to carry <c>sprk_accesspermission</c>
+    /// (scripts/Set-DocumentPointerFieldSecurity.ps1 -Target AccessMarkerColumns), as entity set and primary key. The probe
+    /// reads every table the environment's metadata finds carrying <c>sprk_accesspermission</c> (entity set and primary key
+    /// from the same metadata call); a table of this set missing from that discovery, or a discovery that finds none, means
+    /// the stamp is not proven fresh (fail closed).
+    /// WHY these rows: they are the rows the three switches act on — the External-team share and the re-own sweep their
     /// rows, and a secure container belongs to a matter or project among them. No row in any of them means there is
     /// nothing to share, re-own or place and no secure container (so no Office-edit grant): the switches write nothing on
     /// day one. Taxonomy and configuration rows (H12b's seeds) are not in the set. Each is read with <c>$top=1</c>.
@@ -96,7 +106,9 @@ public static class ExternalAccessSwitches
         "This stamp is not proven fresh, so H11b turns on no external-access switch. Follow the customer deployment guide " +
         "§7.7 \"Flagged-external users inside Dataverse: the per-environment checklist\": read the report-only heartbeats " +
         "first (the [EXTERNAL-TEAM-SHARE] heartbeat and the placement heartbeat across one full sweep, §7.7 steps 0 and 3), " +
-        "then §7.7 steps 6–8 (and step 4 for the share). Each switch is turned on by a person with the " +
+        "then §7.7 steps 5–8 (and step 4 for the share): step 5 is the access-marker field security " +
+        "(scripts/Set-AccessMarkerFieldSecurity.ps1 -Apply, then -Verify), which H11b also checks read-only before this gate. " +
+        "Each switch is turned on by a person with the " +
         "owner's go for this stamp: " + ExternalTeamShareWrites + " (step 4), " + FlaggedUserPlacementWrites + " (step 6), " +
         ExternalTeamShareReownWrites + " (step 7) and " + FlaggedOfficeEditNeverWritten + " (step 8). Step 8 is needed ON " +
         "for an environment that existed before the checklist; a person turns it on, L2 never writes it. Any flag run on a " +
@@ -104,8 +116,9 @@ public static class ExternalAccessSwitches
         "Set-ExternalFlagForB2BGuests.ps1 -Apply) counts as an existing environment: a newly flagged user may keep a " +
         "secure-container role from before while " + FlaggedOfficeEditNeverWritten + " is off, so step 8 must be turned on " +
         "by a person with the owner's go. Known limit until #3943 separates the flagged users' container-role sweep from " +
-        "that setting. Then advance this gate: H11b re-reads the four settings on both slots, writes nothing, and " +
-        "completes once all four are on.";
+        "that setting. Then advance this gate: H11b re-reads the settings on both slots, writes nothing, and completes " +
+        "once the three switches are on, and step 8 too when this run flagged a user external (with no newly flagged " +
+        "user, §7.7 step 8 lets the stamp leave it off until #3861; the evidence records whether it is on).";
 
     /// <summary>The remedy of the field-security gate (<see cref="GuestExternalFlagGates.AccessMarkerFieldSecurity"/>).</summary>
     public const string FieldSecurityRemedy =

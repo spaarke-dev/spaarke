@@ -12,25 +12,31 @@
 // WHAT (per guest; rules in GuestExternalFlagRules):
 //   1. The guests are H11's own list (InterStepState.ProvisionedUsers, B2BGuest) PLUS every #EXT# systemuser of the
 //      environment. An H11 guest with no systemuser stops the run at the manual gate h11b-guest-systemuser-missing.
-//   2. The domain of internalemailaddress and the domain of the UPN must both exist and agree; the agreed domain is
-//      resolved with Graph findTenantInformationByDomainName (the Worker's CrossTenantInformation.ReadBasic.All).
-//      customer = a listed directory (never written); other = any other directory (sprk_isexternal = true, If-Match the
-//      row's ETag, then read back); unresolved = anything else (never written; reviewed at the manual gate
-//      h11b-guest-home-directory-unresolved unless a person already stored true, which is kept).
+//   2. A systemuser listed in intake customerStaffSystemUserIds (the script's -InternalUserIds) is customer staff. Any
+//      other guest: the domain of internalemailaddress and the domain of the UPN must both exist and be valid DNS names;
+//      each is resolved with Graph findTenantInformationByDomainName (the Worker's CrossTenantInformation.ReadBasic.All)
+//      and the TENANT IDS compared, as the script does. customer = a listed directory (never written); other = any other
+//      single directory (sprk_isexternal = true, If-Match the row's ETag, then read back); unresolved = a domain missing
+//      or invalid, no directory, or two different directories (never written; reviewed at the manual gate
+//      h11b-guest-home-directory-unresolved unless a person already stored true, which is kept). A Graph lookup that got
+//      no answer (429, 5xx, timeout) is the Resumable refusal external-flag-graph-transient, never "unresolved".
 //   3. Refusals (the script's): customer directories absent, empty, malformed, holding the empty GUID or the stamp's own
 //      directory; and guests to flag while no guest resolves to a customer directory. Graph 403 fails closed with a
 //      remedy naming the missing role (the owner grants it — never L2).
-//   4. Never clears a stored true. In Dataverse it writes nothing but sprk_isexternal = true.
-//   5. P2-C, only after a clean Model 1 pass (ExternalAccessSwitchStep): on a PROVEN-fresh stamp whose access markers are
-//      field-secured, turns on the three external-access switches (ExternalAccessSwitches.WrittenByL2) on the stamp
-//      BFF's two slots through H4b's settings writer, then reads them back. A stamp not proven fresh stops at the manual
-//      gate h11b-external-access-switches-owner-go; an unsecured or unreadable marker lock stops at
-//      h11b-access-marker-field-security-unverified. Neither writes. ExternalAccess__FlaggedOfficeEdit__Enabled is never
-//      written by L2 (held until #3861).
+//   4. Never clears a stored true. In Dataverse it writes nothing but sprk_isexternal = true. A customer staffer already
+//      flagged true stops the run at the manual gate h11b-customer-guest-flagged-external (no switch is written).
+//   5. P2-C, only after a clean Model 1 pass (ExternalAccessSwitchStep): the access-marker field security is checked on
+//      every path; on a PROVEN-fresh stamp the three external-access switches (ExternalAccessSwitches.WrittenByL2) are
+//      turned on on the stamp BFF's two slots through H4b's settings writer, then read back. A stamp not proven fresh
+//      stops at the manual gate h11b-external-access-switches-owner-go until a person has turned them on (and §7.7 step 8
+//      when this run flagged a user); an unsecured or unreadable marker lock stops at
+//      h11b-access-marker-field-security-unverified. Neither writes. The §7.7 step 8 setting is never written by L2
+//      (held until #3861).
 //
 // CLEAN PASS: InterStepState.ExternalFlagCleanPass = true only when H11b completes a Model 1 pass with no unresolved
-//   guest left for review, no missing systemuser and no refusal; false on a Model 2 skip and on every stop (a switch
-//   gate included). Read it through GuestExternalFlagCleanPass.IsClean(run).
+//   guest left for review, no missing systemuser, no flagged customer staffer and no refusal; false on a Model 2 skip and
+//   on every stop (a switch gate included). Read it through GuestExternalFlagCleanPass.IsClean(run).
+//   InterStepState.ExternalFlagWrittenSystemUserIds keeps every flag written in the run, across passes.
 //
 // DAG: [H11b] = { H11 } (through H11: H6/H7, so the package's tables exist). H13 names H11b directly.
 // MODEL 2: skipped with a logged reason (completes, not clean). No other Model 2 behaviour.
@@ -211,6 +217,21 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             return await FailAsync(run, etag, refused.RejectionCode, refused.Diagnostic, null, cancellationToken).ConfigureAwait(false);
         }
         var customerTenants = ((CustomerTenantListOutcome.Valid)tenantList).TenantIds;
+        // Optional: guests a person confirmed are customer staff (the script's -InternalUserIds). Same rule as POST /api/runs.
+        parameters.TryGetValue(IntakeParameterCatalog.CustomerStaffSystemUserIds, out var customerStaffValue);
+        IReadOnlySet<Guid> customerStaff;
+        switch (CustomerStaffSystemUsersRule.Validate(customerStaffValue))
+        {
+            case CustomerStaffSystemUsersOutcome.Invalid staffInvalid:
+                return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.CustomerStaffIdsInvalid,
+                    $"{staffInvalid.Diagnostic} Nothing was read or written.", null, cancellationToken).ConfigureAwait(false);
+            case CustomerStaffSystemUsersOutcome.Valid staffValid:
+                customerStaff = staffValid.SystemUserIds.ToHashSet();
+                break;
+            default:
+                customerStaff = new HashSet<Guid>();
+                break;
+        }
         var provisioned = run.InterStepState.ProvisionedUsers;
         if (provisioned is null)
         {
@@ -226,8 +247,8 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         {
             var switchTarget = new ExternalAccessSwitchTarget(environmentUrl!, stampTenant.ToString("D"), subscriptionId.Trim(),
                 resourceGroupName!, appServiceName!);
-            return await RunPassAsync(run, etag, idempotencyKey, envelope, switchTarget, customerTenants, h11Guests, stopwatch,
-                cancellationToken).ConfigureAwait(false);
+            return await RunPassAsync(run, etag, idempotencyKey, envelope, switchTarget, customerTenants, customerStaff, h11Guests,
+                stopwatch, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -249,6 +270,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         HandlerEnvelope envelope,
         ExternalAccessSwitchTarget switchTarget,
         IReadOnlySet<Guid> customerTenants,
+        IReadOnlySet<Guid> customerStaff,
         IReadOnlyList<ProvisionedUserRecord> h11Guests,
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
@@ -326,26 +348,38 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             guests[row!.SystemUserId] = row;
         }
 
-        // (5) Classify every guest.
+        // (5) Classify every guest, before anything is written. A listed customerStaffSystemUserIds user is customer staff
+        //     (the script's -InternalUserIds). Otherwise both domains (internalemailaddress, UPN) are resolved and their
+        //     TENANT IDS compared, as the script does: one directory classifies normally, two are unresolved.
         var domainCache = new Dictionary<string, DomainTenantOutcome>(StringComparer.Ordinal);
         var rows = new List<GuestRow>(guests.Count);
         foreach (var user in guests.Values.OrderBy(u => u.SystemUserId))
         {
-            var check = GuestExternalFlagRules.CheckDomains(user);
             GuestClass guestClass;
             Guid? homeTenant = null;
             string reason;
-            if (check.Domain is null)
+            if (customerStaff.Contains(user.SystemUserId))
             {
-                guestClass = GuestClass.Unresolved;
-                reason = check.UnresolvedReason!;
+                rows.Add(new GuestRow(user, GuestClass.Customer, null, "confirmed customer staff (customerStaffSystemUserIds)",
+                    GuestExternalFlagRules.ActionFor(GuestClass.Customer, user.IsExternal)));
+                continue;
             }
-            else
+            var check = GuestExternalFlagRules.CheckDomains(user);
+            if (check.Domains.Count == 0)
             {
-                if (!domainCache.TryGetValue(check.Domain, out var outcome))
+                rows.Add(new GuestRow(user, GuestClass.Unresolved, null, check.UnresolvedReason ?? "no usable domain",
+                    GuestExternalFlagRules.ActionFor(GuestClass.Unresolved, user.IsExternal)));
+                continue;
+            }
+
+            var homeTenants = new List<Guid>(check.Domains.Count);
+            string? unresolvedReason = null;
+            foreach (var domain in check.Domains)
+            {
+                if (!domainCache.TryGetValue(domain, out var outcome))
                 {
-                    outcome = await _resolver.ResolveAsync(check.Domain, tenantId, cancellationToken).ConfigureAwait(false);
-                    domainCache[check.Domain] = outcome;
+                    outcome = await _resolver.ResolveAsync(domain, tenantId, cancellationToken).ConfigureAwait(false);
+                    domainCache[domain] = outcome;
                 }
                 switch (outcome)
                 {
@@ -361,22 +395,50 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                         return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.GraphAuthFailed,
                             $"The L2 Worker could not sign in to Microsoft Graph: {authFailed.Detail}. Nothing was written.",
                             null, cancellationToken).ConfigureAwait(false);
+                    case DomainTenantOutcome.Transient transient:
+                        return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.GraphTransient,
+                            $"Microsoft Graph findTenantInformationByDomainName gave no answer for the domain of systemuser " +
+                            $"{user.SystemUserId:D}: {transient.Detail}. The guest is not treated as unresolved. Nothing was " +
+                            "written (every guest is classified before any write). Resume looks it up again.",
+                            null, cancellationToken).ConfigureAwait(false);
                     case DomainTenantOutcome.Resolved resolved when resolved.TenantId != Guid.Empty:
-                        homeTenant = resolved.TenantId;
-                        guestClass = GuestExternalFlagRules.ClassOf(resolved.TenantId, customerTenants);
-                        reason = guestClass == GuestClass.Customer ? "home directory is a customer directory" : "home directory is not a customer directory";
+                        homeTenants.Add(resolved.TenantId);
                         break;
                     case DomainTenantOutcome.NotResolved notResolved:
-                        guestClass = GuestClass.Unresolved;
-                        reason = $"the email domain does not resolve to a directory: {notResolved.Reason}";
+                        unresolvedReason ??= $"an email domain does not resolve to a directory: {notResolved.Reason}";
                         break;
                     default:
-                        guestClass = GuestClass.Unresolved;
-                        reason = "the email domain resolved to no directory id";
+                        unresolvedReason ??= "an email domain resolved to no directory id";
                         break;
                 }
             }
+
+            if (unresolvedReason is not null)
+            {
+                guestClass = GuestClass.Unresolved;
+                reason = unresolvedReason;
+            }
+            else if (homeTenants.Distinct().Count() != 1)
+            {
+                guestClass = GuestClass.Unresolved;
+                reason = "internalemailaddress and the user principal name resolve to different directories";
+            }
+            else
+            {
+                homeTenant = homeTenants[0];
+                guestClass = GuestExternalFlagRules.ClassOf(homeTenants[0], customerTenants);
+                reason = guestClass == GuestClass.Customer ? "home directory is a customer directory" : "home directory is not a customer directory";
+            }
             rows.Add(new GuestRow(user, guestClass, homeTenant, reason, GuestExternalFlagRules.ActionFor(guestClass, user.IsExternal)));
+        }
+        var staff = new StaffReport(
+            customerStaff.Where(guests.ContainsKey).OrderBy(id => id).Select(id => id.ToString("D")).ToList(),
+            customerStaff.Where(id => !guests.ContainsKey(id)).OrderBy(id => id).Select(id => id.ToString("D")).ToList());
+        if (staff.NotGuests.Count > 0)
+        {
+            _logger.LogWarning(
+                "H11b: {Count} customerStaffSystemUserIds entr(ies) are not guests of the environment (reported, not an error): runId={RunId}",
+                staff.NotGuests.Count, envelope.RunId);
         }
 
         var toSet = rows.Where(r => r.Action == GuestAction.SetExternal).ToList();
@@ -388,7 +450,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.NoCustomerMatch,
                 $"{toSet.Count} guest(s) would be flagged external, yet no guest belongs to the listed customer directories. " +
                 "Check customerWorkforceTenantIds against the stamp BFF's WorkforceIdentity__CustomerTenantIds__N. Nothing was written.",
-                Evidence(rows, missing, written: []), cancellationToken).ConfigureAwait(false);
+                Evidence(rows, missing, staff, written: []), cancellationToken).ConfigureAwait(false);
         }
 
         // (7) Write sprk_isexternal = true on each outsider not yet flagged (If-Match the listed row), then read it back.
@@ -400,7 +462,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             {
                 return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.WriteFailed,
                     $"Systemuser {user.SystemUserId:D} was listed without an ETag; H11b writes only If-Match the listed row.",
-                    Evidence(rows, missing, written), cancellationToken).ConfigureAwait(false);
+                    Evidence(rows, missing, staff, written), cancellationToken).ConfigureAwait(false);
             }
             var write = await _store.SetExternalAsync(environmentUrl, tenantId, user.SystemUserId, user.ETag!, cancellationToken)
                 .ConfigureAwait(false);
@@ -409,14 +471,17 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                 case ExternalFlagWriteOutcome.PreconditionFailed conflict:
                     return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.WriteConflict,
                         $"Systemuser {user.SystemUserId:D} changed since it was listed (412) and was not overwritten: " +
-                        $"{conflict.Diagnostic}. Resume re-lists and re-checks it.", Evidence(rows, missing, written), cancellationToken)
+                        $"{conflict.Diagnostic}. Resume re-lists and re-checks it.", Evidence(rows, missing, staff, written), cancellationToken)
                         .ConfigureAwait(false);
                 case ExternalFlagWriteOutcome.Failure failure:
                     return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.WriteFailed,
                         $"Setting sprk_isexternal on systemuser {user.SystemUserId:D} failed: {failure.Diagnostic}.",
-                        Evidence(rows, missing, written), cancellationToken).ConfigureAwait(false);
+                        Evidence(rows, missing, staff, written), cancellationToken).ConfigureAwait(false);
             }
 
+            // Recorded for the run as soon as Dataverse accepted the write (before the read-back, fail closed): a later pass
+            // of this run — a gate re-run included — still knows the run flagged someone (§7.7 step 8 on an existing stamp).
+            RecordFlagWritten(run, user.SystemUserId);
             var readBack = await _store.GetAsync(environmentUrl, tenantId, user.SystemUserId, cancellationToken).ConfigureAwait(false);
             if (readBack is not GuestSystemUserLookupOutcome.Found { User.IsExternal: true })
             {
@@ -427,7 +492,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                     _ => "it does not read back as true",
                 };
                 return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.ReadBackMismatch,
-                    $"Systemuser {user.SystemUserId:D} was written but {detail}.", Evidence(rows, missing, written), cancellationToken)
+                    $"Systemuser {user.SystemUserId:D} was written but {detail}.", Evidence(rows, missing, staff, written), cancellationToken)
                     .ConfigureAwait(false);
             }
             written.Add(user.SystemUserId);
@@ -435,31 +500,28 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
 
         var review = rows.Where(r => r.Action == GuestAction.ReviewUnresolved).ToList();
         var customerFlagged = rows.Count(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal);
-        if (customerFlagged > 0)
-        {
-            // Customer staff are internal on Model 1; H11b never clears a stored true — a person sets it back.
-            _logger.LogWarning(
-                "H11b: {Count} customer guest(s) are flagged external; H11b never clears the flag (a person reviews them): runId={RunId}",
-                customerFlagged, envelope.RunId);
-        }
 
-        var evidence = Evidence(rows, missing, written);
+        var evidence = Evidence(rows, missing, staff, written);
         stopwatch.Stop();
-        if (review.Count > 0 || missing.Count > 0)
+        // A customer staffer already flagged true is a finding, not a clean pass: with the placement switch on, the flag
+        // would move them into the External Collaborators unit. H11b never clears it and writes no switch; a person reviews.
+        if (review.Count > 0 || missing.Count > 0 || customerFlagged > 0)
         {
             _logger.LogWarning(
-                "H11b stopped at a manual gate: runId={RunId} unresolved={Unresolved} missingSystemUsers={Missing} written={Written} durationMs={DurationMs}",
-                envelope.RunId, review.Count, missing.Count, written.Count, stopwatch.ElapsedMilliseconds);
-            return await GateAsync(run, etag, idempotencyKey, review.Count > 0, missing.Count > 0, evidence, cancellationToken)
-                .ConfigureAwait(false);
+                "H11b stopped at a manual gate: runId={RunId} unresolved={Unresolved} missingSystemUsers={Missing} customerFlaggedExternal={CustomerFlagged} written={Written} durationMs={DurationMs}",
+                envelope.RunId, review.Count, missing.Count, customerFlagged, written.Count, stopwatch.ElapsedMilliseconds);
+            return await GateAsync(run, etag, idempotencyKey, review.Count > 0, missing.Count > 0, customerFlagged > 0, evidence,
+                cancellationToken).ConfigureAwait(false);
         }
 
         _logger.LogInformation(
             "H11b guest external flag clean: runId={RunId} guests={Guests} written={Written} durationMs={DurationMs}",
             envelope.RunId, rows.Count, written.Count, stopwatch.ElapsedMilliseconds);
 
-        // (8) P2-C: the flag pass is clean (check 1) — now the external-access switches (checks 2–3, write, read-back).
-        var switches = await _switches.RunAsync(run, switchTarget, cancellationToken).ConfigureAwait(false);
+        // (8) P2-C: the flag pass is clean (check 1) — now the external-access switches (freshness, field security, then the
+        //     write or the owner-go re-check). "Flagged this run" spans every pass of the run, not only this one.
+        var flaggedThisRun = run.InterStepState.ExternalFlagWrittenSystemUserIds is { Count: > 0 };
+        var switches = await _switches.RunAsync(run, switchTarget, flaggedThisRun, cancellationToken).ConfigureAwait(false);
         switch (switches)
         {
             case ExternalAccessSwitchOutcome.Gate gate:
@@ -468,19 +530,32 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                 return await FailAsync(run, etag, refusedSwitch.RejectionCode, refusedSwitch.Diagnostic, null, cancellationToken)
                     .ConfigureAwait(false);
             case ExternalAccessSwitchOutcome.Written ws:
-                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, ws.Evidence)
-                    .ConfigureAwait(false);
+                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, ws.Evidence,
+                    switchChecksPassed: true).ConfigureAwait(false);
             case ExternalAccessSwitchOutcome.OwnerGoComplete done:
-                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, done.Evidence)
-                    .ConfigureAwait(false);
+                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, done.Evidence,
+                    switchChecksPassed: true).ConfigureAwait(false);
             default:
                 throw new System.Diagnostics.UnreachableException("ExternalAccessSwitchOutcome union changed — update H11b.");
         }
     }
 
+    /// <summary>Adds <paramref name="systemUserId"/> to the run's record of flags H11b wrote (ids only, no duplicates).</summary>
+    private static void RecordFlagWritten(ProvisioningRun run, Guid systemUserId)
+    {
+        var id = systemUserId.ToString("D");
+        var list = run.InterStepState.ExternalFlagWrittenSystemUserIds ??= new List<string>();
+        if (!list.Contains(id, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(id);
+        }
+    }
+
     /// <summary>
     /// A P2-C switch gate: the flag pass was clean, but no switch is written. WaitingOnGate with <paramref name="gate"/>'s
-    /// gate Pending (the other switch gate, if it was Pending, is Verified). Not a completion: advancing the gate re-runs H11b.
+    /// gate Pending. A gate is Verified only by its OWN check passing: the owner-go gate is reached only after field security
+    /// passed (so that gate is Verified); a field-security stop leaves the owner-go gate as it was (its re-check never ran).
+    /// The guest review gates are Verified: this pass's flag checks passed. Not a completion: advancing re-runs H11b.
     /// </summary>
     private async Task<HandlerResult> SwitchGateAsync(
         ProvisioningRun run,
@@ -497,10 +572,20 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         run.InterStepState.ExternalFlagCleanPass = false;
         SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, now);
         SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, now);
-        SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo,
-            string.Equals(gate.GateId, GuestExternalFlagGates.SwitchesOwnerGo, StringComparison.Ordinal), element, now);
-        SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity,
-            string.Equals(gate.GateId, GuestExternalFlagGates.AccessMarkerFieldSecurity, StringComparison.Ordinal), element, now);
+        SetReviewGate(run, GuestExternalFlagGates.CustomerGuestFlaggedExternal, pending: false, element, now);
+        if (string.Equals(gate.GateId, GuestExternalFlagGates.AccessMarkerFieldSecurity, StringComparison.Ordinal))
+        {
+            SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: true, element, now);
+        }
+        else if (string.Equals(gate.GateId, GuestExternalFlagGates.SwitchesOwnerGo, StringComparison.Ordinal))
+        {
+            SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: false, element, now);
+            SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo, pending: true, element, now);
+        }
+        else
+        {
+            throw new UnreachableException($"Unknown H11b switch gate '{gate.GateId}'.");
+        }
         _logger.LogWarning("H11b stopped at a manual gate: runId={RunId} gate={GateId} switchesWritten=0", run.RunId, gate.GateId);
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
@@ -520,28 +605,36 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
 
     private sealed record GuestRow(GuestSystemUser User, GuestClass Class, Guid? HomeTenantId, string Reason, GuestAction Action);
 
+    /// <summary>The intake customerStaffSystemUserIds as this pass found them (ids only): listed guests, and listed ids that are not guests.</summary>
+    private sealed record StaffReport(IReadOnlyList<string> Listed, IReadOnlyList<string> NotGuests);
+
     /// <summary>The pass's evidence: counts and per-guest rows by id (never name, email or UPN — D15).</summary>
-    private static object Evidence(IReadOnlyList<GuestRow> rows, IReadOnlyList<object> missing, IReadOnlyList<Guid> written) => new
-    {
-        guests = rows.Count,
-        customer = rows.Count(r => r.Class == GuestClass.Customer),
-        other = rows.Count(r => r.Class == GuestClass.Other),
-        unresolved = rows.Count(r => r.Class == GuestClass.Unresolved),
-        toReview = rows.Count(r => r.Action == GuestAction.ReviewUnresolved),
-        customerFlaggedExternal = rows.Count(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal),
-        written = written.Select(w => w.ToString("D")).ToList(),
-        missingSystemUsers = missing,
-        rows = rows.Select(r => new
+    private static object Evidence(
+        IReadOnlyList<GuestRow> rows, IReadOnlyList<object> missing, StaffReport staff, IReadOnlyList<Guid> written) => new
         {
-            systemUserId = r.User.SystemUserId.ToString("D"),
-            entraObjectId = r.User.AzureObjectId?.ToString("D"),
-            @class = r.Class.ToString(),
-            homeTenantId = r.HomeTenantId?.ToString("D"),
-            reason = r.Reason,
-            action = r.Action.ToString(),
-            isDisabled = r.User.IsDisabled,
-        }).ToList(),
-    };
+            guests = rows.Count,
+            customer = rows.Count(r => r.Class == GuestClass.Customer),
+            other = rows.Count(r => r.Class == GuestClass.Other),
+            unresolved = rows.Count(r => r.Class == GuestClass.Unresolved),
+            toReview = rows.Count(r => r.Action == GuestAction.ReviewUnresolved),
+            customerFlaggedExternal = rows.Count(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal),
+            customerFlaggedExternalSystemUserIds = rows.Where(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal)
+            .Select(r => r.User.SystemUserId.ToString("D")).ToList(),
+            customerStaffListed = staff.Listed,
+            customerStaffIdsNotGuests = staff.NotGuests,
+            written = written.Select(w => w.ToString("D")).ToList(),
+            missingSystemUsers = missing,
+            rows = rows.Select(r => new
+            {
+                systemUserId = r.User.SystemUserId.ToString("D"),
+                entraObjectId = r.User.AzureObjectId?.ToString("D"),
+                @class = r.Class.ToString(),
+                homeTenantId = r.HomeTenantId?.ToString("D"),
+                reason = r.Reason,
+                action = r.Action.ToString(),
+                isDisabled = r.User.IsDisabled,
+            }).ToList(),
+        };
 
     private async Task<HandlerResult> GateAsync(
         ProvisioningRun run,
@@ -549,6 +642,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         string idempotencyKey,
         bool unresolved,
         bool missingSystemUsers,
+        bool customerFlaggedExternal,
         object evidence,
         CancellationToken cancellationToken)
     {
@@ -558,8 +652,14 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         run.CurrentPhase = HandlerIdentifier;
         run.ErrorDetail = null;
         run.InterStepState.ExternalFlagCleanPass = false;
-        SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, unresolved, element, now);
+        SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, unresolved,
+            unresolved ? ToElement(new { remedy = GuestExternalFlagGates.GuestUnresolvedRemedy, pass = evidence }) : element, now);
         SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, missingSystemUsers, element, now);
+        SetReviewGate(run, GuestExternalFlagGates.CustomerGuestFlaggedExternal, customerFlaggedExternal,
+            customerFlaggedExternal
+                ? ToElement(new { remedy = GuestExternalFlagGates.CustomerFlaggedExternalRemedy, switchesWritten = 0, pass = evidence })
+                : element,
+            now);
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)
@@ -630,15 +730,21 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         bool clean,
         object evidence,
         CancellationToken cancellationToken,
-        object? switchEvidence = null)
+        object? switchEvidence = null,
+        bool switchChecksPassed = false)
     {
         var completedAt = _timeProvider.GetUtcNow();
         var element = ToElement(evidence);
         if (switchEvidence is not null)
         {
             var switchElement = ToElement(switchEvidence);
-            SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo, pending: false, switchElement, completedAt);
-            SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: false, switchElement, completedAt);
+            // A gate is Verified only by its OWN check passing: the switch gates only when this pass ran field security
+            // and the switch write or owner-go re-check and both passed (never on a Model 2 skip, which checked nothing).
+            if (switchChecksPassed)
+            {
+                SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo, pending: false, switchElement, completedAt);
+                SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: false, switchElement, completedAt);
+            }
             run.GateStates[GuestExternalFlagGates.ExternalAccessSwitchesState] = new GateEntry
             {
                 Status = GateState.Verified,
@@ -658,8 +764,13 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         });
         run.ErrorDetail = null;
         run.InterStepState.ExternalFlagCleanPass = clean;
-        SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, completedAt);
-        SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, completedAt);
+        if (clean)
+        {
+            // The guest review gates' own checks: a clean Model 1 pass classified every guest with nothing to review.
+            SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, completedAt);
+            SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, completedAt);
+            SetReviewGate(run, GuestExternalFlagGates.CustomerGuestFlaggedExternal, pending: false, element, completedAt);
+        }
         run.GateStates[GuestExternalFlagGates.ExternalFlag] = new GateEntry
         {
             Status = GateState.Verified,
