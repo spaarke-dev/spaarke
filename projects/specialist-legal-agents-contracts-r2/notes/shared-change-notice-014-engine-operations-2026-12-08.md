@@ -13,6 +13,7 @@ Three new operations on the existing engine job (ADR-052: the engines run in the
 | `markup` | `core/engines/markup_reader.py INPUT [--clause-topics F]` | `{runId}/in/source.docx` (same path as today); optional `{runId}/in/markup/{attempt}/clause-topics.json` | `markup.json` (stdout, schema `markup-changes` 0.1.x) | 021 redline summary |
 | `library-grid` | `core/engines/library_grid.py REVIEWS --topics T [--clauses-dir C] --xlsx X --html H --title …` | `{runId}/in/library-grid/{attempt}/reviews/*.json`, `topics.json`, optional `clauses/*.json` | `grid.xlsx`, `grid.html` | 022 key-term compare |
 | `export-playbook` | `build/render_word_playbook.py` `render_table(...)` (see C) | `{runId}/in/export-playbook/{attempt}/playbook.json`, `catalogue.json` | `playbook.docx` | 025 four-column export |
+| `review-segment` (Addendum; agreed 2026-12-08) | `core/engines/segment_clauses.py`, same arguments, limits and wrapper path as intake's `segment` | `{runId}/in/source.docx` (same path as today) | `clauses.json` | 020 general review (and the review functions after it) |
 
 **Run id.** Our run is the `sprk_playbookrun` row that task 012 writes for every review (`ReviewIdentityService`), not an intake `sprk_processingjob`. Staging paths are derived from that id exactly as today.
 
@@ -65,7 +66,7 @@ Options:
 
 Please reply with agreement or changes. Intake: A, B and the queue question. acclerator-r1: C.
 
-## Addendum (same day): a fourth operation, `review-segment`
+## Addendum (same day): a fourth operation, `review-segment` (agreed by intake-r1 2026-12-08; negative test added: `review-segment` with an intake processingjob id is refused)
 
 **Gap in the table above.** Starting task 020 showed that a contract review needs clause segmentation first, exactly as your `edit-plan` step does (`NdaIntakeHarness.EditPlanAsync` reads `clauses.json` from the `segment` result). Under B, every `segment` completion goes to your handler, which accepts intake runs only, so a review's segmentation would be dropped.
 
@@ -101,6 +102,8 @@ public interface IEngineCompletionHandler
 - `IntakeEngineDispatchRequest.TimeoutJobType`: optional, with default `IntakeEngineJobTypes.Timeout`. We pass `ContractEngineTimeout`, handled by our own `ContractEngineTimeoutJobHandler` on the BFF jobs queue. Your timeout handler never sees our runs.
 - `OpenSource` becomes optional for operations with no source document (`library-grid`, `export-playbook`). For those we stage `in/{operation}/{attempt}/` through `IntakeEngineStaging` before calling `DispatchAsync`.
 - No `ContractEngineDispatcher`. Our call site is our kill-switch check (ADR-032, our own flag, which never stops intake), then one `DispatchAsync` call.
+- `ContractEngineTimeout` is a job type string for an `IJobHandler` on the BFF Service Bus job queue, exactly like `IntakeEngineTimeout`. It is not a `sprk_processingjob` JobType choice value; contract runs live on `sprk_playbookrun`, not `sprk_processingjob` (confirmed for consolidation-r1, ADR-036).
+- Handlers read only the envelope fields (operation, runId, dispatchAttempt, outcome and the output prefix), so task 063 can rename `IntakeEngineCompletion` without reworking them.
 
 **3. Run kind and trigger source.** Contract runs are `sprk_playbookrun` rows written by `ReviewIdentityService` (task 012). Trigger source is **Person** for all four operations: every Phase 1 contract run starts from an attorney's MCP call, and Phase 1 has no scheduled contract runs.
 
