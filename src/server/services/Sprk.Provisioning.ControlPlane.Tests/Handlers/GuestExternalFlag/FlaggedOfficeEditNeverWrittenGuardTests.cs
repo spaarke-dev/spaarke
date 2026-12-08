@@ -1,14 +1,19 @@
 // -----------------------------------------------------------------------------
 // FlaggedOfficeEditNeverWrittenGuardTests.cs
 //
-// P2-C — pins on what L2 writes to a stamp BFF (uac-r2's rule, P2 build decisions):
+// P2-C — pins on what L2 writes to a stamp BFF:
 //
-//   1. ExternalAccess__FlaggedOfficeEdit__Enabled is NEVER written by L2 (held until #3861; a person turns it on per
-//      deployment guide §7.7 step 8). Two scans:
+//   1. Two settings are SET BY A PERSON, NEVER BY L2 (H4b merges every catalog entry on every run, so an entry would
+//      reset a per-environment owner go on the next L2 run):
+//        - ExternalAccess__FlaggedOfficeEdit__Enabled — deployment guide §7.7 step 8, an owner go per environment; held
+//          until #3861 (uac-r2's rule, P2 build decisions);
+//        - EmailDocumentFilingAlignment__WritesEnabled — absent already means report-only in the BFF (#3876); turning
+//          it on is a per-environment owner go set by a person, and an L2 run must never reset it.
+//      Two scans for each:
 //        a. the H4b catalog (scripts/canonical-secret-catalog/manifest.yaml and everything the generator emits) never
-//           names it — H4b writes every manifest entry on every stamp;
-//        b. no L2 production source names it in CODE outside ExternalAccessSwitches.cs, where it is a read-only constant
-//           (comments may mention it).
+//           names it outside a comment line;
+//        b. no L2 production source names it in CODE (comments may mention it). The Office-edit setting has one allowed
+//           file, ExternalAccessSwitches.cs, where it is a read-only constant (read at H11b's re-run gate).
 //   2. H11b's switch set is exactly the three switches, and the H4b catalog names none of them (design decision 1: the
 //      flag step writes them, behind its freshness and field-security checks; H4b would write them on every stamp).
 //
@@ -25,80 +30,117 @@ namespace Sprk.Provisioning.ControlPlane.Tests.Handlers.GuestExternalFlag;
 
 public sealed class FlaggedOfficeEditNeverWrittenGuardTests
 {
-    private const string AllowedSourceFile = "ExternalAccessSwitches.cs";
+    private const string OfficeEditAllowedFile = "ExternalAccessSwitches.cs";
 
-    // Any spelling of the setting: ExternalAccess__FlaggedOfficeEdit__Enabled, ExternalAccess:FlaggedOfficeEdit:Enabled, a
-    // constant built from "FlaggedOfficeEdit".
-    private static readonly Regex OfficeEditToken = new(@"(?i)FlaggedOfficeEdit", RegexOptions.CultureInvariant);
+    /// <summary>A setting L2 never writes, the token that spells it (any form: __, : or a constant), and its one allowed code file.</summary>
+    public sealed record PersonSetSetting(string Name, string Pattern, string? AllowedSourceFile)
+    {
+        public Regex Token { get; } = new(Pattern, RegexOptions.CultureInvariant);
+
+        public override string ToString() => Name;
+    }
+
+    private static readonly PersonSetSetting OfficeEdit =
+        new("ExternalAccess__FlaggedOfficeEdit__Enabled", "(?i)FlaggedOfficeEdit", OfficeEditAllowedFile);
+
+    private static readonly PersonSetSetting EmailFilingAlignment =
+        new("EmailDocumentFilingAlignment__WritesEnabled", "(?i)EmailDocumentFilingAlignment(__|:)WritesEnabled", null);
+
+    public static TheoryData<PersonSetSetting> PersonSetSettings => new() { OfficeEdit, EmailFilingAlignment };
 
     // ---- 1a. the H4b catalog ----------------------------------------------------------------------------------------
 
-    [Fact]
-    public void TheH4bCatalog_AndItsGeneratedOutputs_NeverNameTheOfficeEditSetting()
-        => CatalogHits(CatalogFiles(), OfficeEditToken).Should().BeEmpty(
-            "ExternalAccess__FlaggedOfficeEdit__Enabled is never written by L2 (held until #3861); a person turns it on " +
-            "with the owner's go (deployment guide §7.7 step 8)");
+    [Theory]
+    [MemberData(nameof(PersonSetSettings))]
+    public void TheH4bCatalog_AndItsGeneratedOutputs_NeverWriteAPersonSetSetting(PersonSetSetting setting)
+        => CatalogHits(CatalogFiles(), setting.Token).Should().BeEmpty(
+            $"{setting.Name} is set by a person with the owner's go per environment, never by L2; H4b merges every catalog " +
+            "entry on every run, so an entry would reset that go on the next L2 run");
 
     [Fact]
-    public void CatalogRule_FiresOnAManifestEntryThatWritesIt()
+    public void CatalogRule_FiresOnAManifestEntryThatWritesEither()
     {
-        const string seed = "per_env_settings:\n  - key: 'ExternalAccess__FlaggedOfficeEdit__Enabled'\n    per_env_source: 'literal'\n" +
-                            "    literal_value: 'true'\n";
-        CatalogHits([("manifest.yaml", seed)], OfficeEditToken).Should().ContainSingle("must-fire seed");
-        CatalogHits([("Configure.generated.ps1", "    \"ExternalAccess:FlaggedOfficeEdit:Enabled=true\",")], OfficeEditToken)
+        CatalogHits([("manifest.yaml", "  - key: 'ExternalAccess__FlaggedOfficeEdit__Enabled'\n    per_env_source: 'literal'\n" +
+                                       "    literal_value: 'true'\n")], OfficeEdit.Token).Should().ContainSingle("must-fire seed");
+        CatalogHits([("Configure.generated.ps1", "    \"ExternalAccess:FlaggedOfficeEdit:Enabled=true\",")], OfficeEdit.Token)
             .Should().ContainSingle("must-fire seed (the ':' spelling)");
+        CatalogHits([("manifest.yaml", "  - key: 'EmailDocumentFilingAlignment__WritesEnabled'\n    per_env_source: 'literal'\n" +
+                                       "    literal_value: 'false'\n")], EmailFilingAlignment.Token).Should().ContainSingle("must-fire seed");
+        CatalogHits([("Configure.generated.ps1", "    \"EmailDocumentFilingAlignment__WritesEnabled=false\",")], EmailFilingAlignment.Token)
+            .Should().ContainSingle("must-fire seed (a generated line)");
     }
 
     [Fact]
-    public void CatalogRule_DoesNotFireOnAnotherExternalAccessSetting()
+    public void CatalogRule_DoesNotFireOnACommentLine_OrAnotherSetting()
     {
-        const string control = "  - key: 'ExternalAccess__CustomerBusinessUnitId'\n    per_env_source: 'from-h10-output:customer_business_unit_id'\n";
-        CatalogHits([("manifest.yaml", control)], OfficeEditToken).Should().BeEmpty("must-not-fire control");
+        CatalogHits([("manifest.yaml", "  #   - ExternalAccess__FlaggedOfficeEdit__Enabled — set by a person, never by L2\n" +
+                                       "  #   - EmailDocumentFilingAlignment__WritesEnabled — set by a person, never by L2\n")], OfficeEdit.Token)
+            .Should().BeEmpty("must-not-fire control: the manifest's own note");
+        CatalogHits([("manifest.yaml", "  # EmailDocumentFilingAlignment__WritesEnabled is set by a person\n")], EmailFilingAlignment.Token)
+            .Should().BeEmpty("must-not-fire control: a comment");
+        const string other = "  - key: 'ExternalAccess__CustomerBusinessUnitId'\n  - key: 'EmailDocumentFilingAlignment__ManualMaxPerRun'\n";
+        CatalogHits([("manifest.yaml", other)], OfficeEdit.Token).Should().BeEmpty("must-not-fire control: another setting");
+        CatalogHits([("manifest.yaml", other)], EmailFilingAlignment.Token).Should().BeEmpty("must-not-fire control: another setting");
     }
 
     // ---- 1b. L2 production source -----------------------------------------------------------------------------------
 
-    [Fact]
-    public void NoL2ProductionCode_NamesTheOfficeEditSetting_OutsideTheReadOnlyConstant()
+    [Theory]
+    [MemberData(nameof(PersonSetSettings))]
+    public void NoL2ProductionCode_NamesAPersonSetSetting_OutsideItsAllowedFile(PersonSetSetting setting)
     {
         var files = L2ProductionSourceFiles().Select(f => (Path.GetFileName(f), File.ReadAllText(f))).ToList();
-        files.Should().Contain(f => f.Item1 == AllowedSourceFile, "the scan must see the constant's file");
+        files.Should().Contain(f => f.Item1 == OfficeEditAllowedFile, "the scan must see the L2 source");
 
-        SourceHits(files).Should().BeEmpty(
-            "only ExternalAccessSwitches names the Office-edit setting (read at the re-run gate, never written)");
+        SourceHits(files, setting).Should().BeEmpty(
+            $"{setting.Name} is set by a person, never by L2" +
+            (setting.AllowedSourceFile is null ? string.Empty : $" (only {setting.AllowedSourceFile} names it, read-only)"));
     }
 
     [Theory]
     [InlineData("settings[\"ExternalAccess__FlaggedOfficeEdit__Enabled\"] = \"true\";")]
     [InlineData("var names = new[] { ExternalAccessSwitches.FlaggedOfficeEditNeverWritten };")]
     [InlineData("    [\"ExternalAccess:FlaggedOfficeEdit:Enabled\"] = bool.TrueString,")]
-    public void SourceRule_FiresOnCodeNamingIt_InAnotherFile(string seed)
-        => SourceHits([("H4bBulkAppSettingsHandler.cs", seed)]).Should().ContainSingle("must-fire seed: {0}", seed);
+    public void SourceRule_FiresOnCodeNamingTheOfficeEditSetting_InAnotherFile(string seed)
+        => SourceHits([("H4bBulkAppSettingsHandler.cs", seed)], OfficeEdit).Should().ContainSingle("must-fire seed: {0}", seed);
+
+    [Theory]
+    [InlineData("settings[\"EmailDocumentFilingAlignment__WritesEnabled\"] = \"false\";")]
+    [InlineData("const string Key = \"EmailDocumentFilingAlignment:WritesEnabled\";")]
+    public void SourceRule_FiresOnCodeNamingTheEmailFilingSetting_InAnyFile(string seed)
+    {
+        SourceHits([("H4bBulkAppSettingsHandler.cs", seed)], EmailFilingAlignment).Should().ContainSingle("must-fire seed: {0}", seed);
+        SourceHits([(OfficeEditAllowedFile, seed)], EmailFilingAlignment).Should().ContainSingle("it has no allowed file: {0}", seed);
+    }
 
     [Theory]
     [InlineData("// ExternalAccess__FlaggedOfficeEdit__Enabled is never written by L2 (held until #3861).")]
-    [InlineData("/// <summary>Never writes ExternalAccess__FlaggedOfficeEdit__Enabled.</summary>")]
+    [InlineData("/// <summary>Never writes ExternalAccess__FlaggedOfficeEdit__Enabled or EmailDocumentFilingAlignment__WritesEnabled.</summary>")]
     [InlineData("var placement = ExternalAccessSwitches.FlaggedUserPlacementWrites;")]
-    public void SourceRule_DoesNotFireOnAComment_OrAnotherSwitch(string control)
-        => SourceHits([("H4bBulkAppSettingsHandler.cs", control)]).Should().BeEmpty("must-not-fire control: {0}", control);
+    [InlineData("var max = \"EmailDocumentFilingAlignment__ManualMaxPerRun\";")]
+    public void SourceRule_DoesNotFireOnAComment_OrAnotherSetting(string control)
+    {
+        SourceHits([("H4bBulkAppSettingsHandler.cs", control)], OfficeEdit).Should().BeEmpty("must-not-fire control: {0}", control);
+        SourceHits([("H4bBulkAppSettingsHandler.cs", control)], EmailFilingAlignment).Should().BeEmpty("must-not-fire control: {0}", control);
+    }
 
     [Fact]
-    public void SourceRule_DoesNotFireInTheConstantsFile()
-        => SourceHits([(AllowedSourceFile, "public const string X = \"ExternalAccess__FlaggedOfficeEdit__Enabled\";")])
+    public void SourceRule_DoesNotFireInTheOfficeEditConstantsFile()
+        => SourceHits([(OfficeEditAllowedFile, "public const string X = \"ExternalAccess__FlaggedOfficeEdit__Enabled\";")], OfficeEdit)
             .Should().BeEmpty("must-not-fire control: the read-only constant");
 
     // ---- 2. the switch set ------------------------------------------------------------------------------------------
 
     [Fact]
-    public void H11bWritesExactlyTheThreeSwitches_AndNeverTheOfficeEditSetting()
+    public void H11bWritesExactlyTheThreeSwitches_AndNeverAPersonSetSetting()
     {
         ExternalAccessSwitches.WrittenByL2.Should().BeEquivalentTo(
             "ExternalAccess__ExternalTeamShare__WritesEnabled",
             "ExternalAccess__ExternalTeamShare__ReownWritesEnabled",
             "ExternalAccess__FlaggedUserPlacement__WritesEnabled");
         ExternalAccessSwitches.WrittenByL2.Should().OnlyHaveUniqueItems();
-        ExternalAccessSwitches.WrittenByL2.Should().NotContain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
-        ExternalAccessSwitches.FlaggedOfficeEditNeverWritten.Should().Be("ExternalAccess__FlaggedOfficeEdit__Enabled");
+        ExternalAccessSwitches.WrittenByL2.Should().NotContain(OfficeEdit.Name).And.NotContain(EmailFilingAlignment.Name);
+        ExternalAccessSwitches.FlaggedOfficeEditNeverWritten.Should().Be(OfficeEdit.Name);
         ExternalAccessSwitches.OwnerGoSettings.Should().BeEquivalentTo(
             ExternalAccessSwitches.WrittenByL2.Append(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten));
     }
@@ -116,18 +158,21 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
 
     // ---- helpers ----------------------------------------------------------------------------------------------------
 
+    /// <summary>Lines naming <paramref name="token"/> that are not comment lines (<c>#</c> in YAML / PowerShell, <c>//</c> in Bicep).</summary>
     private static List<string> CatalogHits(IEnumerable<(string Name, string Text)> files, Regex token)
         => files.SelectMany(f => f.Text.Split('\n').Select((line, i) => (f.Name, line, i)))
-            .Where(x => token.IsMatch(x.line))
+            .Where(x => !IsComment(x.line, "#") && !IsComment(x.line, "//") && token.IsMatch(x.line))
             .Select(x => $"{x.Name}:{x.i + 1}: {x.line.Trim()}")
             .ToList();
 
-    private static List<string> SourceHits(IEnumerable<(string Name, string Text)> files)
-        => files.Where(f => !string.Equals(f.Name, AllowedSourceFile, StringComparison.Ordinal))
+    private static List<string> SourceHits(IEnumerable<(string Name, string Text)> files, PersonSetSetting setting)
+        => files.Where(f => !string.Equals(f.Name, setting.AllowedSourceFile, StringComparison.Ordinal))
             .SelectMany(f => f.Text.Split('\n').Select((line, i) => (f.Name, line, i)))
-            .Where(x => !x.line.TrimStart().StartsWith("//", StringComparison.Ordinal) && OfficeEditToken.IsMatch(x.line))
+            .Where(x => !IsComment(x.line, "//") && setting.Token.IsMatch(x.line))
             .Select(x => $"{x.Name}:{x.i + 1}: {x.line.Trim()}")
             .ToList();
+
+    private static bool IsComment(string line, string marker) => line.TrimStart().StartsWith(marker, StringComparison.Ordinal);
 
     private static IEnumerable<(string Name, string Text)> CatalogFiles()
     {
