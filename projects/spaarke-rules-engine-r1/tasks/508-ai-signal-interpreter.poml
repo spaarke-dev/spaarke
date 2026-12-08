@@ -42,6 +42,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 115">Scope: interpreter input. Use SignalMap/SignalResolution as the stable input; its Entry.Scope is the closed candidate set offered to the interpreter: keep it small, never the whole catalog. An ambiguous resolution (IsAmbiguous) passes AlternativeEntryIds as the candidates.</constraint>
     <constraint source="project">Post-checks are pure functions (no I/O, no clock) and fully unit-tested, one test per check including the failing case. Scope: Services/Rules/Intake/Interpreter/PostChecks*.cs.</constraint>
     <constraint source="ADR-043">The AI call goes through the AI execution spine (AnalysisOrchestrationService) and the DOCKET-INTERPRET Action; the closed catalog code list is passed as input. Scope: DocketSignalInterpreter.</constraint>
     <constraint source="project">Band mapping: any failed post-check yields red; a valid result at or above the high threshold yields yellow at most; the interpreter never returns green. Scope: the result type and mapping.</constraint>

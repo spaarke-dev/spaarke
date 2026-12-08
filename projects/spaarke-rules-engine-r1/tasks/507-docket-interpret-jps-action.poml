@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 115">Scope: signal resolution input/output. Build a SignalMap/SignalInput per channel and lower trust by channel (an email never earns green). SignalResolution is the shared result: show IsAmbiguous and AlternativeEntryIds on the review card; Unresolved goes to the red queue and the unmapped-signals list. Build one SignalMapResolver per content release (thread-safe); do not rebuild per request. Tie-break order and owner questions Q-115-1..6 are in notes/task-115-signal-map-resolver.md.</constraint>
     <constraint source="task 013">Scope: the JPS Action. Start from tests/eval/docketing-extraction/docket-extract.jps.json (prompt v1). Do not ship p2: it was tuned on the probe corpus and its numbers are optimistic. The model's self-reported confidence was 1.0 on every prediction including wrong ones: do not use it; use the token probability (logprob) of the chosen code.</constraint>
     <constraint source="ADR-013">The closed list of valid Action codes is passed to the Action as an input at runtime and never hard-coded in the instruction or examples' expected enum. Scope: the Action instruction and schema.</constraint>
     <constraint source="project">The output schema requires a verbatim quote for every proposed field and a confidence; the instruction forbids inventing codes or dates. Scope: the Action output schema.</constraint>
