@@ -341,9 +341,6 @@
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/EmailWorkspace.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/useEmailWorkspaceRecord.ts": {
@@ -407,11 +404,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.Communication.Components/src/logic/connections/ConnectionsWriteHandler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {

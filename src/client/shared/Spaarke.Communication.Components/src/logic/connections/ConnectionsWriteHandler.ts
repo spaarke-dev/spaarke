@@ -160,7 +160,7 @@ export function bffAssociationStatus(
   bffBaseUrl: string | (() => string)
 ): (hostEntity: string, hostRecordId: string, status: number | null) => Promise<IAssociationStatusChange> {
   return async (hostEntity, hostRecordId, status) => {
-    if ((hostEntity ?? '').toLowerCase() !== 'sprk_communication') {
+    if (hostEntity.toLowerCase() !== 'sprk_communication') {
       throw new Error(`The review status was not saved: '${hostEntity}' records have no review status.`);
     }
     return changeCommunicationStatusViaBff(
@@ -238,9 +238,7 @@ export interface IResolverWriteResult {
  */
 function regardingNavPropFor(navProps: INavPropEntry[], targetEntity: string): INavPropEntry | undefined {
   return navProps.find(
-    n =>
-      n.referencedEntity?.toLowerCase() === targetEntity &&
-      (n.columnName ?? '').toLowerCase().startsWith('sprk_regarding')
+    n => n.referencedEntity.toLowerCase() === targetEntity && n.columnName.toLowerCase().startsWith('sprk_regarding')
   );
 }
 
