@@ -118,6 +118,7 @@
     <criterion testable="true">Negative: a write whose family stamp cannot be derived is refused, not written unstamped.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF and shared library build; all named test suites pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Secure-root plumbing (uac-r2 condition §3a and its 2026-12-08 clarification, notes/engine-identity-uac-r2-conditions-2026-12.md): in this one change, the first that gives the family children, sprk_ipfamily joins the core roots, CoreAncestorResolver derives the family stamp, and sprk_ipright (to the family), sprk_iprightlink (to the right) and sprk_event (through sprk_regardingipfamily) are in SecureChildLineage.Children, config/secure-record-owner-role.json and the census ChildTables; SecureFamilyConsistencyTests pass. The diff goes to uac-r2 for review (a gate) before this change merges. Tables created later (050, 060) join the lists in the change that adds their write path.</criterion>
   </acceptance-criteria>
 
   <execution>

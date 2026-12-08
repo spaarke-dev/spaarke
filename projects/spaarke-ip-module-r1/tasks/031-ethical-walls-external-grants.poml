@@ -99,7 +99,7 @@
     <criterion testable="true">The existing uac-r2 access harness passes unchanged plus the IP cases.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
-    <criterion testable="true">Secure-root plumbing (uac-r2 condition §3a, notes/engine-identity-uac-r2-conditions-2026-12.md): in one change set, before any engine write lands, sprk_ipright (to the family), sprk_iprightlink (to the right) and sprk_event (through sprk_regardingipfamily) are in SecureChildLineage.Children, config/secure-record-owner-role.json and the census ChildTables; SecureFamilyConsistencyTests pass. The diff is sent to uac-r2 for review (a gate) before the PR merges.</criterion>
+    <criterion testable="true">The ethical-wall checks build on task 030's secure-root plumbing (uac-r2 §3a, notes/engine-identity-uac-r2-conditions-2026-12.md); this task adds no IP table to the secure lists and changes none of 030's entries without uac-r2 review.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -1,10 +1,10 @@
 # IP fact contract — v1.3.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.3.0` · **Status**: 1.0.0–1.2.0 agreed by both sessions; 1.3.0 draft for agreement · **Date**: 2026-12-08
+> **Contract version**: `1.3.0` · **Status**: agreed by both sessions (2026-12-08) · **Date**: 2026-12-08
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
-> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☐ 1.3.0 open
+> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☑ 1.3.0, 2026-12-08 (its commit 8d14e254ad)
 > **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
 
 ---
@@ -376,7 +376,7 @@ The chain that turns a recorded renewal into the next period. Every step is eith
 4. The next-period `CycleSchedule` rule fires on that Action type code and computes period N+1 **anchored on the asset date (term expiry), not on the completion date**.
 5. The engine writes period N+1 through **the same W3 operation**. The BFF now accepts it, because period N is recorded: **recorded = the renewal row has a terminal outcome** (paid, paid by another channel, abandoned), and every terminal outcome raises §2.4 (OQ-5, settled 2026-12-08).
 6. **Undo**: reopening the completed task retracts its completion Action, and the engine cancels the period N+1 row and tasks through its normal recalculation path (rules engine §8.8). The IP side of that cancel (state, not delete): OQ-8.
-7. On `…LAPSE.INSTRUCTED` no next period is written. The right moves to `IN_GRACE_PERIOD` or Closed + `LAPSED` through W2, when the office confirms (FR-22).
+7. On `…LAPSE.INSTRUCTED` no next period is written, **whatever the right's lifecycle**: after an abandon the right stays In force (or In grace period) until the office confirms the lapse (FR-22), so the next-period rule keys on the lapse-instructed Action, not on the lifecycle. The right moves to `IN_GRACE_PERIOD` or Closed + `LAPSED` through W2, when the office confirms (FR-22).
 
 ### 3.6 W5 — Record a renewal decision (1.3.0; ownership split 2026-12-08)
 
@@ -426,7 +426,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.1.0 | 2026-12-07 | IP design v0.4.2 (Helios record review R-01 to R-04, owner-adopted 2026-12-07). MINOR, optional facts only: `numbers.identityNumber` and `numbers.identityDiscriminator` (§1.12; identity = office + IP type + identity number + discriminator); `status.closedReasonContinued`, and `st27State` from the closed-reason row when Closed (§1.4); stage code `NATIONAL_PHASE` and closed-reason codes `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION`, `NO_EXAM_REQUEST` (reference release, listed in §1.4); filing-plan facts `planning.*` (§1.12); `CreateFamilyMembers` run key and duplicate check (§4) | ☑ rules engine session (aligned in its a2b8539bf7; confirmed by message 2026-12-08) |
 
 | 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task. New raise `IpRenewalCompletion` (§2.4): every terminal renewal outcome raises the period's completion or lapse-instructed Action; settles OQ-5 | ☑ rules engine session (agreed 2026-12-08, its 2347620685: design §12.2, spec FR-07, U-16 closed) |
-| 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☐ rules engine session (open) |
+| 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☑ agreed by rules engine session 2026-12-08, commit 8d14e254ad |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

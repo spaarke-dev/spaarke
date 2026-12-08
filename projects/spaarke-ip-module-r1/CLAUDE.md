@@ -41,6 +41,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
   - the family is a core record;
   - the right carries `sprk_regardingipfamily` and is an intermediate target;
   - `CoreAncestorLookups` and `CORE_RECORD_ENTITIES` stay equal (pin test) (FR-16, ADR-034).
+- **Merge order (uac-r2, 2026-12-08):** no IP write path (tasks 021 onward) reaches master or the dev BFF before task 030's secure-root plumbing; no engine write path to a table merges before that table is in the secure lists (`notes/engine-identity-uac-r2-conditions-2026-12.md`).
 - Regarding: typed lookups + 5 resolver fields + `sprk_RecordType_Ref`. Update **both** `RegardingLookupMap` copies (`CommunicationService.cs`, `EmailDraftToolHandler.cs`) (FR-17, ADR-024).
 - Logs carry identifiers, sizes, timings and outcome codes only: no titles, claims or abstracts. Inventor personal data is column-secured to IP roles (NFR-04, ADR-015).
 - Each BFF-touching task states a Placement Justification in its PR (`.claude/constraints/bff-extensions.md`) and measures the publish-size delta against a fresh master build (≤ 60 MB total; ≥ +5 MB needs justification) (NFR-06).
