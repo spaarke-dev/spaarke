@@ -1,0 +1,518 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Xunit;
+
+namespace Spaarke.ArchTests
+{
+    /// <summary>
+    /// ADR-013 / spaarke-ai-platform-consolidation-r1 FR-08 (#3664, guard part): an MCP tool and an Assistant tool handler reach
+    /// the AI layer ONLY through the <c>Services/Ai/PublicContracts/</c> facades. Every other <c>Sprk.Bff.Api.Services.Ai.*</c>
+    /// type is AI-internal; depending on one is how the same capability ended up in two components (document search, record
+    /// lookup, briefing: the Copilot side is on the facade, the Assistant handler is not).
+    ///
+    /// <para><b>Scope</b> (two type sets, nothing else): (1) every type declared under <c>Sprk.Bff.Api.Api.Mcp</c>; (2) every
+    /// type implementing <see cref="IToolHandler"/> (or <see cref="IStreamingAnalysisToolHandler"/>, which extends it), wherever
+    /// it lives (today <c>Services/Ai/Handlers/**</c> and <c>Services/Ai/Tools/**</c>). A nested or compiler-generated type
+    /// (closure, state machine) belongs to its outermost type.</para>
+    ///
+    /// <para><b>What counts as a dependency</b>: a base type or interface, a field, a method / constructor / accessor signature
+    /// (parameters and return type), a local variable, a type argument at any depth (<c>IEnumerable&lt;IRagService&gt;</c>,
+    /// <c>GetRequiredService&lt;IRagService&gt;()</c>), and every type an IL instruction references (a call target's declaring
+    /// type, a <c>typeof</c>, a cast). IL is read through <see cref="IlCallScan"/>, the one IL reader in this project.</para>
+    ///
+    /// <para><b>Ratchet.</b> A dependency is a violation unless the type is in <see cref="Allowed"/> (the handler framework's
+    /// own types) or the consumer/dependency pair is in <see cref="Baseline"/>. A NEW violation fails and is never added to the
+    /// baseline: use the facade. A baseline pair that no longer occurs fails too (STALE), so the baseline only shrinks;
+    /// tasks 050 to 052 (and mcp-r2 for the MCP tools) delete entries in the change that removes the dependency.</para>
+    ///
+    /// <para><b>Not covered</b>: a type reached only through a string (a handler id, a registry key) or chosen by reflection at
+    /// run time; and a type the consumer reaches through a third, non-AI type that itself depends on the AI-internal one.</para>
+    /// </summary>
+    public sealed class McpAndAssistantFacadesOnlyRatchetTests
+    {
+        private const string AiNamespace = "Sprk.Bff.Api.Services.Ai";
+        private const string FacadeNamespace = AiNamespace + ".PublicContracts";
+        private const string McpNamespace = "Sprk.Bff.Api.Api.Mcp";
+        private const int MinReasonLength = 20;
+
+        private const BindingFlags Declared =
+            BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+        /// <summary>
+        /// The handler framework's own types: the contract a handler is, by definition, written against. Each is the
+        /// <see cref="IToolHandler"/> surface itself or a type that surface exposes, so removing one is not possible without
+        /// removing the handler model. A type that is a SERVICE (a retriever, a resolver, a client) never belongs here.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<string, string> Allowed = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [AiNamespace + ".IToolHandler"] = "the handler contract itself; every handler implements it",
+        };
+
+        /// <summary>
+        /// Today's violations, one entry per "consumer -> dependency" pair. May shrink, never grow: a new pair is a new failure
+        /// (use a PublicContracts facade). Each reason names the task that removes the pair. Delete an entry in the change that
+        /// removes the dependency; the guard fails on a stale entry.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<string, string> Baseline = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+        };
+
+        /// <summary>A baseline reason must name who removes the entry.</summary>
+        private static readonly Regex NamesARemover = new(@"\b(050|051|052|mcp-r2)\b", RegexOptions.CultureInvariant);
+
+        // =============================================================================================
+
+        [Fact(DisplayName = "FR-08: MCP tools and Assistant handlers depend only on PublicContracts facades (plus the allow-list and the filed baseline)")]
+        public void McpToolsAndAssistantHandlersCallFacadesOnly()
+        {
+            var scope = ScopeTypes(typeof(Program).Assembly.GetTypes(), McpNamespace);
+            var problems = FindDrift(Violations(scope, Allowed.Keys.ToHashSet(StringComparer.Ordinal)), Baseline);
+
+            Assert.True(
+                problems.Count == 0,
+                "ADR-013 / FR-08: an MCP tool (Sprk.Bff.Api.Api.Mcp.*) or an Assistant tool handler (an IToolHandler) must reach AI "
+                + "only through Services/Ai/PublicContracts/.\n"
+                + "NEW VIOLATION: do not add a baseline entry or an allow-list entry; call a PublicContracts facade (add a member "
+                + "to the facade if it lacks one; ADR-013 / root CLAUDE.md §6.5 if the facade must change shape).\n"
+                + "STALE BASELINE: the dependency is gone; delete its entry from Baseline in this file.\n\n"
+                + string.Join("\n", problems));
+        }
+
+        [Fact(DisplayName = "FR-08: every allow-list and baseline entry carries a reason, and a baseline reason names who removes it")]
+        public void EveryEntryHasAReason()
+        {
+            var unexplained = UnexplainedEntries(Allowed, requireRemover: false)
+                .Concat(UnexplainedEntries(Baseline, requireRemover: true))
+                .ToList();
+
+            Assert.True(
+                unexplained.Count == 0,
+                $"Entries need a written reason of at least {MinReasonLength} characters; a baseline reason must name the task "
+                + "(050, 051, 052) or the project (mcp-r2) that removes it: " + string.Join(", ", unexplained));
+        }
+
+        [Fact(DisplayName = "FR-08: every allow-list entry names a real non-facade Services.Ai type that some in-scope type uses")]
+        public void EveryAllowListEntryIsRealAndUsed()
+        {
+            var assembly = typeof(Program).Assembly;
+            var used = ScopeTypes(assembly.GetTypes(), McpNamespace)
+                .SelectMany(AiInternalDependencies)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var problems = new List<string>();
+            foreach (var name in Allowed.Keys)
+            {
+                var type = assembly.GetType(name);
+                if (type is null)
+                {
+                    problems.Add($"{name}: no such type (renamed or removed: delete or fix the entry)");
+                }
+                else if (!IsAiInternal(type))
+                {
+                    problems.Add($"{name}: not an AI-internal type, so it needs no allow-list entry");
+                }
+                else if (!used.Contains(name))
+                {
+                    problems.Add($"{name}: no MCP tool or handler uses it any more (delete the entry)");
+                }
+            }
+
+            Assert.True(problems.Count == 0, "Stale or wrong allow-list entries:\n" + string.Join("\n", problems));
+        }
+
+        [Fact(DisplayName = "FR-08: the scope is not vacuous (it finds MCP types and handlers, so a silent scan cannot pass)")]
+        public void Scope_FindsBothTypeSets()
+        {
+            var scope = ScopeTypes(typeof(Program).Assembly.GetTypes(), McpNamespace);
+
+            // Floors, not exact counts: the sets shrink and grow with the product. A scan that matched nothing would also
+            // report every baseline entry as stale and point at the wrong cause.
+            Assert.True(scope.Count(t => typeof(IToolHandler).IsAssignableFrom(t)) >= 10, "Fewer than 10 IToolHandler types found.");
+            Assert.True(scope.Count(t => t.Namespace?.StartsWith(McpNamespace, StringComparison.Ordinal) == true) >= 10, "Fewer than 10 MCP types found.");
+        }
+
+        // =============================================================================================
+        // Must-fire controls: the detector reports a seeded violation, by name
+        // =============================================================================================
+
+        [Fact(DisplayName = "FR-08 must-fire: an Api.Mcp type with a non-facade Services.Ai constructor parameter is reported by name")]
+        public void MustFire_McpTypeWithAiInternalConstructorParameter()
+        {
+            var scope = ScopeTypes(FixtureTypes(), FixtureMcpNamespace);
+
+            var violations = Violations(scope, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            Assert.Contains(
+                violations,
+                v => v == $"{typeof(FacadesOnlyFixtures.Api.Mcp.McpToolWithAiInternalConstructor).FullName} -> {AiNamespace}.IRagService");
+        }
+
+        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler with a non-facade type argument in a field is reported by name")]
+        public void MustFire_HandlerWithAiInternalFieldTypeArgument()
+        {
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            Assert.Equal(
+                new[] { $"{typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField).FullName} -> {AiNamespace}.IRagService" },
+                violations);
+        }
+
+        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler that reaches a non-facade type only at a call site (GetRequiredService<T>) is reported by name")]
+        public void MustFire_HandlerWithAiInternalOnlyAtACallSite()
+        {
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerResolvingAiInternalAtCallTime) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            Assert.Equal(
+                new[] { $"{typeof(FacadesOnlyFixtures.Handlers.HandlerResolvingAiInternalAtCallTime).FullName} -> {AiNamespace}.IRagService" },
+                violations);
+        }
+
+        [Fact(DisplayName = "FR-08 must-fire: a seeded violation outside the baseline is a NEW VIOLATION naming the consumer and the dependency")]
+        public void MustFire_SeededViolationIsReportedAsNew()
+        {
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            var problems = FindDrift(violations, new Dictionary<string, string>(StringComparer.Ordinal));
+
+            var problem = Assert.Single(problems);
+            Assert.StartsWith("NEW VIOLATION", problem, StringComparison.Ordinal);
+            Assert.Contains(nameof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField), problem, StringComparison.Ordinal);
+            Assert.Contains("IRagService", problem, StringComparison.Ordinal);
+        }
+
+        [Fact(DisplayName = "FR-08 must-fire: a stale baseline entry is reported, and an entry with a short or remover-less reason is reported")]
+        public void MustFire_StaleBaselineEntryAndWeakReasons()
+        {
+            var staleBaseline = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Sprk.Bff.Api.Services.Ai.Handlers.GoneHandler -> Sprk.Bff.Api.Services.Ai.IRagService"] = "was converged onto the facade by task 050",
+            };
+
+            var problems = FindDrift(Array.Empty<string>(), staleBaseline);
+            Assert.Contains(problems, p => p.StartsWith("STALE BASELINE", StringComparison.Ordinal) && p.Contains("GoneHandler", StringComparison.Ordinal));
+
+            var weak = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["a -> b"] = "task 050",                                            // short
+                ["c -> d"] = "kept because the handler needs it for now, honestly", // long enough, names nobody
+                ["e -> f"] = "converges onto the document search facade in task 050", // fine
+            };
+
+            var unexplained = UnexplainedEntries(weak, requireRemover: true);
+            Assert.Equal(new[] { "a -> b", "c -> d" }, unexplained.OrderBy(k => k, StringComparer.Ordinal).ToArray());
+        }
+
+        // =============================================================================================
+        // Must-not-fire controls: the detector stays silent on the sanctioned shape
+        // =============================================================================================
+
+        [Fact(DisplayName = "FR-08 must-not-fire: a handler using only PublicContracts and allow-listed framework types is not reported")]
+        public void MustNotFire_HandlerUsingOnlyFacadesAndFrameworkTypes()
+        {
+            var violations = Violations(
+                new[] { typeof(FacadesOnlyFixtures.Handlers.FixtureHandlerBase), typeof(FacadesOnlyFixtures.Handlers.HandlerUsingOnlyFacades) },
+                Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            Assert.Empty(violations);
+        }
+
+        [Fact(DisplayName = "FR-08 must-not-fire: an Api.Mcp type using only a PublicContracts facade is not reported")]
+        public void MustNotFire_McpTypeUsingOnlyAFacade()
+        {
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Api.Mcp.McpToolUsingOnlyAFacade) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+
+            Assert.Empty(violations);
+        }
+
+        [Fact(DisplayName = "FR-08 must-not-fire: a type that is neither under Api.Mcp nor an IToolHandler is out of scope even when it depends on an AI-internal type")]
+        public void MustNotFire_TypeOutsideBothSetsIsNotSelected()
+        {
+            var scope = ScopeTypes(FixtureTypes(), FixtureMcpNamespace);
+
+            Assert.DoesNotContain(typeof(FacadesOnlyFixtures.Other.NotAToolUsingAiInternal), scope);
+            Assert.Contains(typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField), scope);
+            Assert.Contains(typeof(FacadesOnlyFixtures.Api.Mcp.McpToolWithAiInternalConstructor), scope);
+        }
+
+        [Fact(DisplayName = "FR-08 must-not-fire: a baseline pair that still occurs reports nothing")]
+        public void MustNotFire_BaselinedPairStillOccurringIsSilent()
+        {
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var baseline = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [$"{typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField).FullName} -> {AiNamespace}.IRagService"] = "converges in task 050",
+            };
+
+            Assert.Empty(FindDrift(violations, baseline));
+        }
+
+        // =============================================================================================
+        // Machinery
+        // =============================================================================================
+
+        /// <summary>The namespace the control fixtures stand in for <c>Sprk.Bff.Api.Api.Mcp</c> with.</summary>
+        private const string FixtureMcpNamespace = "Spaarke.ArchTests.FacadesOnlyFixtures.Api.Mcp";
+
+        private static IEnumerable<Type> FixtureTypes() =>
+            typeof(McpAndAssistantFacadesOnlyRatchetTests).Assembly.GetTypes()
+                .Where(t => t.Namespace?.StartsWith("Spaarke.ArchTests.FacadesOnlyFixtures", StringComparison.Ordinal) == true);
+
+        /// <summary>
+        /// The consumers: outermost, non-interface types under <paramref name="mcpNamespace"/>, plus every outermost type
+        /// implementing <see cref="IToolHandler"/>, in a stable order.
+        /// </summary>
+        private static List<Type> ScopeTypes(IEnumerable<Type> candidates, string mcpNamespace) =>
+            candidates
+                .Where(t => t.DeclaringType is null && !t.IsInterface)
+                .Where(t => IsUnderNamespace(t, mcpNamespace) || typeof(IToolHandler).IsAssignableFrom(t))
+                .OrderBy(t => t.FullName, StringComparer.Ordinal)
+                .ToList();
+
+        private static bool IsUnderNamespace(Type type, string prefix) =>
+            type.Namespace is { } ns && (ns == prefix || ns.StartsWith(prefix + ".", StringComparison.Ordinal));
+
+        /// <summary>An AI-internal type: in <c>Sprk.Bff.Api.Services.Ai</c> (any depth) but not under <c>PublicContracts</c>.</summary>
+        private static bool IsAiInternal(Type type) =>
+            IsUnderNamespace(type, AiNamespace) && !IsUnderNamespace(type, FacadeNamespace);
+
+        /// <summary>"consumer -> dependency" for every AI-internal dependency of <paramref name="scope"/> that is not allow-listed.</summary>
+        private static List<string> Violations(IEnumerable<Type> scope, IReadOnlySet<string> allowed)
+        {
+            var pairs = new List<string>();
+            foreach (var consumer in scope)
+            {
+                foreach (var dependency in AiInternalDependencies(consumer).Where(d => !allowed.Contains(d)))
+                {
+                    pairs.Add($"{consumer.FullName} -> {dependency}");
+                }
+            }
+
+            pairs.Sort(StringComparer.Ordinal);
+            return pairs;
+        }
+
+        /// <summary>
+        /// The drift between today's violations and the baseline: a pair in <paramref name="violations"/> but not in
+        /// <paramref name="baseline"/> is a NEW VIOLATION; a baseline entry that does not occur is a STALE BASELINE.
+        /// </summary>
+        private static List<string> FindDrift(IReadOnlyCollection<string> violations, IReadOnlyDictionary<string, string> baseline)
+        {
+            var problems = new List<string>();
+            var found = new HashSet<string>(violations, StringComparer.Ordinal);
+
+            foreach (var pair in violations.Where(v => !baseline.ContainsKey(v)))
+            {
+                problems.Add($"NEW VIOLATION: {pair}");
+            }
+
+            foreach (var entry in baseline.Keys.Where(k => !found.Contains(k)).OrderBy(k => k, StringComparer.Ordinal))
+            {
+                problems.Add($"STALE BASELINE: {entry} no longer occurs. Delete its Baseline entry.");
+            }
+
+            return problems;
+        }
+
+        private static List<string> UnexplainedEntries(IReadOnlyDictionary<string, string> entries, bool requireRemover) =>
+            entries
+                .Where(kv => kv.Value.Trim().Length < MinReasonLength || (requireRemover && !NamesARemover.IsMatch(kv.Value)))
+                .Select(kv => kv.Key)
+                .ToList();
+
+        /// <summary>
+        /// The full names of the AI-internal types <paramref name="consumer"/> (with its nested and compiler-generated types)
+        /// depends on, each named by its outermost type. See the class remarks for what counts.
+        /// </summary>
+        private static SortedSet<string> AiInternalDependencies(Type consumer)
+        {
+            var own = IlCallScan.WithNested(consumer).ToList();
+            var seen = new HashSet<Type>();
+
+            foreach (var type in own)
+            {
+                AddType(seen, type.BaseType);
+                foreach (var @interface in type.GetInterfaces())
+                {
+                    AddType(seen, @interface);
+                }
+
+                foreach (var field in type.GetFields(Declared))
+                {
+                    AddType(seen, field.FieldType);
+                }
+
+                foreach (var body in IlCallScan.DeclaredBodies(type))
+                {
+                    AddSignature(seen, body);
+                    foreach (var local in body.GetMethodBody()?.LocalVariables ?? [])
+                    {
+                        AddType(seen, local.LocalType);
+                    }
+                }
+            }
+
+            foreach (var reference in IlCallScan.MethodReferences(own))
+            {
+                AddSignature(seen, reference.Target);
+            }
+
+            foreach (var reference in IlCallScan.TypeReferences(own))
+            {
+                AddType(seen, reference.Target);
+            }
+
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var type in seen.Where(IsAiInternal))
+            {
+                var outermost = IlCallScan.Outermost(type);
+                if (outermost != consumer)
+                {
+                    names.Add(outermost.FullName!);
+                }
+            }
+
+            return names;
+        }
+
+        private static void AddSignature(ISet<Type> into, MethodBase method)
+        {
+            AddType(into, method.DeclaringType);
+            foreach (var parameter in method.GetParameters())
+            {
+                AddType(into, parameter.ParameterType);
+            }
+
+            if (method is MethodInfo info)
+            {
+                AddType(into, info.ReturnType);
+            }
+
+            if (method.IsGenericMethod && !method.IsGenericMethodDefinition)
+            {
+                foreach (var argument in method.GetGenericArguments())
+                {
+                    AddType(into, argument);
+                }
+            }
+        }
+
+        /// <summary>Adds <paramref name="type"/> and, for an array, a by-ref or a generic instantiation, what it is made of.</summary>
+        private static void AddType(ISet<Type> into, Type? type)
+        {
+            if (type is null)
+            {
+                return;
+            }
+
+            if (type.HasElementType)
+            {
+                AddType(into, type.GetElementType());
+            }
+            else if (type.IsGenericType && !type.IsGenericTypeDefinition)
+            {
+                AddType(into, type.GetGenericTypeDefinition());
+                foreach (var argument in type.GetGenericArguments())
+                {
+                    AddType(into, argument);
+                }
+            }
+            else if (!type.IsGenericParameter)
+            {
+                into.Add(type);
+            }
+        }
+    }
+}
+
+// =================================================================================================
+// Control fixtures: real compiled types, so the detector is proved on the same IL the guard reads.
+// Each stands in for a scope member; none is registered or used by the product.
+// =================================================================================================
+
+namespace Spaarke.ArchTests.FacadesOnlyFixtures.Handlers
+{
+    using Sprk.Bff.Api.Services.Ai;
+    using Sprk.Bff.Api.Services.Ai.PublicContracts;
+
+    /// <summary>A minimal <see cref="IToolHandler"/>: only framework types in its signatures (a clean handler).</summary>
+    internal class FixtureHandlerBase : IToolHandler
+    {
+        public string HandlerId => "fixture";
+
+        public ToolHandlerMetadata Metadata => throw new NotSupportedException();
+
+        public IReadOnlyList<ToolType> SupportedToolTypes => Array.Empty<ToolType>();
+
+        public ToolValidationResult Validate(ToolExecutionContext context, AnalysisTool tool) => ToolValidationResult.Success();
+
+        public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, AnalysisTool tool, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>Violation by a FIELD whose type argument is AI-internal.</summary>
+    internal sealed class HandlerWithAiInternalField : FixtureHandlerBase
+    {
+        public List<IRagService> Retrievers { get; } = new();
+    }
+
+    /// <summary>Violation visible only at a CALL SITE: no field, parameter or local names the type.</summary>
+    internal sealed class HandlerResolvingAiInternalAtCallTime : FixtureHandlerBase
+    {
+        public object Resolve(IServiceProvider services) => services.GetRequiredService<IRagService>();
+    }
+
+    /// <summary>Sanctioned shape: a PublicContracts facade by constructor, field and call site.</summary>
+    internal sealed class HandlerUsingOnlyFacades : FixtureHandlerBase
+    {
+        private readonly IBriefingAi _briefing;
+
+        public HandlerUsingOnlyFacades(IBriefingAi briefing)
+        {
+            _briefing = briefing;
+        }
+
+        public IBriefingAi Briefing => _briefing;
+
+        public object Resolve(IServiceProvider services) => services.GetRequiredService<IBriefingAi>();
+    }
+}
+
+namespace Spaarke.ArchTests.FacadesOnlyFixtures.Api.Mcp
+{
+    using Sprk.Bff.Api.Services.Ai;
+    using Sprk.Bff.Api.Services.Ai.PublicContracts;
+
+    /// <summary>Violation by a constructor parameter, in a namespace the scope selector treats as the MCP namespace.</summary>
+    internal sealed class McpToolWithAiInternalConstructor
+    {
+        public McpToolWithAiInternalConstructor(IRagService retriever)
+        {
+            _ = retriever;
+        }
+    }
+
+    internal sealed class McpToolUsingOnlyAFacade
+    {
+        public McpToolUsingOnlyAFacade(IBriefingAi briefing)
+        {
+            _ = briefing;
+        }
+    }
+}
+
+namespace Spaarke.ArchTests.FacadesOnlyFixtures.Other
+{
+    using Sprk.Bff.Api.Services.Ai;
+
+    /// <summary>Depends on an AI-internal type but is neither an MCP type nor a handler: the guard does not select it.</summary>
+    internal sealed class NotAToolUsingAiInternal
+    {
+        public NotAToolUsingAiInternal(IRagService retriever)
+        {
+            _ = retriever;
+        }
+    }
+}
