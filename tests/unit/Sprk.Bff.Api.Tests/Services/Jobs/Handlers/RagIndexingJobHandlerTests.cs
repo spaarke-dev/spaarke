@@ -66,8 +66,12 @@ public class RagIndexingJobHandlerTests
             _searchIndexNameResolverMock.Object,
             TestDocumentIndexParentResolver.Over(_dataverseServiceMock.Object),
             telemetry,
+            new global::Sprk.Bff.Api.Services.NotificationService(_bellEntitiesMock.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<global::Sprk.Bff.Api.Services.NotificationService>.Instance),
             _loggerMock.Object);
     }
+
+    // bff-performance-r1 FR-02: the Dataverse calls of the index-failed bell (the uploader's systemuser lookup, the appnotification).
+    private readonly Mock<IGenericEntityService> _bellEntitiesMock = new();
 
     #region Helper Methods
 
@@ -762,6 +766,120 @@ public class RagIndexingJobHandlerTests
         await _handler.ProcessAsync(job, CancellationToken.None);
 
         indexed()!.ReplaceParentEntity.Should().BeTrue();
+    }
+
+    #endregion
+
+    #region Index-failed bell (bff-performance-r1 FR-02)
+
+    private static readonly Guid AttachedDocument = Guid.Parse("03000000-0000-4000-8000-0000000000d1");
+    private static readonly Guid UploaderObjectId = Guid.Parse("03000000-0000-4000-8000-0000000000e1");
+    private static readonly Guid UploaderSystemUserId = Guid.Parse("03000000-0000-4000-8000-0000000000f1");
+
+    /// <summary>The job the attach route queues: a document id, no parent, the uploader; delivered for the given logical time.</summary>
+    private static JobContract AttachQueuedJob(int deliveryCount, string? uploaderObjectId)
+    {
+        var payload = new RagIndexingJobPayload
+        {
+            TenantId = TestTenantId,
+            DriveId = TestDriveId,
+            ItemId = TestItemId,
+            FileName = TestFileName,
+            DocumentId = AttachedDocument.ToString("D"),
+            Source = "DocumentAttach",
+            UploaderObjectId = uploaderObjectId,
+        };
+        return new JobContract
+        {
+            JobId = Guid.NewGuid(),
+            JobType = RagIndexingJobHandler.JobTypeName,
+            SubjectId = AttachedDocument.ToString("D"),
+            IdempotencyKey = $"rag-index-{TestDriveId}-{TestItemId}",
+            Attempt = 1,
+            MaxAttempts = 3,
+            Payload = JsonDocument.Parse(JsonSerializer.Serialize(payload)),
+            DeliveryCount = deliveryCount,
+        };
+    }
+
+    /// <summary>Records the order of the bell marker and the appnotification create; the index itself fails (retryable).</summary>
+    private List<string> ArrangeFailingIndexWithBellRecorder(bool bellAlreadyRaised = false)
+    {
+        var steps = new List<string>();
+        var bellKey = RagIndexingJobHandler.IndexFailedBellKeyFor(AttachedDocument.ToString("D"));
+        _idempotencyServiceMock.Setup(x => x.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) => key == bellKey && bellAlreadyRaised);
+        _idempotencyServiceMock.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _idempotencyServiceMock.Setup(x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+            .Callback((string key, TimeSpan? _, CancellationToken _) => steps.Add($"mark:{key}"))
+            .Returns(Task.CompletedTask);
+        // The parent is decided (the row names no record), so the failure is the index's own.
+        _dataverseServiceMock
+            .Setup(x => x.RetrieveAsync("sprk_document", AttachedDocument, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", AttachedDocument));
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Failed("Transient downstream error"));
+        _bellEntitiesMock
+            .Setup(x => x.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection([new Microsoft.Xrm.Sdk.Entity("systemuser", UploaderSystemUserId)]));
+        _bellEntitiesMock
+            .Setup(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()))
+            .Callback((Microsoft.Xrm.Sdk.Entity e, CancellationToken _) => steps.Add($"create:{e.LogicalName}"))
+            .ReturnsAsync(Guid.NewGuid());
+        return steps;
+    }
+
+    /// <summary>
+    /// FR-02: the final failed delivery of an attach-queued index sends ONE bell of the new kind to the uploader, with fixed
+    /// text, the marker written before the create. Rows: delivery 5 is the final one (JobContract.MaxDeliveryCount); delivery 2
+    /// will be retried, so it sends none ("exactly one" on the final delivery); a payload without an uploader (every other
+    /// producer) sends none, so bulk and background re-indexes never bell anyone.
+    /// </summary>
+    [Theory]
+    [InlineData(5, true, 1)]
+    [InlineData(2, true, 0)]
+    [InlineData(5, false, 0)]
+    public async Task FinalFailure_OfAnAttachQueuedIndex_BellsTheUploaderOnce_MarkerFirst(int delivery, bool namesUploader, int bells)
+    {
+        var steps = ArrangeFailingIndexWithBellRecorder();
+        Microsoft.Xrm.Sdk.Entity? bell = null;
+        _bellEntitiesMock
+            .Setup(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()))
+            .Callback((Microsoft.Xrm.Sdk.Entity e, CancellationToken _) => { bell = e; steps.Add($"create:{e.LogicalName}"); })
+            .ReturnsAsync(Guid.NewGuid());
+
+        var result = await _handler.ProcessAsync(
+            AttachQueuedJob(delivery, namesUploader ? UploaderObjectId.ToString("D") : null), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Failed, "the bell never changes the job's outcome");
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Exactly(bells));
+        if (bells == 0)
+        {
+            return;
+        }
+
+        var bellKey = RagIndexingJobHandler.IndexFailedBellKeyFor(AttachedDocument.ToString("D"));
+        steps.Should().Equal(new[] { $"mark:{bellKey}", "create:appnotification" }, "the marker is set before the bell is created");
+        bell!.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("ownerid").Id.Should().Be(UploaderSystemUserId);
+        bell.GetAttributeValue<string>("title").Should().Be(RagIndexingJobHandler.IndexFailedBellTitle);
+        bell.GetAttributeValue<string>("body").Should().Be(RagIndexingJobHandler.IndexFailedBellBody);
+        bell.GetAttributeValue<string>("data").Should().Contain("\"kind\":\"document-index-failed\"");
+        (bell.GetAttributeValue<string>("title") + bell.GetAttributeValue<string>("body"))
+            .Should().NotContain(TestFileName).And.NotContain(AttachedDocument.ToString("D"), "fixed text names no file or record");
+    }
+
+    /// <summary>FR-02 negative: a redelivered final failure (the bell's marker is already set) sends no second bell.</summary>
+    [Fact]
+    public async Task FinalFailure_Redelivered_SendsNoSecondBell()
+    {
+        ArrangeFailingIndexWithBellRecorder(bellAlreadyRaised: true);
+
+        var result = await _handler.ProcessAsync(AttachQueuedJob(6, UploaderObjectId.ToString("D")), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Failed);
+        _bellEntitiesMock.Verify(x => x.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     #endregion

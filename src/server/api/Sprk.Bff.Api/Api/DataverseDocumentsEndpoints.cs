@@ -1025,6 +1025,7 @@ public static class DataverseDocumentsEndpoints
         string id,
         [FromBody] AttachDocumentFileRequest? request,
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
+        [FromServices] Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken ct,
@@ -1056,6 +1057,11 @@ public static class DataverseDocumentsEndpoints
 
             if (result.Outcome == Sprk.Bff.Api.Services.Documents.PointerAttachOutcome.Attached)
             {
+                if (!result.AlreadyAttached)
+                {
+                    await EnqueueAttachedFileIndexingAsync(fileIndexing, documentId, result, context, logger);
+                }
+
                 return TypedResults.Ok(new AttachDocumentFileResponse(
                     documentId, result.DriveId!, result.ItemId!, result.AlreadyAttached));
             }
@@ -1093,6 +1099,56 @@ public static class DataverseDocumentsEndpoints
                 title: "Internal Server Error",
                 detail: "The file could not be attached to the document.",
                 extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
+        }
+    }
+
+    /// <summary>The <c>Source</c> tag of the index job the attach route queues (telemetry / debugging).</summary>
+    internal const string AttachIndexingSource = "DocumentAttach";
+
+    /// <summary>
+    /// bff-performance-r1 FR-02: after a FIRST successful attach, queue the app-only RAG index of the file through the ADR-013 indexing
+    /// facade (<see cref="Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/>, over
+    /// <c>IPostUploadIndexingEnqueuer</c>): the document id and no parent (the job reads the bytes app-only after the
+    /// document-pointer check and takes the parent from the row), the caller's tenant and the uploader's Entra object id from the
+    /// validated token (the job sends that person one bell if the index fails on its final delivery). A same-file replay queues
+    /// nothing: its first attach did. Never fails the attach: a pending outcome or anything thrown is logged. The request's
+    /// cancellation does not stop it, so a client that disconnects after the pointer was stamped does not leave the file unqueued.
+    /// </summary>
+    private static async Task EnqueueAttachedFileIndexingAsync(
+        Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
+        Guid documentId,
+        Sprk.Bff.Api.Services.Documents.PointerAttachResult attached,
+        HttpContext context,
+        ILogger logger)
+    {
+        try
+        {
+            var outcome = await fileIndexing.IndexBffUploadedDocumentAsync(
+                new Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest(
+                    DriveId: attached.DriveId!,
+                    ItemId: attached.ItemId!,
+                    FileName: attached.FileName ?? string.Empty,
+                    FileSizeBytes: attached.FileSizeBytes,
+                    ContentType: null,
+                    DocumentId: documentId.ToString("D"),
+                    Source: AttachIndexingSource,
+                    CorrelationId: context.TraceIdentifier,
+                    UploaderObjectId: CallerResolution.ResolveObjectId(context.User),
+                    CallerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User)),
+                CancellationToken.None);
+
+            if (!outcome.Settled)
+            {
+                logger.LogWarning(
+                    "Document {DocumentId}: the file was attached but its search index was not queued ({Detail}).",
+                    documentId, outcome.Detail);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Document {DocumentId}: the file was attached but its search index could not be queued ({ExceptionType}).",
+                documentId, ex.GetType().Name);
         }
     }
 }

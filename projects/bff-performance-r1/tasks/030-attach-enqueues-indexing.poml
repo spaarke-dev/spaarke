@@ -4,7 +4,7 @@
     <title>Attach endpoint enqueues app-only indexing; failure bell</title>
     <phase>3 Wizard Finish</phase>
     <gate>startable (R2 recorded)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs endpoint and job handler code (tags bff-api, endpoints); adds a notification kind</rigor-reason>
     <model-tier>opus</model-tier>
@@ -118,4 +118,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+
+  <notes>Done 2026-12-08: see notes/task-030-notes.md. The attach route queues through the ADR-013 facade IRelocatedFileIndexing (path C, ArchTest guard), passing the uploader and the caller's tenant. Step 8 (TASK-INDEX.md) left to the coordinating session (parallel run). Independent adversarial review pending for the coordinator.</notes>
 </task>

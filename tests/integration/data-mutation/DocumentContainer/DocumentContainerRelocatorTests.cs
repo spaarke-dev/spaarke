@@ -619,7 +619,8 @@ public class DocumentContainerRelocatorTests
 
         await Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
             DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
-            rig.Relocator, NullLogger<Program>.Instance, context, CancellationToken.None, resolver.Object);
+            rig.Relocator, Mock.Of<IRelocatedFileIndexing>(), NullLogger<Program>.Instance, context,
+            CancellationToken.None, resolver.Object);
 
         var fields = world.Updates.Should().ContainSingle().Subject.Fields;
         if (callerResolves)
@@ -630,6 +631,74 @@ public class DocumentContainerRelocatorTests
         {
             fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName, "an unresolved caller records nobody");
         }
+    }
+
+    // ── bff-performance-r1 FR-02: a successful attach queues the app-only index of the file, with the document id ──────────
+
+    private const string AttachTenant = "03000000-0000-4000-8000-0000000000a1";
+
+    private static Task<Microsoft.AspNetCore.Http.IResult> PostDocumentFileAsync(
+        Rig rig, Mock<IRelocatedFileIndexing> enqueuer, string caller)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", caller), new System.Security.Claims.Claim("tid", AttachTenant)], "test")),
+        };
+        return Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
+            DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
+            rig.Relocator, enqueuer.Object, NullLogger<Program>.Instance, context, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task PostDocumentFileRoute_ASuccessfulAttach_QueuesOneAppOnlyIndex_WithTheDocumentAndTheUploader()
+    {
+        var rig = new Rig(AttachableWorld());
+        var indexing = new Mock<IRelocatedFileIndexing>();
+        indexing.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RelocatedFileIndexOutcome.Done("index job enqueued"));
+
+        var result = await PostDocumentFileAsync(rig, indexing, Creator);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        indexing.Verify(e => e.IndexBffUploadedDocumentAsync(
+            It.Is<UploadedDocumentIndexRequest>(r =>
+                r.DocumentId == DocumentId.ToString("D")
+                && r.DriveId == CustomerA1Container && r.ItemId == Item
+                && r.FileName == "brief.docx" && r.FileSizeBytes == 10
+                && r.CallerTenantId == AttachTenant
+                && r.UploaderObjectId == Creator
+                && r.Source == Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachIndexingSource),
+            It.IsAny<CancellationToken>()), Times.Once);
+        indexing.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PostDocumentFileRoute_ARefusedAttach_QueuesNothing()
+    {
+        var rig = new Rig(AttachableWorld());
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, OtherPersonObjectId.ToString("D"));
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>()
+            .Which.StatusCode.Should().Be(403, "only the document's creator may attach its file");
+        enqueuer.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PostDocumentFileRoute_AnEnqueueFault_DoesNotFailTheAttach()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        world.Updates.Should().ContainSingle().Which.Fields["sprk_graphitemid"].Should().Be(Item, "the pointer stays stamped");
     }
 
     [Fact]

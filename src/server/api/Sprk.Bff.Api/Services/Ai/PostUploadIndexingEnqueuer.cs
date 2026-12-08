@@ -9,9 +9,12 @@ using Sprk.Bff.Api.Services.Dataverse;
 namespace Sprk.Bff.Api.Services.Ai;
 
 /// <summary>
-/// Default implementation of <see cref="IPostUploadIndexingEnqueuer"/>.
-/// Dispatches RAG indexing synchronously in the OBO request scope via
-/// <see cref="IFileIndexingService.IndexFileAsync"/>.
+/// Default implementation of <see cref="IPostUploadIndexingEnqueuer"/>. Two paths:
+/// <see cref="EnqueueIfApplicableAsync"/> indexes synchronously in the request scope via
+/// <see cref="IFileIndexingService.IndexFileAsync"/>, which reads app-only after the document-pointer check when the
+/// request names a <c>sprk_document</c> and OBO only when it names none; <see cref="EnqueueAppOnlyIfApplicableAsync"/>
+/// queues the app-only <c>RagIndexing</c> job (the Create wizards' attach route among its callers, bff-performance-r1
+/// FR-02). The paragraphs below up to "Since task 171" describe the 2026-06-08 state and are kept as history.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -37,6 +40,11 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// honor with the existing SPE permission model — async would require either MI guest-app
 /// registration on the container type (architectural deviation from Pattern 4) or OBO token
 /// persistence (complex; tokens expire).
+/// </para>
+/// <para>
+/// **Since task 171** (unified-access-control-r2, 2026-10-06) <see cref="IFileIndexingService.IndexFileAsync"/>
+/// reads app-only whenever the request names a <c>sprk_document</c>, so the identity limit above applies only to
+/// drive items no record stands behind. The history is kept for context.
 /// </para>
 /// <para>
 /// **Lifetime**: <b>Scoped</b> (changed from Singleton in Phase 1). Required because
@@ -315,8 +323,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         }
 
         // Dispatch via Service Bus — non-fatal try/catch.
-        // This is the Phase 1 pattern. MUST only be called for MI-written files
-        // (Office Add-in finalize, Email-to-Document, post-analysis re-index, external SPA upload — task 063).
+        // Callers: files a sprk_document stands behind (the handler reads app-only after the document-pointer
+        // check, task 171) and files the BFF wrote itself. See IPostUploadIndexingEnqueuer and auth.md.
         try
         {
             // Task 029: a version of an already-indexed item. Its key is per-save (the item-keyed one was marked
@@ -336,6 +344,7 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
                 ParentEntity = request.ParentEntity,
                 Source = request.Source,
                 EnqueuedAt = DateTimeOffset.UtcNow,
+                UploaderObjectId = string.IsNullOrWhiteSpace(request.UploaderObjectId) ? null : request.UploaderObjectId,
             };
 
             var job = new JobContract
