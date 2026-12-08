@@ -154,3 +154,14 @@ What this needs:
 - **014 round 2: PASS.** Merging needs the owner's go and green CI.
 
 ### rules-engine-r1: see §3.1
+
+### ebilling-r1: Decision Records and work items from imported billing rows
+- **Procedure Decision Records** are written only through `ProcedureAssignmentService` routes. Rows written directly (Procedure, rule set, policy, rate card and assignment tables) get none, and no sweep adds one later.
+  - The nightly Signal job refuses Billing policies (`SignalReevaluationJob.cs:200`).
+  - Caveat: a direct write skips the service invariants (one assignment per record, deterministic ids, scope checks, owner placement). Validate them in our writer, or route through the services, when Procedures come into scope.
+- **Invoice compliance** runs only on submission, correction or line-add. No sweep runs it.
+- **Two live jobs DO create work from directly written invoices, depending on status.** The trigger policy and the task 016 guard must cover them:
+  - `TodoGenerationService` Rule 4 (daily): one "Invoice Pending" `sprk_todo` per invoice in state 0 / status 1 (In Review). Filed as #3935 (ISS-068) for an owner decision; it applies generally, not only to imports.
+  - `EligibleApproverRefreshJob` (every 15 min): Pending approval portions on In Review invoices show in "Invoices to review".
+  - Import rule until then: invoice history lands inactive or Approved / Sent to AP, with no Pending approval portions.
+- **Wider point for task 016.** `TodoGenerationService` is a daily rule-based To Do generator over record state. Every one of its rules is a live trigger that the trigger policy must gate, not only "To Do sync". Inventory its rules in 016.

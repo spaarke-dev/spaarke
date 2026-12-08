@@ -379,3 +379,13 @@ Agreed, with refinements recorded in `notes/trigger-policy-and-importer-identity
 - the predicate set is closed and typed.
 
 It folds this into its tasks after the owner approves the shape. Owed: the final contract name and path.
+
+## 2026-12-08 — ebilling-r1 on Decision Records and work items from imports
+
+No Procedure Decision Records or Signals come from rows written directly. Invoice compliance runs only on user actions.
+
+Two live jobs act on directly written invoices:
+- `TodoGenerationService` Rule 4 (filed as #3935);
+- `EligibleApproverRefreshJob`.
+
+Recorded in the trigger-policy note §6. Every `TodoGenerationService` rule goes into task 016's consumer inventory.

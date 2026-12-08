@@ -50,6 +50,7 @@
     <constraint source="ADR-052">Scope: background work. No new `BackgroundService`; the guard runs in existing handlers.</constraint>
     <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (helper in `Spaarke.Dataverse` for the job, the BFF and the docket build host; checks in each BFF consumer, B2) and the BFF publish-size delta against fresh master (total ≤ 60 MB).</constraint>
     <constraint source="project">Scope: deployment order. A consumer that selects the landing lookup fails where 012's columns are absent. Either state in notes that this BFF deploys only after 011 and 012 are applied (022 assumes this), or make the read tolerant; record which.</constraint>
+    <constraint source="owner D-ON-17/21; ebilling-r1 2026-12-08">Consumer inventory includes EVERY rule of `TodoGenerationService` (a daily record-state To Do generator, e.g. Rule 4 "Invoice Pending" per In Review invoice, #3935) and `EligibleApproverRefreshJob` (Pending approval portions on In Review invoices), not only "To Do sync". The guard answers from the per-batch trigger policy (`notes/trigger-policy-and-importer-identity.md`) once the owner confirms it.</constraint>
   </constraints>
 
   <knowledge>
