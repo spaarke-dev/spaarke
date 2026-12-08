@@ -4,7 +4,7 @@
     <title>Schema: sprk_ipfamily and sprk_ipright with keys and hierarchy (FR-02, FR-10)</title>
     <phase>1 Patents end to end (schema)</phase>
     <gate>010 and 011 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New Dataverse tables, keys and relationships via script plus docs; ADR constraints; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -109,7 +109,9 @@
     <criterion testable="true">Global choices from task 010 (2026-12-08): IP type columns bind to the global choice sprk_iptype, and lifecycle / ST.27 columns to sprk_iplifecycle, sprk_ipst27state and sprk_ipst27stage; this task defines no local copy of those value sets.</criterion>
   </acceptance-criteria>
 
-  <notes>Forms and views are task 040; regarding lookups on child tables are task 015.</notes>
+  <notes>Forms and views are task 040; regarding lookups on child tables are task 015.
+Completed 2026-12-08 (dev only, owner OK "Yes, run wave 3"). Both tables, 21 + 74 columns, the one hierarchical self-relationship, SystemRequired family lookup, six alternate keys (all Active), two new global choices. -Verify PASS; -Probe PASS (BASE and UP written, equal discriminator refused with 412 / 0x80060892, two null identity numbers written, retrieve by key works with _sprk_officeid_value); a second -Apply created 0, changed 0, skipped 111. Deferred: sprk_importbatchid (table absent in dev; notes/defer-issues.md DEF-1). Access columns are not field-secured (task 030). Details, deviations and open items: notes/task-012-notes.md.
+rework: fix-round-1 task 012</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -130,6 +130,7 @@
     <criterion testable="true">Test scope: the stated contract and the negative cases above; anything beyond needs a one-line justification in task notes.</criterion>
     <criterion testable="true">BFF builds with 0 errors; BFF unit tests and ArchTests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Office-aware comparison (task 020 notes, 2026-12-08): IpNumberNormalizer does not know the office, so EP23123456.7 and 23123456.7 normalise differently. Matching compares the form the office prints (as the fixtures store it), or this task adds an office-aware overload to the one shared normaliser (never a second normaliser), with tests for both printed forms.</criterion>
+    <criterion testable="true">Key URL (task 012 notes): a retrieve or upsert by the identity key spells the office lookup _sprk_officeid_value (e.g. sprk_iprights(_sprk_officeid_value=...,sprk_iptype=...,sprk_identitynumbernorm='...',sprk_identitydiscriminator='BASE')); a duplicate is refused with HTTP 412 / 0x80060892 and is mapped to the duplicate-key outcome.</criterion>
   </acceptance-criteria>
 
   <notes>Shared registration files: IpModule.cs and Api/Ip/IpEndpoints.cs are later edited by tasks 027, 028, 036, 051, 061, 062, 063 and 064, which are scheduled in different waves.</notes>

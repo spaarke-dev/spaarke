@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08 (checkpoint at 85% context)
+> **Last Updated**: 2026-12-08 (wave 3 complete)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Standing directives and gotchas are in the project `CLAUDE.md`.
 
@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 3: 012 (family and right schema) and 016 (filing-type seed). 016 is ✅ done (`ce84261759`). 012 is still running in a background agent (`ip-task-012`) |
-| **Step** | Waiting for the 012 agent's report |
-| **Status** | in progress |
-| **Next Action** | When 012 reports:<br>1. review its diff and dev writes;<br>2. if `sprk_importbatch` is missing, file the GitHub issue for its defer entry (`/project-defer-issue-tracking`);<br>3. update TASK-INDEX;<br>4. commit its files only (explicit paths);<br>5. BFF build check;<br>6. send the rules engine the filing-type code list (below).<br>Then ask the owner about wave 4 (013, 014, 015, 021: dev schema writes). |
+| **Task** | Wave 3 is complete: 012 (family and right schema, in dev) and 016 (filing-type seed) |
+| **Step** | Waiting for the owner's go on wave 4 |
+| **Status** | waiting on owner |
+| **Next Action** | Ask the owner to approve wave 4: 013 (link table and link types), 014 (inventors, ownership, IP roles, column security) and 015 (typed regarding lookups) are dev schema writes; 021 (IP write-path foundation) is BFF code that stays on the work branch until task 030 lands (merge-order rule). On a yes, launch the four task-execute agents in one message. |
 
 ### Open owner questions
 1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
@@ -27,7 +27,11 @@
 - **Done:**
   - wave 1: 001, 002, 003;
   - wave 2: 010 and 020 (`e402f0ff05`), 011 (`b0cad5350a`); publish delta +0.002 MB;
-  - 016 (`ce84261759`).
+  - 016 (`ce84261759`);
+  - 012: both tables, 6 alternate keys and 2 new global choices in dev. The `sprk_importbatchid` lookup is deferred (DEF-1, #3938) until onboarding creates `sprk_importbatch`.
+- **From task 012** (criteria added to the POMLs):
+  - 030: field-secure the three access columns on family and right;
+  - 021 and 033: key URLs spell the office `_sprk_officeid_value`; a duplicate returns 412 / `0x80060892`.
 - **Decisions of 2026-12-08** (all in `notes/decisions.md`):
   - R-07 standing renewal instruction (design v0.4.3 §9.4);
   - OQ-5: the renewal-completion raise (contract §2.4);
@@ -37,7 +41,7 @@
 - **Owner 2026-12-08:** walled records are treated like any other record (engine runs on all, outputs show each person only what they can access, no count); filing-type subtype stays empty for trademarks and designs.
 - **Fact contract 1.3.0** is agreed by both sessions (rules engine `8d14e254ad`).
 - **Owed to the rules engine:**
-  - the 47 filing-type codes, listed in `notes/task-016-notes.md` (e.g. XX-PAT-NP, US-PAT-NS, EP-PAT-UP);
+  - (sent) the 47 filing-type codes;
   - later, task 017's stage, closed-reason and link-type lists.
 - **Owed to uac-r2:**
   - before 030/062/063 merge: the census entries, the 030 plumbing diff and the batch-read filter.
@@ -51,7 +55,7 @@
 
 ## Uncommitted files
 
-The 012 agent's files are not committed until it reports: `scripts/Set-IpRecordSchema.ps1`, its notes, its POML and possibly `notes/defer-issues.md`.
+None.
 
 ---
 

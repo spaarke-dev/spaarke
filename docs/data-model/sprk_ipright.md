@@ -1,0 +1,186 @@
+# IP Right (`sprk_ipright`)
+
+> **Last Updated**: 2026-12-08
+> **Solution**: SpaarkeMaster (created in dev by `scripts/Set-IpRecordSchema.ps1`; the unpacked solution source and version are synchronised once, in spaarke-ip-module-r1 task 046)
+> **Project**: spaarke-ip-module-r1, task 012 (FR-02, FR-09, FR-10, FR-14, FR-15, FR-16, FR-28, NFR-03, NFR-05). Design: `projects/spaarke-ip-module-r1/design.md` sections 5.2, 5.3, 5.5.5, 5.6, 5.7, 8, 9.4, 10.2
+> **Source of truth**: live Dataverse metadata (`spaarkedev1`); `scripts/Set-IpRecordSchema.ps1 -Verify` checks every column, relationship and key below.
+
+## Purpose
+
+One row is **one filing, registration or designation at one office**: a PCT application, a US continuation, a Madrid designation, a Unitary Patent. It is classified by IP type, office and **one filing type** (see [`sprk_ipfilingtype_ref.md`](sprk_ipfilingtype_ref.md)); the filing type row carries the hidden route, filing kind and subtype codes, so no combination columns exist. One table holds every IP type (D-IP-01): Dataverse views and FetchXML cannot union tables. The record covers application through grant in one row.
+
+- Every right belongs to exactly one [family](sprk_ipfamily.md) (required lookup).
+- The **procedural parent** is the one hierarchical self-relationship. Every other relation (priority claims, divisional links) goes in `sprk_iprightlink` (task 013).
+- The right is an **intermediate record for access**: it carries the family stamp `sprk_regardingipfamily`, so its events, documents and renewals reach the family in one hop (ADR-034).
+- Lifecycle, numbers, the identity number and discriminator, and the family invariant are written by the BFF (ADR-002, tasks 021, 023, 024). Forms preview; the BFF writes. Logs carry identifiers and outcome codes, never titles (NFR-04).
+- The table holds **no annuity or renewal rule** (FR-21). `sprk_nextrenewaldate` is engine output only, and the standing renewal instruction is a client instruction.
+
+## Table
+
+| Property | Value |
+|---|---|
+| Logical name / entity set | `sprk_ipright` / `sprk_iprights` |
+| Ownership | User-owned |
+| Primary name | `sprk_name` (text 400, required): title of the invention, or the mark or design name |
+| Audit | Enabled at table level |
+| Hierarchy | `sprk_ipright_parentright`: the **one** hierarchical self-relationship, lookup `sprk_parentrightid` |
+
+## Alternate keys
+
+All keys are on **normalised or structured columns only**. A printed number containing a slash breaks retrieve and upsert by key (spike, `notes/phase0-spike.md`), and a key with a null column is not enforced.
+
+| Key | Columns | Purpose |
+|---|---|---|
+| `sprk_ipright_identity` | `sprk_officeid` + `sprk_iptype` + `sprk_identitynumbernorm` + `sprk_identitydiscriminator` | Identity (design 5.3; Helios review R-01). Intake, feeds, import and duplicate detection use it. A duplicate is refused with HTTP 412, platform code `0x80060892` |
+| `sprk_ipright_wizardrun` | `sprk_filingbatchid` + `sprk_wizardmemberkey` | Wizard run key (design 8; R-02): a retry of the same run never creates a second member. Unenforced for rights created outside a wizard |
+| `sprk_ipright_refnumber` | `sprk_referencenumbernorm` | Unique reference number |
+| `sprk_ipright_source` | `sprk_sourcesystem` + `sprk_sourceid` | Onboarding landing contract |
+
+**The discriminator is never null.** Dataverse text columns have no default, so the BFF writes `sprk_identitydiscriminator` on every create (`BASE` when no part applies; `UP`, `C09`, `D3`, `R2` and combinations otherwise), which keeps the identity key switched on. **A right with no application and no international number** has a null identity number and is not keyed (usually Planned); two such rights at one office are both allowed, and the wizard's duplicate check covers them. The key applies from the save that enters a number.
+
+## Columns
+
+Written by: **User** (form or API), **BFF** (only the BFF writes it), **Import** (onboarding), **Engine** (rules engine output through the BFF).
+
+### Classification and family
+
+| Display name | Logical name | Type | Written by | Notes |
+|---|---|---|---|---|
+| Name | `sprk_name` | Text (400), required | User | |
+| Family | `sprk_familyid` | Lookup to `sprk_ipfamily`, **system-required** | BFF | Every right has one family (FR-09). Delete restricted |
+| Parent Right | `sprk_parentrightid` | Lookup to `sprk_ipright` (hierarchical) | BFF | Procedural parent only. Delete restricted. The platform refuses loops |
+| Office | `sprk_officeid` | Lookup to `sprk_countryregion_ref` | BFF / user | Task 011 office columns. Delete restricted |
+| IP Type | `sprk_iptype` | Choice (global `sprk_iptype`), required | BFF / user | |
+| Filing Type | `sprk_filingtypeid` | Lookup to `sprk_ipfilingtype_ref` | BFF / user | Validity at the office is checked by the BFF (FR-08) |
+| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | BFF | The core-ancestor stamp (ADR-024, ADR-034); always equals the family. The right's own regarding fields are task 015 |
+| Matter | `sprk_matterid` | Lookup to `sprk_matter` | User | Optional (FR-28) |
+
+### Numbers (design 5.3)
+
+Printed as the office prints them, and normalised (`IpNumberNormalizer`, one shared function, task 020). Only normalised values appear in keys.
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Application Number | `sprk_applicationnumber` | Text (100) | Printed |
+| Application Number (Normalised) | `sprk_applicationnumbernorm` | Text (100) | BFF |
+| Publication Number | `sprk_publicationnumber` | Text (100) | Printed, with kind code |
+| Publication Number (Normalised) | `sprk_publicationnumbernorm` | Text (100) | BFF; without kind code |
+| Publication Kind Code | `sprk_publicationkindcode` | Text (10) | A1, B1 |
+| Registration or Patent Number | `sprk_registrationnumber` | Text (100) | Printed, with kind code |
+| Registration or Patent Number (Normalised) | `sprk_registrationnumbernorm` | Text (100) | BFF; without kind code |
+| Registration Kind Code | `sprk_registrationkindcode` | Text (10) | |
+| International Number | `sprk_internationalnumber` | Text (100) | PCT, Madrid or Hague, printed |
+| International Number (Normalised) | `sprk_internationalnumbernorm` | Text (100) | BFF |
+| DOCDB Family Id | `sprk_docdbfamilyid` | Text (50) | Matching only |
+| INPADOC Family Id | `sprk_inpadocfamilyid` | Text (50) | Matching only |
+| Identity Number (Normalised) | `sprk_identitynumbernorm` | Text (100) | BFF: the normalised application number, else the normalised international number; null when neither exists |
+| Identity Discriminator | `sprk_identitydiscriminator` | Text (20) | BFF; never null (see above) |
+| Reference Number | `sprk_referencenumber` | Text (100) | BFF; the firm's docket number (design 5.7); never changes automatically |
+| Reference Number (Normalised) | `sprk_referencenumbernorm` | Text (100) | BFF; **alternate key** |
+| Reference Number Alias | `sprk_referencenumberalias` | Text (500) | BFF; earlier numbers after an audited renumber |
+
+### Dates (all date only)
+
+| Display name | Logical name | Notes |
+|---|---|---|
+| Filing Date | `sprk_filingdate` | |
+| Earliest Priority Date | `sprk_earliestprioritydate` | |
+| Publication Date | `sprk_publicationdate` | |
+| Grant Date | `sprk_grantdate` | Patents |
+| Registration Date | `sprk_registrationdate` | Marks and designs |
+| Expiry Date | `sprk_expirydate` | Current-term expiry: the asset date the next renewal anchors on |
+| Next Renewal Date | `sprk_nextrenewaldate` | **Engine output only**, written by the BFF from `CycleSchedule` |
+| Designation Date | `sprk_designationdate` | Madrid or Hague designation; a subsequent designation carries its later date |
+
+### Status (design 5.5.5)
+
+| Display name | Logical name | Type | Written by | Notes |
+|---|---|---|---|---|
+| Lifecycle | `sprk_lifecycle` | Choice (global `sprk_iplifecycle`) | **BFF only** | Derived from the stage, never written directly (FR-14) |
+| Stage | `sprk_stageid` | Lookup to `sprk_ipstage_ref` | User / BFF | Delete restricted |
+| Closed Reason | `sprk_closedreasonid` | Lookup to `sprk_ipclosedreason_ref` | User / BFF | Needed to close; a non-routine close is a Decision |
+| Office Status Code | `sprk_officestatuscode` | Text (100) | Import / feed | The office's own code |
+| Office Status Text | `sprk_officestatustext` | Text (500) | Import / feed | |
+| Office Status Date | `sprk_officestatusdate` | Date | Import / feed | |
+| ST.27 State | `sprk_st27state` | Choice (global `sprk_ipst27state`) | BFF | From the stage; from the closed reason for a Closed right |
+| ST.27 Stage | `sprk_st27stage` | Choice (global `sprk_ipst27stage`) | BFF | |
+
+### Type-specific facts
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Mark Form | `sprk_markform` | Choice (local) | Word, Figurative, Combined, 3D shape, Colour, Sound, Motion, Multimedia, Hologram, Position, Pattern |
+| Kind of Mark | `sprk_kindofmark` | Choice (local) | Individual, Collective, Certification |
+| Register | `sprk_register` | Text (50) | Where the office has more than one |
+| Entity Size | `sprk_entitysize` | Choice (local) | Large, Small, Micro |
+| Language | `sprk_languagecode` | Text (10) | ISO 639-1 |
+| Claims Count | `sprk_claimscount` | Whole number (0 to 100,000) | A number only; claim text is never stored |
+| Receiving Office | `sprk_receivingofficeid` | Lookup to `sprk_countryregion_ref` | PCT |
+| International Searching Authority | `sprk_isaid` | Lookup to `sprk_countryregion_ref` | PCT ISA |
+
+### Parties (design 5.6): organisation lookups, each with the party's reference
+
+| Display name | Logical name | Type |
+|---|---|---|
+| Agent / Agent Reference | `sprk_agentid` / `sprk_agentreference` | Lookup to `sprk_organization` / Text (100) |
+| Annuity Provider / Reference | `sprk_annuityproviderid` / `sprk_annuityproviderreference` | Lookup to `sprk_organization` / Text (100) |
+| Billing Party / Reference | `sprk_billingpartyid` / `sprk_billingpartyreference` | Lookup to `sprk_organization` / Text (100) |
+
+History of a party change is through audit. Inventors and owners are separate tables (task 014).
+
+### Filing-plan facts, used while Planned (design 8; R-04)
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Approved To File By (User) | `sprk_approvedbyuserid` | Lookup to `systemuser` | At most one of user and contact is set (BFF rule) |
+| Approved To File By (Contact) | `sprk_approvedbycontactid` | Lookup to `contact` | |
+| Approved To File On | `sprk_approvedtofileon` | Date | Stamped when the stage moves to Approved to file |
+| Filing Batch Id | `sprk_filingbatchid` | Text (50) | The wizard run id; the run's Decision Record carries the same id. Null outside a wizard |
+| Target Filing Date | `sprk_targetfilingdate` | Date | |
+| Wizard Member Key | `sprk_wizardmemberkey` | Text (200) | Parent + purpose + office [+ class or design] [+ ordinal] |
+
+### Renewal scope and standing instruction (design 9.4; R-07)
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Renewal Scope | `sprk_renewalscope` | Choice (global `sprk_iprenewalscope`) | Engine-managed, Monitor only, Off |
+| Standing Renewal Instruction | `sprk_renewalinstruction` | Choice (global `sprk_iprenewalinstruction`) | Pay automatically, Ask each time, Do not renew, Paid by another channel. The right's value overrides its parent's and the family's |
+| Instruction Applies From Period | `sprk_renewalinstructionfromperiod` | Whole number (1 to 200) | Optional |
+| Renewal Service Start Date | `sprk_renewalservicestartdate` | Date | Optional |
+| Instruction Set By | `sprk_renewalinstructionsetby` | Lookup to `systemuser` | BFF |
+| Instruction Set On | `sprk_renewalinstructionseton` | Date and time | BFF |
+
+No per-period instruction table exists.
+
+### Landing contract and access
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Source System / Id / ETag / As Of | `sprk_sourcesystem` (50), `sprk_sourceid` (100), `sprk_sourceetag` (100), `sprk_sourceasof` (date and time) | Text / date and time | Optional; null for records created in Spaarke. Alternate key on system + id |
+| Is Secure | `sprk_issecure` | Yes/No (default No) | Same shape as on `sprk_matter` |
+| Access Permission | `sprk_accesspermission` | Choice (global `sprk_accesspermission`, default Standard) | |
+| Security Business Unit | `sprk_securitybu` | Lookup to `businessunit` | |
+
+`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`) is **not yet present**: the table does not exist in dev. See `projects/spaarke-ip-module-r1/notes/defer-issues.md`; re-running the script adds it once the table exists.
+
+## Choices
+
+IP type, lifecycle and ST.27 state and stage bind to the global choices created in task 010 (labels in [`sprk_ipfilingtype_ref.md`](sprk_ipfilingtype_ref.md)); this table defines no local copy. `sprk_iprenewalinstruction` and `sprk_iprenewalscope` are global choices created by `Set-IpRecordSchema.ps1` and shared with the family (option values from `659490000`). Mark form, kind of mark and entity size are local choices (option values from `100000000`).
+
+## Indexes (NFR-03)
+
+Portfolio views filter by IP type, office, lifecycle and family. Dataverse has no metadata call that adds a plain index: it indexes foreign keys and tunes indexes itself. The identity key (office, type first) is itself an index that serves office and type filters. No extra key is created only to get an index, because a key enforces uniqueness. If measured views at the reference volume (about 140,000 rights) are slow, add the index through Dataverse index management then (task 040 measures).
+
+## Behaviour owned elsewhere
+
+- Create rules, filing-type validity, identity and number writes, lifecycle derivation: BFF (tasks 021 to 024).
+- Family restamp on a move, ethical walls, external grants, and **field-level security on the access columns**: tasks 030 and 031. Task 012 creates the columns only.
+- Typed regarding lookups on events, documents and communications (the right as a target): task 015.
+- Links, classes, design items, inventors and ownership: tasks 013, 014, 050.
+- Forms and views: task 040.
+
+## Related
+
+- [`sprk_ipfamily.md`](sprk_ipfamily.md), [`sprk_countryregion_ref.md`](sprk_countryregion_ref.md), [`sprk_ipfilingtype_ref.md`](sprk_ipfilingtype_ref.md), [`sprk_ipstage_ref.md`](sprk_ipstage_ref.md)
+- Design: `projects/spaarke-ip-module-r1/design.md`. Fact contract: `projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md`. Spike: `projects/spaarke-ip-module-r1/notes/phase0-spike.md`
+- Spec: FR-02, FR-09, FR-10, FR-14, FR-15, FR-16, FR-28

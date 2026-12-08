@@ -29,7 +29,9 @@ This directory contains authoritative documentation for Dataverse entity schemas
 | [sprk_createdbycontact.md](sprk_createdbycontact.md) | `sprk_createdbycontact` on Document, To Do, Event and Communication: the contact-creator lookup the BFF stamps from the resolved principal (FLS: BFF writers only); read by the R3 delete-own check (FR-25/FR-26). Service requests use `sprk_requestedby` | 2026-10-10 | 2026-10-10 | Current |
 | [sprk_communicationaccount.md](sprk_communicationaccount.md) | Communication account entity | 2026-04-05 | 2026-04-05 | Current |
 | [sprk_countryregion_ref.md](sprk_countryregion_ref.md) | Country / region reference extended as IP offices: ST.3 code, office kind, treaty flags, one-class / one-design flags, regional office (spaarke-ip-module-r1 task 011) | 2026-12-08 | 2026-12-08 | New |
+| [sprk_ipfamily.md](sprk_ipfamily.md) | IP family: the core record and access anchor; reference number, client, ethical-wall flags, landing columns (spaarke-ip-module-r1 task 012) | 2026-12-08 | 2026-12-08 | New |
 | [sprk_ipfilingtype_ref.md](sprk_ipfilingtype_ref.md) | IP filing types: one plain-language type per right with hidden route, kind and subtype codes; firm rename / hide / suffix overrides (spaarke-ip-module-r1 task 010) | 2026-12-08 | 2026-12-08 | New |
+| [sprk_ipright.md](sprk_ipright.md) | IP right: one office filing or registration per row; identity key (office + type + number + discriminator), procedural parent hierarchy, renewal instruction, regarding stamp (spaarke-ip-module-r1 task 012) | 2026-12-08 | 2026-12-08 | New |
 | [sprk_ipstage_ref.md](sprk_ipstage_ref.md) | IP stages and closed reasons: lifecycle mapping, ST.27 state and stage, continued-in-later-filings flag (spaarke-ip-module-r1 task 010) | 2026-12-08 | 2026-12-08 | New |
 
 ### Entity Documentation — Job Runs

@@ -15,7 +15,7 @@
 | 003 | Draft IP fact contract v1 for the rules engine (FR-23) | 0 | ✅ [done] | none | W1 |
 | 010 | Schema: filing type, stage and closed-reason reference tables | 1 | ✅ [done] | 001 | W2 |
 | 011 | Extend sprk_CountryRegion_Ref as offices and seed office rows (FR-03) | 1 | ✅ [done] | 001 | W2 |
-| 012 | Schema: sprk_ipfamily and sprk_ipright with keys and hierarchy (FR-02, FR-10) | 1 | 🔲 [open] | 010, 011 | W3 |
+| 012 | Schema: sprk_ipfamily and sprk_ipright with keys and hierarchy (FR-02, FR-10) | 1 | ✅ [done] | 010, 011 | W3 |
 | 013 | Schema: sprk_iprightlink and sprk_iplinktype_ref (FR-05, FR-11) | 1 | 🔲 [open] | 012 | W4 |
 | 014 | Schema: inventors, inventor links, ownership, IP roles, column security (FR-13, NFR-04) | 1 | 🔲 [open] | 012 | W4 |
 | 015 | Schema: typed regarding lookups for family and right (FR-17) | 1 | 🔲 [open] | 012 | W4 |
