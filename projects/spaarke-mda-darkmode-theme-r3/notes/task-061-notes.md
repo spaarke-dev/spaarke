@@ -88,3 +88,14 @@ No defect found in the code read for this task.
 
 - Step 9 (TASK-INDEX) not done: the brief says the main session closes the task.
 - Step 7 ran as a scoped check (my changed files against `origin/master` since the merge base and against every open PR's file list), not the full skill run.
+
+## Review (main session, 2026-12-08)
+
+One Opus adversarial pass over the three 061 commits. No F1/F3/F4. Every launch path ends in exactly one outcome (in-app, `navigateTo`, or a deliberate `busy` no-op); the tests assert no double open and no refresh on `busy`/`not-handled`; both scripts parse as ES5; SpaarkeMaster copies byte-identical.
+
+- **F2, fixed:** `VisualHost/control/services/inAppWizardHandOff.ts` imported the shared library's `src/` path (against `src/client/pcf/CLAUDE.md`: PCF code imports `dist/` paths). Now `@spaarke/ui-components/dist/components/WorkspaceShell/wizardLaunchers`. VisualHost `tsc --noEmit` exit 0; hand-off suite 21/21; build:prod re-run after the fix: succeeded, `bundle.js` 791,376 B (React not bundled; under 5 MB).
+- **K, task 065 live check:** a launch from a record form opened in a platform dialog (`navigateTo` entityrecord, target 2) shares the top window, so it reaches the host of the form underneath; if `SprkModal` paints under the platform dialog the wizard is out of sight and later clicks return `busy`. If it reproduces, the fix is host-side (report `not-handled` while a platform dialog covers the host).
+- **K (rule 1b behaviour):** `busy` gives no feedback; reachable while a lookup/dialog yield leaves the command bar clickable. Compliant with ADR-006 rule 1b; raise with the owner only if common.
+- **K:** the in-app wizard list exists in three copies (two scripts, the shared library); drift is harmless (the host answers `not-handled` for a name it cannot open) and the two script lists are drift-tested.
+
+rework: 1 finding fixed in the main session, task 061

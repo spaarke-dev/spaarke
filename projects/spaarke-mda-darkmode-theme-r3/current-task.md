@@ -7,11 +7,11 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3` (not pushed; master merged in at 9599d6887d). |
-| **Task** | none active. 060 ✅ closed 2026-12-08 (FormWizardHost PCF, c448881fa8; evidence + review rounds in notes/task-060-notes.md). |
+| **Task** | none active. 060, 061, 062 ✅ closed 2026-12-08 (phase 6 code + ADR-006 rev 2.4 on the work branch, not pushed; notes/task-06x-notes.md). |
 | **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? Document Upload in-app renderer (not proven by spike A; design decision)? |
-| **Next action** | 061 (ribbon scripts + VisualHost "+" use the opener; Invoice correction stays navigateTo) with 062 (ADR-006 rev 2.4, main session, same PR; proposed text in task-060-notes). 065 live checks: auth error state, lookup/Playbook dialog yield, Matter pre-link, form-to-form navigation. |
+| **Next action** | Phase 6 PR (060-062 must merge together) on the owner's go; then 063 (owner decision: Home-grid "New") and 065 (deploy to dev, owner go). 065 live checks: auth error state, lookup/Playbook dialog yield, Matter pre-link, form-to-form navigation, launch from a form opened in a platform dialog; rebuild VisualHost + FormWizardHost before packing. |
 | **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
-| **Board** | Project #3375, Tasks Completed 28 / Task Count 36 (064 cancelled). |
+| **Board** | Project #3375, Tasks Completed 30 / Task Count 36 (064 cancelled). |
 
 ## Done recently
 - 041 ✅ closed 2026-12-08 (criteria table at the end of `notes/deploy-041-theme-ribbon.md`). RibbonDiff re-export merged as #3920 (94a9f81cb2); Console + dialog resume merged as #3867 (0845921740). provisioning-r1 builds SpaarkeMaster 1.3.8.0 on the owner's go.
@@ -20,7 +20,7 @@
 ## Open tasks
 - 045 🔄: every batch on dev; waits on owner decisions for held items (rebuild-list section 10: office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs).
 - 046: live check on dev, both themes (needs 045). Must confirm: comma `flags` separator, `/main.aspx` top path; diff live sitemap against `notes/custom-page-list.md`.
-- Phase 6: 061, 062 (ADR-006 revision 2.4, form host), 063 (owner decision), 065. Opus for 060–062.
+- Phase 6: 063 (owner decision), 065. Opus for 060–062.
 - 090 wrap-up (test-diet gate).
 
 ## Open owner questions

@@ -13,7 +13,7 @@
 import {
   IN_APP_WIZARD_OPENER_GLOBAL,
   type IPublishedInAppWizardOpener,
-} from '../../../../shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers';
+} from '@spaarke/ui-components/dist/components/WorkspaceShell/wizardLaunchers';
 
 /** How a "+" launch was opened: by the form-level host, not at all (the host is busy), or by `navigateTo`. */
 export type CreateWizardLaunch = 'in-app' | 'busy' | 'navigateTo';
