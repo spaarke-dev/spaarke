@@ -107,3 +107,25 @@ cascade is an owner schema decision, out of scope.
 - **Next:**
   - re-time the MAT-000120-style create on dev once a uac-r2 candidate carries 8489a2081b (expect PostCreate under ~1.5 s and a `MakerGrantSkipped` log line);
   - the wider performance assessment (§4) awaits an owner decision on scope and owner.
+
+## 7. Re-time on dev (2026-12-08, owner go)
+
+One Create Matter run from PRJ-000044 (subgrid New Matter, standalone wizard page from master d2b48b089e) on dev BFF
+candidate 68 (4db44d0870, which carries 8489a2081b). Result: MAT-000121, create request `d770f647dc43a626dc6a5f3799e5dce2`
+at 23:02:37Z, 201.
+
+| Measure | MAT-000120 (2026-12-07) | MAT-000121 (2026-12-08) |
+|---|---|---|
+| Server create total (`totalMs`) | 8,963 ms | 3,319 ms |
+| PostCreate step | 6,378 ms | 805 ms |
+| Request duration | — | 3,641 ms |
+
+- `[ASSIGNED-ACCESS] MakerGrantSkipped` logged: the maker already held all seven rights on the new row, so the grant went
+  to the `AssignedAccessCreateGrant` job (idempotency key `assigned-access-create:<id>`) instead of an inline GrantAccess.
+- Of the 805 ms PostCreate, about 350 ms is the first Service Bus send link on this instance (`sdap-jobs`, authorize and
+  link creation); a warm sender should bring it lower.
+- Other steps: TableRules 313 ms, FieldMapping 857 ms (6 columns), CallerChecks 542 ms, Owner 212 ms, Create 567 ms.
+- The document create in the same run (`79966c8929b3cae064f743b0ad88a5d8`) took 3,253 ms, PostCreate 1,456 ms.
+- Outside this project: the wizard's email send (`POST /api/communications/send`) took 16.7 s (200).
+
+Expectation met: PostCreate under ~1.5 s and a `MakerGrantSkipped` line.

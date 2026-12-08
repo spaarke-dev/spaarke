@@ -46,8 +46,8 @@ Candidate, not promoted (owner's call): a drift check for `notes/defer-issues.md
 
 | Item | Where |
 |---|---|
-| Re-time the matter create on dev candidate 66; expect PostCreate < ~1.5 s and a `MakerGrantSkipped` line | Needs the owner's go for one create in this session |
-| Console `sprk_spaarkeai` deploy carrying #3900, then the browser check of the wizard email files and the banner (DI-063, DI-064) | Needs the owner's go |
+| Re-time the matter create on dev: DONE 2026-12-08 (MAT-000121, PostCreate 805 ms, `MakerGrantSkipped` logged; `notes/create-latency-design-2026-12-07.md` §7) | — |
+| Browser check of the wizard email files and the banner (DI-063, DI-064): DONE 2026-12-08 after the five Create wizard pages were deployed to dev | — |
 | `/push` cost on large families (#2098, DI-045) | Next release |
 | Rollout beyond dev: the repair-pass go-live, `ExternalAccess:CustomerBusinessUnitId` per stamp, the Direct-pair thread check per environment (DI-026), and Sync Mode on existing Copy rules (`Set-FieldMappingRuleSyncMode.ps1`) | Each environment, with its owner's OK |
 | Field mapping on inbound system rows (DI-022) | Owner-accepted gap |
