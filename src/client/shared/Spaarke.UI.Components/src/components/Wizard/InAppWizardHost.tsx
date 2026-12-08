@@ -23,9 +23,11 @@
  * The mounting app passes their `renderers`; the host registers only the names it can actually open,
  * so a launch it has no renderer for keeps using `navigateTo`.
  *
- * Without a mounted host the launchers keep calling `navigateTo` exactly as before, and the
- * ribbon scripts (`sprk_wizard_commands.js`) never reach this code: they stay on `navigateTo` and
- * the wizard code pages (embedded, hideTitle) stay deployable for them (launch rule (b)).
+ * Without a mounted host the launchers keep calling `navigateTo` exactly as before. The ribbon
+ * scripts (`sprk_wizard_commands.js`, `sprk_secure_child_ribbon.js`) and the VisualHost "+" reach
+ * this code only through a form-level host's published opener (below; task 061): they offer the
+ * launch to it first and call `navigateTo` when there is none or it reports `not-handled`, so the
+ * wizard code pages (embedded, hideTitle) stay deployable for them (launch rule (b)).
  *
  * The wizard renders NON-embedded: `WizardShell` inside `SprkModal`, named size `wizard`, dismiss
  * `explicit` (both the shell's defaults — Escape and the backdrop do not close it), `uiScale`
