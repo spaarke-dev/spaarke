@@ -37,7 +37,7 @@
 | 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | ✅ [done] | 010–013, 020–023, 030–032 | serial | sonnet / high |
 | 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | ✅ [done] | 020, 022, 040 | main (.claude/) | sonnet / high |
 | 052 | r2 status correction (FR-25) | 5 Guards and rules | ✅ [done] | none | Group B | sonnet / medium |
-| 060 | Form-level wizard host (FR-20) | 6 Record launches | 🔲 [open] | 003 (pass), 010, 012 | Group D | opus / high |
+| 060 | Form-level wizard host (FR-20) | 6 Record launches | ✅ [done] | 003 (pass), 010, 012 | Group D | opus / high |
 | 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | 🔲 [open] | 060, 030, 033 | serial | opus / high |
 | 062 | ADR-006 revision 2.4: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | 🔲 [open] | 003 | main (owner decision) | sonnet / high |

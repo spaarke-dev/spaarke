@@ -4,7 +4,7 @@
     <title>Form-level wizard host mounting InAppWizardHost</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include pcf and auth; modifies .ts/.tsx; depends on 3 tasks (003, 010, 012)</rigor-reason>
     <model-tier>opus</model-tier>

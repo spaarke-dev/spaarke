@@ -155,3 +155,12 @@ Fixes for the seven review findings. Commits are listed at the end. Every new te
 - **Type-check:** UIC `npx tsc --noEmit` exit 0; PCF `npx tsc --noEmit -p tsconfig.json` exit 0.
 - **`npm run build:prod`** (FormWizardHost, UIC dist rebuilt by `prebuild:prod`): Succeeded, 3 size-advisory warnings. `bundle.js` = **1,548,630 B** (1.48 MiB; was 1,355,083 B, +193,547 B = Application Insights through `WidgetErrorBoundary` → `reportClientError`); limit 5 MB. No `react.transitional.element` (no bundled React 19).
 - **Prettier:** the changed files pass `prettier --check`.
+
+## Main-session re-check of round 1 (2026-12-08)
+
+- Fix scope re-checked (the round-1 diff and its direct callers). One regression found and fixed: removing the extra decode in `parseDataParams` broke launchers that pass `navigateTo({ data: encodeURIComponent(dataString) })` — `WorkspaceGrid.tsx:487`, `sprk_subgrid_commands.js:357`, `SemanticSearchControl NavigationService.ts:402/484`, `SemanticSearchCriteriaTool.tsx:353` — whose envelope arrives still encoded (no literal `=`). `parseDataParams` now decodes the envelope once only in that case; a launcher-built `key=value` envelope always has a literal `=`. Test added (whole-encoded envelope); parseDataParams + formHost suites 34/34 pass.
+- `focusReturnGaps` re-run alone: 17/17 (slow under parallel load only, not a 060 regression).
+- Reviews: one Opus adversarial pass (full) + one Sonnet pass (auth/security), per the auth tag. All F-class findings fixed; K-class kept: opener slot is writable by same-origin script (K1, no token, server enforces access); crashed host stays dead until reload (K2).
+- Carried to later tasks: Document Upload renderer (design decision, open); live checks of auth error state, lookup/dialog yield, Matter pre-link and form-to-form navigation (task 065); ribbon/VisualHost wiring (task 061); ADR-006 revision 2.4 text above (task 062).
+
+rework: 1 round (7 findings) + 1 main-session regression fix, task 060
