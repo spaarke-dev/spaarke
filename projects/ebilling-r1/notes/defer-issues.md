@@ -3262,7 +3262,7 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 
 | Field | Value |
 |---|---|
-| **Status** | Open (owner decision; the job belongs to uac-r2 task 152 / smart-todo) |
+| **Status** | Open — owner chose "Keep and fix" (EB-D-278, 2026-12-08); design goes to uac-r2 (the job's owner) before build |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-08 |
 | **Source** | Found in passing while answering spaarke-data-onboarding-r1's import-volume check (ontology-r1 Q4 list) |
