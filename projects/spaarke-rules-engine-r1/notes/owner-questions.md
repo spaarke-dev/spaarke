@@ -1,0 +1,45 @@
+# Owner questions — spaarke-rules-engine-r1
+
+> Consolidated 2026-12-08 after Waves 1–3a. Ranked: what blocks work first, then decisions already taken with a working default (confirm or override), then content/legal questions for later. Detail lives in the note named on each row.
+
+## A. Blocking work now
+
+| Id | Question | Blocks | Recommendation | Detail |
+|---|---|---|---|---|
+| U-06 | Sign off the policy-store extension: Docketing domain 100000002, Official scope 100000004, RuleType DocketingSettings 100000022, release columns, reader isolation, `sprk_rulesimulation` (ontology-r1, uac-r2 and ebilling-r1 have reviewed with conditions) | 302, 303 (and through them the executor and simulation) | Approve with the reviewers' conditions as recorded | `notes/policy-store-fit.md` §10 |
+| #3933 | `sprk_event` status and due date already have two writers today. Task 305's own rule says stop and escalate. Choose: fix ownership first (one owner per invariant, ADR-002), or let 305 add the engine route alongside and fix #3933 separately | 305 (engine write invariants) and everything that writes engine Events | Fix ownership inside 305 (ADR-002 Path C) | issue #3933, `notes/block-id-and-field-writes.md` |
+| 005 | Accept the schema gap decisions MS-01..MS-24 from the migration spike (where each gap lands: G1/R4, R5, G10) | 005, then 203 (migrate all jurisdictions) | Accept as proposed | `notes/migration-spike.md` §11 |
+| D-DK-17 / U-02 | Extraction engine = JPS structured outputs over Azure OpenAI; no Content Understanding for R1 | 506, 507, 508 | Yes (probe: 98.3% field accuracy with the type known) | `notes/extraction-probe.md` |
+| U-11 | Calibration gate: R1 = 299 notices at/above 0.999 with zero errors, ≥ 30 per type, no non-notice above; auto-accept later = 598 per type zero errors; confidence = token probability, not the model's self-score | 509 | Yes | `notes/extraction-probe.md` |
+| U-10 | Supply the Excel rules report from the legacy system | 006 | — | task 006 |
+| 015 | OK to push / open a PR in SPAARKE-DATA-CLI for the synthetic IP portfolio (needs onboarding task 002 merged) | 015 | — | task 015 |
+
+## B. Working decisions taken (confirm or override)
+
+| Id | Decision taken | Why | Detail |
+|---|---|---|---|
+| OQ-104-1 | The "excess" notification fiction (late receipt, e.g. EPC R.126(2)) applies **after** the period step; the deemed-notification fiction stays right after the anchor. Validator RV033 relaxed for the excess kind only | RV033 as written gives dates 3 days early (doc 2024-08-28, received 2024-09-07, 6 months: correct 2025-03-03, RV033 chain 2025-02-28); golden case-020 agrees | `notes/task-104-calendars.md` |
+| Tier label | "draft - not counsel-verified" with an ASCII hyphen everywhere (spec, briefs, 419 changed) | Renderer output is ASCII by design | `notes/task-112-explanation.md` |
+| Q-106-1 | A system Action (e.g. Watch lapse) is a `CreateTask` with `EventKind = Task \| SystemAction`, not a tenth intent kind | Keeps the closed set at nine; switching later is small | `notes/task-106-plan-model.md` |
+| Q-106-2 | The intent kind is part of the `intentId` hash | Otherwise a Task and a Notify from one member would share a claim and one would be dropped | same |
+| Q-115-1 | Overlapping signal-map entries that tie on every rule: lowest id returned with **red** trust and alternatives listed | A person must choose; nothing is silently picked | `notes/task-115-signal-map-resolver.md` |
+| Q-115-2..5 | Later edition wins; whole-phrase title match (no containment); codes case-sensitive; filing-type-restricted entries fail closed when the signal names no filing type | Conservative defaults | same |
+| SM-1 | IP type and source no longer separate signal-map entries (null matches any); same code + different effect = RV112 | `SignalInput` documents null as "any" | same |
+| Q-105-1 | No JSON Schema engine in the core (would need an ADR-029 exception); Ajv runs in the content CLI/CI | No new package | `notes/task-105-validator.md` |
+| Q-105-2 | Step order enforced only where it matters (fiction placement, the one offset before other adjustments, roll last) | Strict schema order contradicts a valid example | same |
+| 300 | `sprk_event` confirmation-state options Pending / Confirmed / Corrected / Auto-created / Dismissed (option values are permanent once deployed); optional columns not added | — | `docs/data-model/sprk_event-related-tables.md` |
+| 204 | USPTO calendar covers 2015–2037 (2027+ provisional, statute-derived) because four golden scenarios compute 2029–2037 dates | Otherwise those return OutsideCalendarCoverage | `notes/task-204-calendars-content.md` |
+
+## C. Content and legal questions (needed before the relevant pack, not now)
+
+- **Q-204-1** EPO: CA/D 2/26 (OJ EPO 2026 A27) reportedly deletes Rules 126–128 from 2027-04-01. Should `EPO.R126` stop applying then, and what replaces it? (task 205)
+- **Q-204-3** WIPO 2027–28 lists only Easter days (annual list not yet published), so a roll there can land on an unlisted closure. Keep provisional days, or end WIPO coverage at 2026 so rolls return OutsideCalendarCoverage? Same for EPO 2028 discretionary days.
+- **Q-204-4/5** `recordedAt` conventions (USPTO notice signature date; PCT Newsletter month end); the case-013 `recordedAt` change.
+- **Task 004 counsel questions** (`notes/migration-spike.md` §14): tier close outcome, Section 71, Form 2310 (2 days vs 2 months, MS-12), signal tie-break, trademark signal kind.
+- **Golden cases** 011, 012, 017, 030, 031, 032 (unconfirmed; skipped until confirmed).
+- **Task 103** anniversary semantics (`anniversary.strict` undefined) and months-then-days order for mixed periods.
+- **OQ-110-1..6** static-analysis readings (closure path, creation-time asset dates, terminal members in `firstCompletes`, IP code lists, `ruleOutput` anchors in R1, default severities).
+- **Q-105-3** `action.<name>` = a fact declared by the trigger's Action type only.
+- **CM-1..6** schema gaps (`notes/task-102-content-models.md`): baseDate registration/filing-receipt values, fee type, integer `1.0`, code namespaces.
+- **Earlier:** U-03, U-04, U-05 (trust order, A recommended), U-07, U-08, U-09 (`sprk_blockid`), U-12–U-15, U-17 (ADR-038 KEEP paths for `Spaarke.Rules.Tests` and `Spaarke.Rules.Migration.Tests`), U-19 (OQ-2), U-20, U-21 (assign email for engine Tasks), U-22 (secure aggregate in simulation counts), SV-10 (`authored-draft`), task 008 Q1–Q3, volume Q1–Q6, confirm live `sprk_eventset` = 0 rows.
+- **Security:** the Helios tree has hard-coded credentials at six locations (`notes/review-helios-docketing-2026-12.md` §6.6) — rotate them at the source.
