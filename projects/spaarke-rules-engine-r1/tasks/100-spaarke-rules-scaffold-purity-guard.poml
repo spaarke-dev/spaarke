@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="100" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`Spaarke.Rules` and test project scaffold with purity guard</title>
+    <phase>0 Spikes and sizing (core scaffold)</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New project and ArchTest (modifies code and solution files; touches tests; more than 3 steps).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component scaffold with an explicit precedent (Spaarke.Scheduling) and a named ArchTest pattern (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the shared project `src/server/shared/Spaarke.Rules` (net10.0) and its test project `tests/unit/Spaarke.Rules.Tests`, add both to `Spaarke.sln`, add NodaTime through central package management, and add the purity ArchTest `RulesPurityTests` with a must-fire control (NFR-01).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>Both projects exist and are in `Spaarke.sln`; `Spaarke.Rules` has placeholder namespace files for `Model/`, `Canonical/`, `Dates/`, `Calendars/`, `Validation/`, `Plans/`, `Evaluation/`, `Analysis/`, `Explanation/`, `Timeline/` and `SignalMap/`; NodaTime is referenced via `Directory.Packages.props` at the version recommended by `notes/nodatime-net10.md` (task 007), or the latest stable if 007 has not finished; `tests/Spaarke.ArchTests/RulesPurityTests.cs` fails if `Spaarke.Rules` references a forbidden assembly or API and has a must-fire control proving it; the task notes hold the ADR-038 KEEP-path Path A request.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Spaarke.Rules.csproj, README.md and placeholder namespace files for Model/, Canonical/, Dates/, Calendars/, Validation/, Plans/, Evaluation/, Analysis/, Explanation/, Timeline/, SignalMap/</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Spaarke.Rules.Tests.csproj and ScaffoldTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/RulesPurityTests.cs</file>
+      <file role="modify">Spaarke.sln</file>
+      <file role="modify">Directory.Packages.props (NodaTime)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/Spaarke.Scheduling.csproj and tests/unit/Spaarke.Scheduling.Tests/ (project and test-project precedent)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ (existing NetArchTest guard pattern)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/nodatime-net10.md (task 007; may not exist yet)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="007" status="soft">NodaTime version recommendation; if 007 has not finished, use the latest stable NodaTime.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="project (enforcement ladder, root CLAUDE.md section 16)">Scope: `tests/Spaarke.ArchTests/RulesPurityTests.cs`. It forbids references to `Microsoft.PowerPlatform.Dataverse.*`, `Microsoft.Xrm.*`, `Spaarke.Dataverse`, `Microsoft.AspNetCore.*` and `System.Net.Http`, and uses of `DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`. It ships with a must-fire control (a test-only fixture type that references `DateTime.Now`) and a must-not-fire pass on the clean product assembly.</constraint>
+    <constraint source="ADR-038">Scope: `tests/unit/Spaarke.Rules.Tests`. It is not on the KEEP list: record a Path A request in the task notes citing the `Spaarke.Scheduling.Tests` precedent and raise it to the owner. Do not block on it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>tests/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Create both csproj files following the Scheduling precedent, the placeholder namespace files and `ScaffoldTests.cs`; add both projects to `Spaarke.sln`; add NodaTime to `Directory.Packages.props`.</step>
+    <step order="2">Write `RulesPurityTests.cs` with the must-fire control: a test-only fixture type that references `DateTime.Now`. Prove the guard fires on it, then confirm it passes on the clean product assembly.</step>
+    <step order="3">Build and test: `dotnet build src/server/shared/Spaarke.Rules`, `dotnet test tests/unit/Spaarke.Rules.Tests`, `dotnet test tests/Spaarke.ArchTests --filter RulesPurity`.</step>
+    <step order="4">Write the ADR-038 KEEP-path Path A request in the task notes (cite the `Spaarke.Scheduling.Tests` precedent) and tell the operator.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If NodaTime has a HIGH CVE, STOP and escalate.</trigger>
+    <trigger>If the ArchTests project cannot reference the new assembly without a cycle, STOP and escalate.</trigger>
+    <trigger>If the owner rejects the KEEP-path exception, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>There is no date or rule code today (spec section 1). Closest project: `Spaarke.Scheduling`, which does cron only.</existing>
+    <extension>`Spaarke.Scheduling` is job scheduling; adding legal date rules would break its single responsibility. The BFF cannot host a pure core that the CLI and the migration tool share.</extension>
+    <cost-of-doing-nothing>No host for FR-01..FR-09, and the content CLI (task 200) and migration tool (task 203) cannot share the core.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/</output>
+    <output type="test">tests/Spaarke.ArchTests/RulesPurityTests.cs</output>
+    <output type="config">Spaarke.sln, Directory.Packages.props</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings.</criterion>
+    <criterion testable="true">`dotnet test tests/unit/Spaarke.Rules.Tests` exits 0.</criterion>
+    <criterion testable="true">`dotnet test tests/Spaarke.ArchTests --filter RulesPurity` exits 0.</criterion>
+    <criterion testable="true">Negative: the must-fire control proves the guard detects a `DateTime.Now` reference (the guard fails on the control fixture).</criterion>
+    <criterion testable="true">Both projects are in `Spaarke.sln`.</criterion>
+    <criterion testable="true">NodaTime is referenced through central package management (no version in the csproj).</criterion>
+    <criterion testable="true">The task notes contain the KEEP-path Path A request.</criterion>
+    <criterion testable="true">Negative: no package other than NodaTime was added.</criterion>
+  </acceptance-criteria>
+
+  <notes>ADR-038 Path A request for tests/unit/Spaarke.Rules.Tests is recorded, not blocking.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

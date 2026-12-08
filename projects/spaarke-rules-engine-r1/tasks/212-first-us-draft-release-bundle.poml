@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="212" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>First US draft release bundle (2027.Q1-draft)</title>
+    <phase>1 Phase 1 build</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Builds and records a release from reviewed content; no new code (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W08b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>110, 111, 202, 205, 206, 207, 208, 209</deps>
+    <tags>testing, ci-cd</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build and record the first US release, `2027.Q1-draft`, from the US pack and calendars: clean static analysis (no errors), golden 100%, and release notes giving the rule counts by area and assurance tier, the known gaps and the warnings.</prompt>
+  <role>SPAARKE release engineer. Expert in deterministic release builds. Follow ADRs strictly.</role>
+  <goal>`content/docketing/releases/2027.Q1-draft/manifest.json`, `bundle.json` and `RELEASE-NOTES.md` exist, and the bundle hash is identical across two builds.</goal>
+
+  <context>
+    <background>FR-10, FR-12. The release label contains `draft` and every rule is `migrated-draft`.</background>
+    <relevant-files>
+      <file role="new">content/docketing/releases/2027.Q1-draft/manifest.json</file>
+      <file role="new">content/docketing/releases/2027.Q1-draft/bundle.json</file>
+      <file role="new">content/docketing/releases/2027.Q1-draft/RELEASE-NOTES.md</file>
+      <file role="canonical-reference">src/server/tools/Spaarke.Rules.Cli/Commands/BuildBundleCommand.cs (task 201 builder)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="110" status="pending">Structural checks.</dependency>
+      <dependency task="111" status="pending">Deep checks.</dependency>
+      <dependency task="202" status="pending">Content CI.</dependency>
+      <dependency task="205" status="pending">US PAT pack.</dependency>
+      <dependency task="206" status="pending">US PAT-MAINT pack.</dependency>
+      <dependency task="207" status="pending">US TM pack.</dependency>
+      <dependency task="208" status="pending">US DES pack.</dependency>
+      <dependency task="209" status="pending">US signal map.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-015">Scope: `content/docketing/releases/**`. The release label contains `draft`; every rule is `migrated-draft` and the manifest shows zero `verified` artifacts.</constraint>
+    <constraint source="project">Scope: the release folder. Build with the task 201 builder only; do not hand-edit `bundle.json` or `manifest.json`.</constraint>
+    <constraint source="project">Scope: error findings. Any error-severity analysis finding blocks the release; do not suppress or downgrade a check to pass.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/discovery-2026-12-08.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run CLI validate, analyze and golden on `content/docketing`; stop on any error-severity finding.</step>
+    <step order="2">Build the bundle with `build-bundle` into `releases/2027.Q1-draft/`.</step>
+    <step order="3">Build it a second time and compare the hashes; they must be identical.</step>
+    <step order="4">Write RELEASE-NOTES.md: rule counts by area and assurance tier, every analysis warning and every open gap.</step>
+    <step order="5">Open the PR and confirm the task 202 CI passes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any error-severity finding remains, STOP and escalate.</trigger>
+    <trigger>If the two bundle hashes differ, STOP and escalate (a determinism defect in 201).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 201 builder.</existing>
+    <extension>Not applicable: records a build output; no new code, endpoint, package or column (brief: section 11 n/a).</extension>
+    <cost-of-doing-nothing>There is no importable US release for DEV (task 702).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="content">content/docketing/releases/2027.Q1-draft/manifest.json and bundle.json</output>
+    <output type="docs">content/docketing/releases/2027.Q1-draft/RELEASE-NOTES.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The bundle hash is identical across two builds.</criterion>
+    <criterion testable="true">Negative: the manifest shows zero `verified` artifacts.</criterion>
+    <criterion testable="true">`RELEASE-NOTES.md` lists the counts by area and tier, every analysis warning and every open gap.</criterion>
+    <criterion testable="true">The task 202 CI passes on the PR.</criterion>
+  </acceptance-criteria>
+
+  <notes>The deployed import of this release is task 702.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

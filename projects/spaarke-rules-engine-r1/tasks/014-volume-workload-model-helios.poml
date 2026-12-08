@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Volume workload model with Helios multipliers</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Analysis note only; documentation and sizing arithmetic with no code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Spreadsheet-style derivation from named inputs; derived numbers are labelled, not judged (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the volume model for design section 15.1: the owner reference firm, the Helios multipliers, the Small (about 15k), Mid (about 140k) and Large (300k+) profiles and the derived targets for M1 to M9. Write `notes/volume-model.md` (FR-40, NFR-03).</prompt>
+  <role>SPAARKE capacity analyst. Expert in turning portfolio-size assumptions into row-count and write-volume models with cited sources.</role>
+  <goal>`notes/volume-model.md` with per-profile tables for assets, Actions, open Tasks, closed Tasks and reminder-override rows; docket-build and recalculation write counts per profile; a target for each of M1 to M9 tied to an NFR or design line; and a Helios source citation for every multiplier. The owner reference firm: trademarks 90k/10k/50k/30k, patents 40k/10k/20k/10k, designs 8k/2.5k/2.5k/3k.</goal>
+
+  <context>
+    <background>Spec FR-40, NFR-03; design sections 8.4, 8.5 and 15.1 (the M1-M9 table); `notes/review-helios-docketing-2026-12.md`. Numbers derived from Helios are marked "derived", never "measured". Tasks 015, 016 and 017 use these targets.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/volume-model.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 15.1 (M1-M9 table)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: the whole task. Analysis only: no code; the only new file is the note.</constraint>
+    <constraint source="project (task brief)">Scope: every number from Helios. Mark it "derived" and cite the Helios source; never label it "measured".</constraint>
+    <constraint source="project (spec A1)">Scope: Helios content. Helios engine output is never an expected result; use it only as input for multipliers and names.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Build the per-profile row counts (assets, Actions, Tasks, reminders) from the reference firm and the Helios multipliers.</step>
+    <step order="2">Derive write volumes for a docket build and a release recalculation per profile.</step>
+    <step order="3">Set the M1-M9 targets and tie each to an NFR or design line.</step>
+    <step order="4">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the profiles imply more than 60 million `sprk_event` rows, STOP and raise a storage question to the owner.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/volume-model.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note has per-profile tables for assets, Actions, open Tasks, closed Tasks and reminder-override rows.</criterion>
+    <criterion testable="true">The note has docket-build and recalculation write counts per profile.</criterion>
+    <criterion testable="true">The note has a target for each of M1 to M9, tied to an NFR or design line.</criterion>
+    <criterion testable="true">Every multiplier cites its Helios source.</criterion>
+    <criterion testable="true">Negative: no derived number is labelled "measured".</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (note).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

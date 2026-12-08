@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="202" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Content CI workflow</title>
+    <phase>1 Phase 1 build - content, migration and release</phase>
+    <gate>/conflict-check (ci-workflows hot path)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>CI touches tests and is a hot path; task-create FULL for tasks that modify tests/CI behaviour (CLAUDE.md 8).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W07a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>113, 201</deps>
+    <tags>ci-cd, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a GitHub Actions workflow that runs on changes to `content/docketing/**`, `src/server/shared/Spaarke.Rules/**`, `src/server/tools/Spaarke.Rules.*/**` and `tests/unit/Spaarke.Rules*/**`. In order it runs CLI `validate`, `analyze` and `golden`; then `dotnet test tests/unit/Spaarke.Rules.Tests` including the property and content-mutation suites; then `build-bundle` twice and compares the hashes.</prompt>
+  <role>SPAARKE platform engineer. Expert in GitHub Actions and CI hygiene. Follow ADRs strictly.</role>
+  <goal>`.github/workflows/rules-content-ci.yml` (advisory, path-filtered) and `scripts/ci/rules-content-check.ps1` (same steps, runnable locally) exist, with a recorded run URL.</goal>
+
+  <context>
+    <background>FR-10, NFR-10. The owner policy is "PR + advisory CI": ship the workflow as advisory (not a required check) and do not re-tighten CI without asking. Stryker's full run is too slow for every PR.</background>
+    <relevant-files>
+      <file role="new">.github/workflows/rules-content-ci.yml</file>
+      <file role="new">scripts/ci/rules-content-check.ps1</file>
+      <file role="canonical-reference">.github/workflows/ci-tier1-blocking.yml (structure, runners, caching)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="113" status="pending">Property, metamorphic and mutation suites.</dependency>
+      <dependency task="201" status="pending">`build-bundle` command.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `.github/workflows/**` (hot path). Run `/conflict-check` before the PR. Do not edit any existing workflow; a path-filtered new workflow is cheaper than a tier-1 step.</constraint>
+    <constraint source="project">Scope: required-check status. Ship as advisory, not a required check, and ask the owner before making it required (owner CI policy "PR + advisory CI").</constraint>
+    <constraint source="project">Scope: Stryker. Run the full Stryker mutation run nightly or on `workflow_dispatch` only, never on every PR.</constraint>
+    <constraint source="ADR-028">Scope: the workflow. It needs no secrets; do not add any.</constraint>
+    <constraint source="ADR-038">Scope: tests. The workflow runs existing suites and adds none.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/testing-and-code-quality.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write `scripts/ci/rules-content-check.ps1` with the same steps the workflow runs.</step>
+    <step order="2">Write the workflow, copying structure from ci-tier1-blocking.yml, with the path filter and a scheduled/dispatch Stryker job.</step>
+    <step order="3">Dry-run with `act`, or run on a draft PR; record the run URL in the task notes.</step>
+    <step order="4">Show a deliberate invalid rule failing it on a throwaway branch, then delete that branch.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner wants the workflow required, STOP: that is an owner decision.</trigger>
+    <trigger>If the workflow needs secrets, STOP and escalate (it should not).</trigger>
+    <trigger>If `/conflict-check` reports overlap on `.github/workflows/`, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`.github/workflows/ci-tier1-blocking.yml`.</existing>
+    <extension>A step inside tier-1 would run on every PR and slow unrelated work; a path-filtered workflow is cheaper.</extension>
+    <cost-of-doing-nothing>Content merges unvalidated (FR-10).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/rules-content-ci.yml</output>
+    <output type="code">scripts/ci/rules-content-check.ps1</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The workflow runs on a PR touching `content/docketing/**` and passes on clean content.</criterion>
+    <criterion testable="true">Negative: a PR with a deliberately invalid rule fails the workflow (shown on a throwaway branch, which is then deleted).</criterion>
+    <criterion testable="true">The determinism step compares two bundle hashes.</criterion>
+    <criterion testable="true">Stryker runs only on schedule or dispatch.</criterion>
+    <criterion testable="true">The local script reproduces the CI result.</criterion>
+    <criterion testable="true">Negative: the workflow is not marked as a required check and uses no secrets.</criterion>
+  </acceptance-criteria>
+
+  <notes>Record the run URL and the owner decision on required status in the task notes.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

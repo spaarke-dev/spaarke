@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="109" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`CycleSchedule` evaluator over the 14 Helios parameters</title>
+    <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
+    <gate>startable after 107</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Judgment-heavy: legal-date or exact-analysis semantics where a wrong reading ships a wrong deadline (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the `CycleSchedule` rule-type evaluator over the 14 Helios parameters (review-helios sections 10-12): maintenance-fee windows and renewal cycles, grace periods and surcharges as data, entity-size variance and first-cycle offsets. It emits CreateTask intents for the next cycle and RaiseRenewal intents for the W3 seam (task 405).</prompt>
+  <role>SPAARKE platform developer. Expert in deterministic date-rule evaluation and IP maintenance and renewal cycles. Follow ADRs strictly. Write pure, deterministic C# with NodaTime.</role>
+  <goal>`Evaluation/RuleTypes/CycleScheduleEvaluator.cs` no longer throws and is backed by `Evaluation/Cycles/*.cs`. Tests under `tests/unit/Spaarke.Rules.Tests/Evaluation/Cycles/` exercise all 14 parameters, a US utility patent fee schedule and a US trademark cycle.</goal>
+
+  <context>
+    <background>FR-04, FR-07. Without this evaluator there are no maintenance fees or renewals (FR-04). Every cycle date goes through the 103/104 date library so it is rolled and month-end safe; Helios defects must not be reproduced.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/CycleScheduleEvaluator.cs (the stub left by task 107; no stub throw may remain)</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/Cycles/*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Evaluation/Cycles/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md sections 10-12 (the 14 parameters)</file>
+      <file role="canonical-reference">The 004 cycle drafts (rules 1033 + 1211 and 1234 + 1869) produced by task 004</file>
+      <file role="canonical-reference">IP fact contract 1.2.0, renewal instruction (W3): spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">Evaluator core, DeadlineFamily and the CycleSchedule stub this task fills.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every cycle date this evaluator computes. All dates go through the task 103/104 date library (computed and rolled pair). Do not reproduce Helios defects: no unrolled date and no month-end drift.</constraint>
+    <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
+    <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
+    <constraint source="project">Scope: the same files. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers (FR-01, FR-03).</constraint>
+    <constraint source="ADR-029">Scope: `Spaarke.Rules.csproj`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Follow `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by the ADR tension row 2 ("Spaarke.Rules shared project, Path C"). Do not add any other project to the shared set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read review-helios sections 10-12 and list the 14 parameters; bind each to the schema v1 parameter model from task 102.</step>
+    <step order="2">Implement cycle generation (first-cycle offset, interval, entity-size variance).</step>
+    <step order="3">Implement grace-period and surcharge windows as data (no fee calculation).</step>
+    <step order="4">Emit CreateTask intents for the next cycle and RaiseRenewal intents in the contract 1.2.0 shape.</step>
+    <step order="5">Write tests: one per parameter, plus a US utility patent fixture and a US trademark fixture. Remove the stub throw.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a Helios parameter has no meaning in schema v1, STOP and escalate (record it as a gap for the owner).</trigger>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate; never "fix" the expectation to match the code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The `CycleScheduleEvaluator` stub from task 107 and the `Evaluation/` area.</existing>
+    <extension>Not applicable: this task fills the existing stub and adds no new public surface beyond internal `Evaluation/Cycles` helpers.</extension>
+    <cost-of-doing-nothing>Without it there are no maintenance fees or renewals (FR-04).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/CycleScheduleEvaluator.cs and src/server/shared/Spaarke.Rules/Evaluation/Cycles/*.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Evaluation/Cycles/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a US utility patent fixture, the evaluator yields the 3.5-, 7.5- and 11.5-year fee windows with grace ends, all rolled.</criterion>
+    <criterion testable="true">Given a US trademark fixture, the evaluator yields its section 8/15 and section 9 cycle Tasks.</criterion>
+    <criterion testable="true">The RaiseRenewal intent has the contract 1.2.0 shape.</criterion>
+    <criterion testable="true">Each of the 14 parameters is exercised by at least one test.</criterion>
+    <criterion testable="true">Negative: a cycle date that falls on a closed day is rolled, never emitted unrolled; a month-end anchor does not drift (a test for each).</criterion>
+    <criterion testable="true">No stub throw remains in `CycleScheduleEvaluator.cs` (asserted by a test that evaluates a CycleSchedule rule without an exception).</criterion>
+    <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Parameter semantics come from review-helios 10-12; the 004 drafts are fixtures. Fee amounts are reference data only; fee calculation is out of scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

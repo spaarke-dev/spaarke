@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="106" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Plan model and derivation trace</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 101</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (the evaluator output contract); modifies code files.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component model with a named closed set of intent kinds and a deterministic id rule; no architectural judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>101</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the evaluator output contract: an outcome plan of intents (CreateTask, CloseTask, UpdateField, CreateRecord, CreateFamilyMembers, Notify, EmailDraft, RaiseRenewal, HoldChange), a deterministic `intentId`, the gate (Auto, Confirm, Draft, Manual) and the derivation trace (FR-03, FR-09).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Plans/*.cs` and `tests/unit/Spaarke.Rules.Tests/Plans/`. `intentId` is a hash of (source Action, ruleKey, version, member key), uses no timestamps and no new GUIDs. The derivation trace records the rule, the operator steps and the facts used. The plan has stable canonical JSON.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Plans/*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Plans/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 8.1 and 7.3</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IActionSeam.cs (read only; task 402 maps onto it)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="101" status="pending">The rule model and canonical JSON helpers.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="ADR-039">Scope: `Plans/`. The intent kinds are a closed set; an unknown kind fails to deserialise.</constraint>
+    <constraint source="FR-03">Scope: `intentId`. Use no timestamps and no new GUIDs; the same inputs give the same id across two fresh instances.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the plan, intent and gate model plus the derivation trace.</step>
+    <step order="2">Write `intentId` derivation.</step>
+    <step order="3">Write canonical serialisation of the plan.</step>
+    <step order="4">Write tests, including a table-driven test that every design section 8.1 outcome maps to an intent kind.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If an outcome in design section 8.1 has no intent kind, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`IActionSeam` intents belong to the BFF executor (read only here).</existing>
+    <extension>Not possible: the core cannot reference the BFF; task 402 maps one contract onto the other.</extension>
+    <cost-of-doing-nothing>No pure output contract (FR-03): the evaluator and executor have no shared plan shape.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Plans/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Plans/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The same inputs give the same `intentId` across two fresh instances.</criterion>
+    <criterion testable="true">Different member keys give different ids.</criterion>
+    <criterion testable="true">The canonical JSON of a plan is stable across runs.</criterion>
+    <criterion testable="true">A table-driven test shows every design section 8.1 outcome maps to an intent kind.</criterion>
+    <criterion testable="true">Negative: an unknown intent kind fails to deserialise.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11: IActionSeam is the BFF seam that task 402 maps onto.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

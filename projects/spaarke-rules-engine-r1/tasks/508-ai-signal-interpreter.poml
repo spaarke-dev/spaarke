@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="508" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>AI signal interpreter facade and deterministic checks</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF AI facade whose deterministic post-checks guard the never-green rule; production code, so FULL.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Facade design over the AI execution spine plus a correctness-critical set of post-checks; the brief sets opus.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10d</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>114, 500, 506, 507</deps>
+    <tags>bff-api, ai</tags>
+  </metadata>
+
+  <prompt>Implement IDocketSignalInterpreter as a PublicContracts facade with a Null kill switch. It calls DOCKET-INTERPRET through the AI execution spine for signals the deterministic map leaves unresolved, then runs deterministic post-checks. Any failed check forces red, and the result is never green.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, the Spaarke AI execution spine and PublicContracts facades, and pure deterministic validation code.</role>
+  <goal>IDocketSignalInterpreter, DocketSignalInterpreter and NullDocketSignalInterpreter exist under Services/Ai/PublicContracts/, the pure post-checks exist under Services/Rules/Intake/Interpreter/PostChecks*.cs (quote verbatim in source; code in catalog; dates parse and are in plausible ranges; matched right consistent with the extracted number; projected plan from 114 non-empty), registered in RulesModule.Interpreter.cs behind a flag, and fully unit-tested.</goal>
+
+  <context>
+    <background>FR-33 and NFR-09. Unresolved signals stay manual without this. The interpreter maps to bands: any failed check is red; a fully valid result at the high threshold is yellow at best; green is never produced in R1. Thresholds come from task 509 (this task reads them from configuration). The prompt carries no client identifiers beyond what the notice itself contains.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketSignalInterpreter.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/DocketSignalInterpreter.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullDocketSignalInterpreter.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Interpreter/PostChecks*.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Interpreter.cs (stub created by task 210)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Interpreter/*.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/BriefingAi.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullBriefingAi.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/AnalysisOrchestrationService.cs (the execution spine)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="114" status="pending">Task 114: Projected timeline and possible next steps (pure).</dependency>
+      <dependency task="500" status="pending">Task 500: Candidate Action contract, confirmation gate and dispositions.</dependency>
+      <dependency task="506" status="pending">Task 506: Field extraction service.</dependency>
+      <dependency task="507" status="pending">Task 507: `DOCKET-INTERPRET` JPS Action and Binding definitions.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Post-checks are pure functions (no I/O, no clock) and fully unit-tested, one test per check including the failing case. Scope: Services/Rules/Intake/Interpreter/PostChecks*.cs.</constraint>
+    <constraint source="ADR-043">The AI call goes through the AI execution spine (AnalysisOrchestrationService) and the DOCKET-INTERPRET Action; the closed catalog code list is passed as input. Scope: DocketSignalInterpreter.</constraint>
+    <constraint source="project">Band mapping: any failed post-check yields red; a valid result at or above the high threshold yields yellow at most; the interpreter never returns green. Scope: the result type and mapping.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read BriefingAi.cs, NullBriefingAi.cs and AnalysisOrchestrationService.cs; read the 507 Action definition and the 114 projected-timeline contract.</step>
+    <step order="2">Create IDocketSignalInterpreter and NullDocketSignalInterpreter (returns Unresolved, never throws).</step>
+    <step order="3">Implement DocketSignalInterpreter: call DOCKET-INTERPRET through the spine with the closed catalog list as input.</step>
+    <step order="4">Implement the pure post-checks in PostChecks*.cs: every quote exists verbatim in the source; the code is in the catalog; dates parse and are in plausible ranges; the matched right is consistent with the extracted number; the projected plan from 114 is non-empty.</step>
+    <step order="5">Implement band mapping (failed check = red; valid at the high threshold = yellow; never green).</step>
+    <step order="6">Register in RulesModule.Interpreter.cs behind an ADR-018 flag with the Null implementation when off.</step>
+    <step order="7">Write unit tests with a fake model covering every acceptance case; add a log test showing ids only.</step>
+    <step order="8">Run dotnet build and the Rules tests; measure publish size; run the CVE scan and /conflict-check; record in the task notes.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="10">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the AI execution spine cannot pass a runtime enum (the closed catalog code list) to the Action, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The AI PublicContracts facades and AiClassificationRung, which classifies communications and not docket Actions.</existing>
+    <extension>Not possible: this has a different output contract with mandatory grounding and deterministic post-checks.</extension>
+    <cost-of-doing-nothing>Unresolved signals stay manual (FR-33).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">Not required for build; used only to read configuration when checking flag names</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketSignalInterpreter.cs, DocketSignalInterpreter.cs, NullDocketSignalInterpreter.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Interpreter/PostChecks*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Interpreter/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A fake model returning a quote that is absent from the source yields red.</criterion>
+    <criterion testable="true">A code that is not in the catalog yields red.</criterion>
+    <criterion testable="true">A valid result at the high threshold yields yellow, never green (asserted across all inputs).</criterion>
+    <criterion testable="true">NullDocketSignalInterpreter returns Unresolved.</criterion>
+    <criterion testable="true">With the flag off, no model call is made (asserted on the fake).</criterion>
+    <criterion testable="true">Logs carry ids only (log sink test).</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 508. Thresholds are produced by task 509 and read from configuration; until 509 lands use the defaults the brief names (all red).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

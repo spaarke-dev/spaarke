@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="302" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>ontology sign-off (U-06)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Cross-domain coupling on a policy store shared with another project, with an isolation guarantee and BFF changes (task-create Step 3.5.5, BFF + shared-code triggers).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-domain coupling and isolation: a missed reader leaks Docketing rows into Signals or Billing (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>009</deps>
+    <tags>dataverse, bff-api</tags>
+    <estimated-effort>10-14 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the task 009 agreements: add `RuleDomain.Docketing = 100000002` to both `Services/Signals/RuleDomain.cs` and the control-plane `PolicyRuleDomains.cs` (keep them in step, #2300); add the `sprk_ruleset` Official scope and the release id, version label and content hash columns; add the docketing `RuleType` options; and prove reader isolation: Signals and Billing readers never load Docketing rows.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse policy-store schema and reader isolation tests. Follow ADRs strictly.</role>
+  <goal>A schema script, both domain lists updated with a parity test, filter-only reader changes each with an isolation test and seeding proof, and the updated `sprk_ruleset` data-model doc.</goal>
+
+  <context>
+    <background>FR-13, FR-15. ADR tension rows 3 (D-27/D-63) and 5 (policy store, Path C). `PolicyRuleDomains.cs` exists in the control-plane port (#2300) alongside the BFF `Services/Signals/RuleDomain.cs`; the discovery note saying otherwise is wrong, so update both lists. `Services/Signals/**` is shared with spaarke-ontology-platform-r1.</background>
+    <relevant-files>
+      <file role="new">scripts/rules/Deploy-RulesPolicyStoreSchema.ps1</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/RuleDomain.cs</file>
+      <file role="modify">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/PolicyRuleDomains.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/PolicyScopeResolver.cs and each Signals or Billing reader found by task 009 (domain filter only)</file>
+      <file role="modify">docs/data-model/sprk_ruleset.md</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Signals/ReaderIsolationTests.cs and a RuleDomain parity test asserting the two lists match</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/policy-store-fit.md (task 009); scripts/ebilling/Deploy-EbillingPolicyStoreSchema.ps1 (script to model on)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="009" status="pending">Policy-store fit note and the ontology agreement; the sign-off (U-06) must be recorded there.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `Services/Signals/**`. Shared with spaarke-ontology-platform-r1: run `/conflict-check`, and do not merge before the ontology sign-off (U-06).</constraint>
+    <constraint source="project">Scope: reader changes. Filter-only (a domain filter); a reader that needs more than a filter is an escalation. Each isolation test includes a seeding proof: with the filter removed it fails.</constraint>
+    <constraint source="project">Scope: the two domain lists. `RuleDomain.Docketing = 100000002` in both the BFF `RuleDomain.cs` and the control-plane `PolicyRuleDomains.cs`, with a parity test; never edit only one.</constraint>
+    <constraint source="project">Scope: the schema script. Additive and idempotent with `-WhatIf` and an environment URL parameter, modelled on `scripts/ebilling/Deploy-EbillingPolicyStoreSchema.ps1`. No live apply in this task (tasks 700/701).</constraint>
+    <constraint source="ADR-002">Scope: the policy store. No new store (tension row 5, Path C); extend by a domain, a scope and columns only. No plugins.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR and every file it creates or edits under `src/server/api/Sprk.Bff.Api/**`. Follow `.claude/constraints/bff-extensions.md` (root section 10). Restate the Placement Justification in the PR and task notes. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB total is a hard stop (total must stay &lt;= 60 MB). No new HIGH CVE (`dotnet list package --vulnerable`). Run `/conflict-check` before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI. Registrations go only in this task's own `Infrastructure/DI/RulesModule.{Area}.cs`, the stub that task 210 created. Do not edit another area's `RulesModule.*` file.</constraint>
+    <constraint source="ADR-001">Scope: endpoints. Minimal API in this task's own `Api/Rules/Rules{Area}Endpoints.cs`, with authorization through endpoint filters (ADR-008) and errors as ProblemDetails (ADR-019). Every endpoint requires auth (root section 9).</constraint>
+    <constraint source="ADR-044">Scope: ids and logs. Ids are canonical GUIDs. Logs carry ids only, never rule text, document text or facts with client data (ADR-015).</constraint>
+    <constraint source="ADR-052">Scope: background work. Queue work is an ADR-004 `IJobHandler`; schedules are ADR-036 `IScheduledJob` with `RedisScheduledJobLease`. No hand-rolled `BackgroundService`.</constraint>
+    <constraint source="ADR-002">Scope: Dataverse writes. Writes to `sprk_event` go through the server-side write path that task 305 extends. No plugins; one owner per invariant (`docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`).</constraint>
+    <constraint source="ADR-038">Scope: tests. Under `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/{Area}/` and, for auth, `tests/integration/auth/Rules/` (ADR-038 KEEP paths).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/policy-store-fit.md</file>
+      <file>docs/data-model/sprk_ruleset.md</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Signals/PolicyScopeResolver.cs</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">(prescriptive) Confirm the ontology sign-off is recorded in task 009; if not, STOP.</step>
+    <step order="2">(prescriptive) Add the domain to both lists, with the parity test.</step>
+    <step order="3">(directional) Write the schema script (Official scope option and the three columns: release id, version label, content hash) and docketing RuleType options.</step>
+    <step order="4">(directional) Add the reader filters, each with its isolation test and recorded seeding proof.</step>
+    <step order="5">(directional) Update the data-model doc, then Run `/conflict-check` before the PR and record its result in the task notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the ontology sign-off (U-06) is not recorded in task 009, STOP and escalate.</trigger>
+    <trigger>If a reader needs more than a filter, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap with ontology work, STOP and escalate.</trigger>
+    <trigger>Live DEV change: needs owner OK before executing. This task writes the schema script only; applying it is task 700.</trigger>
+    <trigger>If the publish-size delta is &gt;= +5 MB, or the task needs a new package, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap with an open PR, STOP and escalate.</trigger>
+    <trigger>If the task needs to edit another area's `RulesModule.*` or `Rules*Endpoints` file, or a file owned by another project (hot path, `projects/INDEX.md`), STOP and ask.</trigger>
+    <trigger>If a change touches auth, secrets or tenant isolation beyond what the brief names, STOP and escalate (CLAUDE.md section 6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The policy store, its domains and scopes.</existing>
+    <extension>Yes: extended by a domain, a scope and columns; no new store (tension row 5, Path C).</extension>
+    <cost-of-doing-nothing>There is no place for the Official release, and Docketing rows would leak into Signals and Billing.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/rules/Deploy-RulesPolicyStoreSchema.ps1</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Signals/RuleDomain.cs, PolicyScopeResolver.cs and the reader filters</output>
+    <output type="code">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/PolicyRuleDomains.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Signals/ReaderIsolationTests.cs and the parity test</output>
+    <output type="docs">docs/data-model/sprk_ruleset.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both lists define Docketing = 100000002, and the parity test passes.</criterion>
+    <criterion testable="true">Negative: removing Docketing from one list fails the parity test (seeding proof recorded).</criterion>
+    <criterion testable="true">Negative: each Signals and Billing reader returns no Docketing rows when Docketing rows are seeded.</criterion>
+    <criterion testable="true">Negative: each isolation test fails when its filter is removed (seeding proof recorded).</criterion>
+    <criterion testable="true">The schema script's `-WhatIf` lists the Official scope option and the three columns.</criterion>
+    <criterion testable="true">The existing Signals and Billing tests still pass.</criterion>
+    <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
+  </acceptance-criteria>
+
+  <notes>Do not merge before the U-06 ontology sign-off. Note: the discovery note claiming PolicyRuleDomains.cs does not exist is wrong; it does exist (#2300).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

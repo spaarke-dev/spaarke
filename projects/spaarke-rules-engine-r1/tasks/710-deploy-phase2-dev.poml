@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="710" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Deploy Phase 2 to DEV (JPS rows, flags, extraction resource, BFF, Console)</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>owner OK; CU resource if chosen</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of merged code and content in several parts; no new code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fixed ordered procedure through existing skills with explicit per-part owner approvals.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W17</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Multiple ordered live DEV changes including an Azure resource; must run alone.</parallel-reason>
+    <deps>505, 506, 507, 508, 509, 510, 511, 512, 513, 705</deps>
+    <tags>deploy, azure, ai</tags>
+  </metadata>
+
+  <prompt>Deploy Phase 2: the DOCKET-INTERPRET JPS rows (507) through the JPS deploy path; the Content Understanding resource if D-DK-17 chose it (azure-deploy, owner approval); the Phase 2 BFF (505, 506, 508, 510, 511, 513) through the uac-r2 gate; the interpreter thresholds (509) with feature flags initially off; and the Console updates. Then turn the flags on in order: extraction, interpreter, detector.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke deployment (JPS deploy path, azure-deploy, the uac-r2 BFF gate) and live verification.</role>
+  <goal>Each part's owner OK is recorded; the JPS rows are present; the BFF read-back passes; the flag toggles take effect (flag off falls back to the Null implementation); no green candidate exists after the deployment; all recorded in notes/deploy-710-phase2.md.</goal>
+
+  <context>
+    <background>FR-31 to FR-36. D-DK-17 decides whether a Content Understanding resource is needed; creating it needs the owner's approval and a cost check. Deploy flags off first, then enable one at a time and demonstrate the kill switch by turning one off and back on.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/jps-action-create/SKILL.md and docs/guides/JPS-AUTHORING-GUIDE.md (JPS deploy path)</file>
+      <file role="canonical-reference">.claude/skills/azure-deploy/SKILL.md</file>
+      <file role="canonical-reference">scripts/Test-BffDevDeployReadback.ps1</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/extraction-probe.md (D-DK-17)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="505" status="pending">Task 505: PR #3907 collides on `CommunicationService.cs`.</dependency>
+      <dependency task="506" status="pending">Task 506: Field extraction service.</dependency>
+      <dependency task="507" status="pending">Task 507: `DOCKET-INTERPRET` JPS Action and Binding definitions.</dependency>
+      <dependency task="508" status="pending">Task 508: AI signal interpreter facade and deterministic checks.</dependency>
+      <dependency task="509" status="pending">Task 509: Interpreter calibration and eval gate.</dependency>
+      <dependency task="510" status="pending">Task 510: Dual-path verification.</dependency>
+      <dependency task="511" status="pending">Task 511: Docketing intake harness.</dependency>
+      <dependency task="512" status="pending">Task 512: Top-10 jurisdiction signal-map coverage (draft content).</dependency>
+      <dependency task="513" status="pending">Task 513: Intake coverage and KPI reporting.</dependency>
+      <dependency task="705" status="pending">Task 705: Phase 1 DEV verification and demo.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: ask for the owner's yes for each part separately: the Content Understanding resource, the JPS rows, the BFF deploy request and each flag. One yes covers one part. Scope: all parts.</constraint>
+    <constraint source="project">Scope: feature flags are deployed off and turned on one at a time in the order extraction, interpreter, detector. Scope: flag configuration.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/guides/JPS-AUTHORING-GUIDE.md</file>
+      <file>.claude/constraints/ai.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State each part that will change (resource, JPS rows, BFF, flags, Console) and wait for the owner's yes for each part in chat.</step>
+    <step order="2">If D-DK-17 chose Content Understanding, deploy the resource through azure-deploy (what-if shown first) after the owner approves it and its cost; otherwise record that none is needed.</step>
+    <step order="3">Deploy the DOCKET-INTERPRET JPS rows through the JPS deploy path and read them back.</step>
+    <step order="4">Send the Phase 2 BFF deploy request (master SHA with 505, 506, 508, 510, 511, 513) to the uac-r2 gate session via /bff-deploy; record the reference; run the read-back with the 509 thresholds and all flags off.</step>
+    <step order="5">Deploy the Console updates through the SpaarkeAi deploy path.</step>
+    <step order="6">Turn the flags on one at a time in the order extraction, interpreter, detector; observe the kill switch by turning one off and back on; confirm flag off falls back to the Null implementation.</step>
+    <step order="7">Confirm no green candidate exists after the deployment. Run context-handoff and record in notes/deploy-710-phase2.md.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the Content Understanding resource cost is above budget, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If any read-back fails, STOP and escalate.</trigger>
+    <trigger>If a green candidate appears, STOP, leave the evidence, and escalate; R1 never produces green.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="az">azure-deploy for the resource (what-if first) and flag settings</tool>
+    <tool name="SendMessage">BFF deploy request to the uac-r2 gate session</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-710-phase2.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each part's owner OK is recorded.</criterion>
+    <criterion testable="true">The JPS rows are present on DEV.</criterion>
+    <criterion testable="true">The BFF read-back passes.</criterion>
+    <criterion testable="true">The flag toggles take effect: flag off falls back to the Null implementation.</criterion>
+    <criterion testable="true">Negative: no green candidate exists after the deployment.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 710. The notes file path is derived.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

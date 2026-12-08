@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="110" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Static analysis I: structural, code and reference checks</title>
+    <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal transcription against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W04a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>102, 105</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the first family of static-analysis checks to `Spaarke.Rules`: unreachable rules, unknown and unused catalog codes, signal-map entries that point at unknown Action codes, Tasks with no closure path, and IP stage and closed-reason codes missing from the catalog (IP OQ-9 extends FR-08 to these).</prompt>
+  <role>SPAARKE platform developer. Expert in static analysis over typed rule models. Follow ADRs strictly. Write pure, deterministic C# with NodaTime.</role>
+  <goal>`Analysis/StructuralChecks*.cs` and `Analysis/AnalysisReport.cs` exist with stable `SA1xx` check ids, a default severity per check (overridable by settings) and tests with must-fire and must-not-fire fixtures for every check.</goal>
+
+  <context>
+    <background>FR-06, FR-08. The report is consumed by the CLI `analyze` command (task 200) and by CI. Design 13.3.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Analysis/StructuralChecks*.cs</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Analysis/AnalysisReport.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Analysis/Structural/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 13.3 (check catalogue)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/ validator from task 105 (finding and pointer shape to copy)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="102" status="pending">Catalog, signal-map entry and parameter models.</dependency>
+      <dependency task="105" status="pending">Validator whose finding and pointer shape the report reuses.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every check in `Analysis/`. Check ids are stable (`SA1xx`) and never reused. Each check has a default severity that settings can override.</constraint>
+    <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
+    <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
+    <constraint source="project">Scope: the same files. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers (FR-01, FR-03).</constraint>
+    <constraint source="ADR-029">Scope: `Spaarke.Rules.csproj`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Follow `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by the ADR tension row 2 ("Spaarke.Rules shared project, Path C"). Do not add any other project to the shared set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Define `AnalysisReport` (check id, severity, rule key, pointer, message) and the severity-override seam.</step>
+    <step order="2">Implement one check at a time, each with its own must-fire and must-not-fire fixtures.</step>
+    <step order="3">Add a clean-set test that produces an empty report.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the IP stage code list is unpublished (OQ-9), use the task 011 fixture list and note it in the task notes; do not STOP.</trigger>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate; never "fix" the expectation to match the code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>None in the core: `CourtEFilingDetector` and the validator (105) check other things.</existing>
+    <extension>Not applicable: the validator checks one rule in isolation, these checks span the rule set and the catalog.</extension>
+    <cost-of-doing-nothing>FR-08 is unmet without it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Analysis/StructuralChecks*.cs and Analysis/AnalysisReport.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Analysis/Structural/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every check has at least one must-fire and one must-not-fire fixture.</criterion>
+    <criterion testable="true">The report gives the check id, severity, rule key and pointer for every finding.</criterion>
+    <criterion testable="true">A clean rule set produces an empty report.</criterion>
+    <criterion testable="true">Negative: a signal-map entry that points at an unknown Action code is reported (not ignored); an unused catalog code is reported with its own check id.</criterion>
+    <criterion testable="true">Negative: overriding a check severity through settings changes only that check; an unknown check id in settings is rejected, not silently ignored.</criterion>
+    <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Run each check against the migrated drafts only after 203; use fixtures here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

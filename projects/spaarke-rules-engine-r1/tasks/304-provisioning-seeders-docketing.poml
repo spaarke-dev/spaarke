@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="304" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Provisioning seeders include Docketing</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>startable after 302</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies a shared control-plane seed handler and its tests; FULL because tests are modified (CLAUDE.md 8).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W04c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>302</deps>
+    <tags>backend, config</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the control-plane app-config seed include the Docketing domain and the default docketing settings, so that a newly provisioned customer environment gets them.</prompt>
+  <role>SPAARKE platform developer. Expert in the provisioning control-plane seed handlers.</role>
+  <goal>The seed handler in `Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` seeds the Docketing domain and the default settings idempotently, with passing tests.</goal>
+
+  <context>
+    <background>FR-15. No live provisioning run is performed. Coordinate with customer-provisioning-orchestration-r1 through `/conflict-check`.</background>
+    <relevant-files>
+      <file role="modify">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/* (the seed handler that consumes PolicyRuleDomains) and its tests</file>
+      <file role="canonical-reference">The existing Ontology and Billing seeds in the same folder; content/docketing/settings/default-settings.json (task 303)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="302" status="pending">Docketing domain in PolicyRuleDomains and the policy-store schema.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: provisioning. No live provisioning run and no live DEV change; seeding is exercised by unit tests only.</constraint>
+    <constraint source="project">Scope: the seed handler. Edit only the Docketing and default-settings seed entries and their tests; coordinate with customer-provisioning-orchestration-r1 through `/conflict-check`.</constraint>
+    <constraint source="ADR-002">Scope: seeding. Idempotent: seeding twice creates no duplicate rows.</constraint>
+    <constraint source="ADR-038">Scope: tests. Add tests next to the existing control-plane seed tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the existing Ontology and Billing seeds and their tests.</step>
+    <step order="2">Add the Docketing seed entries and the default-settings seed.</step>
+    <step order="3">Add tests (seeded, and idempotent on a second run), then Run `/conflict-check` before the PR and record its result in the task notes.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the seed handler is owned by an active provisioning task, STOP and escalate (coordinate through `/conflict-check`).</trigger>
+    <trigger>If seeding needs a Key Vault secret or credential change, STOP and escalate (root CLAUDE.md section 9).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/*</output>
+    <output type="test">Sprk.Provisioning.ControlPlane control-plane seed tests (next to the existing seed tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The seed tests show the Docketing domain and the default settings are seeded.</criterion>
+    <criterion testable="true">Seeding twice is idempotent (no duplicate rows).</criterion>
+    <criterion testable="true">Negative: a customer seed without Docketing enabled in the request still seeds other domains unchanged (existing Ontology and Billing seed tests stay green).</criterion>
+    <criterion testable="true">The control-plane tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Extends an existing seed; no new surface, so no justification block.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

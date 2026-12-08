@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Block-id decision and field-write inventory</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable; owner picks trust order (U-05)</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Analysis note only; inventory with no code changes.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Grep-based inventory of field writers with a defined output table; the owner decides the trust order (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, fields</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Decide between the existing `sprk_EventSet` and a block-id column on `sprk_event` (U-09), and inventory every field an engine outcome may write (`UpdateField`) with its current writers and a proposed allow-list and trust order (U-05). Write `notes/block-id-and-field-writes.md` (FR-05, FR-17, FR-40).</prompt>
+  <role>SPAARKE Dataverse analyst. Expert in tracing attribute writers through C# code and solution XML, and in spotting ADR-002 one-owner violations.</role>
+  <goal>`notes/block-id-and-field-writes.md` with a block-id recommendation and reasons (and U-09 status), a field table (field, entity, current writers as file:line, proposed allowed yes/no, trust rank), an owner question for the U-05 trust order, and any multi-owner field listed as a pre-existing defect.</goal>
+
+  <context>
+    <background>Spec FR-05, FR-17, FR-40; design sections 5.2, 8.1 and 14.1. The owner decides the trust order (manual values win). Tasks 300, 404 and 413 use this result.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md</file>
+      <file role="canonical-reference">src/solutions/*/Entities/sprk_EventSet/ (find with Glob)</file>
+      <file role="canonical-reference">docs/data-model/sprk_event-related-tables.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/ (RecordCreationService mapping, FieldMapping/CreateTimeFieldMapping)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: the whole task. Analysis only: no code, schema or solution changes; the only new file is the note.</constraint>
+    <constraint source="project (task brief)">Scope: field writers. Every writer is found in code (Grep each attribute name), not assumed; cite file:line.</constraint>
+    <constraint source="ADR-002">Scope: multi-owner fields. A field with more than one server-side owner is a pre-existing one-owner violation: list it as a defect and report it to the operator; do not fix it here.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Compare the `sprk_EventSet` shape with the block needs of design section 8.1.</step>
+    <step order="2">List the candidate fields and Grep each one for its writers.</step>
+    <step order="3">Propose an allow-list and trust order.</step>
+    <step order="4">Write the owner question for the trust order (U-05).</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a field has more than one server-side owner today, STOP the proposal for that field, list it as a pre-existing defect and tell the operator.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note makes a block-id recommendation with reasons and states the U-09 status.</criterion>
+    <criterion testable="true">The note holds a field table: field, entity, current writers (file:line), proposed allowed (yes/no) and trust rank.</criterion>
+    <criterion testable="true">The note holds an owner question for U-05.</criterion>
+    <criterion testable="true">Negative: any multi-owner field is listed as a defect and none is silently allowed.</criterion>
+    <criterion testable="true">Negative: no file other than the note and TASK-INDEX.md is changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (note).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

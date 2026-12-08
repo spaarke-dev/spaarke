@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="513" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Intake coverage and KPI reporting</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New authenticated admin BFF endpoint over aggregates; FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Query and endpoint work that copies the task 419 report pattern; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>501, 509</deps>
+    <tags>bff-api, endpoints</tags>
+  </metadata>
+
+  <prompt>Add GET /api/rules/intake/metrics (admin only), which reports the share of Actions arriving by each channel, the auto-candidate rate, the confirm, correct and dismiss rates per Action type and band, time-to-docket, and interpreter precision from the corrections.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, endpoint-filter authorization and Dataverse aggregate queries.</role>
+  <goal>GET /api/rules/intake/metrics exists in Api/Rules/RulesIntakeMetricsEndpoints.cs backed by Services/Rules/Intake/Metrics/*.cs, admin-authorized, returning aggregates only (no candidate content), registered in RulesModule.IntakeMetrics.cs, with tests whose fixture counts match.</goal>
+
+  <context>
+    <background>FR-29, FR-33. The KPIs in the spec cannot be measured without it. Queries must stay within the M6 budget measured in Phase 0 (volume-sizing note).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Metrics/*.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Rules/RulesIntakeMetricsEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.IntakeMetrics.cs (stub created by task 210)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeMetrics/*.cs</file>
+      <file role="canonical-reference">The task 419 reporting-by-version endpoint (Api/Rules/RulesProvenanceEndpoints.cs or the path in the 419 outputs)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/volume-sizing.md (M6 budget)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="501" status="pending">Task 501: Review-queue backend and labelled examples.</dependency>
+      <dependency task="509" status="pending">Task 509: Interpreter calibration and eval gate.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">Admin authorization uses the docketing policy-store admin marker (ADR-008, ADR-019, NFR-12) through an endpoint filter; the response contains aggregates only and never candidate content, source text or client identifiers. Scope: RulesIntakeMetricsEndpoints.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 419 report endpoint and service as the reference; read the 501 candidate and disposition model and the 509 interpreter thresholds file.</step>
+    <step order="2">Implement the aggregate queries: share by channel, auto-candidate rate, confirm/correct/dismiss rates per Action type and band, time-to-docket, interpreter precision from corrections.</step>
+    <step order="3">Create RulesIntakeMetricsEndpoints.cs with GET /api/rules/intake/metrics, admin filter, ProblemDetails errors; register in RulesModule.IntakeMetrics.cs.</step>
+    <step order="4">Write tests: fixture counts match; non-admin gets 403; unauthenticated gets 401; the response contains no candidate content.</step>
+    <step order="5">Check the queries against the M6 budget; run dotnet build and the Rules tests; measure publish size; run the CVE scan and /conflict-check; record in the task notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the aggregate queries exceed the M6 budget, STOP and escalate per CLAUDE.md section 6 with the measurement.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>None for intake KPIs; the 419 report endpoint is the pattern copied but covers rule versions, not intake.</existing>
+    <extension>Not extendable: different data (candidates and dispositions) and audience.</extension>
+    <cost-of-doing-nothing>The spec's intake KPIs (FR-29, FR-33) cannot be measured.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Rules/RulesIntakeMetricsEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Metrics/*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeMetrics/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The fixture counts and rates match the expected values.</criterion>
+    <criterion testable="true">A non-admin caller gets 403.</criterion>
+    <criterion testable="true">Negative: an unauthenticated caller gets 401.</criterion>
+    <criterion testable="true">No candidate content (text, extracted values, client identifiers) is returned.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 513. Aggregates only; admin auth.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

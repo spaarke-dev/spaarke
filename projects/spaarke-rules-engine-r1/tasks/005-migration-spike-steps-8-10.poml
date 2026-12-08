@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="005" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Migration spike steps 8-10: gap decisions, coverage, regression, note</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>owner accepts schema gap decisions (schema v1 gate)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Mostly analysis plus one small report class; creates new files (check outputs) and carries explicit constraints.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Gap decisions are legal and design judgment, and the task closes the schema v1 gate (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>002, 004</deps>
+    <tags>migration</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the migration spike: propose decisions for gaps G1, G2, G9, G10, G11, R4 and R5 (step 8), measure coverage within +/-5% of review section Q10 (step 9), run the 2020-10-02 regression case (step 10), and finish `notes/migration-spike.md` with a schema v1 acceptance request to the owner (FR-11, FR-40).</prompt>
+  <role>SPAARKE rules-engine analyst. Expert in coverage measurement and in writing decision requests that give options plus a recommendation.</role>
+  <goal>`Reports/CoverageReport.cs` (with tests) in the 003 tool; `content/docketing/migration/reports/coverage.json` and `regression-2020-10-02.json`; a final `notes/migration-spike.md`; gap decisions (marked `proposed`) in `notes/schema-v1.md`; schema files changed only where a gap decision requires it. The note ends with the owner acceptance request as a Human Input Required block.</goal>
+
+  <context>
+    <background>Spec FR-11, FR-40; legacy review section 4 steps 8-10 and section Q10; the 002 regression case. This is the schema v1 gate: the owner accepts or amends. Gap decisions stay `proposed` until the owner says yes.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Migration/Reports/CoverageReport.cs and its tests under tests/unit/Spaarke.Rules.Migration.Tests/Reports/</file>
+      <file role="output">content/docketing/migration/reports/coverage.json, regression-2020-10-02.json</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/migration-spike.md (final)</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/schema-v1.md (gap decisions)</file>
+      <file role="modify">content/docketing/schema/*.json (only if a gap decision requires it)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md section 4 steps 8-10 and section Q10</file>
+      <file role="canonical-reference">content/docketing/golden/date-edge-cases/ (the 2020-10-02 regression case from task 002)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">The golden corpus, including the 2020-10-02 regression case.</dependency>
+      <dependency task="004" status="pending">The spike drafts under content/docketing/drafts/spike/ and the gap list.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="project (owner gate)">Scope: gap decisions in `notes/schema-v1.md`. They are proposals until the owner accepts them: mark each `proposed`, and change it to `accepted` only after the owner yes in chat.</constraint>
+    <constraint source="FR-01">Scope: `content/docketing/schema/*.json`. No schema file changes without a matching gap decision entry.</constraint>
+    <constraint source="ADR-038">Scope: tests for `CoverageReport`. They go in `tests/unit/Spaarke.Rules.Migration.Tests/Reports/`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/migration-spike.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1" mode="directional">Draft each gap decision (G1, G2, G9, G10, G11, R4, R5) with the options and a recommendation.</step>
+    <step order="2" mode="directional">Compute coverage by jurisdiction, IP type and rule kind (`CoverageReport`).</step>
+    <step order="3">Compare the coverage with review section Q10 and flag any bucket outside +/-5% with a reason.</step>
+    <step order="4">Run the 2020-10-02 regression case through the assembled drafts by hand-trace or a scripted check, and record expected, actual and pass/fail in `regression-2020-10-02.json`.</step>
+    <step order="5">Write the owner acceptance request at the end of the note as a Human Input Required block (situation, options, recommendation).</step>
+    <step order="6">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If coverage is outside +/-5% in any bucket and no reason explains it, STOP and escalate to the owner.</trigger>
+    <trigger>If the regression case fails, STOP and escalate: do not change the expectation.</trigger>
+    <trigger>This task is the schema v1 gate: the owner accepts or amends the gap decisions; do not mark any decision `accepted` without the owner yes.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Extends the task 003 tool (Reports area). reuse-scan: no coverage reporter exists elsewhere in the repo.</existing>
+    <extension>Yes: a new `Reports/` area inside the existing Spaarke.Rules.Migration project, not a new project.</extension>
+    <cost-of-doing-nothing>Without it FR-11 coverage targets are unmeasured and the schema v1 gate has no evidence.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Migration/Reports/CoverageReport.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Migration.Tests/Reports/</output>
+    <output type="report">content/docketing/migration/reports/coverage.json, regression-2020-10-02.json</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/migration-spike.md, notes/schema-v1.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">All seven gap ids (G1, G2, G9, G10, G11, R4, R5) have a decision entry with options and a recommendation, each marked `proposed`.</criterion>
+    <criterion testable="true">`coverage.json` exists, and every bucket is either within +/-5% of review section Q10 or flagged with a reason.</criterion>
+    <criterion testable="true">`regression-2020-10-02.json` records the expected and actual dates and a pass or fail.</criterion>
+    <criterion testable="true">The note ends with the owner acceptance request.</criterion>
+    <criterion testable="true">Negative: no schema file changed without a matching gap decision.</criterion>
+    <criterion testable="true">Negative: no gap decision is marked `accepted` without a recorded owner yes.</criterion>
+    <criterion testable="true">The task 003 and 004 acceptance commands still pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Schema v1 gate: owner accepts or amends. Extends the 003 tool.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

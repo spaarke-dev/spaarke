@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="102" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Action/Task type catalog, signal-map entry and parameter models</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 001 and 100</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (typed models and loaders); modifies code files.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component code with the three schemas as explicit references; no architectural judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 100</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement typed models and loaders for the Action/Task type catalog, signal-map entries and parameter sets (FR-06, FR-07, FR-29).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Model/Catalog*.cs`, `Model/SignalMap*.cs` and `Model/Parameters*.cs` with loaders that return diagnostics, and matching tests under `tests/unit/Spaarke.Rules.Tests/Model/`. The catalog holds codes, completion outcomes, IP stage and closed-reason codes. A signal-map entry holds office, code, form, title phrase, number pattern, and the target Action code with its precedence. Parameter sets hold office fees, period tables and the 14 CycleSchedule parameters as typed members.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Model/Catalog*.cs, SignalMap*.cs, Parameters*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Model/ (catalog, signal-map and parameter tests)</file>
+      <file role="canonical-reference">content/docketing/schema/catalog.schema.json, signal-map.schema.json, parameters.schema.json (task 001)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 6.5, 6.7, 8.1, 9.0</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionCatalog.cs (a different concept; read only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">The catalog, signal-map and parameter schemas and examples.</dependency>
+      <dependency task="100" status="pending">The Spaarke.Rules and test projects.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="project (design section 6.7)">Scope: catalog loading. Codes are case-sensitive ordinal strings, and a duplicate code is a load error with a diagnostic (code and location).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the catalog, signal-map and parameter models.</step>
+    <step order="2">Write the loaders with diagnostics (duplicate code, unknown precedence kind).</step>
+    <step order="3">Write tests: every valid 001 example loads; duplicates and unknown precedence kinds fail with the stated diagnostics; all 14 CycleSchedule parameters are typed members.</step>
+    <step order="4">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If the catalog needs a code namespace that the schema lacks, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`Services/Signals/Actions/DecisionActionCatalog.cs` is the Decide-lane catalog of decision actions: a different concept (task 410 reuses it). No Action/Task type catalog exists.</existing>
+    <extension>Not possible: the core must be pure and cannot reference the BFF.</extension>
+    <cost-of-doing-nothing>No identity by code (FR-06): rules, signal maps and parameters cannot be loaded.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Model/ (Catalog, SignalMap, Parameters)</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Model/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every valid 001 catalog, signal-map and parameter example loads.</criterion>
+    <criterion testable="true">Negative: a duplicate code yields a diagnostic with the code and its location.</criterion>
+    <criterion testable="true">Negative: an unknown precedence kind fails to load.</criterion>
+    <criterion testable="true">All 14 CycleSchedule parameters are typed members.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11: reuse DecisionActionCatalog is for task 410, not here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

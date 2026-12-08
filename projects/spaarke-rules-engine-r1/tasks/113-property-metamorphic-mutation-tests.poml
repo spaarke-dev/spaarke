@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="113" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Property, metamorphic and mutation test suites</title>
+    <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Judgment-heavy: legal-date or exact-analysis semantics where a wrong reading ships a wrong deadline (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W06a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107, 109</deps>
+    <tags>testing, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add three suites to the core: property tests (anchor monotonicity, roll idempotence, earliestOf &lt;= latestOf and similar), metamorphic tests (shifting all facts shifts the outputs; adding an unrelated rule changes nothing) and content-mutation tests (every one-unit offset mutation is caught). Make them runnable by the content CI in task 202.</prompt>
+  <role>SPAARKE platform developer. Expert in property-based, metamorphic and mutation testing for .NET. Follow ADRs strictly. Write pure, deterministic C# with NodaTime.</role>
+  <goal>`tests/unit/Spaarke.Rules.Tests/Properties/`, `Metamorphic/`, `Mutation/ContentMutationTests.cs` and `stryker-config.json` exist, with a recorded Stryker baseline score.</goal>
+
+  <context>
+    <background>FR-03, NFR-10. Design 13.2. The 002 golden corpus is the reference for expected behaviour.</background>
+    <relevant-files>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Properties/</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Metamorphic/</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Mutation/ContentMutationTests.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/stryker-config.json (Stryker.NET as a dotnet tool)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 13.2; the task 002 golden corpus</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">Evaluator core.</dependency>
+      <dependency task="109" status="pending">CycleSchedule evaluator.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the mutation suite. Mutation is in-memory only and never writes to `content/`.</constraint>
+    <constraint source="ADR-029">Scope: `Directory.Packages.props` and the test project. Use FsCheck or CsCheck only if one is already in `Directory.Packages.props`; otherwise STOP and escalate (do not add a test library on your own).</constraint>
+    <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
+    <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
+    <constraint source="project">Scope: the same files. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers (FR-01, FR-03).</constraint>
+    <constraint source="ADR-029">Scope: `Spaarke.Rules.csproj`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Follow `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by the ADR tension row 2 ("Spaarke.Rules shared project, Path C"). Do not add any other project to the shared set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write at least 10 properties.</step>
+    <step order="2">Write at least 5 metamorphic relations.</step>
+    <step order="3">Write the content-mutation test over the golden-covered rules.</step>
+    <step order="4">Add the Stryker config and record the baseline score in the task notes.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a test library must be added, STOP and escalate.</trigger>
+    <trigger>If a surviving mutation shows a missing golden case, add it to the corpus with a source or list it for the owner; do not weaken the test.</trigger>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate; never "fix" the expectation to match the code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The 002 golden corpus and the existing unit tests.</existing>
+    <extension>Not applicable: tests only.</extension>
+    <cost-of-doing-nothing>Without these suites a one-unit offset error in content can ship undetected (NFR-10).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Properties/, Metamorphic/ and Mutation/ContentMutationTests.cs</output>
+    <output type="config">tests/unit/Spaarke.Rules.Tests/stryker-config.json</output>
+    <output type="docs">Stryker baseline score in the task notes</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">At least 10 properties and 5 metamorphic relations pass.</criterion>
+    <criterion testable="true">The content-mutation test reports 0 survivors over the golden-covered rules.</criterion>
+    <criterion testable="true">The Stryker baseline score is recorded in the task notes.</criterion>
+    <criterion testable="true">Negative: a deliberately injected one-unit offset in a test copy of a rule is caught by the mutation suite (seeding proof recorded), and no file under `content/` is modified by the suite.</criterion>
+    <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Stryker full run is slow: it runs on schedule or dispatch only in task 202.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

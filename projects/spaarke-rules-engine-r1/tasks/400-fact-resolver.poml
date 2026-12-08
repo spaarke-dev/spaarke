@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="400" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Fact resolver (IP read-model adapter and fixture reader)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after 011 and 107; live IP adapter waits for IP 061</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api (new BFF service surface) and the task depends on a cross-project seam (IP facts service) with a security test.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single component with an explicit canonical reference (the PublicContracts seam style) and an IP contract to code against; no cross-cutting change.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 107</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement IFactResolver in the BFF. It returns the engine facts for a right, an Action and a family in IP fact contract 1.2.0 shape, through two implementations: an IP read-model adapter over the IP module&apos;s facts service (in-process, behind the seam IP 061 exposes for GET /api/ip/rights/{id}/facts) and a fixture reader over content/docketing/golden/facts/. Facts are snapshotted per evaluation; unknown nulls are reported, never defaulted.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Facts/ holds IFactResolver, IpFactResolver, FixtureFactResolver and FactSnapshot, with unit and security tests; the IP adapter sits behind an ADR-018 feature flag that defaults to the fixture reader; no DI registration is added here (task 401 registers the resolver in RulesModule.Evaluation.cs).</goal>
+
+  <context>
+    <background>FR-03 and FR-18. The evaluator has no input without facts. The IP module owns the facts read (IP 061); the engine consumes it and does not re-implement it. Transport follows IP OQ-1; until it is decided, code against an interface and keep the IP adapter behind a flag. Facts are read with the caller&apos;s identity so the IP module&apos;s record security applies. Contract 1.2.0 (projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md) sections 2 to 8 define the shape and null semantics; projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md (task 011) records the alignment.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Facts/IFactResolver.cs, IpFactResolver.cs, FixtureFactResolver.cs, FactSnapshot.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Facts/</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md (sections 2 to 8, version 1.2.0)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ (seam style to copy)</file>
+      <file role="canonical-reference">content/docketing/golden/facts/ (011 fixtures)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">The 1.2.0 IP fact fixtures and the alignment note.</dependency>
+      <dependency task="107" status="pending">The evaluator core, which defines the fact inputs the snapshot must satisfy.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.F.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/F/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-018">Scope: the IP adapter. It is behind a feature flag that defaults to the fixture reader. With the flag off the IP adapter is never called.</constraint>
+    <constraint source="ADR-003">Scope: IpFactResolver. Facts are read with the caller&apos;s identity so the IP module&apos;s record security applies; a right the caller cannot read returns not found and leaks nothing (no existence signal, no partial facts).</constraint>
+    <constraint source="project">Scope: FactSnapshot null semantics. A field the contract marks unknown is reported as unknown in the snapshot&apos;s diagnostics; it is never replaced by a default value.</constraint>
+    <constraint source="project">Scope: transport. Follow IP OQ-1. Do not choose HTTP self-calls; that is a placement question (escalate).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>.claude/adr/ADR-018-feature-flags.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+    </files>
+    <patterns>
+      <pattern name="PublicContracts seam" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/">Interface plus implementation seam style the resolver follows.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the IP contract sections 2 to 8, the alignment note and the 011 fixtures; confirm the contract version is 1.2.0.</step>
+    <step order="2">Write IFactResolver and FactSnapshot (facts, unknown-null diagnostics, snapshot timestamp as an input, not read from a clock).</step>
+    <step order="3">Write FixtureFactResolver over content/docketing/golden/facts/.</step>
+    <step order="4">Write IpFactResolver behind the ADR-018 flag (default off, fixture reader chosen); caller identity flows through.</step>
+    <step order="5">Write the unit and security tests named in the acceptance criteria; the security test uses a fake IP service that denies the caller.</step>
+    <step order="6">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="7">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If IP 061 ships a shape other than contract 1.2.0, STOP and escalate (CLAUDE.md section 6) rather than adapting.</trigger>
+    <trigger>If IP OQ-1 picks HTTP self-calls (a placement question), STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>IP 061 owns the facts read (GET /api/ip/rights/{id}/facts and its in-process seam).</existing>
+    <extension>Yes, the engine consumes it and does not re-implement it. The adapter and the fixture reader are the only new pieces.</extension>
+    <cost-of-doing-nothing>The evaluator has no input (FR-03).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Facts/ (IFactResolver, IpFactResolver, FixtureFactResolver, FactSnapshot)</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Facts/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The fixture reader returns each 011 fixture as a snapshot.</criterion>
+    <criterion testable="true">A null field that the contract marks unknown is reported as unknown, not as a default.</criterion>
+    <criterion testable="true">With the flag off, the IP adapter is never called (test).</criterion>
+    <criterion testable="true">Negative: a facts request for a right the caller cannot read returns &quot;not found&quot; and leaks nothing; this is a security test with a fake IP service that denies the caller.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 400. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="303" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`sprk_rulesimulation` and docketing settings rows</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>ontology sign-off (U-06)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Additive schema script, data-model doc and a settings file; no code surface and no live change (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>009</deps>
+    <tags>dataverse</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the schema script for the new `sprk_rulesimulation` table, which holds impact-preview and simulation runs: run id, kind, release from/to, settings version, status, counts, a report file reference, created by. Define the docketing settings as Docketing-domain policy rows, per the task 009 note, covering the FR-26 controls, gate overrides, horizon, reminder defaults and kill switches.</prompt>
+  <role>SPAARKE Dataverse schema engineer. Expert in PowerShell and Dataverse data-model documentation.</role>
+  <goal>`scripts/rules/Deploy-RulesSimulationTable.ps1`, `docs/data-model/sprk_rulesimulation.md`, `content/docketing/settings/default-settings.json` and `content/docketing/schema/settings.schema.json`; no live change.</goal>
+
+  <context>
+    <background>FR-15, FR-24, FR-26. Task 418 seeds the settings rows from default-settings.json. The security role change for this table is part of task 700's deploy and is listed in the doc.</background>
+    <relevant-files>
+      <file role="new">scripts/rules/Deploy-RulesSimulationTable.ps1</file>
+      <file role="new">docs/data-model/sprk_rulesimulation.md</file>
+      <file role="new">content/docketing/settings/default-settings.json</file>
+      <file role="new">content/docketing/schema/settings.schema.json</file>
+      <file role="canonical-reference">scripts/Deploy-NotificationOutboxEntity.ps1 (new-table script); .claude/skills/docs-data-model/SKILL.md; projects/spaarke-rules-engine-r1/notes/policy-store-fit.md (task 009)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="009" status="pending">Policy-store fit note: where settings live (policy store) and the ontology sign-off.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: table security. User-owned rows, with org-level read only for administrators; the security role change is listed in the doc and applied by task 700, not here.</constraint>
+    <constraint source="project">Scope: the schema script. Additive and idempotent only (no column or table deletes, no type changes): check existence before every create, modelled on `scripts/ebilling/Deploy-EbillingPolicyStoreSchema.ps1`, `scripts/Add-*Column.ps1` and `scripts/Deploy-NotificationOutboxEntity.ps1`. It takes the environment URL as a parameter and supports `-WhatIf`.</constraint>
+    <constraint source="project">Scope: live environments. This task writes the script only and changes no live environment; the live apply happens in the deploy tasks 700/701.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/policy-store-fit.md</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write the script with `-WhatIf` (table, columns, ownership) and existence checks.</step>
+    <step order="2">Write the data-model doc: every column and its security.</step>
+    <step order="3">Write `default-settings.json` and its schema `settings.schema.json`, and validate the file against the schema.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If task 009 put the settings somewhere other than the policy store, STOP and escalate.</trigger>
+    <trigger>Live DEV change: needs owner OK before executing. If proving idempotency would require running the script against a real environment (even a scratch one), STOP and get the owner's yes in chat first; otherwise prove it by reviewing the existence checks.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`sprk_processingjob` (job tracking).</existing>
+    <extension>It holds job status, not reports with before and after counts per release; extending it would overload a shared table.</extension>
+    <cost-of-doing-nothing>The impact preview and simulate results have nowhere to live (FR-24).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/rules/Deploy-RulesSimulationTable.ps1</output>
+    <output type="docs">docs/data-model/sprk_rulesimulation.md</output>
+    <output type="config">content/docketing/settings/default-settings.json</output>
+    <output type="config">content/docketing/schema/settings.schema.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`-WhatIf` lists the table and its columns.</criterion>
+    <criterion testable="true">The doc covers every column and its security.</criterion>
+    <criterion testable="true">The settings file validates against `content/docketing/schema/settings.schema.json`.</criterion>
+    <criterion testable="true">Negative: a settings file with an unknown key or a wrong type fails schema validation.</criterion>
+    <criterion testable="true">Negative: no live change is made.</criterion>
+  </acceptance-criteria>
+
+  <notes>Gate: ontology sign-off (U-06). Live apply is task 700.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

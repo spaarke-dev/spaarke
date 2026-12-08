@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="415" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docket build I: batch consumer and as-of-cutover evaluation</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>BLOCKED until onboarding 056 and 063 are on master and D-DK-19 is recorded; needs 017, 109, 400 and 402</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and job; a queue consumer over another project&apos;s contract with chunked resumable evaluation.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project contract, chunking and resume design at scale, with a host-placement dependency.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017, 109, 400, 402</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Consume ImportBatchSignalContract messages from the onboarding-batch-signals queue (onboarding 063). For each imported batch of rights and Actions, evaluate the rules as of the cutover date to compute the expected docket: open Tasks only, with no history. The work is chunked and resumable and each run is recorded. This is the first half of the docket build; task 416 diffs and applies.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/DocketBuild/Evaluate/ holds the consumer, chunking, as-of evaluator, staging and resume; RulesModule.DocketBuild.cs registers them; tests cover the criteria below.</goal>
+
+  <context>
+    <background>FR-25 and NFR-06. Imports arrive with no docket without it. Onboarding task 071 waits for this consumer. Expected-docket results are staged, never written to sprk_event, in the M8-chosen staging store or the report file if none is chosen. Throttling budget per U-04 and M5. Design section 8.4.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/DocketBuild/Evaluate/ (ImportBatchSignalConsumer, AsOfCutoverEvaluator, ExpectedDocketStaging)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DocketBuild.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/Evaluate/</file>
+      <file role="canonical-reference">src/server/shared/Contracts/ImportBatchSignalContract.cs (onboarding 063)</file>
+      <file role="canonical-reference">the onboarding task 056 code and projects/spaarke-data-onboarding-r1/ notes</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">M1, M4, M5, M7 results and the D-DK-19 decision.</dependency>
+      <dependency task="109" status="pending">CycleSchedule.</dependency>
+      <dependency task="400" status="pending">Fact resolver.</dependency>
+      <dependency task="402" status="pending">Executor core and run records.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DocketBuild.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-004">Scope: queue work. An IJobHandler with ids-only payload, deterministic idempotency key and CorrelationId; a retry reuses its run and creates nothing new.</constraint>
+    <constraint source="ADR-036">Scope: scheduled work. IScheduledJob registered with AddScheduledJob, RedisScheduledJobLease, injected clock, paged queries, per-unit claims. No hand-rolled BackgroundService (ADR-052).</constraint>
+    <constraint source="project">Scope: staging. Expected-docket results are staged, not written to sprk_event; the staging store is the one M8 chose, or the report file if none is chosen.</constraint>
+    <constraint source="project">Scope: signals. A malformed signal is dead-lettered with a diagnostic; payloads and logs carry ids only.</constraint>
+    <constraint source="project">Scope: execution. Chunked and resumable; a kill at chunk 3 followed by a resume produces the same staged result hash.</constraint>
+    <constraint source="project">Scope: throttling. Budget per U-04 and M5.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Confirm that onboarding 056 and 063 are on master and D-DK-19 is recorded in the 017 notes; if not, stop: blocked.</step>
+    <step order="2">Write the consumer for ImportBatchSignalContract on the onboarding-batch-signals queue.</step>
+    <step order="3">Write chunking, the as-of-cutover evaluation, staging and resume; then the tests.</step>
+    <step order="4">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="5">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="6">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If onboarding 056 or 063 is not on master, or D-DK-19 is not recorded, STOP: blocked (cross-project dependency on spaarke-data-onboarding-r1).</trigger>
+    <trigger>If D-DK-19 chose a separate host, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The onboarding batch signal, reused.</existing>
+    <extension>The engine adds a consumer, and onboarding 071 waits for it.</extension>
+    <cost-of-doing-nothing>Imports arrive with no docket (FR-25).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/DocketBuild/Evaluate/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DocketBuild.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/Evaluate/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A fixture batch of 1,000 rights produces a staged expected docket.</criterion>
+    <criterion testable="true">A kill at chunk 3 followed by a resume produces the same staged result hash.</criterion>
+    <criterion testable="true">No sprk_event writes occur.</criterion>
+    <criterion testable="true">Negative: a malformed signal is dead-lettered with a diagnostic.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 415. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

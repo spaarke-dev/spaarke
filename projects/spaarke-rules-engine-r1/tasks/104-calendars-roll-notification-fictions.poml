@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="104" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Calendars, roll and notification fictions</title>
+    <phase>0 Spikes and sizing (core scaffold)</phase>
+    <gate>startable after 103</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (bitemporal calendars, roll, union) on the date-correctness critical path; modifies code files.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Bitemporal as-of semantics and union calendars need judgment against legal rules (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>103</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement office calendars (bitemporal), union calendars (EPO as the union of its offices), the roll (forward, none, backward) in the office IANA time zone, `notificationFiction` as data, and the completion of the computed/rolled pair from task 103 (FR-02, NFR-05).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Calendars/*.cs` and `tests/unit/Spaarke.Rules.Tests/Calendars/`; the golden runner from task 103 extended to all non-reserved cases so that every non-reserved, confirmed, phase 2 or lower case passes on both computed and rolled.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Calendars/*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Calendars/</file>
+      <file role="modify">tests/unit/Spaarke.Rules.Tests/Dates/EdgeCaseCorpusTests.cs (extend the golden runner to rolled dates)</file>
+      <file role="canonical-reference">content/docketing/schema/calendar.schema.json (task 001)</file>
+      <file role="canonical-reference">content/docketing/golden/date-edge-cases/calendars/ (task 002 fixture calendars)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 6.4</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="103" status="pending">The date library and DateResult pair.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="FR-02">Scope: `Calendars/`. The time zone always comes from the calendar data, never from the server; a calendar with no time zone fails to load.</constraint>
+    <constraint source="NFR-05">Scope: bitemporal lookup. It requires an explicit as-of instant; a day recorded after the as-of instant does not affect the result.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the calendar model and loader (time zone required).</step>
+    <step order="2">Write the bitemporal lookup with an explicit as-of instant.</step>
+    <step order="3">Write the roll (forward, none, backward) and `notificationFiction`.</step>
+    <step order="4">Write union calendars.</step>
+    <step order="5">Extend the golden runner to the full corpus.</step>
+    <step order="6">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If a case needs a roll mode outside the closed set (forward, none, backward), STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No calendar code exists in the repo (spec section 1).</existing>
+    <extension>None: calendars are part of the pure core and must not reference the BFF.</extension>
+    <cost-of-doing-nothing>No rolled dates (FR-02): every deadline would be unrolled.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Calendars/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Calendars/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every non-reserved, confirmed, phase 2 or lower case passes on both computed and rolled.</criterion>
+    <criterion testable="true">Negative: a day recorded after the as-of instant does not affect the result.</criterion>
+    <criterion testable="true">A union calendar treats a day closed at any member office as closed.</criterion>
+    <criterion testable="true">Roll `none` returns the computed date unchanged.</criterion>
+    <criterion testable="true">Negative: a calendar with no time zone fails to load.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11: cost of doing nothing: no rolled dates (FR-02).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

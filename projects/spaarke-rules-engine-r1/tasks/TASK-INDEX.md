@@ -111,7 +111,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 513 | Intake coverage and KPI reporting | 2 | 🔲 [open] | 501, 509 | W13b | true | sonnet / high | FULL | bff-api, endpoints | FR-29, FR-33 | startable after deps |
 | 600 | Console docket review queue and three-part review card | 1 | 🔲 [open] | 501 | W13a | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-36 | `/conflict-check` (SpaarkeAi) |
 | 601 | Right and family timeline with provenance panel | 1 | 🔲 [open] | 419, 420 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-12, FR-27, FR-37 | host placement with IP 041 |
-| 602 | Closing UI: quick, bulk and confirm | 1 | 🔲 [open] | 409 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-19 | startable after 409 |
+| 602 | Closing UI: quick, bulk and confirm | 1 | 🔲 [open] | 409 | W12b | false (shares `Spaarke.UI.Components/src/index.ts` with 601; run after 601) | sonnet / high | FULL | frontend, react, fluent-ui | FR-19 | startable after 409 |
 | 603 | Decision wizard flows (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 406, 410 | W14 | true | sonnet / xhigh | FULL | frontend, react, fluent-ui | FR-19 | IP 043 overlap resolved first |
 | 604 | MCP read-only rules tools | 1 | 🔲 [open] | 210, 408, 419 | W12c | true | sonnet / high | FULL | bff-api, endpoints | FR-38 | startable after deps |
 | 605 | MCP simulate tool and date echo check | 1 | 🔲 [open] | 414, 418, 604 | W13b | true | opus / high | FULL | bff-api, auth | FR-38 | echo-check placement (spec gap) |
@@ -153,7 +153,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | Deploy and verify | 10 | 700–707, 710, 711 |
 | Wrap-up | 1 | 090 |
 
-**Rigor**: FULL 75 · STANDARD 29 · MINIMAL 3 (008, 010, 014). Tests-touching and `deletion`-tagged tasks run code-review + adr-check regardless (root CLAUDE.md §8).
+**Rigor**: FULL 75 · STANDARD 31 · MINIMAL 3 (008, 010, 014). Tests-touching and `deletion`-tagged tasks run code-review + adr-check regardless (root CLAUDE.md §8).
 
 **Tier**: opus 41 · sonnet 68 (sonnet xhigh: 003, 101, 110, 114, 209, 210, 408, 409, 412, 417, 500, 501, 505, 512, 603).
 

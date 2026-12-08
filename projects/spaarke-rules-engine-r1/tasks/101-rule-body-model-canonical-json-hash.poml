@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="101" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Rule-body model, canonical JSON and content hash</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 001 and 100</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (model, canonical serializer, hash) with more than 5 steps; modifies code files.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component code with a clear canonicalisation model (RFC 8785) and the schema as reference; high precision is needed, hence xhigh effort (brief: sonnet/xhigh).</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W02a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 100</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the typed C# model of a schema v1 rule document and its five rule types, a canonical JSON serializer (sorted keys, normalised numbers, no insignificant whitespace, UTF-8) and a SHA-256 content hash over the canonical form (FR-01). The hash identifies a rule version in every stamp.</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Model/Rule*.cs` (RuleDocument, RuleType, Operators, TaskBlock, ClosureGroup, CompletionAction), `Canonical/CanonicalJson.cs` and `Canonical/ContentHash.cs`, with tests in `tests/unit/Spaarke.Rules.Tests/Model/` and `Canonical/`. The model mirrors the schema one to one; reserved operators deserialise to a "reserved" marker that task 105 rejects.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Model/Rule*.cs (RuleDocument, RuleType, Operators, TaskBlock, ClosureGroup, CompletionAction)</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Canonical/CanonicalJson.cs and ContentHash.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Model/ and tests/unit/Spaarke.Rules.Tests/Canonical/</file>
+      <file role="canonical-reference">content/docketing/schema/rule.schema.json and content/docketing/schema/examples/ (task 001)</file>
+      <file role="canonical-reference">RFC 8785 (JSON Canonicalization Scheme) as the canonicalisation model</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema v1 files and valid examples.</dependency>
+      <dependency task="100" status="pending">The Spaarke.Rules and test projects.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="FR-01">Scope: `Canonical/` and `Model/`. Use System.Text.Json only; add no JSON package.</constraint>
+    <constraint source="FR-01">Scope: `Model/`. The model mirrors the schema one to one; an unknown property fails deserialisation; a reserved operator deserialises to a "reserved" marker.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the model types for the five rule types, blocks, closure groups and completion Actions.</step>
+    <step order="2">Write round-trip deserialisation (unknown properties rejected, reserved operators marked).</step>
+    <step order="3">Write the canonical writer (sorted keys, normalised numbers, no whitespace, UTF-8).</step>
+    <step order="4">Write the SHA-256 content hash over the canonical form.</step>
+    <step order="5">Write tests: round-trips of every valid 001 example, key-order and whitespace invariance, value sensitivity and a pinned hash test vector.</step>
+    <step order="6">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If the schema and the model cannot match one to one, STOP and escalate with the construct that does not fit.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No rule model exists in the repo (spec section 1).</existing>
+    <extension>None: a new pure model is needed; the BFF `RuleBodySchemaValidator` is Signals-shaped and BFF-bound, and the core must not reference the BFF.</extension>
+    <cost-of-doing-nothing>No rule can be loaded, hashed or stamped (FR-01).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Model/ and Canonical/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Model/ and Canonical/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every valid 001 example round-trips (deserialise, then canonical serialise) to the same canonical bytes on two runs.</criterion>
+    <criterion testable="true">Documents that differ only in key order or whitespace have the same hash.</criterion>
+    <criterion testable="true">Documents that differ in any value have different hashes.</criterion>
+    <criterion testable="true">A pinned hash test vector exists and passes.</criterion>
+    <criterion testable="true">Negative: a document with an unknown property fails deserialisation.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11: Existing none; cost of doing nothing: no rule can be loaded, hashed or stamped.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

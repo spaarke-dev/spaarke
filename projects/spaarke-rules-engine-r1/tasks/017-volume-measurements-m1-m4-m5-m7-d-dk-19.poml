@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="017" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Volume measurements M1, M4, M5, M7 and the D-DK-19 decision</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>onboarding 014 merged; a separate build host needs owner approval (U-03)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new benchmark and harness files (check outputs) with explicit constraints; measurement and a proposal, no product surface.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Decides the docket-build architecture (BFF chunked jobs vs a separate host): ADR-052 placement judgment (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>016, 107, 109, 203</deps>
+    <tags>backend, testing</tags>
+    <estimated-effort>12-16 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Measure M1 (engine compute and compiled-index memory over about 5,000 rules with BenchmarkDotNet), M4 (end-to-end docket build at Small and Mid, including a forced kill and resume), M5 (interference while M4 runs) and M7 (impact preview over Mid), and propose D-DK-19, the build host (U-03) (FR-24, FR-25, FR-40, NFR-03, NFR-04).</prompt>
+  <role>SPAARKE performance and architecture engineer. Expert in BenchmarkDotNet, Dataverse bulk write behaviour, ADR-052 workload placement and writing a decision proposal with numbers.</role>
+  <goal>`tests/perf/docketing/Benchmarks/` (M1) and the M4/M5/M7 harnesses; `notes/volume-measurements.md` extended with M1, M4, M5 and M7 results and a D-DK-19 proposal with numbers; after the owner decides, `design.md` section 17 D-DK-19 is updated (owner-decided; the main session may apply it).</goal>
+
+  <context>
+    <background>Spec FR-24, FR-25, FR-40, NFR-03, NFR-04; design sections 8.4, 15.1 and 11.2; `.claude/adr/ADR-052-workload-placement.md`; the onboarding task 014 `IBulkRecordWriter`. ADR tension row 1 (Path C) assumes the BFF as the build host; a host outside the BFF is a separate ADR-052 decision.</background>
+    <relevant-files>
+      <file role="new">tests/perf/docketing/Benchmarks/ (M1) and the M4, M5, M7 harnesses under tests/perf/docketing/</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/volume-measurements.md (add M1/M4/M5/M7 and the D-DK-19 proposal)</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/design.md section 17 D-DK-19 (only after the owner decides; main session applies)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 8.4, 15.1, 11.2</file>
+      <file role="canonical-reference">.claude/adr/ADR-052-workload-placement.md, ADR-004-job-contract.md, ADR-036-background-job-infrastructure.md</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Bulk/ (onboarding task 014 IBulkRecordWriter)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs (M5 interactive proxy until task 408 exists)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="016" status="pending">Environment rules and M2/M3/M8 results.</dependency>
+      <dependency task="107" status="pending">The evaluator, for M1.</dependency>
+      <dependency task="109" status="pending">CycleSchedule, for M1 and M4.</dependency>
+      <dependency task="203" status="pending">The migrated rule set (about 5,000 rules) for M1.</dependency>
+      <dependency task="onboarding-014" status="pending">IBulkRecordWriter from spaarke-data-onboarding-r1 task 014.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: M4, M5, M7 runs. Same environment rules as task 016: owner-designated perf environment only, never DEV, owner OK before any load.</constraint>
+    <constraint source="ADR-052">Scope: the D-DK-19 proposal. A build host outside the BFF is an ADR-052 decision: output a Human Input Required block and wait for the owner. ADR tension row 1 (Path C) assumes the BFF.</constraint>
+    <constraint source="ADR-004 / ADR-036">Scope: build host options. BFF chunked jobs use `IJobHandler` (queue) or `IScheduledJob` (schedule); no hand-rolled `BackgroundService`.</constraint>
+    <constraint source="ADR-015">Scope: data. Synthetic data only.</constraint>
+    <constraint source="project (bff-extensions)">Scope: benchmarks. Add no product code and no package to the BFF; BenchmarkDotNet is allowed only in the perf project.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/constraints/jobs.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">M1 benchmarks with BenchmarkDotNet on the pure core using the migrated rules.</step>
+    <step order="2" mode="prescriptive">M4: run Small, then Mid, with a forced kill at 50 percent and a resume; count rows to prove no duplicates.</step>
+    <step order="3" mode="prescriptive">M5: run a load test on the interactive endpoints while M4 runs. Until task 408 exists, use the `EventDueAssigneeWrite` path as the proxy and note it.</step>
+    <step order="4">M7: measure impact preview over Mid.</step>
+    <step order="5">Write the D-DK-19 proposal with numbers and options (BFF chunked jobs, Durable Task worker, Container Apps Job).</step>
+    <step order="6">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>Live change: any load into the perf environment needs owner OK before executing.</trigger>
+    <trigger>If Mid exceeds 8 hours (NFR-04), STOP and escalate.</trigger>
+    <trigger>If interference is more than +10 percent on interactive p95, STOP and escalate.</trigger>
+    <trigger>If the proposal is a host outside the BFF, output a Human Input Required block (ADR-052) and wait for the owner.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No docketing benchmarks exist. Task 016 creates `tests/perf/docketing/`; this task adds to it.</existing>
+    <extension>Yes: extends the task 016 perf area with Benchmarks and M4/M5/M7 harnesses; no new project.</extension>
+    <cost-of-doing-nothing>Without it D-DK-19 is undecided and NFR-03/NFR-04 are unmeasured at Mid.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="test">tests/perf/docketing/Benchmarks/ and M4, M5, M7 harnesses</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/volume-measurements.md (M1/M4/M5/M7 and D-DK-19 proposal)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">M1 has evaluations per second and compiled-index memory, with BenchmarkDotNet output.</criterion>
+    <criterion testable="true">M4 records Small and Mid durations and a successful resume after the forced kill, with no duplicate rows (count check).</criterion>
+    <criterion testable="true">M5 has interactive p95 with and without the build, and 429 counts.</criterion>
+    <criterion testable="true">M7 has the duration over Mid.</criterion>
+    <criterion testable="true">A D-DK-19 proposal with numbers is recorded, with the owner decision or "pending".</criterion>
+    <criterion testable="true">Negative: no run touched DEV, and no host outside the BFF was chosen without the owner decision.</criterion>
+  </acceptance-criteria>
+
+  <notes>Not parallel-safe (shared perf environment).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

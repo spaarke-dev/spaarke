@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="401" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Evaluation job and run record</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after 106, 210 and 400</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and job (new IJobHandler and a run record write); implements an ADR-004 job contract.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single handler with an explicit canonical reference (CommunicationPostSendJobHandler); no cross-cutting change.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W08a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>106, 210, 400</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the rules.evaluate IJobHandler. For a source Action it loads the facts (task 400) and the compiled index (task 210), evaluates, writes a run record (run id, release, settings version, plan hash, status) as an sprk_processingjob row of kind RulesEvaluation, and hands the plan to the executor (task 402) through an interface whose null implementation records &quot;not executed&quot;.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Evaluation/ holds EvaluateActionJobHandler, RunRecorder, IPlanExecutor and NullPlanExecutor; RulesModule.Evaluation.cs registers them and the fact resolver from 400; tests prove the run record, retry safety, diagnostics and the ids-only payload.</goal>
+
+  <context>
+    <background>FR-17. Without this handler Actions are never evaluated. A job retry must reuse its run id and never create a second run (ADR-004, ADR-017). The executor (402) replaces NullPlanExecutor later; this task only defines the seam.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs, RunRecorder.cs, IPlanExecutor.cs, NullPlanExecutor.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Evaluation.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation/</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs (line 83)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/IJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/ServiceBusJobProcessor.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="106" status="pending">Plan model and derivation trace the handler produces.</dependency>
+      <dependency task="210" status="pending">Release import, rule store adapter and compiled index; the RulesModule stubs.</dependency>
+      <dependency task="400" status="pending">IFactResolver and FactSnapshot.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Evaluation.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-004">Scope: queue work. An IJobHandler with ids-only payload, deterministic idempotency key and CorrelationId; a retry reuses its run and creates nothing new.</constraint>
+    <constraint source="ADR-036">Scope: scheduled work. IScheduledJob registered with AddScheduledJob, RedisScheduledJobLease, injected clock, paged queries, per-unit claims. No hand-rolled BackgroundService (ADR-052).</constraint>
+    <constraint source="project">Scope: job payload. It carries ids only; no fact values, rule text or client data.</constraint>
+    <constraint source="project">Scope: retries. A retry of the same job reuses its run id; it never creates a second run record.</constraint>
+    <constraint source="project">Scope: failure handling. Missing facts produce status CompletedWithDiagnostics with the diagnostics stored; no exception escapes the handler.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+    </files>
+    <patterns>
+      <pattern name="Job handler" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs">IJobHandler shape, idempotency key and JobOutcome events to copy.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the references; confirm sprk_processingjob has every field the run record needs (run id, release, settings version, plan hash, status, diagnostics) and a RulesEvaluation job kind.</step>
+    <step order="2">Write the handler (load facts, load index, evaluate, record, hand off).</step>
+    <step order="3">Write RunRecorder and the deterministic run key so a retry finds its existing run.</step>
+    <step order="4">Write IPlanExecutor and NullPlanExecutor (&quot;not executed&quot;).</step>
+    <step order="5">Register the handler, recorder and fact resolver in RulesModule.Evaluation.cs only.</step>
+    <step order="6">Write the tests, including a test that inspects the serialized payload.</step>
+    <step order="7">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="8">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If sprk_processingjob lacks a field that the run record needs, STOP and escalate (schema change) rather than overloading another field.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>IJobHandler and sprk_processingjob; both are reused.</existing>
+    <extension>A new handler type is required by the job contract. No new table.</extension>
+    <cost-of-doing-nothing>Actions are never evaluated (FR-17).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Evaluation.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A job for a fixture Action produces a run record with the plan hash and status Completed.</criterion>
+    <criterion testable="true">Negative: a retry produces no second run record.</criterion>
+    <criterion testable="true">Missing facts produce status CompletedWithDiagnostics, with the diagnostics stored, and no exception.</criterion>
+    <criterion testable="true">The payload contains no fact values (test that inspects the serialized payload).</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 401. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="501" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Review-queue backend and labelled examples</title>
+    <phase>1 Phase 1 intake and auto docketing (workstream E)</phase>
+    <gate>startable after 408 and 500</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and endpoints; new authenticated endpoints that return evidence text under document-level authorization.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Endpoints over the 500 dispositions with explicit references and fully specified acceptance cases.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W12a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>408, 500</deps>
+    <tags>bff-api, endpoints</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the review-queue endpoints. GET /api/rules/review-queue returns yellow and red candidates with filters by owner, band, office and age. GET /api/rules/review-queue/{id} returns the three-part card data: the source with evidence spans, the extracted facts with grounding, and the plan preview. POST /{id}/confirm, /correct, /reassign and /dismiss apply the task 500 dispositions. Every red item has an owner. Corrections are recorded as labelled examples, which can be exported for task 509.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Intake/ReviewQueue/ and Api/Rules/RulesReviewQueueEndpoints.cs exist; RulesModule.ReviewQueue.cs registers them; unit tests and tests/integration/auth/Rules/ReviewQueueAuthTests.cs cover the criteria below.</goal>
+
+  <context>
+    <background>FR-33 and FR-36. Candidates cannot be reviewed without it. ReconciliationWorkspaceWidget has a review list but a finance-specific backend; its UI pattern is reused in task 600, not its backend. Evidence text is returned only to callers who can read the source email or document. The labelled-example export carries no client identifiers.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/ReviewQueue/ (ReviewQueueService, CardBuilder, LabelledExampleStore, LabelledExampleExporter)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Rules/RulesReviewQueueEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.ReviewQueue.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Intake/ReviewQueue/</file>
+      <file role="new">tests/integration/auth/Rules/ReviewQueueAuthTests.cs</file>
+      <file role="canonical-reference">the task 500 dispositions (Services/Rules/Intake/Gate/)</file>
+      <file role="canonical-reference">the task 408 preview service (Services/Rules/Interactive/)</file>
+      <file role="canonical-reference">.claude/adr/ADR-003-authorization-seams.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="408" status="pending">Preview service for the plan preview.</dependency>
+      <dependency task="500" status="pending">Candidate contract and dispositions.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.ReviewQueue.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/ReviewQueue/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-008">Scope: every endpoint this task adds. Minimal API in the task&apos;s own Api/Rules/Rules*Endpoints.cs, authorization through endpoint filters, group calls .RequireAuthorization(); every endpoint requires auth (only /healthz and /ping are exempt). Authorization fails closed.</constraint>
+    <constraint source="ADR-019">Scope: every non-2xx response of this task&apos;s endpoints. ProblemDetails with a stable errorCode; 401 from authentication, 403 for an authenticated caller who is not allowed, 404 for an unreadable or cross-tenant id (no existence leak).</constraint>
+    <constraint source="ADR-003">Scope: authorization of record access. Use the existing authorization seams with the caller&apos;s identity; the check fails closed.</constraint>
+    <constraint source="ADR-003">Scope: queue, card and evidence. The queue returns only candidates the caller can read; evidence text is returned only to callers who can read the source email or document, and is withheld otherwise; the check fails closed.</constraint>
+    <constraint source="project">Scope: red items. Every red item has an owner after triage.</constraint>
+    <constraint source="project">Scope: labelled-example export. It carries no client identifiers (ADR-015).</constraint>
+    <constraint source="project">Scope: AI rules (workstream E). Logs carry ids only; AI never produces a green result; a person always confirms.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>.claude/adr/ADR-041-judgment-confirmation-completion-policy.md</file>
+      <file>.claude/constraints/auth.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the references; confirm 408 and 500 are merged.</step>
+    <step order="2">Write the queue query and filters (owner, band, office, age).</step>
+    <step order="3">Write the card builder (evidence spans, facts with grounding, plan preview).</step>
+    <step order="4">Write the confirm, correct, reassign and dismiss actions over the 500 dispositions, with owner assignment for red.</step>
+    <step order="5">Write the labelled-example store and export.</step>
+    <step order="6">Write the endpoint group with filters and ProblemDetails; register in RulesModule.ReviewQueue.cs only.</step>
+    <step order="7">Write the unit tests and ReviewQueueAuthTests.</step>
+    <step order="8">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="9">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="10">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the source-document access check has no seam, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>ReconciliationWorkspaceWidget has a review list, but for finance reconciliation.</existing>
+    <extension>Its backend is finance-specific. The UI pattern is reused in task 600; the backend here is new.</extension>
+    <cost-of-doing-nothing>Candidates cannot be reviewed (FR-36).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/ReviewQueue/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Rules/RulesReviewQueueEndpoints.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Intake/ReviewQueue/</output>
+    <output type="test">tests/integration/auth/Rules/ReviewQueueAuthTests.cs</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The queue returns only yellow and red candidates the caller can read.</criterion>
+    <criterion testable="true">The card returns the evidence spans, facts and plan.</criterion>
+    <criterion testable="true">Confirm, in one call, executes and returns the created Task ids.</criterion>
+    <criterion testable="true">Correct stores a labelled example.</criterion>
+    <criterion testable="true">Every red item has an owner after triage.</criterion>
+    <criterion testable="true">Negative: an unauthorised caller gets 403 and an anonymous one 401.</criterion>
+    <criterion testable="true">Negative: evidence for a document the caller cannot read is withheld.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 501. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

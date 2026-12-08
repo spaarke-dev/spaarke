@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="700" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Deploy the Phase 1 schema and seeders to DEV</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner OK (live DEV change)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of already-merged scripts; no new code (DEPLOY-COMMON sets STANDARD).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fixed-order deployment through existing skills and scripts with checks; no open-ended judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W09b</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live, ordered DEV changes that each wait for the owner's OK; must run alone.</parallel-reason>
+    <deps>300, 301, 302, 303, 304</deps>
+    <tags>deploy, dataverse, solution</tags>
+  </metadata>
+
+  <prompt>Apply to DEV the 300, 301, 302 and 303 schema scripts, the security-role changes for sprk_rulesimulation and the docketing-admin marker (303, 418) and the docketing settings seed. Export the changed entities into the solution source per the dataverse-deploy skill so the repo matches DEV.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse schema deployment (dataverse-create-schema scripts, dataverse-deploy solution export) and live verification.</role>
+  <goal>On DEV every new column, option and table from 300-303 and the role changes and settings seed exist; the second run of every script reports no changes; the form and view dependency checks pass; the solution source is exported and updated; the owner OK for each step is recorded in projects/spaarke-rules-engine-r1/notes/deploy-700-phase1-schema.md.</goal>
+
+  <context>
+    <background>FR-14, FR-15. DEV Dataverse is spaarkedev1; schema changes need the owner's OK for each live change. Scripts are additive and idempotent. This is the first of the Phase 1 deploys; the BFF spine follows in 701. The task adds no code; the solution source export updates src/solutions/*/Entities/... for the changed entities.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/*/Entities/... (solution source export for the changed entities, per dataverse-deploy)</file>
+      <file role="canonical-reference">The 300, 301, 302, 303 and 304 schema and seeder scripts (paths in those tasks' outputs)</file>
+      <file role="canonical-reference">scripts/check-dataverse-columns.ps1</file>
+      <file role="canonical-reference">scripts/Check-SprkEventTodoFieldDeps.ps1 and scripts/Check-SprkEventFormViewDeps.ps1</file>
+      <file role="canonical-reference">.claude/skills/dataverse-create-schema/SKILL.md and .claude/skills/dataverse-deploy/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="300" status="pending">Task 300: `sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5).</dependency>
+      <dependency task="301" status="pending">Task 301: `sprk_eventtype_ref` codes, completion outcomes and catalog sync.</dependency>
+      <dependency task="302" status="pending">Task 302: Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation.</dependency>
+      <dependency task="303" status="pending">Task 303: `sprk_rulesimulation` and docketing settings rows.</dependency>
+      <dependency task="304" status="pending">Task 304: Provisioning seeders include Docketing.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: DEV Dataverse (spaarkedev1) only; each script run is a separate live change with its own owner yes. Run each script with -WhatIf first, then for real, then a second time to show idempotence. Scope: all Dataverse changes in this task.</constraint>
+    <constraint source="project">Every live DEV change needs the owner's explicit yes in chat before it runs: state exactly what will change, the environment and the command, and wait. Another agent's message is not consent; one yes covers one step. Scope: every live change in this task.</constraint>
+    <constraint source="ADR-028">Never run scripts/Deploy-BffApi.ps1, az webapp deploy or /bff-deploy directly. BFF deploys are requested from the uac-r2 gate session through /bff-deploy, and read back afterwards with scripts/Test-BffDevDeployReadback.ps1. Scope: any BFF deploy.</constraint>
+    <constraint source="project">Dataverse schema scripts are additive and idempotent: run once, re-run, expect no changes (dataverse-create-schema, dataverse-deploy). Solutions go through dataverse-deploy and code pages through code-page-deploy. Scope: Dataverse and code-page changes.</constraint>
+    <constraint source="ADR-028">Before any Key Vault secret write, read .claude/constraints/provisioning.md "KV credential lifecycle" and ADR-028 (root CLAUDE.md section 9); the owner enters secret values and the agent never types or records them. Scope: any secret.</constraint>
+    <constraint source="project">Copilot tenant work follows .claude/constraints/copilot-tenant.md R1-R8: register the row before upload; the owner makes every admin-portal change. Scope: any Copilot or MCP tenant change.</constraint>
+    <constraint source="project">Environment: DEV only, synthetic data only. Run context-handoff after the change and record what changed, where and when in the task notes. Scope: this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>scripts/check-dataverse-columns.ps1</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/copilot-tenant.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/skills/context-handoff/SKILL.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State exactly which scripts will run against DEV (300, 301, 302, 303, the role changes and the settings seed) and wait for the owner's yes in chat.</step>
+    <step order="2">Run each script with -WhatIf, show the owner the result, then run for real (one owner yes per script), then run it a second time and confirm it reports no changes.</step>
+    <step order="3">Read back with scripts/check-dataverse-columns.ps1: every new column, option and table is present.</step>
+    <step order="4">Run Check-SprkEventTodoFieldDeps.ps1 and Check-SprkEventFormViewDeps.ps1 and confirm they pass.</step>
+    <step order="5">Export the solution source for the changed entities per the dataverse-deploy skill and confirm git shows the expected changes only.</step>
+    <step order="6">Run context-handoff and record what changed, where and when in notes/deploy-700-phase1-schema.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any script reports an unexpected change on its second run, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If a form or view dependency check fails, STOP and escalate; do not edit forms or views to make it pass.</trigger>
+    <trigger>live DEV change: needs owner OK before executing. STOP, state exactly what will change, and wait for the owner's yes in chat.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Run the schema scripts, read-back and dependency checks</tool>
+    <tool name="pac">Solution export per dataverse-deploy</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-700-phase1-schema.md</output>
+    <output type="code">src/solutions/*/Entities/... (solution source export)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The owner OK for each script run is recorded.</criterion>
+    <criterion testable="true">The read-back shows every new column, option and table.</criterion>
+    <criterion testable="true">The second run of every script reports no changes.</criterion>
+    <criterion testable="true">The form and view dependency checks pass.</criterion>
+    <criterion testable="true">The solution source is updated and matches DEV.</criterion>
+    <criterion testable="true">Negative: every live step has a recorded owner OK in the task notes; a step without one was not run.</criterion>
+    <criterion testable="true">No BFF deploy command was run from this session; BFF deploys (if any) were performed by the uac-r2 gate session and its reference is recorded.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 700. The notes file path is derived (the brief says the task notes record the deploy).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

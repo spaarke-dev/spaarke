@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Migration spike steps 4-7: US blocks, cycles, US signal map, EP/PCT slice</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable after 001 and 003</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# assembler code plus content that later becomes product content; more than 6 steps; depends on tasks 001 and 003.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Legal-structure judgment: deciding how legacy outcomes map onto schema v1 blocks and cycles without silently extending the schema (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 003</deps>
+    <tags>migration, backend</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend the 003 migration tool with an `Assemble/` area. Using schema v1, assemble draft rule content from the normalised legacy model: five US blocks, two cycle pairs, a US signal-map draft and the EP/PCT slice (FR-05, FR-11, FR-29, FR-40).</prompt>
+  <role>SPAARKE .NET developer and legal-rules analyst. Expert in mapping legacy docketing outcomes onto a closed rule schema and recording gaps instead of improvising.</role>
+  <goal>Assemblers under `src/server/tools/Spaarke.Rules.Migration/Assemble/` with tests in `tests/unit/Spaarke.Rules.Migration.Tests/Assemble/`. Output JSON under `content/docketing/drafts/spike/`: five US block files (non-final rejection from legacy 88, 67, 68, 69, 544, 633; final rejection; missing parts 86; allowance and issue fee 104, 206, 207; 371 national stage 3370, 3366-3369, 3371, 546), two cycle files (1033 + 1211 and 1234 + 1869), `drafts/spike/signal-map/US.json`, and the EP/PCT slice (203, 3919-3922). `notes/migration-spike.md` gains a steps 4-7 section listing every unfit construct with a gap id.</goal>
+
+  <context>
+    <background>Spec FR-05, FR-11, FR-29, FR-40; legacy review section 4 steps 4-7; design section 6.2 (families: tiers and remedies) and section 12.1. Schema v1 is the draft from task 001 (`notes/schema-v1.md`); the tool is the one from task 003.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Migration/Assemble/ (block, cycle and signal-map assemblers)</file>
+      <file role="new">tests/unit/Spaarke.Rules.Migration.Tests/Assemble/</file>
+      <file role="output">content/docketing/drafts/spike/US/*.json, content/docketing/drafts/spike/EP-PCT/*.json, content/docketing/drafts/spike/signal-map/US.json</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/migration-spike.md (add the steps 4-7 section)</file>
+      <file role="canonical-reference">content/docketing/schema/*.schema.json and projects/spaarke-rules-engine-r1/notes/schema-v1.md (task 001)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md sections 3-4</file>
+      <file role="canonical-reference">src/server/tools/Spaarke.Rules.Migration/ (task 003 reader, normaliser, classifier and vocabulary)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema v1 files under content/docketing/schema/ and notes/schema-v1.md.</dependency>
+      <dependency task="003" status="pending">The Spaarke.Rules.Migration tool, normalised model and vocabulary reports.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="project (design section 12.1)">Scope: every drafted closure group. Mode is `confirm`; none is `auto`.</constraint>
+    <constraint source="FR-01">Scope: every output file. It validates against the 001 schemas; no schema file is edited here.</constraint>
+    <constraint source="project (traceability)">Scope: every drafted rule. It keeps a `migratedFrom` array of the legacy rule ids it came from.</constraint>
+    <constraint source="ADR-038">Scope: tests. Tests go in `tests/unit/Spaarke.Rules.Migration.Tests/Assemble/`, never under `tests/unit/domain/**`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/migration-spike.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Assemble the five US blocks.</step>
+    <step order="2">Assemble the two cycle pairs (1033 + 1211, 1234 + 1869).</step>
+    <step order="3">Draft the US signal map from the 003 vocabulary.</step>
+    <step order="4">Assemble the EP/PCT slice (203, 3919-3922).</step>
+    <step order="5">Validate every output against the 001 schemas.</step>
+    <step order="6">List every legacy construct that did not fit, each with a gap id, in the steps 4-7 section of the note.</step>
+    <step order="7">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="8">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a block cannot be expressed in schema v1, record a gap for task 005 and STOP that block. Do not extend the schema silently.</trigger>
+    <trigger>If legacy outcomes contradict each other, STOP and record the contradiction as a gap; do not pick one.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Extends the task 003 tool: the `Assemble/` area is new code inside the existing Spaarke.Rules.Migration project. No other assembler exists in the repo.</existing>
+    <extension>Yes, this extends the 003 tool (new area, same project). No separate project is added.</extension>
+    <cost-of-doing-nothing>Without it there is no draft content to test schema v1 against, and tasks 005 and 203 have no spike output.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Migration/Assemble/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Migration.Tests/Assemble/</output>
+    <output type="content">content/docketing/drafts/spike/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/migration-spike.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Five US block files exist, each validating against `rule.schema.json`.</criterion>
+    <criterion testable="true">Each block file lists every legacy id named in the goal for that block in `migratedFrom`.</criterion>
+    <criterion testable="true">Two cycle files exist, for 1033 + 1211 and 1234 + 1869, and validate.</criterion>
+    <criterion testable="true">`drafts/spike/signal-map/US.json` validates against `signal-map.schema.json`.</criterion>
+    <criterion testable="true">The EP/PCT slice references 203 and 3919-3922 and validates.</criterion>
+    <criterion testable="true">Negative: every closure group in the drafts has mode `confirm`; none has `auto`.</criterion>
+    <criterion testable="true">Negative: every draft carries `assurance: "migrated-draft"`; none is labelled `verified`.</criterion>
+    <criterion testable="true">The note lists every unfit construct with a gap id. Zero unfit constructs is acceptable only if the note states it.</criterion>
+    <criterion testable="true">The task 003 acceptance commands still pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Extends the 003 tool. Do not add either project to Spaarke.sln (task 203 does).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

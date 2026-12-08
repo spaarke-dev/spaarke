@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="103" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Date library: periods, anchors, operators, computed/rolled pair</title>
+    <phase>0 Spikes and sizing (core scaffold)</phase>
+    <gate>startable after 002 and 100</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (the date library) that is the top correctness risk; modifies code files; depends on the golden corpus.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Legal-date correctness is the top risk; month-end and anniversary semantics need judgment against the corpus (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>002, 100</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the date library: periods in days, weeks, months and years; anchors from facts; the operators `plus`, `minus`, `endOfMonth`, `anniversary`, `earliestOf`, `latestOf`, `window`, `cap`, `graceAfter` and `shiftDays`. Every computation returns a computed/rolled pair plus a step trace (task 104 completes the roll) (FR-02).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Dates/*.cs` (Period, Anchor, DateOperators, DateResult), `tests/unit/Spaarke.Rules.Tests/Dates/` and a golden runner `Dates/EdgeCaseCorpusTests.cs` that loads `content/docketing/golden/date-edge-cases/*.json`. Month-end and anniversary semantics follow the 002 corpus.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Dates/*.cs (Period, Anchor, DateOperators, DateResult)</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Dates/ including EdgeCaseCorpusTests.cs</file>
+      <file role="canonical-reference">content/docketing/golden/date-edge-cases/ (task 002 corpus)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 6.4</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md section 3.3</file>
+      <file role="canonical-reference">NodaTime Period and LocalDate.PlusMonths semantics</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">The golden corpus that defines expected dates.</dependency>
+      <dependency task="100" status="pending">The Spaarke.Rules and test projects.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="FR-02">Scope: `Dates/`. Reserved operators (`plusBusinessDays`, `nextFixedDate`, `statedPeriod`, `actionFactDate`) throw a typed `ReservedOperatorException`.</constraint>
+    <constraint source="FR-02">Scope: `Dates/EdgeCaseCorpusTests.cs`. The runner skips only cases marked `reserved`, `unconfirmed` or `phase: 3`, and prints the skip count.</constraint>
+    <constraint source="FR-02">Scope: expectations. Never change a corpus expectation to match the code; record any disagreement and escalate.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/nodatime-net10.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write periods and anchors.</step>
+    <step order="2">Write each operator with its tests.</step>
+    <step order="3">Write `DateResult` (computed and rolled values) and the step trace.</step>
+    <step order="4">Write the golden runner over the cases that need no roll or calendar, and print the skip count.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If two corpus cases contradict each other, STOP and escalate.</trigger>
+    <trigger>If NodaTime semantics differ from the legal rule, record it and escalate; never bend the expectation.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No date or rule code exists in the repo (spec section 1).</existing>
+    <extension>None: legal date rules cannot live in `Spaarke.Scheduling` (cron only) and the pure core must be shared by the CLI and tools.</extension>
+    <cost-of-doing-nothing>FR-02 cannot be met: no deadline can be computed.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Dates/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Dates/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every 002 case with no roll or calendar in its chain passes on `computed`.</criterion>
+    <criterion testable="true">The skip count is printed, and every skipped case is reserved, unconfirmed or phase 3.</criterion>
+    <criterion testable="true">Negative: `plusBusinessDays` throws `ReservedOperatorException`.</criterion>
+    <criterion testable="true">Every result has a non-empty trace.</criterion>
+    <criterion testable="true">A property test shows that `plus(n)` followed by `minus(n)` returns the original date for day periods.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Task 104 completes the roll; the pair carries the computed value only until then.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

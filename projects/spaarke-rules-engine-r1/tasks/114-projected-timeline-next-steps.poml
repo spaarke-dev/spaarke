@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="114" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Projected timeline and possible next steps (pure)</title>
+    <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal transcription against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W06a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>108, 109</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Compute, from facts, rules and calendars, (1) the projected future timeline: the Tasks that would arise if the expected Actions happen on their expected dates, and (2) the possible next steps for the current state. Both are computed on read, with no table (design 8.8).</prompt>
+  <role>SPAARKE platform developer. Expert in deterministic forward simulation over rule sets. Follow ADRs strictly. Write pure, deterministic C# with NodaTime.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Timeline/*.cs` produces a bounded projection typed `Projected` and a next-steps list, with tests under `tests/unit/Spaarke.Rules.Tests/Timeline/`.</goal>
+
+  <context>
+    <background>FR-20, FR-37. Design 8.8. Projection is bounded by a horizon and a maximum step count from settings.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Timeline/*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Timeline/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 8.8; the 107-109 evaluators</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="108" status="pending">Watch, FieldDerivation, Notice and completion Actions.</dependency>
+      <dependency task="109" status="pending">CycleSchedule evaluator.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: all projection output. Projection is bounded by a horizon and a maximum step count read from settings. Projected items are typed `Projected` and can never be written (no path from a `Projected` item to a write intent).</constraint>
+    <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
+    <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
+    <constraint source="project">Scope: the same files. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers (FR-01, FR-03).</constraint>
+    <constraint source="ADR-029">Scope: `Spaarke.Rules.csproj`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Follow `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by the ADR tension row 2 ("Spaarke.Rules shared project, Path C"). Do not add any other project to the shared set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Simulate the expected Actions on their expected dates.</step>
+    <step order="2">Apply the horizon and maximum-step bounds.</step>
+    <step order="3">Compute the next steps for the current state.</step>
+    <step order="4">Write tests.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the expected dates need facts the IP contract lacks, STOP and escalate.</trigger>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate; never "fix" the expectation to match the code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>None: the evaluators (107-109) compute current Tasks only.</existing>
+    <extension>Not applicable: projection reuses the evaluators and adds a pure forward simulation.</extension>
+    <cost-of-doing-nothing>FR-20 and FR-37 have no projection without it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Timeline/*.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Timeline/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A filed US utility application projects its first office action window and later fee cycles up to the horizon.</criterion>
+    <criterion testable="true">A cycle stops at the maximum step count.</criterion>
+    <criterion testable="true">Every projected item is typed `Projected`.</criterion>
+    <criterion testable="true">A non-final rejection state lists the response, extension and abandonment paths as next steps.</criterion>
+    <criterion testable="true">Negative: a `Projected` item cannot be converted to a write intent (compile-time or test-asserted), and nothing is projected beyond the horizon.</criterion>
+    <criterion testable="true">Output is deterministic (same inputs, byte-identical output).</criterion>
+    <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>No table is introduced; callers compute on read (task 420).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

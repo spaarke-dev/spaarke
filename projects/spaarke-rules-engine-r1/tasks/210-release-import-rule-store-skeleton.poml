@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="210" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Release import, rule store adapter, compiled index, and module/endpoint skeleton</title>
+    <phase>1 Phase 1 build</phase>
+    <gate>/conflict-check; Placement Justification</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds BFF services, DI registrations and endpoints with more than 6 steps and a hot-path module skeleton (task-create Step 3.5.5, "create service" and BFF triggers).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W07a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107, 201, 302</deps>
+    <tags>bff-api, dataverse, di</tags>
+    <estimated-effort>12-16 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the BFF release-import path (validate the bundle hash and manifest, store the bundle in `sprk_storedfile`, write a `sprk_ruleset` manifest row with scope Official, domain Docketing, release id, version label and content hash, and mark the release applied for the tenant); a rule store adapter; an in-memory compiled index per (tenant, release, settings version) built once and invalidated on a version change; and the DI and endpoint skeleton that every later BFF rules task fills.</prompt>
+  <role>SPAARKE platform developer. Expert in ASP.NET Core Minimal APIs, DI modules and Dataverse policy-store reads. Follow ADRs strictly.</role>
+  <goal>`Services/Rules/Store/*.cs` (ReleaseImporter, RuleStore, CompiledIndexCache), `Infrastructure/DI/RulesModule.cs` plus one `RulesModule.{Area}.cs` stub per declared area, `Api/Rules/RulesEndpoints.cs` plus one `Rules{Area}Endpoints.cs` stub per area, `RulesStoreEndpoints.cs` with `POST /api/rules/releases` (administrators) and `GET /api/rules/releases/current`, and tests exist; the BFF builds with every stub empty.</goal>
+
+  <context>
+    <background>FR-13. Design 5.1 and 16.3 (placement: import needs Dataverse, file storage and the auth stack; the pure compile is in `Spaarke.Rules`). Releases are file-backed (D-DK-14). The skeleton is created once, with one stub per area, so that later tasks edit only their own area file and the module does not become a merge hotspot (risk row 210).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Store/ (ReleaseImporter.cs, RuleStore.cs, CompiledIndexCache.cs)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.cs (one `static partial void Add{Area}(IServiceCollection)` per area) and RulesModule.Store.cs plus one empty stub `RulesModule.{Area}.cs` per declared area</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Rules/RulesEndpoints.cs (one `static partial void Map{Area}(RouteGroupBuilder)` per area), RulesStoreEndpoints.cs and one empty stub `Rules{Area}Endpoints.cs` per declared area</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Program.cs (one line each: `AddRulesModule()` and `MapRulesEndpoints()`)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Store/ and tests/integration/auth/Rules/ReleaseImportAuthTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/PolicyScopeResolver.cs and PolicyVersionValidator.cs (policy-store reads and the validate-then-save gate)</file>
+      <file role="canonical-reference">docs/data-model/sprk_ruleset.md; an existing Infrastructure/DI/*Module.cs such as CommunicationModule.cs (module shape); the fake Dataverse used by existing Signals tests</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Model/ReleaseManifest.cs (task 201, shared manifest model)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">Evaluator core and compile.</dependency>
+      <dependency task="201" status="pending">Release bundle and ReleaseManifest.</dependency>
+      <dependency task="302" status="pending">Official scope, Docketing domain, release columns and reader isolation (must be merged).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the declared areas. Declare exactly these 30 areas, each with one stub in both the module and the endpoints: Store, Catalog, Evaluation, Executor, EventOutcomes, FieldOutcomes, NotifyOutcomes, IpIntegration, Family, Interactive, Closures, Decisions, MissSweep, ReminderSweep, Recalculation, ImpactPreview, DocketBuild, Admin, Provenance, Timeline, Intake, ReviewQueue, Connectors, Reconciliation, OfficeNotice, Extraction, Interpreter, DualPath, IntakeHarness, IntakeMetrics.</constraint>
+    <constraint source="ADR-028">Scope: the import endpoint. Authorization uses the existing administrator authorization policy found in `AuthorizationModule.cs`; task 418 later adds the docketing-admin marker. If no suitable admin policy exists, STOP and escalate. A non-admin gets 403 and an anonymous caller 401.</constraint>
+    <constraint source="project">Scope: import. Idempotent: the same bundle hash creates no new rows. A tampered artifact or manifest fails with 422 ProblemDetails.</constraint>
+    <constraint source="project">Scope: reads. Docketing rows are read only by the rules store (reader isolation from task 302). The Official scope comes from 302, so 302 must be merged first.</constraint>
+    <constraint source="ADR-009">Scope: the compiled index. R1 uses an in-memory index only; any distributed cache follows ADR-009 and is out of scope here.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR and every file it creates or edits under `src/server/api/Sprk.Bff.Api/**`. Follow `.claude/constraints/bff-extensions.md` (root section 10). Restate the Placement Justification in the PR and task notes. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB total is a hard stop (total must stay &lt;= 60 MB). No new HIGH CVE (`dotnet list package --vulnerable`). Run `/conflict-check` before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI. Registrations go only in this task's own `Infrastructure/DI/RulesModule.{Area}.cs`, the stub that task 210 created. Do not edit another area's `RulesModule.*` file.</constraint>
+    <constraint source="ADR-001">Scope: endpoints. Minimal API in this task's own `Api/Rules/Rules{Area}Endpoints.cs`, with authorization through endpoint filters (ADR-008) and errors as ProblemDetails (ADR-019). Every endpoint requires auth (root section 9).</constraint>
+    <constraint source="ADR-044">Scope: ids and logs. Ids are canonical GUIDs. Logs carry ids only, never rule text, document text or facts with client data (ADR-015).</constraint>
+    <constraint source="ADR-052">Scope: background work. Queue work is an ADR-004 `IJobHandler`; schedules are ADR-036 `IScheduledJob` with `RedisScheduledJobLease`. No hand-rolled `BackgroundService`.</constraint>
+    <constraint source="ADR-002">Scope: Dataverse writes. Writes to `sprk_event` go through the server-side write path that task 305 extends. No plugins; one owner per invariant (`docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`).</constraint>
+    <constraint source="ADR-038">Scope: tests. Under `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/{Area}/` and, for auth, `tests/integration/auth/Rules/` (ADR-038 KEEP paths).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>docs/data-model/sprk_ruleset.md</file>
+    </files>
+    <patterns>
+      <pattern name="Policy-store read and validate-then-save" location="src/server/api/Sprk.Bff.Api/Services/Signals/PolicyScopeResolver.cs">Copy the Dataverse read shape and the validation gate.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">(prescriptive) Write the skeleton files with every area declared and every stub empty; build the BFF.</step>
+    <step order="2">(directional) Write the importer with bundle-hash and manifest validation.</step>
+    <step order="3">(directional) Write the store and the compiled index cache.</step>
+    <step order="4">(prescriptive) Write the endpoints and the auth tests.</step>
+    <step order="5">(prescriptive) Restate the Placement Justification (BFF; design 16.3), record the publish delta and CVE scan, and Run `/conflict-check` before the PR and record its result in the task notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the bundle exceeds file size limits, STOP and escalate.</trigger>
+    <trigger>If there is no suitable administrator authorization policy, STOP and escalate.</trigger>
+    <trigger>If the publish-size delta is &gt;= +5 MB, or the task needs a new package, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap with an open PR, STOP and escalate.</trigger>
+    <trigger>If the task needs to edit another area's `RulesModule.*` or `Rules*Endpoints` file, or a file owned by another project (hot path, `projects/INDEX.md`), STOP and ask.</trigger>
+    <trigger>If a change touches auth, secrets or tenant isolation beyond what the brief names, STOP and escalate (CLAUDE.md section 6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The policy-store readers (`PolicyScopeResolver`).</existing>
+    <extension>The reader is extended through the Official scope (task 302); the bundle file path and the compiled index are new because releases are file-backed (D-DK-14).</extension>
+    <cost-of-doing-nothing>The engine has no rules at runtime (FR-13).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Store/*.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule*.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Rules/Rules*Endpoints.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Store/</output>
+    <output type="test">tests/integration/auth/Rules/ReleaseImportAuthTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Importing the task 201 bundle creates one `sprk_storedfile` and one `sprk_ruleset` row with scope Official, domain Docketing and the matching hash (unit test against the fake Dataverse used by existing Signals tests).</criterion>
+    <criterion testable="true">Re-importing the same bundle creates no rows.</criterion>
+    <criterion testable="true">Negative: a bundle with a tampered artifact fails with 422 ProblemDetails and creates no rows.</criterion>
+    <criterion testable="true">Negative: a non-admin caller gets 403 and an anonymous caller 401 on `POST /api/rules/releases` (`tests/integration/auth/Rules/`).</criterion>
+    <criterion testable="true">The compiled index is rebuilt after a settings-version change and reused otherwise (test with a build counter).</criterion>
+    <criterion testable="true">Every declared area has a stub partial file in both the module and the endpoints, and the BFF builds with all of them empty.</criterion>
+    <criterion testable="true">Negative: Docketing rows are not returned to the Signals or Billing readers (reader isolation from 302 still green).</criterion>
+    <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
+  </acceptance-criteria>
+
+  <notes>Placement: in the BFF (design 16.3). Import needs Dataverse, file storage and the auth stack; the pure compile stays in Spaarke.Rules. Task 301 hooks catalog sync after import through an `IReleaseImportedHandler` seam: declare that hook here so 301 need not edit `RulesModule.Store.cs`.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

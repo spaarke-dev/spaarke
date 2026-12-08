@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="007" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>NodaTime on .NET 10 check</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new note with explicit constraints and a measured acceptance; no repo code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Platform-fact research and a throwaway probe with a named method (researcher agent, scratchpad probe); no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend, config</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Confirm that NodaTime works on the .NET 10 baseline and recommend the exact package versions and the TZDB policy. Write only `notes/nodatime-net10.md` (FR-02, NFR-11).</prompt>
+  <role>SPAARKE .NET platform engineer acting as a researcher. Expert in NuGet package auditing, publish-size measurement and NodaTime time-zone data.</role>
+  <goal>`notes/nodatime-net10.md` names the exact NodaTime and serialisation package ids and versions with CVE status, states a TZDB pin and update policy, records a measured publish-size delta (MB) of adding NodaTime to a BFF publish, and records the net10.0 build result of a throwaway probe that computes ten sample dates with a pinned TZDB. Nothing else is added to the repo.</goal>
+
+  <context>
+    <background>Spec FR-02, NFR-11. Task 100 adds NodaTime at the version this note recommends and edits `Directory.Packages.props`; this task does not. The probe lives in the scratchpad directory only. Root CLAUDE.md section 15: use the `researcher` agent for platform facts.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/nodatime-net10.md</file>
+      <file role="canonical-reference">Directory.Packages.props (central package management; read only)</file>
+      <file role="canonical-reference">.claude/constraints/bff-extensions.md (publish-size thresholds)</file>
+      <file role="canonical-reference">.claude/agents/researcher.md (method: knowledge/ first, then Microsoft Learn, then official repos)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: the probe. It lives outside the repo (scratchpad) only; nothing from it is committed.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Directory.Packages.props`. Do not edit it; task 100 does.</constraint>
+    <constraint source="project (root CLAUDE.md section 15)">Scope: platform facts. Use the `researcher` agent, which checks `knowledge/` first.</constraint>
+    <constraint source="project (bff-extensions)">Scope: the publish-size measurement. Measure against a fresh master build; thresholds are +5 MB per task, 55 MB architecture review and 60 MB hard stop.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/agents/researcher.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check the latest stable NodaTime and serialisation packages and their CVEs.</step>
+    <step order="2">Build a probe on net10.0 in the scratchpad that computes ten sample dates with a pinned TZDB.</step>
+    <step order="3">Measure the publish-size delta of adding the package to a BFF publish.</step>
+    <step order="4">Write the recommendation in `notes/nodatime-net10.md`.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If there is a HIGH CVE on NodaTime or its serialisation package, STOP and escalate.</trigger>
+    <trigger>If the publish-size delta is +5 MB or more, STOP and escalate.</trigger>
+    <trigger>If NodaTime does not support net10.0, STOP and escalate.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/nodatime-net10.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note names the exact package ids and versions and their CVE status.</criterion>
+    <criterion testable="true">The note states a TZDB pin and an update policy.</criterion>
+    <criterion testable="true">The note records a measured publish-size delta in MB.</criterion>
+    <criterion testable="true">The note records the probe net10.0 build result.</criterion>
+    <criterion testable="true">Negative: nothing is added to the repo except the note (git diff shows only that path).</criterion>
+    <criterion testable="true">Negative: `Directory.Packages.props` is unchanged.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (note only).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
