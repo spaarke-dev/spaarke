@@ -106,17 +106,26 @@ internal static class RuleIntegerReader
 
         if (reader.TryGetInt64(out var integer))
         {
-            return integer;
+            return WithinSafeRange(integer);
         }
 
         // 1.0, 1e0 and the like: integral in value, not in spelling. decimal holds 28 digits, more than any rule integer needs.
         if (reader.TryGetDecimal(out var number) && number == decimal.Truncate(number) && number >= long.MinValue && number <= long.MaxValue)
         {
-            return (long)number;
+            return WithinSafeRange((long)number);
         }
 
         throw new JsonException("Expected an integer; a fraction or a value outside the 64-bit range is not allowed.");
     }
+
+    // The largest integer every double represents exactly. CanonicalJson refuses a larger literal (it could not be hashed), so
+    // a rule holding one is refused here, at its pointer, instead of loading and then failing to hash with no location.
+    private const long MaxExactInteger = 9_007_199_254_740_992L;
+
+    private static long WithinSafeRange(long value) =>
+        value is < -MaxExactInteger or > MaxExactInteger
+            ? throw new JsonException("The integer is beyond 2^53 (9007199254740992) and cannot be hashed canonically without rounding.")
+            : value;
 }
 
 /// <summary>

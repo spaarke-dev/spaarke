@@ -74,11 +74,21 @@ public static class SpikeAssembly
     };
 
     private static JsonArray Findings(IEnumerable<GapFinding> findings) =>
-        new(findings.Select(f => (JsonNode?)new JsonObject
+        new(findings.Select(f =>
         {
-            ["gap"] = f.GapId,
-            ["what"] = f.What,
-            ["rules"] = DraftJson.Array(f.RuleIds),
+            var row = new JsonObject
+            {
+                ["gap"] = f.GapId,
+                ["what"] = f.What,
+                ["rules"] = DraftJson.Array(f.RuleIds),
+            };
+
+            if (f.Informational)
+            {
+                row["kind"] = "informational";
+            }
+
+            return (JsonNode?)row;
         }).ToArray());
 
     private static JsonObject Counts(IReadOnlyDictionary<string, int> counts) =>

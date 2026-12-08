@@ -17,8 +17,11 @@ namespace Spaarke.Rules.Canonical;
 /// by name, other controls as lowercase \u00xx, nothing else escaped), number text (shortest round-trip digits, exponent form
 /// outside 1e-6 up to 1e21, -0 written 0), and no Unicode normalisation (two spellings of one accented letter stay two values).</para>
 /// <para><b>Where this is stricter, on purpose:</b> a duplicate object key, a lone surrogate, a number outside the double range (it
-/// overflows, or is non-zero and underflows to zero) and an integer literal above 2^53 are refused (<see cref="CanonicalJsonException"/>) instead of being silently merged or rounded,
-/// because a hash that cannot tell two different values apart is not an identity.</para>
+/// overflows, or is non-zero and underflows to zero), an integer literal above 2^53, and a number token that is not exactly the
+/// double it parses to (more than about 17 significant digits, or a fraction a double cannot hold: <c>0.1234567890123456789</c>,
+/// <c>9007199254740993.0</c>) are refused (<see cref="CanonicalJsonException"/>) instead of being silently merged or rounded, because a
+/// hash that cannot tell two different values apart is not an identity. "Exactly" is numeric: <c>1.0</c>, <c>1e2</c> and <c>100</c>
+/// spell the same value and canonicalise alike.</para>
 /// <para><b>Arrays are order-significant.</b> A set-like array (offices, test values) written in a different order is a different
 /// document with a different hash. Content authors and the assembler write them sorted; the validator (task 105) may enforce it.</para>
 /// </remarks>
@@ -296,7 +299,44 @@ public static class CanonicalJson
             throw new CanonicalJsonException("The number " + token + " is outside the IEEE-754 double range.", pointer);
         }
 
+        // A double holds about 17 significant digits. A token with more, or a fraction a double cannot hold, would round to the
+        // nearest double and share a hash with the values around it. Accept the token only when it denotes exactly the shortest
+        // decimal that round-trips to its double (compared as numbers, so 1.0, 1e0 and 1 are one value).
+        if (value != 0 && !SameDecimalValue(token, value.ToString("R", CultureInfo.InvariantCulture)))
+        {
+            throw new CanonicalJsonException(
+                "The number " + token + " cannot be written canonically without rounding: its nearest IEEE-754 double is "
+                + FormatDouble(value) + ".",
+                pointer);
+        }
+
         return FormatDouble(value);
+    }
+
+    // True when two decimal texts (a JSON number token, or a double's round-trip text) denote the same number.
+    private static bool SameDecimalValue(string left, string right) => Normalize(left) == Normalize(right);
+
+    // The value as sign, significant digits (no leading or trailing zero) and the power of ten of the last digit; zero is (false, "", 0).
+    private static (bool Negative, string Digits, long Exponent) Normalize(string text)
+    {
+        var negative = text.StartsWith('-');
+        var exponentAt = text.IndexOfAny(['e', 'E']);
+        var mantissa = text[(negative ? 1 : 0)..(exponentAt < 0 ? text.Length : exponentAt)];
+        var exponent = exponentAt < 0
+            ? 0L
+            : long.Parse(text.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+
+        var dot = mantissa.IndexOf('.');
+        if (dot >= 0)
+        {
+            exponent -= mantissa.Length - dot - 1;
+            mantissa = mantissa.Remove(dot, 1);
+        }
+
+        var digits = mantissa.TrimStart('0');
+        var trimmed = digits.TrimEnd('0');
+        exponent += digits.Length - trimmed.Length;
+        return trimmed.Length == 0 ? (false, string.Empty, 0L) : (negative, trimmed, exponent);
     }
 
     // True when the mantissa of a JSON number token (the part before any exponent) holds a digit other than zero.

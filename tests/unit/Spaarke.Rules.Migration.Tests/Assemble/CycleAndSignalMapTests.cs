@@ -33,12 +33,12 @@ public class CycleAndSignalMapTests
         .Rule(20, "1").When(20, LegacyRows.FilingDate, "Null", LegacyRows.NotEqualTo).Task(20, Renew, LegacyRows.FilingDate, 120, 126)
         .Rule(21, "1,3").When(21, LegacyRows.Subject, Renew).When(21, LegacyRows.Status, "Completed").Task(21, Renew, LegacyRows.DueDate, 120, recurrenceFinal);
 
-    private static AssembledDraft AssembleCycle(LegacyRows rows)
+    private static AssembledDraft AssembleCycle(LegacyRows rows, CycleSpec? spec = null)
     {
         using var fixture = new LegacyFixture();
         rows.ApplyTo(fixture);
         var (data, rules) = fixture.Load();
-        return CycleAssembler.Assemble(Cycle(), rules.ToDictionary(r => r.Id), data.Lookups);
+        return CycleAssembler.Assemble(spec ?? Cycle(), rules.ToDictionary(r => r.Id), data.Lookups);
     }
 
     private static string Text(JsonNode? node) => node!.GetValue<string>();
@@ -64,6 +64,66 @@ public class CycleAndSignalMapTests
         var act = () => AssembleCycle(CycleRows(recurrenceFinal: 132));
 
         act.Should().Throw<AssemblyException>().WithMessage("*different grace periods*");
+    }
+
+    [Fact]
+    public void Cycle_StopsWithIdsOnlyWhenTheFinalDueDateIsBeforeTheDueDate()
+    {
+        var rows = new LegacyRows()
+            .Rule(20, "1").When(20, LegacyRows.FilingDate, "Null", LegacyRows.NotEqualTo).Task(20, Renew, LegacyRows.FilingDate, 120, 118)
+            .Rule(21, "1,3").When(21, LegacyRows.Subject, Renew).When(21, LegacyRows.Status, "Completed").Task(21, Renew, LegacyRows.DueDate, 120, 118);
+
+        var act = () => AssembleCycle(rows);
+
+        var message = act.Should().Throw<AssemblyException>().Which.Message;
+        message.Should().Contain("20").And.Contain("21").And.Contain("grace");
+        message.Should().NotContainEquivalentOf(Renew);
+    }
+
+    [Fact]
+    public void Cycle_StopsWhenTheFirstRuleIsTriggeredByAnotherActionThanThePlan()
+    {
+        var rows = new LegacyRows()
+            .Rule(20, "1").When(20, LegacyRows.ActionType, "Non-Final Rejection Received").Task(20, Renew, LegacyRows.ActionDate, 120, 126)
+            .Rule(21, "1,3").When(21, LegacyRows.Subject, Renew).When(21, LegacyRows.Status, "Completed").Task(21, Renew, LegacyRows.DueDate, 120, 126);
+        var spec = Cycle() with { Base = new JsonObject { ["kind"] = "actionBaseDate" }, Trigger = "US.TM.REGISTERED" };
+
+        var act = () => AssembleCycle(rows, spec);
+
+        act.Should().Throw<AssemblyException>().WithMessage("*not triggered by the Action*");
+    }
+
+    [Fact]
+    public void Cycle_ReportsAConditionOfTheFirstRuleTheDraftDoesNotCarry()
+    {
+        var rows = new LegacyRows()
+            .Rule(20, "1").When(20, LegacyRows.ActionType, "Non-Final Rejection Received").When(20, LegacyRows.DocumentCode, "ZZZ").When(20, LegacyRows.ActionDate, "Null", LegacyRows.NotEqualTo)
+            .Task(20, Renew, LegacyRows.ActionDate, 120, 126)
+            .Rule(21, "1,3").When(21, LegacyRows.Subject, Renew).When(21, LegacyRows.Status, "Completed").Task(21, Renew, LegacyRows.DueDate, 120, 126);
+        var spec = Cycle() with { Base = new JsonObject { ["kind"] = "actionBaseDate" }, Trigger = "US.PAT.OA.NONFINAL.MAILED" };
+
+        var draft = AssembleCycle(rows, spec);
+
+        draft.Findings.Where(f => f.GapId == SpikeGaps.TriggerConditionNotCarried).Select(f => f.Informational).Should().BeEquivalentTo(new[] { false, true });
+        draft.Document["gaps"]!.AsArray().Select(Text).Should().Contain(SpikeGaps.TriggerConditionNotCarried);
+    }
+
+    [Fact]
+    public void SignalMap_DoesNotTurnADoesNotContainTestIntoAPositiveSignal()
+    {
+        using var fixture = new LegacyFixture();
+        new LegacyRows()
+            .Rule(30, "2", ruleType: 1).When(30, LegacyRows.DocumentCode, "PET.", LegacyRows.DoesNotContains).NewAction(30, "Petition Decision Received")
+            .Rule(31, "2", ruleType: 1).When(31, LegacyRows.DocumentCode, "CTNF").NewAction(31, "Non-Final Rejection Received")
+            .ApplyTo(fixture);
+        var (data, rules) = fixture.Load();
+
+        var result = SignalMapAssembler.Assemble(rules, RuleClassifier.ClassifyAll(rules, data.Lookups), data.Lookups, []);
+
+        var entries = result.Document["entries"]!.AsArray().Select(e => e!.AsObject()).ToArray();
+        entries.Select(e => Text(e["value"])).Should().Equal("CTNF");
+        result.Findings.Should().ContainSingle(f => f.GapId == SpikeGaps.SignalNotEqualTo).Which.RuleIds.Should().Equal(30);
+        result.MigratedFrom.Should().Equal(31);
     }
 
     [Fact]

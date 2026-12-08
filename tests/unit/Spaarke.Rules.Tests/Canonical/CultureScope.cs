@@ -3,8 +3,9 @@ using System.Globalization;
 namespace Spaarke.Rules.Tests.Canonical;
 
 /// <summary>
-/// Runs code under another thread culture and restores the previous one. A culture the host cannot create (a trimmed ICU) falls
-/// back to the invariant culture, so the test still runs and still proves the code never reads the culture.
+/// Runs code under another thread culture and restores the previous one. A culture the host cannot create (a trimmed ICU, or
+/// invariant globalization mode) fails the test with a clear message: falling back to the invariant culture would let a culture
+/// test pass without ever running under another culture.
 /// </summary>
 internal static class CultureScope
 {
@@ -38,9 +39,12 @@ internal static class CultureScope
         {
             return CultureInfo.GetCultureInfo(name);
         }
-        catch (CultureNotFoundException)
+        catch (CultureNotFoundException ex)
         {
-            return CultureInfo.InvariantCulture;
+            throw new InvalidOperationException(
+                "The culture '" + name + "' cannot be created on this host (ICU data trimmed, or InvariantGlobalization is on), so a test "
+                + "that needs it would pass without proving anything. Install the ICU data or disable invariant globalization.",
+                ex);
         }
     }
 }

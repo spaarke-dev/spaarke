@@ -179,6 +179,7 @@ Schema v1 is not loosened. Each construct below is drafted as stated or left out
 | MS-21 | Matter type with no ipType (Domain Names, Special Proceeding) | none among US signal rules | Not converted |
 | MS-22 | Base date: legacy dates every document Action at the document date | whole map | `baseDate: documentDate`; mail date or notification date is new content `[Counsel]` |
 | MS-23 | A document-code value that is not code-shaped | 1 US rule | Drafted as a title phrase |
+| MS-24 | The rule that starts a block or cycle tests a condition the draft does not carry | 1 informational (rule 1133: Action Date is set); none other in the frozen export | Reported in `assembly.json`; informational ones are not listed in the draft's `gaps` |
 
 The rule ids for MS-18 to MS-23 are in `assembly.json` (`signalMap.findings`).
 

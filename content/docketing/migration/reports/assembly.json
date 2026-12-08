@@ -221,6 +221,14 @@
           "rules": [
             94
           ]
+        },
+        {
+          "gap": "MS-24",
+          "what": "trigger-condition-implied-action-date-set",
+          "rules": [
+            1133
+          ],
+          "kind": "informational"
         }
       ]
     },
@@ -522,6 +530,7 @@
     "MS-20": "The legacy rule logs an outgoing filing as a Task completed at birth; the draft maps the signal to a synthesised Action type code instead.",
     "MS-21": "The rule's only matter types (Domain Names, Special Proceeding) have no ipType in contract 1.2.0; not converted.",
     "MS-22": "Every legacy document Action is dated at the document date; the base date is drafted as documentDate, and the mail-date versus notification-date choice is new content.",
-    "MS-23": "A document-code value does not have the shape of a code (spaces or other characters); drafted as a title phrase capped at yellow."
+    "MS-23": "A document-code value does not have the shape of a code (spaces or other characters); drafted as a title phrase capped at yellow.",
+    "MS-24": "The legacy rule that starts a block or cycle also tests a condition the draft does not carry (a test other than the trigger Action). An informational finding is a condition the trigger already implies (an Action Date that is set); it changes nothing in the draft."
   }
 }

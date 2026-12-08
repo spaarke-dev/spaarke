@@ -34,7 +34,7 @@ public static class ParametersCycleScheduleLoader
     {
         var reader = new ContentReader(source);
         ParametersCycleSchedule? result = null;
-        if (reader.IsObject(cycle, pointer))
+        if (reader.IsObject(cycle, pointer) && !reader.RejectInvalidStrings(cycle, pointer))
         {
             result = Read(reader, cycle, pointer);
         }

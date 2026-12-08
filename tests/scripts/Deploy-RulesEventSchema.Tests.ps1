@@ -238,6 +238,57 @@ Describe '-Verify' {
     }
 }
 
+Describe '-Verify agrees with what -Apply does (review K8)' {
+    It 'accepts an alternate key already on sprk_intentkey under another name, because -Apply skips it (must not fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Keys[0].SchemaName = 'sprk_event_somebody_elses_key'
+        $applyAgain = Invoke-Script @{ Apply = $true }
+        $applyAgain.Exit | Should -Be 0
+        $global:Fake.Keys.Count | Should -Be 1 -Because '-Apply creates no second key'
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'PASS'
+    }
+
+    It 'still reports a key that is not there, and a key of the planned name on other columns (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Keys.Clear()
+        (Invoke-Script @{ Verify = $true }).Out | Should -Match 'alternate key sprk_event_intentkey does not exist'
+        $global:Fake.Keys.Add([pscustomobject]@{ SchemaName = 'sprk_event_intentkey'; KeyAttributes = @('sprk_rulekey'); EntityKeyIndexStatus = 'Active'; MetadataId = 'k' })
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'alternate key sprk_event_intentkey is on \[sprk_rulekey\]'
+    }
+
+    It 'reports a choice whose labels are right but whose values are not (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'].Options = @(
+            @{ Value = 1; Label = 'Active' }, @{ Value = 2; Label = 'Dormant' }, @{ Value = 3; Label = 'Superseded' })
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_familystatus has options \[1=Active, 2=Dormant, 3=Superseded\], expected \[100000000=Active, 100000001=Dormant, 100000002=Superseded\]'
+    }
+
+    It 'reports a choice whose values are right but whose labels are swapped (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'].Options = @(
+            @{ Value = 100000000; Label = 'Dormant' }, @{ Value = 100000001; Label = 'Active' }, @{ Value = 100000002; Label = 'Superseded' })
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 1
+    }
+
+    It 'passes a choice with exactly the planned value and label pairs (must not fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'].Options = @(
+            @{ Value = 100000002; Label = 'Superseded' }, @{ Value = 100000000; Label = 'Active' }, @{ Value = 100000001; Label = 'Dormant' })
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+    }
+}
+
 Describe 'column list' {
     It 'matches the task 300 brief and the task 010 block-id decision (a column, not an event set)' {
         $names = @([regex]::Matches($script:Text, "Kind = '\w+'; Column = '(sprk_[a-z]+)'") | ForEach-Object { $_.Groups[1].Value }) + 'sprk_intentkey'

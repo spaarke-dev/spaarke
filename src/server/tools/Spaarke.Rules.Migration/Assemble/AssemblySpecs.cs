@@ -6,8 +6,10 @@ namespace Spaarke.Rules.Migration.Assemble;
 /// One construct of the legacy rules that schema v1 cannot carry as written, or that the assembler had to
 /// change or drop. <see cref="GapId"/> is an <c>MS-nn</c> id defined in <see cref="SpikeGaps"/> (listed in
 /// <c>notes/migration-spike.md</c>, steps 4 to 7). <see cref="What"/> is a short authored tag, never legacy text.
+/// An <see cref="Informational"/> finding is something a reviewer may want to know that changes nothing in the draft: it is
+/// listed in the assembly report and not in the draft's own <c>gaps</c>.
 /// </summary>
-public sealed record GapFinding(string GapId, IReadOnlyList<long> RuleIds, string What);
+public sealed record GapFinding(string GapId, IReadOnlyList<long> RuleIds, string What, bool Informational = false);
 
 /// <summary>The spike plan cannot assemble a family as specified (a missing rule, a broken subject chain, an unmapped signal or a legacy contradiction).</summary>
 public sealed class AssemblyException(string message) : Exception(message);

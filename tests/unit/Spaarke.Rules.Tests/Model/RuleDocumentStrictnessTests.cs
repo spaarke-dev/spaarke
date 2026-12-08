@@ -288,6 +288,40 @@ public class RuleDocumentStrictnessTests
         Assert.Throws<RuleModelException>(() => RuleJson.Parse(json));
     }
 
+    [Theory(DisplayName = "Negative: an integer beyond 2^53 fails to load at its pointer (CanonicalJson could not hash it)")]
+    [InlineData("9007199254740993")]
+    [InlineData("-9007199254740993")]
+    [InlineData("9007199254740993.0")]
+    [InlineData("9223372036854775807")]
+    public void AnIntegerBeyondTheSafeRangeFailsAtItsPointer(string literal)
+    {
+        var inTest = new JsonObject { ["attr"] = "asset.x", ["test"] = "in" };
+        var range = new JsonObject { ["attr"] = "asset.y", ["test"] = "range" };
+
+        var testValue = Refused(FieldDerivation, n => { inTest["values"] = new JsonArray(JsonNode.Parse(literal)); n["match"]!["tests"] = new JsonArray(inTest); });
+        Assert.Equal("/match/tests/0/values/0", testValue.Pointer);
+
+        var bound = Refused(FieldDerivation, n => { range["min"] = JsonNode.Parse(literal); n["match"]!["tests"] = new JsonArray(range); });
+        Assert.Equal("/match/tests/0/min", bound.Pointer);
+
+        var outcome = Refused(FieldDerivation, n => n["outcomes"]![0]!["value"] = JsonNode.Parse(literal));
+        Assert.Equal("/outcomes/0/value", outcome.Pointer);
+    }
+
+    [Theory(DisplayName = "2^53 itself is the largest integer a rule may hold, and it hashes")]
+    [InlineData("9007199254740992")]
+    [InlineData("-9007199254740992")]
+    public void TheSafeRangeEdgeLoadsAndHashes(string literal)
+    {
+        var node = RuleTestContent.LoadNode(FieldDerivation);
+        node["match"]!["tests"] = new JsonArray(new JsonObject { ["attr"] = "asset.y", ["test"] = "range", ["min"] = JsonNode.Parse(literal) });
+
+        var document = RuleJson.Parse(RuleTestContent.Text(node));
+
+        Assert.Equal(long.Parse(literal, System.Globalization.CultureInfo.InvariantCulture), ((RangeTest)document.Match.Tests[0]).Min!.Value.Integer);
+        Assert.NotEmpty(Spaarke.Rules.Canonical.CanonicalJson.Serialize(document));
+    }
+
     [Theory(DisplayName = "Negative: a date that is not yyyy-MM-dd, or does not exist, fails to load")]
     [InlineData("2024-1-1")]
     [InlineData("2024/01/01")]

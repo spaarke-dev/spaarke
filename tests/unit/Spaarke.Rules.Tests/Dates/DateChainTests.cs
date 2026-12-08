@@ -117,6 +117,37 @@ public sealed class DateChainTests
         Assert.Equal("window opens..due -> 2027-02-15", result.Trace[^1].Render());
     }
 
+    [Fact(DisplayName = "window: a later anchor starts a new tier and the earlier tier's window open does not survive")]
+    public void Window_FollowedByAnotherAnchor_DropsTheWindowOpen()
+    {
+        var windowed = DateChain.Empty
+            .Anchor(Anchor.Of("grantDate", D(2023, 8, 15)))
+            .Plus(DatePeriod.FromYears(3), saveAs: "opens")
+            .Plus(DatePeriod.FromMonths(6), saveAs: "due")
+            .Window("opens", "due");
+        Assert.Equal(D(2026, 8, 15), windowed.ToResult().WindowOpen);
+
+        var result = windowed.Anchor(Anchor.Of("filingDate", D(2025, 1, 2))).ToResult();
+
+        Assert.Equal(D(2025, 1, 2), result.Computed);
+        Assert.Null(result.WindowOpen);
+    }
+
+    [Fact(DisplayName = "window: any non-window step after it drops the window open")]
+    public void Window_FollowedByAnotherStep_DropsTheWindowOpen()
+    {
+        var windowed = DateChain.Empty
+            .Anchor(Anchor.Of("grantDate", D(2023, 8, 15)))
+            .Plus(DatePeriod.FromYears(3), saveAs: "opens")
+            .Plus(DatePeriod.FromMonths(6), saveAs: "due")
+            .Window("opens", "due");
+
+        Assert.Null(windowed.Plus(DatePeriod.FromDays(1)).ToResult().WindowOpen);
+        Assert.Null(windowed.EndOfMonth().ToResult().WindowOpen);
+        Assert.Null(windowed.ShiftDays(2).ToResult().WindowOpen);
+        Assert.Equal(D(2026, 8, 15), windowed.ToResult().WindowOpen); // the chain is immutable: the windowed chain is unchanged
+    }
+
     [Fact(DisplayName = "latestOf: the latest saved date wins")]
     public void LatestOf_TwoSavedDates_ReturnsTheLater()
     {

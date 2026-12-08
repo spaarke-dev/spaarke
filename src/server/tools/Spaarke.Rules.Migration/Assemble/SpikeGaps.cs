@@ -30,6 +30,7 @@ public static class SpikeGaps
     public const string SignalNoIpType = "MS-21";
     public const string SignalBaseDateDocumentDate = "MS-22";
     public const string SignalValueNotCodeShaped = "MS-23";
+    public const string TriggerConditionNotCarried = "MS-24";
 
     /// <summary>Id to a one-line summary, in id order.</summary>
     public static IReadOnlyDictionary<string, string> Summaries { get; } = new SortedDictionary<string, string>(StringComparer.Ordinal)
@@ -57,5 +58,6 @@ public static class SpikeGaps
         [SignalNoIpType] = "The rule's only matter types (Domain Names, Special Proceeding) have no ipType in contract 1.2.0; not converted.",
         [SignalBaseDateDocumentDate] = "Every legacy document Action is dated at the document date; the base date is drafted as documentDate, and the mail-date versus notification-date choice is new content.",
         [SignalValueNotCodeShaped] = "A document-code value does not have the shape of a code (spaces or other characters); drafted as a title phrase capped at yellow.",
+        [TriggerConditionNotCarried] = "The legacy rule that starts a block or cycle also tests a condition the draft does not carry (a test other than the trigger Action). An informational finding is a condition the trigger already implies (an Action Date that is set); it changes nothing in the draft.",
     };
 }

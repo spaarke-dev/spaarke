@@ -213,9 +213,14 @@ public static partial class SignalMapAssembler
 
     private static bool IsDocumentField(string field) => field is VocabularyExtractor.DocumentCode or VocabularyExtractor.DocumentDescription;
 
-    /// <summary>exact for EqualTo, partial for a substring or prefix test, null for anything a signal cannot express.</summary>
+    /// <summary>
+    /// exact for EqualTo, partial for a substring or prefix test, null for anything a signal cannot express. A negated operator
+    /// (DoesNotContains, NotEqualTo, ...) is null whatever words it holds: a signal is a positive match, so converting "does not
+    /// contain X" would turn it into "contains X".
+    /// </summary>
     private static string? MatchMode(string op) =>
         op == LegacyRead.EqualTo ? "exact"
+        : op.StartsWith("DoesNot", StringComparison.OrdinalIgnoreCase) || op.StartsWith("Not", StringComparison.OrdinalIgnoreCase) ? null
         : op.Contains("Contain", StringComparison.OrdinalIgnoreCase) || op.Contains("Start", StringComparison.OrdinalIgnoreCase) || op.Contains("Begin", StringComparison.OrdinalIgnoreCase) ? "partial"
         : null;
 

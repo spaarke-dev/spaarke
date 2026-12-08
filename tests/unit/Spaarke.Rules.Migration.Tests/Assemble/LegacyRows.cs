@@ -26,6 +26,7 @@ internal sealed class LegacyRows
     public const int NotEqualTo = 2;
     public const int LessThan = 3;
     public const int Contains = 4;
+    public const int DoesNotContains = 5;
 
     private const int ExactValue = 2;
     private const int Today = 4;
@@ -60,6 +61,7 @@ internal sealed class LegacyRows
             new { ID = NotEqualTo, Operator = "NotEqualTo" },
             new { ID = LessThan, Operator = "LessThan" },
             new { ID = Contains, Operator = "Contains" },
+            new { ID = DoesNotContains, Operator = "DoesNotContains" },
         });
     }
 

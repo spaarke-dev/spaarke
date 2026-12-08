@@ -118,9 +118,10 @@ internal sealed class ContentReader
             return null;
         }
 
+        JsonDocument document;
         try
         {
-            return JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+            document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
         }
         catch (JsonException exception)
         {
@@ -128,6 +129,79 @@ internal sealed class ContentReader
             var position = exception.BytePositionInLine is { } p ? (p + 1).ToString(CultureInfo.InvariantCulture) : "?";
             Error("JSON-SYNTAX", string.Empty, "not valid JSON (line " + line + ", position " + position + ")");
             return null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Raised while the parser reads a property name that holds an invalid UTF-16 escape (a lone surrogate).
+            Error("INVALID-STRING", string.Empty, "a property name holds an invalid UTF-16 escape (a lone surrogate)");
+            return null;
+        }
+
+        // Every later read of a string value or a property name (GetString, JsonProperty.Name) throws InvalidOperationException on an
+        // escaped lone surrogate ("\ud800"). Find them once, here, so no loader has to guard each read and none can abort the release.
+        if (RejectInvalidStrings(document.RootElement, string.Empty))
+        {
+            document.Dispose();
+            return null;
+        }
+
+        return document;
+    }
+
+    /// <summary>
+    /// Records <c>INVALID-STRING</c> for every string value and property name under <paramref name="element"/> that holds an escaped
+    /// lone surrogate, and returns true when it found any. A loader given an already parsed element calls this before reading it.
+    /// </summary>
+    internal bool RejectInvalidStrings(JsonElement element, string pointer)
+    {
+        var before = ErrorCount;
+        CheckStrings(element, pointer);
+        return ErrorCount > before;
+    }
+
+    private void CheckStrings(JsonElement element, string pointer)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                try
+                {
+                    _ = element.GetString();
+                }
+                catch (InvalidOperationException)
+                {
+                    Error("INVALID-STRING", pointer, "the string holds an invalid UTF-16 escape (a lone surrogate)");
+                }
+
+                break;
+            case JsonValueKind.Array:
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    CheckStrings(item, Child(pointer, index));
+                    index++;
+                }
+
+                break;
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    string name;
+                    try
+                    {
+                        name = property.Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The name cannot be spelled in a pointer, so the error points at the object that holds it.
+                        Error("INVALID-STRING", pointer, "a property name holds an invalid UTF-16 escape (a lone surrogate)");
+                        continue;
+                    }
+
+                    CheckStrings(property.Value, Child(pointer, name));
+                }
+
+                break;
         }
     }
 

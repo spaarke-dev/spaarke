@@ -114,6 +114,47 @@ public class CanonicalJsonTests
         Assert.Contains("double range", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "Numbers: a token that is not exactly the double it parses to is refused with a pointer (it would share a hash with its neighbours)")]
+    [InlineData("9007199254740993.0")]
+    [InlineData("-9007199254740993.0")]
+    [InlineData("90071992547409930e-1")]
+    [InlineData("0.1234567890123456789")]
+    [InlineData("1.00000000000000011")]
+    [InlineData("123456789012345678901234567890.5")]
+    [InlineData("0.30000000000000004441")]
+    public void ANumberThatWouldRoundIsRefused(string number)
+    {
+        var ex = Assert.Throws<CanonicalJsonException>(() => Canon("{\"a\":[" + number + "]}"));
+
+        Assert.Equal("/a/0", ex.Pointer);
+        Assert.Contains("without rounding", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "Numbers: the two values that used to collapse no longer hash alike (9007199254740993.0 is refused, 9007199254740992 is not)")]
+    public void TheCollapsingPairIsNoLongerOne()
+    {
+        Assert.Equal("[9007199254740992]", Canon("[9007199254740992]"));
+        Assert.Throws<CanonicalJsonException>(() => Canon("[9007199254740993.0]"));
+        Assert.Equal("[9007199254740992]", Canon("[9007199254740992.0]"));
+    }
+
+    [Theory(DisplayName = "Numbers: equivalent spellings of an exactly held value still canonicalise alike (17 digits, exponents, trailing zeros)")]
+    [InlineData("0.12345678901234568", "0.12345678901234568")]
+    [InlineData("0.123456789012345680", "0.12345678901234568")]
+    [InlineData("1234.5000000000000000", "1234.5")]
+    [InlineData("12345e-2", "123.45")]
+    [InlineData("1.2345e2", "123.45")]
+    [InlineData("0.5e0", "0.5")]
+    [InlineData("1E+2", "100")]
+    [InlineData("2.5e-1", "0.25")]
+    [InlineData("5e-324", "5e-324")]
+    [InlineData("1.7976931348623157e308", "1.7976931348623157e+308")]
+    [InlineData("1000000000000000000000.0", "1e+21")]
+    public void EquivalentSpellingsOfAnExactValueAreAccepted(string written, string expected)
+    {
+        Assert.Equal("[" + expected + "]", Canon("[" + written + "]"));
+    }
+
     [Theory(DisplayName = "Numbers: a zero written with an exponent is zero, not an underflow")]
     [InlineData("0e-999")]
     [InlineData("0.000e5")]

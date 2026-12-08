@@ -161,6 +161,61 @@ public class BlockAssemblerTests
     }
 
     [Fact]
+    public void Assemble_ReportsATriggerConditionTheDraftDoesNotCarry()
+    {
+        var rows = Chain().When(10, LegacyRows.DocumentCode, "ZZZ");
+
+        var draft = Assemble(rows, Spec());
+
+        var finding = draft.Findings.Should().ContainSingle(f => f.GapId == SpikeGaps.TriggerConditionNotCarried).Subject;
+        finding.RuleIds.Should().Equal(10);
+        finding.Informational.Should().BeFalse();
+        draft.Document["gaps"]!.AsArray().Select(Text).Should().Contain(SpikeGaps.TriggerConditionNotCarried);
+    }
+
+    [Fact]
+    public void Assemble_ReportsAnActionDateIsSetConditionAsInformationalOnly()
+    {
+        var rows = Chain().When(10, LegacyRows.ActionDate, "Null", LegacyRows.NotEqualTo);
+
+        var draft = Assemble(rows, Spec());
+
+        var finding = draft.Findings.Should().ContainSingle(f => f.GapId == SpikeGaps.TriggerConditionNotCarried).Subject;
+        finding.Informational.Should().BeTrue();
+        draft.Document["gaps"]!.AsArray().Select(Text).Should().NotContain(SpikeGaps.TriggerConditionNotCarried, "an informational finding does not change the draft");
+    }
+
+    [Fact]
+    public void Assemble_ReportsNothingWhenTheTriggerRuleTestsOnlyTheTriggerAction()
+    {
+        var draft = Assemble(Chain(), Spec());
+
+        draft.Findings.Should().NotContain(f => f.GapId == SpikeGaps.TriggerConditionNotCarried);
+    }
+
+    [Fact]
+    public void Assemble_StopsWithIdsOnlyWhenTwoMembersCreateTheSameTaskLabel()
+    {
+        var rows = new LegacyRows()
+            .Rule(10, "5").When(10, LegacyRows.ActionType, Trigger).Task(10, Ssp, LegacyRows.ActionDate, 3, 6)
+            .Rule(11, "3").WhenMissed(11, Ssp).Task(11, Ssp, LegacyRows.BaseDate, 4, 6);
+        var spec = Spec(
+            members:
+            [
+                new MemberSpec("ssp", 10, "PAT.RESP.OA", "Mandatory", "RESPONSE", "forward"),
+                new MemberSpec("ext1", 11, "PAT.RESP.OA", "Mandatory", "RESPONSE", "forward", After: "ssp", Terminal: true),
+            ],
+            closings: [],
+            missed: []);
+
+        var act = () => Assemble(rows, spec);
+
+        var message = act.Should().Throw<AssemblyException>().Which.Message;
+        message.Should().Contain("ssp").And.Contain("ext1").And.Contain("10").And.Contain("11");
+        message.Should().NotContainEquivalentOf(Ssp, "a Task label is legacy text and stays out of messages");
+    }
+
+    [Fact]
     public void Assemble_ActivatesAnExtensionFiledTierOnTheExtendedOutcome()
     {
         var rows = new LegacyRows()

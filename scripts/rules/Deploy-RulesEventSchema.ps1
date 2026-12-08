@@ -282,6 +282,41 @@ function Add-SpecColumn($Spec) {
     }
 }
 
+# The options of a local choice column as value + label pairs (read only). Empty when the column or its options cannot be read.
+function Get-ChoiceOptions([string]$Column) {
+    $pk = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options,IsGlobal)" -Retries 3
+    if (-not $pk) { return @() }
+    return @($pk.OptionSet.Options | Sort-Object Value | ForEach-Object {
+            [pscustomobject]@{ Value = [int]$_.Value; Label = [string]$_.Label.UserLocalizedLabel.Label }
+        })
+}
+
+# Pure. The gap for a choice column given the options read, or $null. The options must be exactly the planned value + label pairs
+# (values 100000000 upward in the planned order, as Add-LocalChoice creates them): the same labels on other values would pass a
+# label-only check and still break every consumer that stores the value.
+function Get-ChoiceGap($Spec, $Options) {
+    $want = @(for ($i = 0; $i -lt $Spec.Labels.Count; $i++) { '{0}={1}' -f (100000000 + $i), $Spec.Labels[$i] })
+    $have = @($Options | ForEach-Object { '{0}={1}' -f $_.Value, $_.Label })
+    if ($have.Count -ne $want.Count -or @($have | Where-Object { $_ -notin $want }).Count -gt 0) {
+        return "$Table.$($Spec.Column) has options [$($have -join ', ')], expected [$($want -join ', ')]"
+    }
+    return $null
+}
+
+# Pure. The gap for the intent alternate key given the keys read, or $null. Matches the key the way Add-AlternateKey does, so -Verify
+# agrees with what -Apply would do: by schema name first (its attributes must then be the intent column), else by its attributes
+# (a key already on sprk_intentkey under another name is accepted and skipped by -Apply, so it is no gap here).
+function Get-IntentKeyGap($Keys) {
+    $want = $IntentColumn
+    $byName = @($Keys) | Where-Object { $_.SchemaName -eq $IntentKeySchema } | Select-Object -First 1
+    $key = $byName
+    if (-not $key) { $key = @($Keys) | Where-Object { (@($_.KeyAttributes | Sort-Object) -join ',') -eq $want } | Select-Object -First 1 }
+    if (-not $key) { return "alternate key $IntentKeySchema does not exist on $Table" }
+    if ($byName -and (@($byName.KeyAttributes | Sort-Object) -join ',') -ne $want) { return "alternate key $IntentKeySchema is on [$(@($byName.KeyAttributes) -join ', ')], expected [$want]" }
+    if ($key.EntityKeyIndexStatus -ne 'Active') { return "alternate key $($key.SchemaName) index is '$($key.EntityKeyIndexStatus)', not Active" }
+    return $null
+}
+
 # Every way the environment differs from the plan; empty when it matches. Read only.
 function Get-SchemaGaps {
     $gaps = [System.Collections.Generic.List[string]]::new()
@@ -304,10 +339,8 @@ function Get-SchemaGaps {
                 elseif ([int]$a.MaxLength -ne $s.Max) { $gaps.Add("$Table.$c has MaxLength $($a.MaxLength), expected $($s.Max)") }
             }
             'Choice' {
-                $have = @(Get-PicklistLabels $Table $c 3)
-                if ($have.Count -ne $s.Labels.Count -or @($have | Where-Object { $_ -notin $s.Labels }).Count -gt 0) {
-                    $gaps.Add("$Table.$c has options [$($have -join ', ')], expected [$($s.Labels -join ', ')]")
-                }
+                $choiceGap = Get-ChoiceGap $s (Get-ChoiceOptions $c)
+                if ($choiceGap) { $gaps.Add($choiceGap) }
             }
             'Lookup' {
                 $lk = Get-DvOrNull "$base/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets" -Retries 2
@@ -316,11 +349,8 @@ function Get-SchemaGaps {
             }
         }
     }
-    $keyWant = $IntentColumn
-    $key = Get-Keys $Table | Where-Object { $_.SchemaName -eq $IntentKeySchema } | Select-Object -First 1
-    if (-not $key) { $gaps.Add("alternate key $IntentKeySchema does not exist on $Table") }
-    elseif ((@($key.KeyAttributes | Sort-Object) -join ',') -ne $keyWant) { $gaps.Add("alternate key $IntentKeySchema is on [$(@($key.KeyAttributes) -join ', ')], expected [$keyWant]") }
-    elseif ($key.EntityKeyIndexStatus -ne 'Active') { $gaps.Add("alternate key $IntentKeySchema index is '$($key.EntityKeyIndexStatus)', not Active") }
+    $keyGap = Get-IntentKeyGap @(Get-Keys $Table)
+    if ($keyGap) { $gaps.Add($keyGap) }
     try {
         $step = Get-SourceOptionStep (Get-SourceOptions)
         if ($step -eq 'insert') { $gaps.Add("$Table.$SourceColumn has no option $EngineValue ($EngineLabel)") }

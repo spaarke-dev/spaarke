@@ -12,7 +12,8 @@ namespace Spaarke.Rules.Dates;
 /// <para><b>Shape.</b> A chain starts with <see cref="Anchor"/>. Each later step transforms the current date. A step given a
 /// <c>saveAs</c> name also saves its result; <see cref="EarliestOf"/>, <see cref="LatestOf"/>, <see cref="Cap"/> and
 /// <see cref="Window"/> refer to saved names. A later <see cref="Anchor"/> starts a new tier from its own anchor; nothing is
-/// chained from a running value except through the step that names it.</para>
+/// chained from a running value except through the step that names it. The window open a <see cref="Window"/> step sets lasts only
+/// until the next step: a later anchor or any other step clears it, so a result never pairs one tier's open with another's date.</para>
 /// <para><b>Missing anchors.</b> An anchor whose facts are all missing makes the chain "cannot evaluate" (spec FR-03): later
 /// anchors are still resolved (so every missing fact is named) and traced, every other step is skipped, and
 /// <see cref="ToResult"/> returns <see cref="DateOutcome.CannotEvaluate"/> with the missing facts.</para>
@@ -63,11 +64,11 @@ public sealed class DateChain
         {
             var named = missing.AddRange(anchor.Requested.Distinct(StringComparer.Ordinal).Where(fact => !missing.Contains(fact, StringComparer.Ordinal)));
             var step = new DateTraceStep(DateTraceStep.AnchorOperator, string.Join("|", anchor.Requested), saveAs, null);
-            return new DateChain(current, windowOpen, saved, named, trace.Add(step));
+            return new DateChain(current, null, saved, named, trace.Add(step));
         }
 
         var anchored = new DateTraceStep(DateTraceStep.AnchorOperator, anchor.Source, saveAs, date);
-        return new DateChain(date, windowOpen, Save(saved, saveAs, date), missing, trace.Add(anchored));
+        return new DateChain(date, null, Save(saved, saveAs, date), missing, trace.Add(anchored));
     }
 
     /// <summary><c>plus</c>: the current date + <paramref name="period"/> (<see cref="DateOperators.Plus"/>).</summary>
@@ -178,7 +179,8 @@ public sealed class DateChain
 
         var value = operation(current!.Value);
         var step = new DateTraceStep(operatorName, argument, saveAs, value);
-        return new DateChain(value, windowOpen, Save(saved, saveAs, value), missing, trace.Add(step));
+        // A window open belongs to the window step that set it; any other step makes the current date something else.
+        return new DateChain(value, null, Save(saved, saveAs, value), missing, trace.Add(step));
     }
 
     /// <summary>A step after a missing anchor computes nothing and is not traced.</summary>

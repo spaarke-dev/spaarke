@@ -51,6 +51,11 @@ public static class CycleAssembler
             throw new AssemblyException($"Rules {first.Id} and {recurrence.Id} give different grace periods: the legacy rules contradict each other.");
         }
 
+        if (firstFinal < firstDue)
+        {
+            throw new AssemblyException($"Rules {first.Id} and {recurrence.Id} put the final due date before the due date; a grace period cannot be negative.");
+        }
+
         var baseField = first.Due!.BaseField ?? string.Empty;
         var baseKind = spec.Base["kind"]?.GetValue<string>();
         if (baseField.StartsWith("IPRight.", StringComparison.Ordinal))
@@ -66,6 +71,8 @@ public static class CycleAssembler
         {
             throw new AssemblyException($"Rule {first.Id} dates its first period from a base the plan does not cover.");
         }
+
+        CheckTrigger(first, spec, hasAuthoredTests: spec.Tests().Count > 0, findings);
 
         if (!ProcedureTests(first).SetEquals(ProcedureTests(recurrence)))
         {
@@ -106,7 +113,7 @@ public static class CycleAssembler
             "CycleSchedule",
             migratedFrom,
             spec.Confidence,
-            spec.SchemaGaps.Concat(ordered.Select(f => f.GapId)).Append(SpikeGaps.NoEffectiveDates),
+            spec.SchemaGaps.Concat(ordered.Where(f => !f.Informational).Select(f => f.GapId)).Append(SpikeGaps.NoEffectiveDates),
             "cycleDate",
             spec.Office,
             ipTypes,
@@ -116,6 +123,24 @@ public static class CycleAssembler
         document["cycle"] = cycle;
         document["sources"] = new JsonArray();
         return new AssembledDraft(spec.File, "CycleSchedule", spec.RuleKey, migratedFrom, ordered, document);
+    }
+
+    /// <summary>
+    /// The first rule must be triggered by the Action the plan maps to (or by the asset date the plan anchors on, already reported as
+    /// MS-07), and every other condition it tests is reported (MS-24) unless the draft states it as one of the authored tests: the
+    /// legacy rule fired only when it held. Mirrors <c>BlockAssembler.CheckTrigger</c>.
+    /// </summary>
+    private static void CheckTrigger(NormalisedRule first, CycleSpec spec, bool hasAuthoredTests, List<GapFinding> findings)
+    {
+        var actions = LegacyRead.Tested(first, VocabularyExtractor.ActionType, LegacyRead.EqualTo);
+        var assetDateTrigger = actions.Count == 0 && first.ConditionFields.Any(f => f.StartsWith("IPRight.", StringComparison.Ordinal));
+        if (!assetDateTrigger && (actions.Count != 1 || LegacyRead.ActionCodeOf(actions[0]) != spec.Trigger))
+        {
+            throw new AssemblyException($"Rule {first.Id} is not triggered by the Action the plan maps to {spec.Trigger}.");
+        }
+
+        // The authored tests replace the legacy procedure test, so that one is carried; a plan without tests carries nothing.
+        BlockAssembler.ReportUncarriedConditions(first, assetDateTrigger, c => hasAuthoredTests && c.Field == Procedure, findings);
     }
 
     private static long Months(Offset? offset, long ruleId) =>

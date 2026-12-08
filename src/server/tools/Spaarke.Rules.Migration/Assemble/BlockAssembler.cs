@@ -97,7 +97,7 @@ public static class BlockAssembler
             "DeadlineFamily",
             migratedFrom,
             spec.Confidence,
-            spec.SchemaGaps.Concat(ordered.Select(f => f.GapId)).Append(SpikeGaps.NoEffectiveDates),
+            spec.SchemaGaps.Concat(ordered.Where(f => !f.Informational).Select(f => f.GapId)).Append(SpikeGaps.NoEffectiveDates),
             "actionBaseDate",
             spec.Office,
             ipTypes,
@@ -112,8 +112,8 @@ public static class BlockAssembler
 
     internal static IReadOnlyList<GapFinding> Order(IEnumerable<GapFinding> findings) =>
         findings
-            .GroupBy(f => (f.GapId, f.What))
-            .Select(g => new GapFinding(g.Key.GapId, g.SelectMany(f => f.RuleIds).Distinct().Order().ToArray(), g.Key.What))
+            .GroupBy(f => (f.GapId, f.What, f.Informational))
+            .Select(g => new GapFinding(g.Key.GapId, g.SelectMany(f => f.RuleIds).Distinct().Order().ToArray(), g.Key.What, g.Key.Informational))
             .OrderBy(f => f.GapId, StringComparer.Ordinal)
             .ThenBy(f => f.What, StringComparer.Ordinal)
             .ToArray();
@@ -127,12 +127,47 @@ public static class BlockAssembler
         if (actions.Count == 0 && rule.ConditionFields.Any(f => f.StartsWith("IPRight.", StringComparison.Ordinal)))
         {
             findings.Add(new GapFinding(SpikeGaps.AssetDateTrigger, [rule.Id], "asset-date-trigger-becomes-milestone-action"));
+            ReportUncarriedConditions(rule, assetDateTrigger: true, carried: _ => false, findings);
             return;
         }
 
         if (actions.Count != 1 || LegacyRead.ActionCodeOf(actions[0]) != spec.Trigger)
         {
             throw new AssemblyException($"Rule {rule.Id} is not triggered by the Action the plan maps to {spec.Trigger}.");
+        }
+
+        ReportUncarriedConditions(rule, assetDateTrigger: false, carried: _ => false, findings);
+    }
+
+    /// <summary>
+    /// A finding (MS-24) for every condition of a trigger rule that the draft neither consumes as its trigger nor carries as a test:
+    /// the legacy rule fired only when it held, the draft fires without it. The one benign shape, "Action Date is set", which any
+    /// recorded Action satisfies, is informational: reported, not listed in the draft's gaps. Ids only, never the legacy value.
+    /// </summary>
+    /// <param name="rule">The rule that starts the block or cycle.</param>
+    /// <param name="assetDateTrigger">True when the trigger is an asset date being set (the "is set" tests on asset fields are then the trigger).</param>
+    /// <param name="carried">True for a condition the draft states elsewhere (a cycle's authored tests).</param>
+    /// <param name="findings">Receives the findings.</param>
+    internal static void ReportUncarriedConditions(NormalisedRule rule, bool assetDateTrigger, Func<NormalisedCondition, bool> carried, List<GapFinding> findings)
+    {
+        foreach (var condition in rule.Conditions)
+        {
+            var isActionTrigger = condition.Field == VocabularyExtractor.ActionType && condition.Operator == LegacyRead.EqualTo;
+            var isAssetTrigger = assetDateTrigger
+                && condition.Field.StartsWith("IPRight.", StringComparison.Ordinal)
+                && condition.Operator == LegacyRead.NotEqualTo
+                && condition.IsNullLiteral;
+            if (isActionTrigger || isAssetTrigger || carried(condition))
+            {
+                continue;
+            }
+
+            var implied = condition.Field == LegacyRead.ActionDate && condition.Operator == LegacyRead.NotEqualTo && condition.IsNullLiteral;
+            findings.Add(new GapFinding(
+                SpikeGaps.TriggerConditionNotCarried,
+                [rule.Id],
+                implied ? "trigger-condition-implied-action-date-set" : "trigger-condition-not-carried",
+                implied));
         }
     }
 
@@ -293,7 +328,18 @@ public static class BlockAssembler
         List<GapFinding> findings,
         List<long> migratedFrom)
     {
-        var byLabel = built.Values.ToDictionary(b => b.LabelKey, StringComparer.Ordinal);
+        // Two members creating one Task label cannot be told apart by the legacy rules that close them by label. The message names
+        // members and rules only: a label is legacy text and never goes into a message.
+        var byLabel = new Dictionary<string, Built>(StringComparer.Ordinal);
+        foreach (var member in built.Values)
+        {
+            if (!byLabel.TryAdd(member.LabelKey, member))
+            {
+                throw new AssemblyException(
+                    $"Members {byLabel[member.LabelKey].Spec.Key} (rule {byLabel[member.LabelKey].Rule.Id}) and {member.Spec.Key} (rule {member.Rule.Id}) of {spec.RuleKey} create the same Task label; closing rules cannot tell them apart.");
+            }
+        }
+
         var result = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         foreach (var closing in spec.Closings)
         {
