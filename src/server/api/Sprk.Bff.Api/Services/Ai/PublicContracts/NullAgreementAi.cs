@@ -56,6 +56,14 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(BuildPositionPlanAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

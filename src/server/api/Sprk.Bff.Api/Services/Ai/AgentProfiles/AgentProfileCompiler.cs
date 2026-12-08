@@ -80,7 +80,7 @@ public sealed partial class AgentProfileCompiler
 
     /// <summary>The catalogue topic id shape (the same pattern as <c>PinnedNdaStandard</c>); <c>\z</c> so a trailing newline fails.</summary>
     [GeneratedRegex(@"^[a-z]+\.[a-z0-9-]+\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TopicIdPattern();
+    internal static partial Regex TopicIdPattern();
 
     /// <summary>
     /// The schema's <c>text</c> pattern: one line, no control characters, no leading or trailing whitespace. The first
@@ -88,7 +88,7 @@ public sealed partial class AgentProfileCompiler
     /// trailing newline fails (.NET's <c>$</c> matches before one).
     /// </summary>
     [GeneratedRegex(@"^[^\s\u0000-\u001f](?:[^\u0000-\u001f]*[^\s\u0000-\u001f])?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TextPattern();
+    internal static partial Regex TextPattern();
 
     /// <summary>The layer name used in <see cref="AgentPosition.Source"/>.</summary>
     public static string LayerName(ProfileLayerKind kind) => kind switch

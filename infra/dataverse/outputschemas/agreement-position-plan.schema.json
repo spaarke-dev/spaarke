@@ -1,0 +1,123 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spaarke.com/schemas/analysisaction/agreement-position-plan.schema.json",
+  "title": "Agreement Position Plan (AGREEMENT-POSITION-PLAN@v1) - Output Schema (agreement-position-plan)",
+  "description": "Output schema for sprk_analysisaction sprk_actioncode='agreement-position-plan' (specialist-legal-agents-contracts-r2 task 010, FR-02, FR-07, ADR-039). Deployed by scripts/Deploy-ActionMirrors.ps1 as the sprk_outputschemajson sidecar of infra/dataverse/actions/agreement-position-plan.action.json. It MUST stay in step with AgreementEditPlanAssembler (Services/Ai/PublicContracts) which parses it; tests/integration/contract/Catalog/AgreementPositionPlanActionContractTests.cs pins the two together. The edit and unplaceable items are agreement-edit-plan's, except that topic is a plain string (the positions differ per caller, so there is no enum; the facade checks every topic against the supplied positions). outcomes is new: exactly one { topic, outcome } per position, outcome meets, clause_absent or deviates; the facade refuses a list that does not cover the positions exactly (FR-07). Azure OpenAI Structured Outputs (strict) subset: every member required, optional members nullable, additionalProperties false, no oneOf, anyOf, format, pattern or length bound.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["edits", "unplaceable", "outcomes"],
+  "$comment-required": "Object-level required array only - property-level boolean 'required' is FORBIDDEN (OpenAiFunctionSchemaValidator).",
+  "properties": {
+    "edits": {
+      "type": "array",
+      "description": "Topic-keyed edits the model can anchor, in document order and, within one section, later text first. Empty when the draft meets every position.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic", "para", "find", "old", "replace", "after", "insert", "comment", "summaryRow"],
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "A topic id copied exactly from positions (for example msa.term)."
+          },
+          "para": {
+            "type": "string",
+            "description": "One of the supplied para_key values, copied exactly. Never invented, shortened or extended."
+          },
+          "find": {
+            "type": ["string", "null"],
+            "description": "Text copied character for character from that section, occurring once, for a replacement, deletion or comment-only edit; '*' for the whole clause body. Null for a pure insertion."
+          },
+          "old": {
+            "type": ["string", "null"],
+            "description": "The exact part of find that is replaced (occurs once inside find). Null when find itself is replaced or for any edit that does not replace."
+          },
+          "replace": {
+            "type": ["string", "null"],
+            "description": "The replacement text; the empty string deletes; null for a comment-only edit or an insertion."
+          },
+          "after": {
+            "type": ["string", "null"],
+            "description": "Text copied character for character from that section, occurring once, after which insert is added. Null unless the edit is a pure insertion."
+          },
+          "insert": {
+            "type": ["string", "null"],
+            "description": "The words inserted after 'after'. Null unless the edit is a pure insertion."
+          },
+          "comment": {
+            "type": ["string", "null"],
+            "description": "One or two plain sentences for the reviewing attorney. Null when the edit needs no comment."
+          },
+          "summaryRow": {
+            "type": ["object", "null"],
+            "description": "The edit's row in the review's summary table: all four words, or null when the edit carries no row (a further edit for an issue already summarised).",
+            "additionalProperties": false,
+            "required": ["section", "issue", "revision", "priority"],
+            "properties": {
+              "section": {
+                "type": "string",
+                "description": "The clause's number and a short name (for example '§9 Term')."
+              },
+              "issue": {
+                "type": "string",
+                "description": "What is wrong, under twelve words."
+              },
+              "revision": {
+                "type": "string",
+                "description": "What the edit does, under twelve words."
+              },
+              "priority": {
+                "type": "string",
+                "enum": ["High", "Medium", "Low"],
+                "description": "How far the draft is from the position."
+              }
+            }
+          }
+        }
+      }
+    },
+    "unplaceable": {
+      "type": "array",
+      "description": "Findings on sections that have no para_key and so cannot be edited. Reported to an attorney, never anchored. Empty when there are none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic", "section_index", "comment"],
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "A topic id copied exactly from positions."
+          },
+          "section_index": {
+            "type": "integer",
+            "description": "The index of the section (from the supplied sections) the finding is about."
+          },
+          "comment": {
+            "type": "string",
+            "description": "One or two plain sentences for the reviewing attorney."
+          }
+        }
+      }
+    },
+    "outcomes": {
+      "type": "array",
+      "description": "Exactly one entry per position, in the order of positions.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic", "outcome"],
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "A topic id copied exactly from positions."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["meets", "clause_absent", "deviates"],
+            "description": "meets: the draft meets the position as written; clause_absent: no clause on the topic and none is needed; deviates: an edit or an unplaceable finding was written for it."
+          }
+        }
+      }
+    }
+  }
+}

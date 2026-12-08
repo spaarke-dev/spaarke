@@ -1,0 +1,87 @@
+{
+  "$comment": "Mirror of sprk_analysisaction.sprk_inputschema for agreement-position-plan (specialist-legal-agents-contracts-r2 task 010, FR-02). The Action is reached only through IAgreementAi.BuildPositionPlanAsync (the Binding carries no tool description, so it is never loop-projected); the schema documents the operand the facade sends as the '## Input' section ({ sections, has_tracked_changes, has_comments, has_hidden_text, contract_type, side, positions }): sections is the accelerator's segment_clauses.py result, so the model anchors only on a para_key it was given, and positions are the signed-in caller's compiled positions for that side, never retrieved and never chosen by an agent (FR-09). Property-level \"required\": true is FORBIDDEN (use the object-level required array). actionCode carries NO version suffix. The tenant id travels in the LinearRunContext, never in the operand. Deployed to the row by scripts/ebilling/Ensure-ActionRow.ps1 -ActionCode agreement-position-plan (task 040, owner go).",
+  "actionCode": "agreement-position-plan",
+  "environment": "spaarkedev1",
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "sections",
+      "has_tracked_changes",
+      "has_comments",
+      "has_hidden_text",
+      "contract_type",
+      "side",
+      "positions"
+    ],
+    "properties": {
+      "sections": {
+        "type": "array",
+        "description": "The draft's clauses from the deterministic segmentation. para_key is the only value an edit's para may take; null means the section cannot be edited.",
+        "items": {
+          "type": "object",
+          "required": ["index", "number", "heading", "para_key", "text"],
+          "properties": {
+            "index": {
+              "type": "integer",
+              "description": "The paragraph's position in the document body."
+            },
+            "number": {
+              "type": ["string", "null"],
+              "description": "The clause number, when there is one."
+            },
+            "heading": {
+              "type": ["string", "null"],
+              "description": "The clause heading, when there is one."
+            },
+            "para_key": {
+              "type": ["string", "null"],
+              "description": "The shortest leading text that occurs in exactly one paragraph; null when none could be made."
+            },
+            "text": {
+              "type": "string",
+              "description": "The paragraph's visible text."
+            }
+          }
+        }
+      },
+      "has_tracked_changes": {
+        "type": "boolean",
+        "description": "True when the draft already carries tracked changes."
+      },
+      "has_comments": {
+        "type": "boolean",
+        "description": "True when the draft already carries comments."
+      },
+      "has_hidden_text": {
+        "type": "boolean",
+        "description": "True when the draft carries hidden text (the text itself is never sent)."
+      },
+      "contract_type": {
+        "type": "string",
+        "description": "The sprk_agreementtype key of the agreement, for example msa."
+      },
+      "side": {
+        "type": "string",
+        "description": "The party the review is for: one of mutual, disclosing, receiving, customer, supplier, provider, licensor, licensee, controller, processor."
+      },
+      "positions": {
+        "type": "array",
+        "description": "The caller's compiled positions in force for that side, in compile order.",
+        "items": {
+          "type": "object",
+          "required": ["topic", "position"],
+          "properties": {
+            "topic": {
+              "type": "string",
+              "description": "The catalogue topic id, for example msa.term."
+            },
+            "position": {
+              "type": "string",
+              "description": "The position, plain text."
+            }
+          }
+        }
+      }
+    }
+  }
+}

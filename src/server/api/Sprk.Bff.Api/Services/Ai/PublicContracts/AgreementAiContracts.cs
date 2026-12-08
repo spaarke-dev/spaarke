@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -241,6 +242,97 @@ public sealed class AgreementEditContent
     public override string ToString() => "[refused edit content withheld]";
 }
 
+/// <summary>
+/// Input of <see cref="IAgreementAi.BuildPositionPlanAsync"/> (specialist-legal-agents-contracts-r2 task 010, FR-02, FR-03): a review of an
+/// agreement for one side against the signed-in caller's compiled positions, instead of the pinned NDA standard. The members a positions review
+/// cannot run without are <c>required</c>, so the compiler enforces them; the facade refuses at run time only what a type cannot say (no positions,
+/// or a position held for another side: <see cref="AgreementAiException.InputIncomplete"/>).
+/// </summary>
+public sealed record AgreementPositionPlanRequest
+{
+    /// <summary>The deterministic segmentation of the draft, exactly as <see cref="AgreementEditPlanRequest.SegmentationJson"/>.</summary>
+    public required string SegmentationJson { get; init; }
+
+    /// <summary>The <c>sprk_agreementtype</c> key of the agreement (for example <c>msa</c>). Shown to the model and on the plan's provenance line.</summary>
+    public required string ContractType { get; init; }
+
+    /// <summary>
+    /// The side the review is for: one of the ten position sides (<c>mutual</c>, <c>disclosing</c>, <c>receiving</c>, <c>customer</c>,
+    /// <c>supplier</c>, <c>provider</c>, <c>licensor</c>, <c>licensee</c>, <c>controller</c>, <c>processor</c>). Every position must be held for it.
+    /// </summary>
+    public required string PartySide { get; init; }
+
+    /// <summary>
+    /// The caller's compiled positions in force for <see cref="PartySide"/>, one per topic, in compile order (task 003). The plan may edit only
+    /// these topics, and <see cref="AgreementPositionPlan.PositionOutcomes"/> has exactly one outcome per position (FR-07).
+    /// </summary>
+    public required IReadOnlyList<AgentPosition> Positions { get; init; }
+
+    /// <summary>The compiled profile's model tier. Passed on the run every time, never defaulted from the Action row (FR-03).</summary>
+    public required AiModelTier ModelTier { get; init; }
+
+    /// <summary>The compiled profile's version hash (<c>sha256:</c> + 64 hex). Stamped on the plan's review basis and provenance line (FR-15).</summary>
+    public required string ProfileVersion { get; init; }
+
+    public string? TenantId { get; init; }
+
+    /// <summary>An identifier for log correlation (the request, run or document id). Never content.</summary>
+    public Guid? SubjectId { get; init; }
+
+    /// <summary>The submitted file's name, recorded on the plan's <c>agreement</c> block when given.</summary>
+    public string? FileName { get; init; }
+
+    /// <summary>The tracked-change and comment author. Default <see cref="AgreementEditPlanRequest.DefaultAuthor"/>.</summary>
+    public string? Author { get; init; }
+
+    /// <summary>The author's initials. Default <see cref="AgreementEditPlanRequest.DefaultInitials"/>.</summary>
+    public string? Initials { get; init; }
+
+    /// <summary>The plan's date, stamped on every tracked change. Default: now (UTC).</summary>
+    public DateTimeOffset? ReviewedAt { get; init; }
+
+    /// <summary>The <see cref="AgreementEditPlan.StandardName"/> of a positions plan (its version is the profile version).</summary>
+    public const string StandardName = "Attorney profile";
+}
+
+/// <summary>
+/// Result of <see cref="IAgreementAi.BuildPositionPlanAsync"/>: the edit plan (same contract as intake's, with <see cref="AgreementEditPlan.StandardName"/>
+/// <see cref="AgreementPositionPlanRequest.StandardName"/> and <see cref="AgreementEditPlan.StandardVersion"/> the profile version) and one outcome per
+/// position in force, in the order of the request's positions.
+/// </summary>
+public sealed record AgreementPositionPlan
+{
+    public required AgreementEditPlan Plan { get; init; }
+
+    /// <summary>Exactly one outcome per position of the request, in its order (FR-07). Never partial: an incomplete set is refused.</summary>
+    public required IReadOnlyList<AgreementPositionOutcome> PositionOutcomes { get; init; }
+}
+
+/// <summary>The outcome of one position in force: its topic, the side it is held for, and one of <see cref="AgreementPositionOutcomeCodes"/>.</summary>
+public sealed record AgreementPositionOutcome(string TopicId, string OnBehalfOf, string Outcome);
+
+/// <summary>
+/// The closed set of per-position outcomes (FR-07). The three <c>deviates_*</c> codes are derived by the facade from the plan itself; the model only
+/// says, for a position the plan does not touch, whether the draft meets it as written or meets it because the clause is absent.
+/// </summary>
+public static class AgreementPositionOutcomeCodes
+{
+    /// <summary>The draft meets the position as written.</summary>
+    public const string Meets = "meets";
+
+    /// <summary>The draft has no clause on the topic and the position needs none ("meets: clause absent").</summary>
+    public const string MeetsClauseAbsent = "meets_clause_absent";
+
+    /// <summary>The plan carries at least one kept edit on the topic.</summary>
+    public const string DeviatesEdited = "deviates_edited";
+
+    /// <summary>The model wrote edits on the topic, but every one was refused by the anchor pre-check (or as malformed).</summary>
+    public const string DeviatesRefused = "deviates_refused";
+
+    /// <summary>The topic's finding is on a section that cannot be edited (no <c>para_key</c>): reported, not anchored.</summary>
+    public const string DeviatesUnplaceable = "deviates_unplaceable";
+}
+
 /// <summary>Input of <see cref="IAgreementAi.ReplanRefusedEditsAsync"/>.</summary>
 public sealed record AgreementReplanRequest
 {
@@ -358,6 +450,12 @@ public sealed class AgreementAiException : Exception
     /// </summary>
     public const string PlanInvalid = "ai.agreement.plan_invalid";
 
+    /// <summary>
+    /// A positions review (<see cref="IAgreementAi.BuildPositionPlanAsync"/>) cannot run on the request as given: it carries no positions, or a
+    /// position held for a side other than the review's. Raised before any Action is resolved or run; never defaulted (FR-03, NFR-01).
+    /// </summary>
+    public const string InputIncomplete = "ai.agreement.input_incomplete";
+
     public AgreementAiException(string reasonCode, string consumerType, string message, Exception? innerException = null)
         : base(message, innerException)
     {
@@ -365,7 +463,7 @@ public sealed class AgreementAiException : Exception
         ConsumerType = consumerType ?? throw new ArgumentNullException(nameof(consumerType));
     }
 
-    /// <summary>One of <see cref="BindingMissing"/>, <see cref="CompletionFailed"/>, <see cref="OutputInvalid"/>, <see cref="PlanInvalid"/>.</summary>
+    /// <summary>One of <see cref="BindingMissing"/>, <see cref="CompletionFailed"/>, <see cref="OutputInvalid"/>, <see cref="PlanInvalid"/>, <see cref="InputIncomplete"/>.</summary>
     public string ReasonCode { get; }
 
     /// <summary>The <see cref="ConsumerTypes"/> key of the capability that failed.</summary>

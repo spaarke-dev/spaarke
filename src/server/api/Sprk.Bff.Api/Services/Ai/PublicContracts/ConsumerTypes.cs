@@ -463,6 +463,14 @@ public static class ConsumerTypes
     public const string AgreementEditReplan = "agreement-edit-replan";
 
     /// <summary>
+    /// App-only edit plan against the signed-in caller's compiled positions for one side (Action <c>agreement-position-plan</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 010, FR-02). Reached only through
+    /// <see cref="IAgreementAi.BuildPositionPlanAsync"/> (never chat/loop-projected: the Binding carries no tool description). The sibling of
+    /// <see cref="AgreementEditPlan"/>, whose Action is untouched; the model tier is the profile's, passed on every run (FR-03).
+    /// </summary>
+    public const string AgreementPositionPlan = "agreement-position-plan";
+
+    /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
     /// health-log diffing against Dataverse (chat-routing-redesign-r1 task
     /// 028e exit gate).
@@ -507,5 +515,6 @@ public static class ConsumerTypes
         IntakeHarness,
         AgreementEditPlan,
         AgreementEditReplan,
+        AgreementPositionPlan,
     };
 }

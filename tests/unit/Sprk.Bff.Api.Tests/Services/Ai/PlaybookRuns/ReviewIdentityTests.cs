@@ -483,6 +483,21 @@ public class ReviewIdentityTests
         byId.FailureCode.Should().Be(ReviewIdentityCodes.NotFound);
     }
 
+    /// <summary>Issue #1576: a disabled systemuser keeps its oid, so the owner join also requires an enabled user (fail closed).</summary>
+    [Fact]
+    public async Task VerifyAsync_WhenTheStartersSystemUserIsDisabled_IsNotFound()
+    {
+        var rig = new Rig();
+        var identity = (await rig.Service.IssueAsync(rig.Start(), CancellationToken.None)).Identity!;
+        rig.Data.DisableUser(CallerUser);
+
+        var byCode = await rig.Service.VerifyAsync(identity.RouteCode, rig.Check(), CancellationToken.None);
+        var byId = await rig.Service.VerifyAsync(identity.ReviewRef, rig.Check(), CancellationToken.None);
+
+        byCode.FailureCode.Should().Be(ReviewIdentityCodes.NotFound);
+        byId.FailureCode.Should().Be(ReviewIdentityCodes.NotFound);
+    }
+
     [Fact]
     public async Task VerifyAsync_CodeRepeatedLaterFromChatHistory_IsStale()
     {
@@ -697,6 +712,7 @@ public class ReviewIdentityTests
     {
         private readonly Dictionary<Guid, Entity> _runs = [];
         private readonly Dictionary<Guid, Guid> _userOids = [];
+        private readonly HashSet<Guid> _disabledUsers = [];
 
         public RunDataverse()
         {
@@ -717,6 +733,8 @@ public class ReviewIdentityTests
         public IReadOnlyList<Entity> Runs => _runs.Values.ToList();
 
         public void AddUser(Guid systemUserId, Guid oid) => _userOids[systemUserId] = oid;
+
+        public void DisableUser(Guid systemUserId) => _disabledUsers.Add(systemUserId);
 
         public void AddRun(Entity row) => _runs[row.Id] = row;
 
@@ -781,8 +799,12 @@ public class ReviewIdentityTests
 
                 if (row.GetAttributeValue<EntityReference>("sprk_triggeredby") is not { } user
                     || !_userOids.TryGetValue(user.Id, out var oid)
-                    || !link.LinkCriteria.Conditions.All(c =>
-                        c.AttributeName == "azureactivedirectoryobjectid" && c.Operator == ConditionOperator.Equal && Equals(oid, c.Values[0])))
+                    || !link.LinkCriteria.Conditions.All(c => c.Operator == ConditionOperator.Equal && c.AttributeName switch
+                    {
+                        "azureactivedirectoryobjectid" => Equals(oid, c.Values[0]),
+                        "isdisabled" => Equals(_disabledUsers.Contains(user.Id), c.Values[0]),
+                        _ => throw new NotSupportedException($"The in-memory Dataverse does not join on {c.AttributeName}."),
+                    }))
                 {
                     return false;
                 }

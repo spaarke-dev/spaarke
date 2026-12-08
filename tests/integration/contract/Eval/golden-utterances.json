@@ -2612,6 +2612,26 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "spaarke-intake-pipeline-r1 task 015b (FR-09f)"
       }
+    },
+    {
+      "caseId": "GU-153",
+      "family": "agreement-position-plan",
+      "ucId": "UC-D-3",
+      "channel": "event",
+      "utterance": "the contracts review tool asks for a tracked-change edit plan and per-position outcomes for a segmented agreement against the signed-in attorney's compiled positions for one side (specialist-legal-agents-contracts-r2 task 010, FR-02)",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementPositionPlan constant (added by specialist-legal-agents-contracts-r2 task 010). A Linear AI Consumer, same shape as GU-151 agreement-edit-plan: invoked server-side through IAgreementAi.BuildPositionPlanAsync (the agreement-position-plan Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiPositionPlanSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementPositionPlanActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "mcp-contract-review" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "agreement-position-plan",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "specialist-legal-agents-contracts-r2 task 010 (FR-02)"
+      }
     }
   ]
 }

@@ -68,4 +68,23 @@ public interface IAgreementAi
     Task<AgreementReplanResult> ReplanRefusedEditsAsync(
         AgreementReplanRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementPositionPlan"/> over the agreement and returns a complete edit plan measured against the signed-in
+    /// caller's compiled positions for one side, plus one outcome per position (specialist-legal-agents-contracts-r2 task 010, FR-02, FR-03, FR-07).
+    /// The sibling of <see cref="BuildEditPlanAsync"/>: the same segmentation, anchoring, exact-match pre-check, plan completion and schema
+    /// validation, but the topics come from <see cref="AgreementPositionPlanRequest.Positions"/> instead of the pinned NDA standard, the Action is
+    /// its own row (<c>agreement-position-plan</c>), and the model tier is the profile's, passed on the run. <see cref="BuildEditPlanAsync"/> and its
+    /// Action are untouched by this method. The plan's refused edits carry no content: <see cref="ReplanRefusedEditsAsync"/> rewrites against the
+    /// pinned NDA standard and must never rewrite a positions refusal (a positions replan is its own method, task 020).
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation is malformed, a required value is blank, the side, contract type, profile version, a topic id or a position's text is not well formed, or two positions share a topic (caller bugs).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs (no positions, or a position held for another side); otherwise binding
+    /// missing, completion failed, the output does not meet its contract (including an outcome list that does not cover every position exactly), or the
+    /// plan is refused. No partial result is ever returned.
+    /// </exception>
+    Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default);
 }

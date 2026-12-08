@@ -31,7 +31,7 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// a shared helper is worth extracting when a third Action-backed facade needs it (known limit, task 004 notes).
 /// </para>
 /// </remarks>
-public sealed class AgreementAi : IAgreementAi
+public sealed partial class AgreementAi : IAgreementAi
 {
     private readonly IActionResolver _actionResolver;
     private readonly IActionRunner _actionRunner;
@@ -268,6 +268,125 @@ public sealed class AgreementAi : IAgreementAi
             request.SubjectId, request.RefusedEdits.Count, toRewrite.Count, result.Replacements.Count, result.StillRefused.Count);
         return result;
     }
+
+    /// <inheritdoc />
+    public async Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SegmentationJson);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ContractType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.PartySide);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ProfileVersion);
+        ArgumentNullException.ThrowIfNull(request.Positions);
+        if (!Enum.IsDefined(request.ModelTier))
+        {
+            throw new ArgumentException("The model tier is not a defined tier.", nameof(request));
+        }
+
+        const string consumerType = ConsumerTypes.AgreementPositionPlan;
+        var side = request.PartySide.Trim();
+        if (!AgentProfiles.AgentProfileCompiler.Sides.Contains(side))
+        {
+            throw new ArgumentException("The party side is not one of the position sides.", nameof(request));
+        }
+
+        // Both reach the plan's provenance line and review_basis, which the engine writes into the document: no free text.
+        if (!ContractTypePattern().IsMatch(request.ContractType.Trim()))
+        {
+            throw new ArgumentException("The contract type is not a contract type key.", nameof(request));
+        }
+
+        if (!ProfileVersionPattern().IsMatch(request.ProfileVersion.Trim()))
+        {
+            throw new ArgumentException("The profile version is not a compiled profile's version hash.", nameof(request));
+        }
+
+        // Caller bugs first (ArgumentException, no content), then what a type cannot say (InputIncomplete). All before any Action is resolved.
+        // The compiler's own patterns, so a position this facade accepts is one the compiler could have produced.
+        var topics = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var position in request.Positions)
+        {
+            if (position is null || string.IsNullOrWhiteSpace(position.TopicId) || !AgentProfiles.AgentProfileCompiler.TopicIdPattern().IsMatch(position.TopicId))
+            {
+                throw new ArgumentException("A position has no well-formed topic id.", nameof(request));
+            }
+
+            // A position with no text would be judged against nothing and most likely reported as met.
+            if (string.IsNullOrWhiteSpace(position.Text) || !AgentProfiles.AgentProfileCompiler.TextPattern().IsMatch(position.Text))
+            {
+                throw new ArgumentException("A position has no well-formed text.", nameof(request));
+            }
+
+            if (!topics.Add(position.TopicId))
+            {
+                throw new ArgumentException("Two positions share a topic id.", nameof(request));
+            }
+        }
+
+        if (request.Positions.Count == 0)
+        {
+            throw Fail(AgreementAiException.InputIncomplete, consumerType, request.SubjectId, innerException: null,
+                "The positions review carries no positions.");
+        }
+
+        if (request.Positions.Any(p => !string.Equals(p.OnBehalfOf, side, StringComparison.Ordinal)))
+        {
+            throw Fail(AgreementAiException.InputIncomplete, consumerType, request.SubjectId, innerException: null,
+                "A position is held for a side other than the review's side.");
+        }
+
+        var segmentation = AgreementSegmentation.Parse(request.SegmentationJson);
+
+        // FR-03: the profile's tier, on this run, every time. The Action row's tier is never used for a positions review.
+        var action = await ResolveAsync(consumerType, request.SubjectId, cancellationToken).ConfigureAwait(false);
+        action = action with { ModelTier = request.ModelTier };
+
+        var input = ToElement(new
+        {
+            has_tracked_changes = segmentation.HasTrackedChanges,
+            has_comments = segmentation.HasComments,
+            has_hidden_text = segmentation.HasHiddenText,
+            sections = segmentation.Sections.Select(s => new { index = s.Index, number = s.Number, heading = s.Heading, para_key = s.ParaKey, text = s.Text }),
+            contract_type = request.ContractType.Trim(),
+            side,
+            positions = request.Positions.Select(p => new { topic = p.TopicId, position = p.Text }),
+        });
+
+        var output = await RunAsync(action, consumerType, input, request.TenantId, request.SubjectId, cancellationToken)
+            .ConfigureAwait(false);
+
+        AgreementPositionPlan result;
+        try
+        {
+            result = AgreementEditPlanAssembler.AssemblePositionPlan(output, segmentation, request, request.ReviewedAt ?? _timeProvider.GetUtcNow());
+        }
+        catch (AgreementOutputRefusal ex)
+        {
+            throw Fail(ex.ReasonCode, consumerType, request.SubjectId, innerException: null,
+                $"The position plan for consumer type '{consumerType}' was refused at '{ex.Path}'.", ex.Path);
+        }
+
+        var counts = result.PositionOutcomes.GroupBy(o => o.Outcome).ToDictionary(g => g.Key, g => g.Count());
+        _logger.LogInformation(
+            "Agreement position plan built: subjectId={SubjectId} contractType={ContractType} side={Side} modelTier={ModelTier} positions={PositionCount} " +
+            "edits={EditCount} refused={RefusedCount} unplaceable={UnplaceableCount} meets={Meets} absent={Absent} edited={Edited} refusedOnly={RefusedOnly} unplaceableOnly={UnplaceableOnly}",
+            request.SubjectId, request.ContractType.Trim(), side, request.ModelTier, request.Positions.Count,
+            result.Plan.EditCount, result.Plan.RefusedEdits.Count, result.Plan.UnplaceableFindings.Count,
+            counts.GetValueOrDefault(AgreementPositionOutcomeCodes.Meets), counts.GetValueOrDefault(AgreementPositionOutcomeCodes.MeetsClauseAbsent),
+            counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesEdited), counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesRefused),
+            counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesUnplaceable));
+        return result;
+    }
+
+    /// <summary>A contract type key, as <c>sprk_agreementtype</c> keys are (<c>nda</c>, <c>msa</c>, <c>dpa</c>); <c>\z</c> so a trailing newline fails.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[a-z][a-z0-9-]{0,49}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ContractTypePattern();
+
+    /// <summary>A compiled profile's <c>VersionHash</c> (FR-15): <c>sha256:</c> plus 64 lowercase hex digits.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^sha256:[0-9a-f]{64}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ProfileVersionPattern();
 
     // ── Output parsing ──────────────────────────────────────────────────────────────────────────
 

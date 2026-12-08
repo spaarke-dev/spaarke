@@ -550,6 +550,9 @@ public sealed class PlaybookRunRecordStore
         starter.EntityAlias = StarterAlias;
         starter.Columns = new ColumnSet(SystemUserOidColumn);
         starter.LinkCriteria.AddCondition(SystemUserOidColumn, ConditionOperator.Equal, oid);
+
+        // Issue #1576: a disabled systemuser keeps its oid. Its runs are not the caller's to read back (fail closed).
+        starter.LinkCriteria.AddCondition("isdisabled", ConditionOperator.Equal, false);
         return query;
     }
 
