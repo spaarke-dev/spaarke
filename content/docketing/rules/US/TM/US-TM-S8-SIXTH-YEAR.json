@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-S8-SIXTH-YEAR",
+  "version": 1,
+  "title": "US registration: Section 8 declaration of use between the fifth and sixth year, and Section 15",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rules 1187 and 4005 (task 203 drafts US-TM-L1187, US-TM-L4005), corrected: the legacy due date at 5 years is the opening of the filing window, not the deadline. The Section 8 declaration is due within the year before the sixth anniversary of the registration date, and can be filed with a surcharge in the 6-month grace period after it (15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3)). The window opens on the fifth anniversary and is shown in the description only (G207-09). The Section 15 declaration of incontestability is optional: it can be filed within one year after any five consecutive years of use after registration and is usually filed with the Section 8 declaration (15 U.S.C. 1065, 37 CFR 2.167); it is not available on the Supplemental Register, which the facts cannot tell apart (G207-08). Counts from the right's own registration date (G207-10 for a divided registration). Effective for registration dates from 1993-10-30, so every sixth-year deadline it computes falls under the grace period of the Trademark Law Treaty Implementation Act (1999-10-30). The ten-year Section 8 and 9 renewal is US-TM-RENEWAL; a Madrid Section 66(a) registration uses US-TM-S71-SIXTH-YEAR.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1187, 4005],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-08", "G207-09", "G207-10", "MS-15"],
+  "effective": { "from": "1993-10-30" },
+  "governingDate": { "kind": "assetDate", "fact": "asset.dates.registration" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-S8-SIXTH-YEAR",
+  "members": [
+    {
+      "key": "declaration",
+      "taskType": "TM.S8.SIXTH_YEAR",
+      "class": "Mandatory",
+      "closureGroup": "DECLARATION",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
+        { "op": "plus", "period": "P6Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "grace"
+    },
+    {
+      "key": "grace",
+      "taskType": "TM.S8.SIXTH_YEAR",
+      "class": "Mandatory",
+      "closureGroup": "DECLARATION",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
+        { "op": "plus", "period": "P6Y6M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    },
+    {
+      "key": "incontestability",
+      "taskType": "TM.S15.AFFIDAVIT",
+      "class": "Optional",
+      "closureGroup": "INCONTESTABILITY",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
+        { "op": "plus", "period": "P6Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "DECLARATION",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [{ "actionTypeCode": "US.TM.S8.FILED", "closeOutcome": "Completed", "target": "allOpen" }],
+      "inferred": true
+    },
+    {
+      "code": "INCONTESTABILITY",
+      "policy": "each",
+      "closeGate": "Auto",
+      "closingActions": [{ "actionTypeCode": "US.TM.S15.FILED", "closeOutcome": "Completed", "target": "allOpen" }]
+    }
+  ],
+  "sources": [
+    { "authorityCode": "15USC1058", "part": "offset", "member": "declaration", "locator": "15 U.S.C. 1058(a)(1)" },
+    { "authorityCode": "15USC1058", "part": "extension", "member": "grace", "locator": "15 U.S.C. 1058(c)" },
+    { "authorityCode": "37CFR2.160", "part": "offset", "member": "declaration", "locator": "37 CFR 2.160(a)(1)" },
+    { "authorityCode": "37CFR2.160", "part": "extension", "member": "grace", "locator": "37 CFR 2.160(a)(3)" },
+    { "authorityCode": "15USC1065", "part": "offset", "member": "incontestability", "locator": "15 U.S.C. 1065" },
+    {
+      "authorityCode": "37CFR2.167",
+      "part": "general",
+      "member": "incontestability",
+      "locator": "37 CFR 2.167, 2.168"
+    },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1604", "part": "general", "locator": "TMEP 1604.04, 1605" }
+  ]
+}

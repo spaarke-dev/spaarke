@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-RENEWAL",
+  "description": "Draft - not counsel-verified. US trademark ten-year renewal (combined Section 8 and Section 9) of a national registration (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine. Period N counts N x 10 years from the registration date (decision D207-1).",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "p1-new-registration",
+      "title": "Registered 2026-11-03: first renewal due Monday 2036-11-03; window opens 2035-11-03; grace end Sunday 2037-05-03 rolls to Monday 2037-05-04",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182, 2.183; 37 CFR 2.196; TMEP 1604.04, 1606.03",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2026-11-03" },
+      "facts": { "asset.dates.registration": "2026-11-03", "asset.renewal": null },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2036-11-03",
+            "due": "2036-11-03",
+            "finalDue": "2037-05-04"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2026-11-03",
+            "basisDateKind": "REGISTRATION",
+            "due": "2036-11-03",
+            "graceEnd": "2037-05-04",
+            "windowOpen": "2035-11-03",
+            "nextRenewal": "2036-11-03"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p1-imported-mid-life-roll",
+      "title": "Registration of 2017-11-14 imported with no renewal history as of 2026-12-08: the current period is the first renewal; due Sunday 2027-11-14 rolls to 2027-11-15; grace end Sunday 2028-05-14 rolls to 2028-05-15; window opened 2026-11-14",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1606.03",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2017-11-14" },
+      "facts": { "asset.dates.registration": "2017-11-14", "asset.renewal": null },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2027-11-14",
+            "due": "2027-11-15",
+            "finalDue": "2028-05-15"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2017-11-14",
+            "basisDateKind": "REGISTRATION",
+            "due": "2027-11-15",
+            "graceEnd": "2028-05-15",
+            "windowOpen": "2026-11-14",
+            "nextRenewal": "2027-11-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-abandon",
+      "title": "The last recorded period (1) was abandoned, not renewed: nothing more is raised",
+      "source": "15 U.S.C. 1058(e), 1059(a) (registration cancelled if not renewed); IP fact contract 1.3.0 section 3.4 step 7 (never raise after an abandon)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2017-11-14" },
+      "facts": {
+        "asset.dates.registration": "2017-11-14",
+        "asset.renewal.lastRecordedPeriod": 1,
+        "asset.renewal.lastPaidPeriod": null,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "neg-closed-right",
+      "title": "Not applicable: a closed right (stage CLOSED) is not renewed",
+      "source": "15 U.S.C. 1058(e); rule US-TM-RENEWAL startStageCodes",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2026-11-03" },
+      "facts": { "asset.dates.registration": "2026-11-03", "asset.status.stageCode": "CLOSED", "asset.renewal": null },
+      "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "neg-madrid-extension",
+      "title": "Not applicable: a Section 66(a) extension is not renewed at the USPTO (the international registration is renewed at WIPO; its Section 71 declarations are US-TM-S71-TEN-YEAR)",
+      "source": "15 U.S.C. 1141j(a), 1141k; 37 CFR 7.41",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2026-11-03" },
+      "facts": { "asset.filingType.code": "XX-TM-MD", "asset.dates.registration": "2026-11-03", "asset.renewal": null },
+      "expect": { "tasks": [], "renewals": [] }
+    }
+  ]
+}

@@ -4,7 +4,7 @@
     <title>US pack: trademarks and Madrid into the US</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>IP OQ-3 (expiry writer) noted</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Authors legal content with more than 6 steps; a wrong deadline reading ships a wrong date (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -108,7 +108,7 @@
     <criterion testable="true">Negative: no rule is labelled `verified`.</criterion>
   </acceptance-criteria>
 
-  <notes>OQ-3 is noted, not blocking; record the chosen anchor source in the task notes.</notes>
+  <notes>OQ-3 is noted, not blocking; record the chosen anchor source in the task notes. 2026-12-08 completed: 14 rules, catalog US-TM, parameters US-TM, 55 golden cases; next renewal anchors on asset.dates.registration (D207-1); 5 cycle golden cases wait on D-206-2 (expect.renewals runner support). See notes/task-207-us-tm-madrid.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

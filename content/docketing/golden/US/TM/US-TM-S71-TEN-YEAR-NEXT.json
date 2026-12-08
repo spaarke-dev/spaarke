@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-S71-TEN-YEAR-NEXT",
+  "description": "Draft - not counsel-verified. The next ten-year Section 71 declaration of a US Madrid extension of protection after one is filed (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD",
+    "asset.filingType.routeCode": "MADRID_DESIGNATION",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "p2-after-p1-filed",
+      "title": "Certificate of extension of protection 2017-05-09; the first ten-year declaration filed 2026-11-02; the second is due Saturday 2037-05-09, rolled to Monday 2037-05-11; window opens 2036-05-09; grace end 2037-11-09",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2); 37 CFR 2.196; TMEP 1613.04",
+      "action": { "typeCode": "US.TM.S71.TENTH_YEAR.FILED", "baseDate": "2026-11-02" },
+      "facts": {
+        "asset.dates.registration": "2017-05-09",
+        "asset.renewal.lastRecordedPeriod": 1,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2037-05-09",
+            "due": "2037-05-11",
+            "finalDue": "2037-11-09"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2017-05-09",
+            "basisDateKind": "REGISTRATION",
+            "due": "2037-05-11",
+            "graceEnd": "2037-11-09",
+            "windowOpen": "2036-05-09",
+            "nextRenewal": "2037-05-11"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-abandon",
+      "title": "Period 2 recorded as abandoned (last filed 1): nothing more is raised",
+      "source": "15 U.S.C. 1141k(a); IP fact contract 1.3.0 section 3.4 step 7 (never raise after an abandon)",
+      "action": { "typeCode": "US.TM.S71.TENTH_YEAR.FILED", "baseDate": "2026-11-02" },
+      "facts": {
+        "asset.dates.registration": "2017-05-09",
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [] }
+    }
+  ]
+}

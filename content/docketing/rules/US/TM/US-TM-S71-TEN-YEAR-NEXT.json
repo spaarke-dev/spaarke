@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-S71-TEN-YEAR-NEXT",
+  "version": 1,
+  "title": "US Madrid extension of protection: next ten-year Section 71 declaration after one is filed",
+  "description": "Draft - not counsel-verified. Authored by task 207 beside US-TM-S71-TEN-YEAR (spike draft from legacy rules 1234 and 1869; Q-109-9: a cycle rule must fire on the completion Action for the next period to be raised). Fires when a ten-year Section 71 declaration is recorded as filed and plans the next period: the one after the right's last recorded period (renewal state, contract 1.3.0); nothing after an abandon. Same cycle and slot as US-TM-S71-TEN-YEAR: within the year before the end of each ten-year period after the date of the certificate of extension of protection, 6-month grace with surcharge (15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36).",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1234, 1869],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-12", "MS-09", "MS-10", "MS-15"],
+  "effective": { "from": "2003-11-02" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.S71.TENTH_YEAR.FILED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["XX-TM-MD"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-S71-TEN-YEAR",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": { "kind": "count", "count": 100 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": ["REGISTERED", "IN_GRACE_PERIOD", "UNDER_CANCELLATION"],
+    "feeDependsOn": ["classes"],
+    "dueTaskType": "TM.S71.TENTH_YEAR",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "15USC1141K", "part": "offset", "locator": "15 U.S.C. 1141k(a)(2)" },
+    { "authorityCode": "15USC1141K", "part": "extension", "locator": "15 U.S.C. 1141k(c)" },
+    { "authorityCode": "37CFR7.36", "part": "general", "locator": "37 CFR 7.36" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "IP-CONTRACT-1.3.0", "part": "trigger", "locator": "IP fact contract section 3.4 (W4)" }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-S71-SIXTH-YEAR",
+  "version": 1,
+  "title": "US Madrid extension of protection: Section 71 declaration of use between the fifth and sixth year",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from the task 004 spike draft US-TM-MADRID-S71 (legacy rules 1234 and 1869), corrected: the draft started 9 years after the protection-granted Action with an 18-month grace. A US extension of protection of an international registration (Section 66(a)) needs a Section 71 declaration of use within the year before the sixth anniversary of the date the USPTO issued the certificate of extension of protection (the right's registration date), or with a surcharge in the 6-month grace period after it (15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36). The window opens on the fifth anniversary and is shown in the description only (G207-09). The ten-year declarations are US-TM-S71-TEN-YEAR; the international registration itself is renewed at WIPO (WO pack). Section 15 for a registered extension is not modelled (G207-13).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1234, 1869],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-09", "G207-13", "MS-09", "MS-10", "MS-15"],
+  "effective": { "from": "2003-11-02" },
+  "governingDate": { "kind": "assetDate", "fact": "asset.dates.registration" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["XX-TM-MD"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-S71-SIXTH-YEAR",
+  "members": [
+    {
+      "key": "declaration",
+      "taskType": "TM.S71.SIXTH_YEAR",
+      "class": "Mandatory",
+      "closureGroup": "DECLARATION",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
+        { "op": "plus", "period": "P6Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "grace"
+    },
+    {
+      "key": "grace",
+      "taskType": "TM.S71.SIXTH_YEAR",
+      "class": "Mandatory",
+      "closureGroup": "DECLARATION",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
+        { "op": "plus", "period": "P6Y6M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "DECLARATION",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [{ "actionTypeCode": "US.TM.S71.FILED", "closeOutcome": "Completed", "target": "allOpen" }]
+    }
+  ],
+  "sources": [
+    { "authorityCode": "15USC1141K", "part": "offset", "member": "declaration", "locator": "15 U.S.C. 1141k(a)(1)" },
+    { "authorityCode": "15USC1141K", "part": "extension", "member": "grace", "locator": "15 U.S.C. 1141k(c)" },
+    { "authorityCode": "37CFR7.36", "part": "general", "locator": "37 CFR 7.36" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1613", "part": "general", "locator": "TMEP 1613.04, 1613.05" }
+  ]
+}

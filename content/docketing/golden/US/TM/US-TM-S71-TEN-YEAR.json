@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-S71-TEN-YEAR",
+  "description": "Draft - not counsel-verified. Ten-year Section 71 declarations of a US Madrid extension of protection, Section 66(a) (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD",
+    "asset.filingType.routeCode": "MADRID_DESIGNATION",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "madrid-designation-p1",
+      "title": "Madrid designation of the US: certificate of extension of protection 2022-03-08; first ten-year Section 71 declaration due Monday 2032-03-08, window opens 2031-03-08, grace to 2032-09-08",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2), 7.39; TMEP 1613.04",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
+      "facts": { "asset.dates.registration": "2022-03-08", "asset.renewal": null },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2032-03-08",
+            "due": "2032-03-08",
+            "finalDue": "2032-09-08"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2022-03-08",
+            "basisDateKind": "REGISTRATION",
+            "due": "2032-03-08",
+            "graceEnd": "2032-09-08",
+            "windowOpen": "2031-03-08",
+            "nextRenewal": "2032-03-08"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-national-registration",
+      "title": "Not applicable: a national registration renews under Sections 8 and 9 (US-TM-RENEWAL)",
+      "source": "15 U.S.C. 1058, 1059; 15 U.S.C. 1141k",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
+      "facts": {
+        "asset.filingType.code": "US-TM-APP",
+        "asset.dates.registration": "2022-03-08",
+        "asset.renewal": null
+      },
+      "omitFacts": ["asset.filingType.routeCode"],
+      "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "neg-closed-right",
+      "title": "Not applicable: a closed extension of protection (stage CLOSED) plans nothing",
+      "source": "15 U.S.C. 1141k(a); rule US-TM-S71-TEN-YEAR startStageCodes",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
+      "facts": { "asset.dates.registration": "2022-03-08", "asset.status.stageCode": "CLOSED", "asset.renewal": null },
+      "expect": { "tasks": [], "renewals": [] }
+    }
+  ]
+}

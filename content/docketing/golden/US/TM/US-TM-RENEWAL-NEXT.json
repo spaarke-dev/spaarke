@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-RENEWAL-NEXT",
+  "description": "Draft - not counsel-verified. The next US trademark ten-year renewal after one is filed (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine. The next period counts 20 years from the registration date, which is the new expiry date after the first renewal (decision D207-1).",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "completed-renewal-next-from-new-expiry",
+      "title": "Completed renewal: registered 2017-03-14, first renewal filed 2026-09-01 (expiry moves to 2037-03-14); the next renewal is due on the new expiry, Saturday 2037-03-14, rolled to Monday 2037-03-16; window opens 2036-03-14; grace end 2037-09-14",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a) (each successive ten-year period from the end of the expiring period); 37 CFR 2.160(a)(2), 2.182, 2.183; 37 CFR 2.196; TMEP 1606.03",
+      "action": { "typeCode": "US.TM.RENEWAL.FILED", "baseDate": "2026-09-01" },
+      "asOf": "2026-09-01",
+      "facts": {
+        "asset.dates.registration": "2017-03-14",
+        "asset.dates.expiry": "2037-03-14",
+        "asset.renewal.lastRecordedPeriod": 1,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2037-03-14",
+            "due": "2037-03-16",
+            "finalDue": "2037-09-14"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2017-03-14",
+            "basisDateKind": "REGISTRATION",
+            "due": "2037-03-16",
+            "graceEnd": "2037-09-14",
+            "windowOpen": "2036-03-14",
+            "nextRenewal": "2037-03-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-abandon",
+      "title": "Period 2 recorded as abandoned (last renewed 1): nothing more is raised",
+      "source": "15 U.S.C. 1059(a); IP fact contract 1.3.0 section 3.4 step 7 (never raise after an abandon)",
+      "action": { "typeCode": "US.TM.RENEWAL.FILED", "baseDate": "2026-09-01" },
+      "asOf": "2026-09-01",
+      "facts": {
+        "asset.dates.registration": "2017-03-14",
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "neg-madrid-extension",
+      "title": "Not applicable: a Section 66(a) extension's ten-year declaration is US-TM-S71-TEN-YEAR-NEXT, not this rule",
+      "source": "15 U.S.C. 1141k(a)(2)",
+      "action": { "typeCode": "US.TM.RENEWAL.FILED", "baseDate": "2026-09-01" },
+      "asOf": "2026-09-01",
+      "facts": {
+        "asset.filingType.code": "XX-TM-MD",
+        "asset.dates.registration": "2017-03-14",
+        "asset.renewal.lastRecordedPeriod": 1,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [] }
+    }
+  ]
+}

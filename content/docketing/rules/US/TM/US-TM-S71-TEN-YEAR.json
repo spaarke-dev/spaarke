@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-S71-TEN-YEAR",
+  "version": 1,
+  "title": "US Madrid extension of protection: Section 71 declaration of use every ten years",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from the task 004 spike draft US-TM-MADRID-S71 (legacy rules 1234 and 1869), corrected: base, first period and grace. A US extension of protection (Section 66(a)) needs a Section 71 declaration within the year before the end of each ten-year period after the date the USPTO issued the certificate of extension of protection (the right's registration date), or with a surcharge in the 6-month grace period (15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36). Period N is due N x 10 years after that date. These are the US right's own maintenance periods; the international registration is renewed at WIPO from the IR date (WO pack). Fires when the registration date is recorded; US-TM-S71-TEN-YEAR-NEXT plans the next period when a declaration is recorded as filed. The sixth-year declaration is US-TM-S71-SIXTH-YEAR.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1234, 1869],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-12", "MS-09", "MS-10", "MS-15"],
+  "effective": { "from": "2003-11-02" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["XX-TM-MD"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-S71-TEN-YEAR",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": { "kind": "count", "count": 100 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": ["REGISTERED", "IN_GRACE_PERIOD", "UNDER_CANCELLATION"],
+    "feeDependsOn": ["classes"],
+    "dueTaskType": "TM.S71.TENTH_YEAR",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "15USC1141K", "part": "offset", "locator": "15 U.S.C. 1141k(a)(2)" },
+    { "authorityCode": "15USC1141K", "part": "extension", "locator": "15 U.S.C. 1141k(c)" },
+    { "authorityCode": "37CFR7.36", "part": "general", "locator": "37 CFR 7.36" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1613", "part": "general", "locator": "TMEP 1613.04" }
+  ]
+}
