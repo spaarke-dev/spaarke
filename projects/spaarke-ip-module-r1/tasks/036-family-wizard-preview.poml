@@ -111,6 +111,7 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Ownership split (agreed 2026-12-08): the preview asks the engine seam for each member's Tasks preview and shows it per member; with no engine (stub) the preview shows none and still succeeds.</criterion>
+    <criterion testable="true">Access (uac-r2 condition §1, notes/engine-identity-uac-r2-conditions-2026-12.md): the preview checks the user's access per right and family it reads; a right the user cannot read is left out entirely (not returned with nulled facts, nothing reveals it exists). Must-fire and must-not-fire test: a user without access to right X sees nothing of X in the preview.</criterion>
   </acceptance-criteria>
 
   <execution>

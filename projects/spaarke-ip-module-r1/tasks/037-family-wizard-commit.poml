@@ -97,6 +97,7 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Ownership split (notes/ownership-split-rules-engine-2026-12.md §1, agreed 2026-12-08): the same commit operation serves the family wizard, the rules engine's Decide-lane wizard and CreateFamilyMembers (engine-supplied member template and run id through the in-process seam); one duplicate check and one field copy for all three. Negative: no caller creates IP rights through RecordCreationService directly.</criterion>
+    <criterion testable="true">Writes (uac-r2 condition §1, notes/engine-identity-uac-r2-conditions-2026-12.md): the commit checks the user's access on every right and family it writes, writes app-only as the BFF managed identity and records the user as RequestedBy (no OBO to Dataverse, ADR-028); the commit path has a PersonBearingWriters census entry.</criterion>
   </acceptance-criteria>
 
   <execution>

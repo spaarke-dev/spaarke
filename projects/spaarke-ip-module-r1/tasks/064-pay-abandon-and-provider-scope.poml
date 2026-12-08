@@ -94,6 +94,7 @@
     <criterion testable="true">BFF builds; tests pass with the stub engine; publish-size delta recorded.</criterion>
   <criterion testable="true">Renewal-completion raise (fact contract 1.2.0 §2.4, owner 2026-12-08): a terminal outcome (paid, paid by another channel) raises IpRenewalCompletion with outcomeKind COMPLETED; abandoned or a resolved DO_NOT_RENEW raises LAPSE_INSTRUCTED; not payable, cancelled and on hold raise nothing. With the stub engine, an auto-paid series reaches period 3 with no user action; completing the due-date task sets the outcome to Paid and raises once; a repeated raise is a no-op.</criterion>
   <criterion testable="true">Ownership split (notes/ownership-split-rules-engine-2026-12.md §2, agreed 2026-12-08): decision, outcome and pipeline fields are written only through W5; a W3 payload that carries them is refused with ip.renewal.fieldNotEngineWritable. Negative: a repeated W5 with the same idempotency key changes nothing; W5 on a terminal row is refused with ip.renewal.decisionClosed.</criterion>
+    <criterion testable="true">Census (uac-r2 conditions, notes/engine-identity-uac-r2-conditions-2026-12.md): W5 from a user's decision closure is a PersonBearingWriters entry recording the user as RequestedBy; the auto-pay / do-not-renew path is a PersonLessWriters entry with its reason and actor code STANDING_INSTRUCTION. A Decision Record for a walled family follows secure-if-any through its subject.</criterion>
   </acceptance-criteria>
 
   <execution>
