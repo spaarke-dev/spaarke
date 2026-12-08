@@ -64,6 +64,15 @@ public sealed class PlaybookRunRecordStore
     internal const string BindingColumn = "sprk_playbookconsumerid";
     internal const string ParentRunColumn = "sprk_parentrunid";
 
+    // specialist-legal-agents-contracts-r2 task 012 (FR-05, FR-06, FR-10, FR-13; columns confirmed by mcp-r2 2026-12-07).
+    internal const string ProfileVersionColumn = "sprk_profileversion";
+    internal const string GateDecisionColumn = "sprk_gatedecision";
+    internal const string RouteCodeColumn = "sprk_routecode";
+    internal const string ReviewRefColumn = "sprk_reviewref";
+    internal const string ConversationHashColumn = "sprk_conversationhash";
+    internal const string AgentHashColumn = "sprk_agenthash";
+    internal const string ProfileVersionEntity = "sprk_agentprofileversion";
+
     internal const string NodeRunRunColumn = "sprk_playbookrunid";
     internal const string NodeRunNodeColumn = "sprk_playbooknodeid";
     internal const string SequenceColumn = "sprk_sequence";
@@ -86,6 +95,11 @@ public sealed class PlaybookRunRecordStore
     private const int ShortTextMaxLength = 100;
     private const int SummaryMaxLength = 4000;
     private const int ErrorMessageMaxLength = 100000;
+    private const int RouteCodeMaxLength = 50;
+    private const int HashMaxLength = 128;
+
+    /// <summary>How many rows a route-code lookup reads at most (a 4-character code can repeat across conversations).</summary>
+    private const int RouteCodeLookupTop = 10;
 
     /// <summary><c>sprk_confidence</c> is a Decimal column, precision 10, range ±1000 (Add-PlaybookRunColumns.ps1).</summary>
     private const int ConfidenceDecimals = 10;
@@ -149,6 +163,11 @@ public sealed class PlaybookRunRecordStore
         if (run.TriggeredBy is { } triggeredBy)
         {
             entity[TriggeredByColumn] = new EntityReference(SystemUserEntity, triggeredBy);
+        }
+
+        foreach (var (column, value) in ReviewFields(run))
+        {
+            entity[column] = value;
         }
 
         if (!string.IsNullOrEmpty(run.CorrelationId))
@@ -438,6 +457,97 @@ public sealed class PlaybookRunRecordStore
             ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
     }
 
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-06): a stored review run by its run id, for the caller who started it (the
+    /// owner rule of <see cref="GetOwnedRunAsync"/>), or <see langword="null"/> when there is no such row or it is another caller's.
+    /// Identifiers, hashes and the start time only (ADR-015).
+    /// </summary>
+    public async Task<StoredReviewRun?> GetOwnedReviewRunAsync(Guid runId, string callerOid, CancellationToken cancellationToken)
+    {
+        var query = ReviewRunQuery(top: 1);
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var row = rows?.Entities?.FirstOrDefault();
+        return row is null ? null : await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's stored runs that carry <paramref name="routeCode"/> (the
+    /// canonical form), newest first. Another caller's rows are dropped. A short code can repeat across runs, so the caller of this
+    /// method decides which row, if any, the code stands for.
+    /// </summary>
+    public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsByRouteCodeAsync(
+        string routeCode, string callerOid, CancellationToken cancellationToken)
+    {
+        var query = ReviewRunQuery(top: RouteCodeLookupTop);
+        query.Criteria.AddCondition(RouteCodeColumn, ConditionOperator.Equal, routeCode);
+        query.AddOrder(StartedOnColumn, OrderType.Descending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+
+        var owned = new List<StoredReviewRun>();
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            if (await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false) is { } run)
+            {
+                owned.Add(run);
+            }
+        }
+
+        return owned;
+    }
+
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's review runs in one conversation (by its keyed hash) that
+    /// started no later than <paramref name="notAfter"/>, newest first. Another caller's rows are dropped. Used to tell the run a reply
+    /// belongs to from an older run of the same chat.
+    /// </summary>
+    public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsInConversationAsync(
+        string conversationHash, string callerOid, DateTimeOffset notAfter, CancellationToken cancellationToken)
+    {
+        var query = ReviewRunQuery(top: RouteCodeLookupTop);
+        query.Criteria.AddCondition(ConversationHashColumn, ConditionOperator.Equal, conversationHash);
+        query.Criteria.AddCondition(StartedOnColumn, ConditionOperator.LessEqual, notAfter.UtcDateTime);
+        query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
+        query.AddOrder(StartedOnColumn, OrderType.Descending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+
+        var owned = new List<StoredReviewRun>();
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            if (await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false) is { } run)
+            {
+                owned.Add(run);
+            }
+        }
+
+        return owned;
+    }
+
+    private static QueryExpression ReviewRunQuery(int top) => new(RunEntity)
+    {
+        ColumnSet = new ColumnSet(
+            RouteCodeColumn, ReviewRefColumn, ConversationHashColumn, StartedOnColumn, CompletedOnColumn, TriggeredByColumn),
+        TopCount = top,
+    };
+
+    private async Task<StoredReviewRun?> ToOwnedReviewRunAsync(Entity row, string callerOid, CancellationToken cancellationToken)
+    {
+        var startedByOid = await ReadTriggeredByOidAsync(
+            row.GetAttributeValue<EntityReference>(TriggeredByColumn), cancellationToken).ConfigureAwait(false);
+        if (!IsSameOid(startedByOid, callerOid))
+        {
+            return null;
+        }
+
+        return new StoredReviewRun(
+            row.Id,
+            row.GetAttributeValue<string>(RouteCodeColumn),
+            row.GetAttributeValue<string>(ReviewRefColumn),
+            row.GetAttributeValue<string>(ConversationHashColumn),
+            ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)));
+    }
+
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
     internal static bool IsSameOid(string? storedOid, string callerOid) =>
         Guid.TryParse(storedOid, out var stored) && Guid.TryParse(callerOid, out var caller) && stored == caller;
@@ -484,6 +594,40 @@ public sealed class PlaybookRunRecordStore
         if (!string.IsNullOrEmpty(run.Summary))
         {
             yield return (SummaryColumn, Truncate(run.Summary, SummaryMaxLength));
+        }
+    }
+
+    /// <summary>Task 012: the review columns a run carries. Each is written only when set, so another writer's rows are unchanged.</summary>
+    private static IEnumerable<(string Column, object Value)> ReviewFields(PlaybookRunRecord run)
+    {
+        if (run.ProfileVersionId is { } profileVersionId && profileVersionId != Guid.Empty)
+        {
+            yield return (ProfileVersionColumn, new EntityReference(ProfileVersionEntity, profileVersionId));
+        }
+
+        if (!string.IsNullOrEmpty(run.GateDecision))
+        {
+            yield return (GateDecisionColumn, Truncate(run.GateDecision, ShortTextMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.RouteCode))
+        {
+            yield return (RouteCodeColumn, Truncate(run.RouteCode, RouteCodeMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.ReviewRef))
+        {
+            yield return (ReviewRefColumn, Truncate(run.ReviewRef, ShortTextMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.ConversationHash))
+        {
+            yield return (ConversationHashColumn, Truncate(run.ConversationHash, HashMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.AgentHash))
+        {
+            yield return (AgentHashColumn, Truncate(run.AgentHash, HashMaxLength));
         }
     }
 
@@ -639,7 +783,39 @@ public sealed record PlaybookRunRecord
 
     /// <summary>The <c>sprk_playbookrun</c> that started this run (a nested run).</summary>
     public Guid? ParentRunId { get; init; }
+
+    // ---- specialist-legal-agents-contracts-r2 task 012: review runs (ReviewIdentityService sets these; other writers leave them null). ----
+
+    /// <summary>The <c>sprk_agentprofileversion</c> the run used (FR-15).</summary>
+    public Guid? ProfileVersionId { get; init; }
+
+    /// <summary>The <c>GateOutcome</c> name the one confirmation gate decided (FR-04).</summary>
+    public string? GateDecision { get; init; }
+
+    /// <summary>The canonical route code, for example <c>SPK-C-7F2K</c> (FR-13).</summary>
+    public string? RouteCode { get; init; }
+
+    /// <summary>The server-issued review id (FR-06).</summary>
+    public string? ReviewRef { get; init; }
+
+    /// <summary>Keyed hash of <c>X-Microsoft-AI-ConversationId</c>; never the raw value (FR-10, NFR-02).</summary>
+    public string? ConversationHash { get; init; }
+
+    /// <summary>Keyed hash of <c>X-Microsoft-AI-AgentId</c>; null when the caller sent none (FR-10, NFR-02).</summary>
+    public string? AgentHash { get; init; }
 }
+
+/// <summary>
+/// Task 012: a stored review run read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedReviewRunAsync"/>): identifiers,
+/// the conversation hash and the start time only.
+/// </summary>
+public sealed record StoredReviewRun(
+    Guid RunId,
+    string? RouteCode,
+    string? ReviewRef,
+    string? ConversationHash,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt = null);
 
 /// <summary>The node-level values written to <c>sprk_playbooknoderun</c>.</summary>
 public sealed record PlaybookNodeRunRecord

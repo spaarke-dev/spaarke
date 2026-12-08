@@ -38,6 +38,8 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///  13. AddSingleton&lt;AgentProfileStore&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — caller-scoped read of the profile layer rows (concrete; tests fake IDataverseService)
 ///  14. AddScoped&lt;AgentProfileResolver&gt;                 — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — the signed-in caller's compiled profile or a fail-closed refusal (Scoped: ICallerSystemUserResolver is)
 ///  15. AddScoped&lt;IAgentProfileToolAccess&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — PublicContracts facade over line 14 for the MCP per-caller pre-filter (ADR-013)
+///  16. AddSingleton&lt;HeaderHasher&gt;                     — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — keyed hashes of the X-Microsoft-AI-* headers for run rows (NFR-02)
+///  17. AddScoped&lt;ReviewIdentityService&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — review id + route code issue/check; gated side effect only after its run row (Scoped: PlaybookRunRecordStore is)
 ///
 /// PROMOTED TO UNCONDITIONAL (registered by AnalysisServicesModule.AddUnconditionalChatAndNotificationServices —
 /// task 011 Phase 1b Tier 1, D-09 §2 B4/B5/L5, 2026-06-01):
@@ -306,6 +308,13 @@ public static class AiModule
         services.AddScoped<Services.Ai.AgentProfiles.AgentProfileResolver>();
         services.AddScoped<Services.Ai.PublicContracts.IAgentProfileToolAccess>(
             sp => sp.GetRequiredService<Services.Ai.AgentProfiles.AgentProfileResolver>());
+
+        // HeaderHasher / ReviewIdentityService — specialist-legal-agents-contracts-r2 task 012 (FR-05/FR-06/FR-10/FR-13, NFR-02).
+        // HeaderHasher holds only the key read once from configuration (a Key Vault reference), so singleton. ReviewIdentityService
+        // writes and reads review runs through the SCOPED PlaybookRunRecordStore (the one writer of sprk_playbookrun), so scoped.
+        // ADR-010: both concrete — the Dataverse boundary is faked in tests.
+        services.AddSingleton<Services.Ai.PlaybookRuns.HeaderHasher>();
+        services.AddScoped<Services.Ai.PlaybookRuns.ReviewIdentityService>();
 
         return services;
     }

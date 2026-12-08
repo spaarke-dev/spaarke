@@ -5,11 +5,13 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 using Sprk.Bff.Api.Services.Ai.Chat.Gate;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ai.AgentProfiles;
 
@@ -39,6 +41,13 @@ internal static class AgentProfileTestData
 
     public static ClaimsPrincipal Principal(Guid oid) =>
         new(new ClaimsIdentity([new Claim("oid", oid.ToString("D"))], "test"));
+
+    /// <summary>The firm's Entra tenant: a principal that carries it uses the profile cache.</summary>
+    public const string TenantId = "41000000-0000-4000-8000-000000000001";
+
+    /// <summary>A principal with an oid and a tenant claim (the shape of a real token), so the resolver caches its rows.</summary>
+    public static ClaimsPrincipal TenantPrincipal(Guid oid, string tenantId = TenantId) =>
+        new(new ClaimsIdentity([new Claim("oid", oid.ToString("D")), new Claim("tid", tenantId)], "test"));
 
     public static AgentPosition Position(string topicId, string text, string source) =>
         new() { TopicId = topicId, OnBehalfOf = "mutual", Text = text, Source = source };
@@ -81,13 +90,20 @@ internal sealed class AgentProfileTestRig
 
     public bool IgnoreCriteria { get; init; }
 
+    /// <summary>The oid-to-user map (remove an entry to model a user who was disabled).</summary>
+    public FakeIdentityResolver Identity => _identity;
+
     public ProfileDataverse Data => _data ??= new ProfileDataverse(IgnoreCriteria);
 
     public AgentProfileResolver Resolver => _resolver ??= new AgentProfileResolver(
         new CallerSystemUserResolver(_identity, NullLogger<CallerSystemUserResolver>.Instance),
         new AgentProfileStore(Data.Service, NullLogger<AgentProfileStore>.Instance),
         new AgentProfileCompiler(),
+        Cache,
         NullLogger<AgentProfileResolver>.Instance);
+
+    /// <summary>The tenant cache the resolver uses; tests may replace it before the first <see cref="Resolver"/> access.</summary>
+    public ITenantCache Cache { get; set; } = new InMemoryTenantCache();
 
     public SeededProfile AddFirm(bool activated = true, int state = 0, ProfileLayer? body = null) =>
         Add(AgentProfileStore.FirmLayerValue, JsonSerializer.Serialize(body ?? AgentProfileTestData.FirmBody()), owner: null, matter: null, activated, state);

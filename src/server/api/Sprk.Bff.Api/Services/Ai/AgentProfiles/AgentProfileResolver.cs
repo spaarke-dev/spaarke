@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -64,27 +66,51 @@ public sealed record AgentProfileResolution
 /// reads another caller's rows.</para>
 /// <para><b>Layer authority.</b> A layer's kind is the row's <c>sprk_layer</c>. A body that states a different <c>layer</c> is refused, so a
 /// Person row cannot present itself as the firm's.</para>
-/// <para>Scoped, because <see cref="ICallerSystemUserResolver"/> is. Stateless otherwise; nothing is cached, so a profile change or
-/// rollback is in force on the next call.</para>
+/// <para><b>Profile cache</b> (the MCP host resolves the profile on every request, McpModule.ConfigureSessionOptions in stateless
+/// mode). The caller's layer <b>rows</b> are cached, not the decision (ADR-009: data only), in the tenant cache for
+/// <see cref="ProfileCacheTtl"/>, keyed by the token's tenant and the resolved <c>systemuserid</c> plus the matter. Every call
+/// still resolves the caller from the token first, then parses and compiles, so a cached entry can only ever be the caller's own
+/// rows and every refusal rule still runs. Only rows that resolved to a profile are cached: every refusal (a store failure, a faulted
+/// read, no firm layer, a body that does not parse, a compile refusal) is never cached, so fixing the data takes effect on the next
+/// call. A profile change or rollback is in force within <see cref="ProfileCacheTtl"/>. A principal without a tenant claim, or a cache
+/// that fails, reads the store
+/// directly. The profile write path (task 030) can evict the caller's no-matter entry with <see cref="ProfileCacheId"/>.</para>
+/// <para>Scoped, because <see cref="ICallerSystemUserResolver"/> is.</para>
 /// </remarks>
 public sealed class AgentProfileResolver : IAgentProfileToolAccess
 {
+    /// <summary>Tenant-cache resource for a caller's profile layer rows (on-wire <c>spaarke:tenant:{tid}:agent-profile-layers:{id}:v1</c>).</summary>
+    internal const string ProfileCacheResource = "agent-profile-layers";
+
+    /// <summary>Schema version of the cached <see cref="StoredProfileLayers"/> payload.</summary>
+    internal const int ProfileCacheVersion = 1;
+
+    /// <summary>How long a caller's rows are reused: the owner's 1–2 minute bound (project CLAUDE.md §2; ADR-009 short TTL).</summary>
+    internal static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromSeconds(90);
+
     private readonly ICallerSystemUserResolver _callers;
     private readonly AgentProfileStore _store;
     private readonly AgentProfileCompiler _compiler;
+    private readonly ITenantCache _cache;
     private readonly ILogger<AgentProfileResolver> _logger;
 
     public AgentProfileResolver(
         ICallerSystemUserResolver callers,
         AgentProfileStore store,
         AgentProfileCompiler compiler,
+        ITenantCache cache,
         ILogger<AgentProfileResolver> logger)
     {
         _callers = callers ?? throw new ArgumentNullException(nameof(callers));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _compiler = compiler ?? throw new ArgumentNullException(nameof(compiler));
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    /// <summary>The cache id of a caller's rows: the subject (<c>systemuserid</c>) and the matter, or <c>none</c>.</summary>
+    internal static string ProfileCacheId(Guid systemUserId, Guid? matterId) =>
+        $"{systemUserId:D}:{(matterId is { } matter ? matter.ToString("D") : "none")}";
 
     /// <summary>
     /// Resolves <paramref name="caller"/>'s profile: the firm layer, the caller's own person layer and, when
@@ -110,10 +136,13 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
         }
 
         // ---- 2. The caller's rows. ------------------------------------------------------------------------------------------
+        var tenantId = TenantResolution.ResolveTenantId(caller);
+        var cacheId = ProfileCacheId(systemUserId, matterId);
         StoredProfileLayers stored;
+        bool fromCache;
         try
         {
-            stored = await _store.ReadLayersAsync(systemUserId, matterId, ct).ConfigureAwait(false);
+            (stored, fromCache) = await ReadLayersAsync(tenantId, cacheId, systemUserId, matterId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -175,6 +204,12 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
                 compiled.Violations.Count);
         }
 
+        // Only rows that resolved to a profile are cached, so no refusal outlives the data that caused it.
+        if (!fromCache && tenantId is not null)
+        {
+            await CacheLayersAsync(tenantId, cacheId, stored, ct).ConfigureAwait(false);
+        }
+
         return new AgentProfileResolution
         {
             Profile = compiled.Profile,
@@ -192,6 +227,72 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
             ? AgentProfileToolAccessResult.Resolved(resolution.Profile.AllowedTools)
             : AgentProfileToolAccessResult.Refused(resolution.RefusalCode!);
     }
+
+    /// <summary>
+    /// The caller's layer rows: the cached copy when there is a usable one, otherwise the store. Throws only what the store throws; a
+    /// cache failure is logged by type and the store is read.
+    /// </summary>
+    private async Task<(StoredProfileLayers Layers, bool FromCache)> ReadLayersAsync(
+        string? tenantId, string cacheId, Guid systemUserId, Guid? matterId, CancellationToken ct)
+    {
+        if (tenantId is not null)
+        {
+            try
+            {
+                var cached = await _cache
+                    .GetAsync<StoredProfileLayers>(tenantId, ProfileCacheResource, cacheId, ProfileCacheVersion, ct: ct)
+                    .ConfigureAwait(false);
+                if (IsCacheable(cached))
+                {
+                    return (cached!, true);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    "AgentProfileResolver: the profile cache could not be read ({ExceptionType}); reading the store.", ex.GetType().Name);
+            }
+        }
+
+        return (await _store.ReadLayersAsync(systemUserId, matterId, ct).ConfigureAwait(false), false);
+    }
+
+    /// <summary>Caches rows that resolved to a profile. A cache failure is logged by type; the profile is still served.</summary>
+    private async Task CacheLayersAsync(string tenantId, string cacheId, StoredProfileLayers stored, CancellationToken ct)
+    {
+        if (IsCacheable(stored))
+        {
+            try
+            {
+                await _cache
+                    .SetAsync(tenantId, ProfileCacheResource, cacheId, ProfileCacheVersion, stored, ProfileCacheTtl, ct: ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    "AgentProfileResolver: the profile cache could not be written ({ExceptionType}); the profile is still served.",
+                    ex.GetType().Name);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A read worth caching, and a cached entry worth trusting: no fault, a firm layer, and every layer complete. A partial or
+    /// corrupted entry is ignored (the store is read), never repaired.
+    /// </summary>
+    private static bool IsCacheable(StoredProfileLayers? layers) =>
+        layers is { Layers: { } list, Faults: { Count: 0 } }
+        && list.All(l => l is not null && l.LayerJson is not null && l.ProfileId != Guid.Empty && l.VersionId != Guid.Empty)
+        && list.Any(l => l.Kind == ProfileLayerKind.Firm);
 
     private AgentProfileResolution Refuse(string code, string detail)
     {

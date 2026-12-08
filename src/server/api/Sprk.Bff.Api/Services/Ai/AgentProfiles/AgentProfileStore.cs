@@ -101,7 +101,8 @@ public sealed class AgentProfileStore
 
     /// <summary>
     /// Reads the layers in force for <paramref name="systemUserId"/> (a resolved Dataverse <c>systemuserid</c>) and, when given,
-    /// <paramref name="matterId"/>. A Dataverse failure propagates (the resolver turns it into a refusal); nothing is cached.
+    /// <paramref name="matterId"/>. A Dataverse failure propagates (the resolver turns it into a refusal). The store itself caches nothing; the resolver
+    /// caches a clean read for a short time (task 012).
     /// </summary>
     /// <exception cref="ArgumentException">An id is <see cref="Guid.Empty"/>: an unresolved identity must never reach a query.</exception>
     public async Task<StoredProfileLayers> ReadLayersAsync(Guid systemUserId, Guid? matterId, CancellationToken ct)
