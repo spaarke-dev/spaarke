@@ -102,6 +102,9 @@ internal static class FactGoldenSuite
             Rules = rules,
             Calendars = tree.Calendars,
             Parameters = tree.Parameters,
+
+            // The release catalog: without it Evaluate skips the milestone overlay (wave 3b R3b-6), unlike a host evaluation.
+            Catalog = tree.Catalog,
             Settings = new EvaluationSettings { EngineVersion = "cli-golden" },
             AsOf = fixture.AsOfDate,
             CalendarKnownAt = fixture.AsOf,
