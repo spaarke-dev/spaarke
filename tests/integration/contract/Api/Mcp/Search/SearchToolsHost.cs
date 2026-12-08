@@ -142,6 +142,7 @@ internal sealed class SearchToolsHost : IAsyncDisposable
             // The last registration wins: the narrowing the test states (a hang, a fault) in place of the real predicate over the app-only world.
             builder.Services.AddScoped<InternalRouteDocumentNarrowing>(_ => narrowing);
         }
+        builder.Services.AddCallerResolverProbe(world.CallerProbe);
 
         builder.Services.AddSingleton<ISemanticSearchService>(world.DocumentIndex);
         builder.Services.AddSingleton<IRecordSearchService>(world.RecordIndex);
@@ -258,6 +259,9 @@ internal sealed class SearchToolsWorld
     /// reads is stored for the next. GitHub #3699.
     /// </summary>
     public bool CacheAccessAnswers { get; init; }
+
+    /// <summary>Counts, and can hang, every "who is the caller" lookup of the host's requests (GitHub #3677: the creator-name check).</summary>
+    public CallerResolverProbe CallerProbe { get; } = new();
 
     /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;

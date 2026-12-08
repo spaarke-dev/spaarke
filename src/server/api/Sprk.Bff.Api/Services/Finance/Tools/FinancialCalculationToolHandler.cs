@@ -159,7 +159,8 @@ public class FinancialCalculationToolHandler : IAiToolHandler
         var budget = await GetBudgetAmountAsync(parentEntity, budgetLookup, parentId, ct).ConfigureAwait(false);
         var budgetValue = budget ?? 0m;
 
-        var remainingBudget = budgetValue - totalSpend;
+        // Task 199: the shared rule (0 with no Budget row, never -spend), so the tool, the stored column and the finance summary agree.
+        var remainingBudget = FinanceRollupService.RemainingBudget(new FinanceRollupService.BudgetRead(budgetValue, budget is null ? 0 : 1), totalSpend);
         var budgetUtilization = budgetValue > 0 ? (totalSpend / budgetValue) * 100 : 0;
 
         return new FinancialTotals

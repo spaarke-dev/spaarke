@@ -448,6 +448,8 @@ public static class FinanceModule
         // ============================================================================
         // Scoped: recalculates 9 financial fields on parent Matter/Project records
         // Called by: FinanceRollupEndpoints (subgrid parent rollup web resource)
+        //            InvoiceApprovalService and InvoiceLifecycleService (task 199: RefreshInvoiceParentsAsync after an approve
+        //            and after Approved -> Cancelled; both take it as a constructor dependency resolved here)
         //            SignalReevaluationJob (ontology task 232: the matter/project a finance Threshold Signal was raised on)
         // Fields: TotalSpendToDate, InvoiceCount, MonthlySpendCurrent, TotalBudget,
         //         RemainingBudget, BudgetUtilizationPercent, MonthOverMonthVelocity,

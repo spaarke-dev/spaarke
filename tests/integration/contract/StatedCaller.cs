@@ -264,6 +264,49 @@ namespace Sprk.Bff.Api.Tests.AccessControl
 
 namespace Sprk.Bff.Api.Tests.TestInfrastructure
 {
+    /// <summary>What a host's caller lookups did: how many were asked, and whether they answer (<see cref="StatedNarrowingCaller.AddCallerResolverProbe"/>).</summary>
+    internal sealed class CallerResolverProbe
+    {
+        private int _calls;
+
+        /// <summary>How many times the caller was resolved (the oid → systemuser question), across the host's requests.</summary>
+        public int Calls => Volatile.Read(ref _calls);
+
+        /// <summary>
+        /// When true, a lookup never answers and ignores its token (a read that does not observe cancellation);
+        /// <see cref="HangStarted"/> completes when it starts.
+        /// </summary>
+        public bool Hang { get; set; }
+
+        public TaskCompletionSource HangStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>When set, a lookup throws it (the resolver faulting past its own handling).</summary>
+        public Exception? Fault { get; set; }
+
+        internal void Count() => Interlocked.Increment(ref _calls);
+    }
+
+    /// <summary>The stated caller's resolver, counted and optionally hung by a <see cref="CallerResolverProbe"/>.</summary>
+    internal sealed class ProbedCallerSystemUserResolver(ICallerSystemUserResolver inner, CallerResolverProbe probe) : ICallerSystemUserResolver
+    {
+        public Task<CallerSystemUserResolution> ResolveAsync(ClaimsPrincipal? caller, CancellationToken ct)
+        {
+            probe.Count();
+            if (probe.Fault is { } fault)
+            {
+                return Task.FromException<CallerSystemUserResolution>(fault);
+            }
+
+            if (!probe.Hang)
+            {
+                return inner.ResolveAsync(caller, ct);
+            }
+
+            probe.HangStarted.TrySetResult();
+            return new TaskCompletionSource<CallerSystemUserResolution>().Task;
+        }
+    }
+
     /// <summary>
     /// unified-access-control-r2 task 188: states the caller (through <see cref="StatedCaller"/>, the one stated caller) and
     /// the app-only world THE external document narrowing (<c>InternalPlaneDocumentNarrowing</c>) reads, for a test host or a
@@ -289,6 +332,21 @@ namespace Sprk.Bff.Api.Tests.TestInfrastructure
         {
             services.RemoveAll<InternalRouteDocumentNarrowing>();
             services.AddScoped<InternalRouteDocumentNarrowing>(_ => (ids, ct) => world().Narrowing(ids, ct));
+            return services;
+        }
+
+        /// <summary>
+        /// Wraps the registered <see cref="ICallerSystemUserResolver"/> (so register it after <see cref="AddStatedNarrowingCaller"/>)
+        /// in one that counts its calls on <paramref name="probe"/> and, when the probe says so, never answers. Every "who is the
+        /// caller" question of a request goes through it: the narrowing's externality check, and the creator-name check of a search.
+        /// </summary>
+        public static IServiceCollection AddCallerResolverProbe(this IServiceCollection services, CallerResolverProbe probe)
+        {
+            var registered = services.Last(d => d.ServiceType == typeof(ICallerSystemUserResolver));
+            var inner = registered.ImplementationFactory
+                ?? throw new InvalidOperationException("the stated caller registers its resolver with a factory");
+            services.Remove(registered);
+            services.AddScoped<ICallerSystemUserResolver>(sp => new ProbedCallerSystemUserResolver((ICallerSystemUserResolver)inner(sp), probe));
             return services;
         }
 
