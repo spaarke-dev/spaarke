@@ -877,3 +877,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The writer stamps the typed core through CoreAncestorResolver. Ownership goes through RecordOwnershipResolver.
   - Guards are code-derived, plus a test that a record on a budget or revision under a Secure matter resolves as secure.
   - `sprk_memo` is dropped from the flag tables; no action from me.
+- **Owner 2026-12-08 (in uac-r2): "Yes, it's mine"**, about the local session `provisioning-r1 [9a11f3]`. The held §7.7 checklist note was sent to it.
