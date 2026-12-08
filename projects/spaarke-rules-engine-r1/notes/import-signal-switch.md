@@ -36,3 +36,11 @@ Onboarding replaced the Off flag with a per-batch declarative **trigger policy**
 4. **Closed predicate set**, evaluated in the BFF job layer (not the pure core), so it is reproducible and the explanation can name the excluding rule.
 
 Fold into the docket-build and live-evaluation tasks after the owner approves D-ON-21.
+
+## Update 2026-12-08: D-ON-23 confirmed by the owner (relayed by onboarding)
+
+Contract (planned; final when onboarding task 040 lands): `Spaarke.Dataverse.Onboarding.ImportTriggerPolicy.IsLive(table, RowFacts) -> LiveDecision` in `src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs`; stored as `sprk_importbatch.sprk_triggerpolicy` + `sprk_triggerpolicyhash` (fixed at approval, in the approval Decision Record). Release runs Baselining -> Released with a person confirming the baseline pass. "Don't Monitor" rows are not live.
+
+Our RowFacts request: `RowFacts(StatusCode, Codes map, Dates map (DateOnly), DontMonitor)` keyed by descriptor column names, validated; DontMonitor decided inside IsLive; a missing value fails its predicate and is named; absolute cutoffs only; stable deciding rule. IP-right descriptor needs IP type, office, filing-type code, lifecycle status, and filing / earliest priority / registration-or-grant / expiry / next renewal dates.
+
+Folded into 401, 415, 416, 608.
