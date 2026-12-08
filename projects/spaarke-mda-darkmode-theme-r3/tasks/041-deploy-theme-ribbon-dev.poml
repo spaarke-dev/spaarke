@@ -4,7 +4,7 @@
     <title>Import the Theme switch ribbon on dev and re-export RibbonDiffs</title>
     <phase>4 Theme switch reach</phase>
     <gate>blocked: needs 040, 044, 022</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment of an existing script (phase 4, integration/deployment) with explicit constraints; source changes are re-exported XML only</rigor-reason>
     <model-tier>sonnet</model-tier>

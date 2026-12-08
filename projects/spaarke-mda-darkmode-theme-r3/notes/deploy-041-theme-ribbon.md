@@ -214,3 +214,32 @@ Read-only diagnosis, ~18:50-19:10Z.
 - List view bar: New Matter, Delete, Show Chart, Refresh, Navigator, **Dark Mode**, Run Report, Excel Templates; no old ThemeMenu. Subgrids: no switch (app feed).
 - Before the cache clear the same pane showed the old bar: browsers need a cache clear (or private window) after Regenerate ribbon metadata.
 - Matter pilot is DONE on dev. Next: owner go for the other 106 tables, with the new step (import, owner runs Regenerate ribbon metadata, verify app feed, clear browser caches).
+## Full run, re-export and close (2026-12-06 .. 2026-12-08)
+
+Every dev write after the pilot, each with the owner's go given in this session before it ran (details in the 2026-12-06/07 checkpoints of `current-task.md` and the logs named):
+
+| Write | Owner go | Result |
+|---|---|---|
+| ts6: decision 11 (#3642) on all 107 tables | given before the run, 2026-12-06 | `C:\tmp\ts6-apply.log` APPLIED and VERIFIED, exit 0, 17:00:38Z |
+| sprk_ThemeMenu.js (dialog resume), ts7 PrimaryControl import, Console `sprk_spaarkeai` | "Yes, deploy all three", 2026-12-06 | ts7 APPLIED and VERIFIED 17:20–17:47Z; web resource and Console byte-checked |
+| ts8 (flyout Sequence) import + `-PublishOnly` resume | owner batch go, 2026-12-06 | imported 20:23–20:41Z; publish resumed 21:35–21:55Z (107 entities); fix 2913bec2ad, #3837 |
+| Console redeploy after an overwrite | owner go, 2026-12-07 03:53Z | dev copy verified; owner hand check passed |
+| Regenerate ribbon metadata | run by the owner, 2026-12-07 02:58Z | app feed rebuilt |
+
+Every write went to dev (`spaarkedev1`) only. uac-r2 cleared each import before and after (Access `-Verify` x3 PASS); field-mapping-r1's New move ran in its own session with its own go.
+
+### Acceptance criteria
+
+| # | Criterion | Evidence | Result |
+|---|---|---|---|
+| 1 | Go recorded per write | Table above; pilot steps 3 and 5 above | Met |
+| 2 | `-Verify -BeforeList` exits 0 on dev | `C:\tmp\ts8-verify3.log` 03:15:35–03:17:17Z after the Regenerate: 108 PASS (107 tables + application), 0 FAIL, "VERIFY PASSED", exit 0 | Met |
+| 3 | Switch on view and main form of sprk_matter, sprk_document, sprk_budget, sprk_organization, contact | Same log: each "one switch on the HomepageGrid and Form bars"; browser read of MAT-000032 and PRJ-000045 | Met |
+| 4 | Negative: no subgrid switch; global action gone | Same log: "none on a SubGrid" on every table; "(application): no theme node" | Met |
+| 5 | No `sprk.ThemeMenu.` in SpaarkeMaster Entities after the re-export; diff only theme + standard | Re-export merged as #3920 (94a9f81cb2). `git grep -lF "sprk.ThemeMenu."` on master's Entities: 0 files; `sprk.ThemeSwitch.`: 107. Diff: theme nodes, standard entries (hides, icons, placements, decision 11 removals), plus two already-live dev changes master lacked: field-mapping-r1's New placement and uac-r2's Access icons (#3749). Every same-id change was checked node by node (#3920 body) | Met (with those two noted) |
+| 6 | Mirror `sprk_ThemeMenu.js` equal | `git diff` of the two paths on master b7d4725341: no difference | Met |
+| 7 | Negative: no non-dev write, none without a go | Table above | Met |
+
+Tests on the merged source: Set-ThemeSwitchRibbon 255 passed, 0 failed; Publish-SolutionComponents 103/103; Test-NativeCreateSurfaces 57/57 (field-mapping-r1 re-ran on master: 57/57 and SecureChildNewCommandAgreement 19/19); SpaarkePackageScope 47/47 (Pester 3.4); ArchTests 76/76. Task 041 closed 2026-12-08.
+
+Carried out of 041 (owner decisions, not criteria): Show Chart on Matter, Navigator on Event/Document/To Do/Communication, Document double Refresh (#3644), Report Card Refresh before Show Chart, unsaved-edit warning on a theme switch; duplicate ribbon-file clean-up; closing #3641/#3642/#3644.

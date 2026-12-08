@@ -1,6 +1,6 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: 041 — command-bar standard rollout on dev; all three deploys done 17:59Z (theme script, PrimaryControl ribbon, Console); NEXT = owner runs ONE Regenerate
+## Status: 041 ✅ CLOSED 2026-12-08 (criteria table in notes/deploy-041-theme-ribbon.md; board 26/36). NEXT = 051 (theme rule + docs), then 046 / Phase 6; 045 waits on owner held items
 
 ## 041 command-bar pass — state at 2026-12-06 ~17:20Z (CHECKPOINT; read first)
 - **On dev (all imported + published)**: icon pass (ts3), uac-r2 Access icon, New/Add icons (ts5, decision 10 #3644), and **decision 11** (ts6, log C:\tmp\ts6-apply.log: APPLIED and VERIFIED, all 107 tables, ended 17:00:38Z, exit 0, no lag flaps). Decision 11 (#3642 https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7460395630): Dark Mode switch in MainTab.ExportData seq 1000 on every table; Matter+Project: Navigator removed grid+form, Upload Documents → Actions 3; Project form hides SaveAndClose, Deactivate, Flows.RefreshCommandBar(+.Flows). field-mapping-r1 and uac-r2 told (17:05Z).
