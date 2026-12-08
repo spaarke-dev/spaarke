@@ -957,7 +957,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     {
         // A message must carry content. Recipients/subject are optional for chat — the ACS thread is the
         // addressing unit and a chat thread may have no subject (the sender defaults a topic).
-        if (string.IsNullOrWhiteSpace(request.Body))
+        // messaging-communication-app-r4 task 004 (FR-08): a named attachment is content, so an attachment-only message (empty
+        // body) is accepted and stored with a generated body; an empty body with no attachment is still refused.
+        if (string.IsNullOrWhiteSpace(request.Body) && request.AttachmentDocumentIds is not { Length: > 0 })
         {
             throw new SdapProblemException(
                 code: "VALIDATION_ERROR",
@@ -1001,6 +1003,30 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // configured but unusable (409) or unreadable (503).
         await RefuseOneToOneSendWhenDirectTeamUnusableAsync(request, preparedRecord, senderEmail, correlationId, ct);
 
+        // messaging-communication-app-r4 task 004 (#3881, FR-05): every named document is checked BEFORE anything is sent; any
+        // refusal throws and nothing is sent or written. No bytes are read here.
+        var attachmentSources = await PreflightMessageAttachmentsAsync(request, correlationId, ct);
+
+        // FR-08 / NFR-03: with attachments, the transport text gets only a fallback line naming the files (no document id, item id
+        // or link, and no AttachmentDocumentIds), and an empty body is stored as that line.
+        var transportRequest = request;
+        var storedRequest = request;
+        if (attachmentSources.Count > 0)
+        {
+            var attachedLine = AttachedFallbackLine(attachmentSources);
+            if (string.IsNullOrWhiteSpace(request.Body))
+            {
+                var storedBody = request.BodyFormat == BodyFormat.PlainText ? attachedLine : System.Net.WebUtility.HtmlEncode(attachedLine);
+                preparedRecord["sprk_body"] = storedBody;
+                storedRequest = request with { Body = storedBody };
+                transportRequest = request with { Body = attachedLine, AttachmentDocumentIds = null };
+            }
+            else
+            {
+                transportRequest = request with { Body = $"{request.Body}\n\n{attachedLine}", AttachmentDocumentIds = null };
+            }
+        }
+
         try
         {
             // Dispatch by CommunicationType through the EXISTING dispatcher (ADR-045 — no second send path). The
@@ -1010,7 +1036,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var sendResult = await _channelDispatcher.ResolveSender(CommunicationType.Message).SendAsync(
                 new ChannelSendRequest
                 {
-                    Communication = request,
+                    Communication = transportRequest,
                     FromAddress = senderEmail,
                     FromDisplayName = senderDisplayName,
                     UserMode = false,
@@ -1021,6 +1047,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     AcsThreadId = null
                 },
                 ct);
+
+            // Once the transport has accepted the message, a client disconnect must not lose its record or its attachments: every
+            // step from here to the materialize step ignores the request's cancellation (as the email send's afterSendCt does).
+            var afterSendCt = CancellationToken.None;
 
             // Persist-on-send (ADR-045 rule 3): exactly ONE sprk_communication, recording the ACS correlation ids.
             Guid? communicationId = null;
@@ -1033,7 +1063,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 if (!string.IsNullOrWhiteSpace(sendResult.ProviderThreadId))
                     preparedRecord["sprk_acsthreadid"] = sendResult.ProviderThreadId;
 
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, ct);
+                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
             }
             catch (Exception dvEx)
             {
@@ -1052,7 +1082,38 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // it. Best-effort: a mark failure MUST NOT fail an already-sent + persisted message (NFR-02).
             if (communicationId.HasValue && !string.IsNullOrWhiteSpace(sendResult.ProviderMessageId))
             {
-                await MarkOutboundEchoProcessedAsync(sendResult.ProviderMessageId!, correlationId, ct);
+                await MarkOutboundEchoProcessedAsync(sendResult.ProviderMessageId!, correlationId, afterSendCt);
+            }
+
+            // messaging-communication-app-r4 task 004 (#3881, FR-06/FR-07): the attachment rows, written only by
+            // MessageAttachmentMaterializer, after the message row exists and BEFORE the thread join and OwnDirectAfterContentAsync,
+            // so a Direct message's attachment rows are granted and owned with it (NFR-01). Never fails the sent message: every
+            // file that is not attached is reported in the response. Without a record (the non-fatal create failure above) no
+            // file can be attached.
+            var attachmentsAttached = 0;
+            IReadOnlyList<AttachmentNotAttached> attachmentsNotAttached = Array.Empty<AttachmentNotAttached>();
+            if (attachmentSources.Count > 0)
+            {
+                if (communicationId.HasValue)
+                {
+                    (attachmentsAttached, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
+                        communicationId.Value, attachmentSources,
+                        Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Message sent without a record, so its {Count} attachment(s) were not attached | CorrelationId: {CorrelationId}",
+                        attachmentSources.Count, correlationId);
+                    attachmentsNotAttached = attachmentSources
+                        .Select(s => new AttachmentNotAttached
+                        {
+                            DocumentId = s.DocumentId,
+                            FileName = s.FileName,
+                            Reason = AttachmentNotAttached.MessageNotRecorded,
+                        })
+                        .ToList();
+                }
             }
 
             // Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Unlike the email path the
@@ -1076,7 +1137,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     await _enrichmentService.EnrichAsync(
                         communicationId.Value,
                         CommunicationDirection.Outgoing,
-                        BuildOutboundEnvelope(request, senderEmail),
+                        BuildOutboundEnvelope(storedRequest, senderEmail),
                         archivedDocumentId: null,
                         ct);
                 }
@@ -1118,7 +1179,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 Status = CommunicationStatus.Send,
                 SentAt = DateTimeOffset.UtcNow,
                 From = senderEmail,
-                CorrelationId = correlationId
+                CorrelationId = correlationId,
+                AttachmentCount = attachmentsAttached,
+                AttachmentsNotAttached = attachmentsNotAttached.Count > 0 ? attachmentsNotAttached : null
             };
         }
         catch (Exception ex) when (ex is not SdapProblemException)
@@ -1128,10 +1191,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "Unexpected error sending message | CorrelationId: {CorrelationId}",
                 correlationId);
 
+            // #3903 (ADR-019): the exception text can name configuration or carry an upstream message, so it is logged above and
+            // never returned; the caller gets a fixed detail and the correlation id to quote. The wording does not claim the
+            // message was not sent: this catch also covers a fault after the transport accepted it.
             throw new SdapProblemException(
                 code: "CHANNEL_SEND_FAILED",
                 title: "Message Send Failed",
-                detail: $"Unexpected error: {ex.Message}",
+                detail: $"An unexpected error occurred while sending the message. Correlation id: {correlationId}.",
                 statusCode: 500,
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
@@ -5101,6 +5167,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     {
         /// <summary>The email send's limits, unchanged: 150 files, 35 MB in total, any size per file, any content type.</summary>
         public static AttachmentSourceCaps Email { get; } = new(MaxAttachmentCount, MaxTotalAttachmentSizeBytes);
+
+        /// <summary>
+        /// The Message send's limits (messaging-communication-app-r4 task 004): the email send's count and total (150 files, 35 MB),
+        /// plus the gate <see cref="MessageAttachmentMaterializer"/> applies when it stores each file — its per-file cap
+        /// (<see cref="MessageAttachmentMaterializer.MaxAttachmentSizeBytes"/>, 25 MB) and the Communication allow-list
+        /// (<see cref="MessageAttachmentMaterializer.AllowedContentTypes"/>) — so a file the materializer would refuse after the send
+        /// is refused before it instead.
+        /// </summary>
+        public static AttachmentSourceCaps Message { get; } = new(
+            MaxAttachmentCount,
+            MaxTotalAttachmentSizeBytes,
+            MaxBytesPerFile: MessageAttachmentMaterializer.MaxAttachmentSizeBytes,
+            IsContentTypeAllowed: MessageAttachmentMaterializer.AllowedContentTypes.Contains);
     }
 
     /// <summary>
@@ -5233,7 +5312,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LOOKUP_FAILED",
                     title: "Attachment Lookup Failed",
-                    detail: $"Failed to load Dataverse record for document '{sprkDocumentId}': {ex.Message}",
+                    // #3903 (ADR-019): the exception text is logged above and never returned.
+                    detail: $"Failed to load Dataverse record for document '{sprkDocumentId}'.",
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {
@@ -5313,7 +5393,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_DOWNLOAD_FAILED",
                     title: "Attachment Download Failed",
-                    detail: $"Failed to retrieve metadata for document '{itemId}': {ex.Message}",
+                    // #3903 (ADR-019): the exception text is logged above and never returned.
+                    detail: $"Failed to retrieve metadata for document '{itemId}'.",
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {
@@ -5342,6 +5423,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var contentType = InferContentType(fileName);
             var fileSize = metadata.Size ?? 0;
 
+            // Task 004 (task 002's K3): with a per-file cap, a file whose size SPE does not report cannot be shown to be within
+            // it, so it is refused (fail closed) rather than counted as 0 bytes. The email send sets no per-file cap, so its
+            // unreported sizes still count as 0 toward the total, as they always have.
+            if (caps.MaxBytesPerFile is { } capForUnknownSize && metadata.Size is null)
+            {
+                throw new SdapProblemException(
+                    code: "ATTACHMENT_TOO_LARGE",
+                    title: "Attachment too large",
+                    detail: $"Attachment '{fileName}' has no reported size, so it cannot be shown to be within the " +
+                            $"{capForUnknownSize}-byte ({capForUnknownSize / (1024 * 1024)} MB) per-file limit.",
+                    statusCode: 413,
+                    extensions: new Dictionary<string, object>
+                    {
+                        ["correlationId"] = correlationId,
+                        ["failedDocumentId"] = sprkDocumentId,
+                        ["attachmentIndex"] = i,
+                        ["maxFileSizeBytes"] = capForUnknownSize
+                    });
+            }
+
             // Per-file cap (task 002; set by the Message send, never by the email send). Same code and status as the
             // materializer's own policy gate (MessageAttachmentMaterializer.EvaluatePolicy), so a file refused here is
             // refused with the code it would meet there.
@@ -5356,7 +5457,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     extensions: new Dictionary<string, object>
                     {
                         ["correlationId"] = correlationId,
-                        ["failedDocumentId"] = itemId,
+                        ["failedDocumentId"] = sprkDocumentId,
                         ["attachmentIndex"] = i,
                         ["maxFileSizeBytes"] = maxBytesPerFile,
                         ["fileSizeBytes"] = fileSize
@@ -5375,7 +5476,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     extensions: new Dictionary<string, object>
                     {
                         ["correlationId"] = correlationId,
-                        ["failedDocumentId"] = itemId,
+                        ["failedDocumentId"] = sprkDocumentId,
                         ["attachmentIndex"] = i,
                         ["contentType"] = contentType
                     });
@@ -5440,7 +5541,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "ATTACHMENT_DOWNLOAD_FAILED",
                 title: "Attachment Download Failed",
-                detail: $"Failed to download document '{source.ItemId}': {ex.Message}",
+                // #3903 (ADR-019): the exception text is logged above and never returned.
+                detail: $"Failed to download document '{source.ItemId}'.",
                 statusCode: 502,
                 extensions: new Dictionary<string, object>
                 {
@@ -5475,6 +5577,138 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// The Message send's pre-flight (messaging-communication-app-r4 task 004, FR-05): runs the shared attachment check step
+    /// (<see cref="CheckAttachmentSourcesAsync"/>) over every named document with <see cref="AttachmentSourceCaps.Message"/>,
+    /// BEFORE anything is sent. Reads no bytes. Any refusal throws the email send's ProblemDetails status and code, and nothing is
+    /// sent or written. No named document: an empty list, and the send is exactly what it was before.
+    /// </summary>
+    private async Task<IReadOnlyList<CheckedAttachmentSource>> PreflightMessageAttachmentsAsync(
+        SendCommunicationRequest request, string correlationId, CancellationToken ct)
+    {
+        if (request.AttachmentDocumentIds is not { Length: > 0 } documentIds)
+            return Array.Empty<CheckedAttachmentSource>();
+
+        // One document named twice is stored once: de-duplicate (case-insensitive, first occurrence and order kept) before the check.
+        documentIds = documentIds.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        var sources = await CheckAttachmentSourcesAsync(documentIds, AttachmentSourceCaps.Message, correlationId, ct);
+
+        // SECURE-SOURCE HOOK (r4 task 005, FR-09): the secure-source rule ("a copy is as protected as its source") refuses here,
+        // over the checked sources, before anything is sent. Nothing else may run between the check above and the send.
+        return sources;
+    }
+
+    /// <summary>
+    /// The transport's fallback line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
+    /// at most <see cref="MaxNamesInFallbackLine"/> names and then <c>and N more</c>, so the line stays short for a large send.
+    /// </summary>
+    private static string AttachedFallbackLine(IReadOnlyList<CheckedAttachmentSource> sources)
+    {
+        var line = "Attached: " + string.Join(", ", sources.Take(MaxNamesInFallbackLine).Select(s => s.FileName));
+        return sources.Count > MaxNamesInFallbackLine ? $"{line}, and {sources.Count - MaxNamesInFallbackLine} more" : line;
+    }
+
+    /// <summary>The most file names the fallback line lists (see <see cref="AttachedFallbackLine"/>).</summary>
+    private const int MaxNamesInFallbackLine = 10;
+
+    /// <summary>
+    /// The Message send's materialize step (messaging-communication-app-r4 task 004, FR-06/FR-07), after the message row exists:
+    /// for each pre-flighted source, reads its bytes through <see cref="ReadAttachmentSourceAsync"/> (SpeFileStore, ADR-007) and
+    /// hands them to <see cref="MessageAttachmentMaterializer.MaterializeAsync"/>, the only writer of the message's attachment
+    /// rows (ADR-002). Both are resolved through one scope, as the check step resolves its Scoped services.
+    /// </summary>
+    /// <remarks>
+    /// Never throws: the message is already sent. A file whose read or materialize fails is logged with the correlation id and
+    /// returned as not attached, with a reason (<see cref="AttachmentNotAttached"/>), and the next file continues. Two files with
+    /// one name get <see cref="SpeUploadPath.UniqueFileName"/>'s " (n)" suffix, because the materializer's upload path is
+    /// <c>{communicationId:N}_{name}</c> and a path-keyed upload replaces silently: without it the second file would overwrite the
+    /// first one's bytes under both rows.
+    /// </remarks>
+    private async Task<(int Attached, IReadOnlyList<AttachmentNotAttached> NotAttached)> MaterializeMessageAttachmentsAsync(
+        Guid communicationId,
+        IReadOnlyList<CheckedAttachmentSource> sources,
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
+        string correlationId,
+        CancellationToken ct)
+    {
+        var notAttached = new List<AttachmentNotAttached>();
+        var attached = 0;
+
+        void NotAttached(CheckedAttachmentSource source, string reason, Exception? ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Message attachment not attached (the message was sent) | DocumentId: {DocumentId}, FileName: {FileName}, Reason: {Reason}, "
+                + "CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                source.DocumentId, source.FileName, reason, communicationId, correlationId);
+            notAttached.Add(new AttachmentNotAttached { DocumentId = source.DocumentId, FileName = source.FileName, Reason = reason });
+        }
+
+        AsyncServiceScope scope;
+        SpeFileStore speFileStore;
+        MessageAttachmentMaterializer materializer;
+        try
+        {
+            scope = (_scopeFactory ?? throw new InvalidOperationException(
+                "IServiceScopeFactory is required to resolve the message attachment materializer.")).CreateAsyncScope();
+            speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
+            materializer = scope.ServiceProvider.GetRequiredService<MessageAttachmentMaterializer>();
+        }
+        catch (Exception ex)
+        {
+            foreach (var source in sources)
+                NotAttached(source, AttachmentNotAttached.NotStored, ex);
+            return (0, notAttached);
+        }
+
+        await using (scope)
+        {
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var source in sources)
+            {
+                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(source.FileName), usedNames);
+                try
+                {
+                    var bytes = await ReadAttachmentSourceAsync(source, speFileStore, correlationId, ct);
+                    using var content = new MemoryStream(bytes, writable: false);
+                    var result = await materializer.MaterializeAsync(
+                        new MaterializeAttachmentRequest
+                        {
+                            CommunicationId = communicationId,
+                            RequestedBy = requestedBy,
+                            FileName = storedName,
+                            ContentType = source.ContentType,
+                            Content = content,
+                            CorrelationId = correlationId,
+                        },
+                        ct);
+
+                    if (result.Succeeded)
+                    {
+                        attached++;
+                        continue;
+                    }
+
+                    var reason = result.Problem?.Extensions.TryGetValue("errorCode", out var code) == true && code is string errorCode
+                        ? errorCode
+                        : AttachmentNotAttached.NotStored;
+                    NotAttached(source, reason, null);
+                }
+                catch (SdapProblemException ex)
+                {
+                    NotAttached(source, ex.Code, ex);
+                }
+                catch (Exception ex)
+                {
+                    NotAttached(source, AttachmentNotAttached.NotStored, ex);
+                }
+            }
+        }
+
+        return (attached, notAttached);
+    }
+
+    /// <summary>
     /// Infers a MIME content type from a file name's extension.
     /// Falls back to application/octet-stream for unknown extensions.
     /// </summary>
@@ -5491,6 +5725,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ".ppt" => "application/vnd.ms-powerpoint",
             ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             ".txt" => "text/plain",
+            ".md" => "text/markdown", // r4 task 004 (task 002's K4): a Markdown document meets the Communication allow-list
             ".csv" => "text/csv",
             ".html" or ".htm" => "text/html",
             ".xml" => "application/xml",

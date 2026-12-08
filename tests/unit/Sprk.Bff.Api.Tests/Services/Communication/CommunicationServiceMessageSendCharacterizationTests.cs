@@ -11,6 +11,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
@@ -27,7 +28,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// Characterization (messaging-communication-app-r4 task 001): pins what <c>CommunicationService.SendMessageAsync</c> does TODAY
 /// for a Message send, so task 004 (attachments on a Message) and task 022 (the Spaarke-native channel replacing ACS Chat) can
 /// prove they changed nothing else: which thread the message is filed into, the order of the steps, the non-fatal record-create
-/// failure, the empty-body refusal, and the #3881 defect (named attachments are dropped without a word).
+/// failure and the empty-body refusal. The #3881 test (named attachments were dropped without a word) was flipped by task 004.
 /// </summary>
 /// <remarks>
 /// <para>Driven through the public entry point <see cref="CommunicationService.SendAsync"/> with the REAL
@@ -313,29 +314,31 @@ public class CommunicationServiceMessageSendCharacterizationTests
         _events.Should().BeEmpty();
     }
 
-    // ── #3881: named attachments are dropped ───────────────────────────────────────────────────────────────────────────
+    // ── #3881: named attachments are honoured (flipped by task 004) ────────────────────────────────────────────────────
 
     /// <summary>
-    /// The defect as it stands: a Message send that names documents in <c>AttachmentDocumentIds</c> succeeds, and nothing is done
-    /// with them. No <c>sprk_communicationattachment</c> row is written, the documents are never read, the message record carries no
-    /// attachment count, and the response says nothing about the dropped files. Task 004 flips this test deliberately.
-    /// <c>MessageAttachmentMaterializer</c> is not a dependency of <c>CommunicationService</c> today, so "never calls the materializer"
-    /// is true by construction (it cannot be observed as a call).
+    /// Flipped deliberately by task 004. Until then a Message naming documents succeeded and dropped them without a word (the
+    /// documents were never read). Now every named document is checked BEFORE the send, so an unknown one refuses the whole send and
+    /// nothing is sent or written. The attached, partial, record-less and attachment-only outcomes are pinned by
+    /// <see cref="CommunicationServiceMessageAttachmentSendTests"/>.
     /// </summary>
     [Fact]
-    public async Task SendMessage_NamingAttachmentDocumentIds_Issue3881_CurrentBehaviour_SucceedsAndDropsThemSilently()
+    public async Task SendMessage_NamingAttachmentDocumentIds_Issue3881_ChecksThemBeforeTheSend_AndAnUnknownOneRefusesTheWholeSend()
     {
-        var request = MessageTo(OtherAddress) with { AttachmentDocumentIds = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() } };
+        var unknown = Guid.NewGuid().ToString(); // no sprk_document row: the document read answers null
+        var request = MessageTo(OtherAddress) with { AttachmentDocumentIds = new[] { unknown } };
+        var speNeverCalled = (SpeFileStore)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SpeFileStore));
 
-        var response = await Service(new Mock<IThreadResolver>(MockBehavior.Strict).Object).SendAsync(request, Caller(), CancellationToken.None);
+        var act = () => Service(new Mock<IThreadResolver>(MockBehavior.Strict).Object, scopeFactory: SpeScopeFactoryStub.Create(speNeverCalled))
+            .SendAsync(request, Caller(), CancellationToken.None);
 
-        response.Status.Should().Be(CommunicationStatus.Send);
-        response.CommunicationId.Should().Be(MessageId);
-        _created.Should().NotContain(e => e.LogicalName == "sprk_communicationattachment");
-        _created.Should().ContainSingle(e => e.LogicalName == "sprk_communication")
-            .Which.Contains("sprk_attachmentcount").Should().BeFalse("a Message record carries no attachment count today");
-        _documents.Invocations.Should().BeEmpty("the named documents are never read");
-        _sender.Sends.Should().Be(1);
+        var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refusal.StatusCode.Should().Be(404);
+        refusal.Code.Should().Be("ATTACHMENT_NOT_FOUND");
+        _documents.Verify(d => d.GetDocumentAsync(unknown, It.IsAny<CancellationToken>()), Times.Once, "the named document is read before the send");
+        _sender.Sends.Should().Be(0);
+        _created.Should().BeEmpty();
+        _events.Should().Equal("prepare");
     }
 
     // ── Rig ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -348,7 +351,8 @@ public class CommunicationServiceMessageSendCharacterizationTests
         IThreadResolver resolver,
         EA.IContactIdentityStore? identities = null,
         DirectMessageOwnerStep? ownerStep = null,
-        CommunicationArrivedProducer? arrived = null)
+        CommunicationArrivedProducer? arrived = null,
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopeFactory = null)
     {
         var options = new CommunicationOptions { ApprovedSenders = Array.Empty<ApprovedSenderConfig>(), DefaultMailbox = "noreply@contoso.com" };
         var senderValidator = new ApprovedSenderValidator(
@@ -389,7 +393,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
             ownership,
             NullLogger<CommunicationService>.Instance,
             resolver,
-            scopeFactory: null,
+            scopeFactory: scopeFactory,
             directThreadAccess: _directAccess.Object,
             arrivedProducer: arrived,
             recordShares: _shares.Object,

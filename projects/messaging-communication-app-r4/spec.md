@@ -70,7 +70,7 @@ also replaces the ACS transport with a Spaarke-native message channel and remove
    an empty message with no attachments is still refused (400).
 5. **FR-05 BFF pre-flight before anything is sent** (#3881): for each authorized `AttachmentDocumentIds` entry on a Message send,
    before the transport send: the document exists, has an SPE pointer, its container is allowed, it passes the communication
-   allow-list and 25 MB cap, the count (≤ 5) and total-size caps hold, and the secure-source rule (FR-09) passes. Any failure
+   allow-list and 25 MB cap, the count and total-size caps hold (the email caps, 150 files and 35 MB, decided 2026-12-07; the 5-file cap is SprkChat's only), and the secure-source rule (FR-09) passes. Any failure
    refuses the whole send with the email path's ProblemDetails codes. - Acceptance: each failure case returns its code and creates
    no message, no ACS message and no attachment row (tests assert all three absences).
 6. **FR-06 Write attachment rows after the message row**: after the message row is created and before Direct-thread ownership

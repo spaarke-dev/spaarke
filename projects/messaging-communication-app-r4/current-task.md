@@ -1,16 +1,16 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-07 (checkpoint after tasks 002, 003, 021)
+> **Last Updated**: 2026-12-08 (after task 004 closed)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | none. Done: **001, 002, 003, 020, 021** (5/18). |
+| **Active task** | none. Done: **001, 002, 003, 004, 020, 021** (6/18). 004 is code complete and reviewed (one adversarial pass over 002–004, fix round 1 done). **Merge gates for the 002–004 PR: #3880 on master, AND task 005 (FR-09 secure-source rule) in the same PR** (review finding F1: 004 copies documents into the message container, and FR-09 must hold before that ships). No PR opened yet. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; pushed; no PR yet |
 | **Portfolio** | Project Issue #3887, Board #2 (Tasks Completed kept in sync by hand), Epic #431 |
-| **Next action** | **004** (opus/xhigh, FULL): Message send pre-flight + materialize + `attachmentsNotAttached`. It may be built and reviewed now, but its MERGE waits on word-add-in-r1's #3880 on master. Then 005 + 010 (wave 4). Transport side: 022 waits on 004 merged; 024 (provisioning removal) may run after 021 if the owner prefers (assessment §6.1). |
+| **Next action** | **005** (opus/xhigh, FULL, two verifier passes, uac-r2 sign-off): fill the "SECURE-SOURCE HOOK" in the Message pre-flight (`CommunicationService.cs`, helper range 5160+). Then 010 (wave 4). Transport side: 022 waits on 004 merged; 024 (provisioning removal) may run after 021 if the owner prefers (assessment §6.1). |
 
 ## Inputs for task 004 (do not re-derive)
 
@@ -25,7 +25,9 @@
 
 - ADR-046 A1 kept `ICommunicationChannelIngestor` as a dormant seam (assessment recommendation); the owner may ask to delete it instead (then 023 deletes it).
 - word-add-in-r1: notice of the widened email types sent 2026-12-07, queued (that session was offline). Hold 003's merge if it reports a 4-type assumption.
-- Found issues: #3902 (ACME Message sends 500, fixed by 022), #3903, #3904 — `notes/defer-issues.md`.
+- Found issues: #3902 (ACME Message sends 500, fixed by 022), #3903 (r4 sites fixed in 004; email-send sites ~421/~3051/~3442 wait for PR #3907; sender sites go in 023), #3904, #3924 (materializer partial state, word-add-in-r1's create block) — `notes/defer-issues.md`.
+- word-add-in-r1 NOT yet told about #3924: a session on this machine now claims that name (`[126a86]`) while the earlier one was remote; the app requires the owner to confirm it first (asked 2026-12-08).
+- Known limits from the 004 review (no action yet): the `CommunicationMessageActions` PCF and `TimelineComposeBox` ignore `attachmentsNotAttached` (they send no ids today); tasks 010–013 do not name `CommunicationMessageActions` — decide in 010 whether it needs the attach UI.
 
 ## Agreements (do not re-derive)
 

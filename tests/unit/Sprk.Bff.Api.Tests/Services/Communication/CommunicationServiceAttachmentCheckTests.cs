@@ -134,7 +134,7 @@ public class CommunicationServiceAttachmentCheckTests
         problem.Title.Should().Be("Attachment too large");
         problem.Extensions!["maxFileSizeBytes"].Should().Be(TwentyFiveMb);
         problem.Extensions["fileSizeBytes"].Should().Be(TwentyFiveMb + 1);
-        problem.Extensions["failedDocumentId"].Should().Be(big.ItemId);
+        problem.Extensions["failedDocumentId"].Should().Be(big.Id.ToString(), "the sprk_document id, as the lookup refusals name it");
         problem.Extensions["attachmentIndex"].Should().Be(0);
         rig.Spe.Verify(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -155,7 +155,7 @@ public class CommunicationServiceAttachmentCheckTests
         problem.Code.Should().Be("ATTACHMENT_TYPE_NOT_ALLOWED");
         problem.Title.Should().Be("Attachment type not allowed");
         problem.Extensions!["contentType"].Should().Be("application/octet-stream", "the type is inferred from the file name, as the built attachment's is");
-        problem.Extensions["failedDocumentId"].Should().Be(disallowed.ItemId);
+        problem.Extensions["failedDocumentId"].Should().Be(disallowed.Id.ToString(), "the sprk_document id, as the lookup refusals name it");
         problem.Extensions["attachmentIndex"].Should().Be(1);
         rig.Spe.Verify(s => s.DownloadFileAsync(Drive, disallowed.ItemId, It.IsAny<CancellationToken>()), Times.Never);
     }

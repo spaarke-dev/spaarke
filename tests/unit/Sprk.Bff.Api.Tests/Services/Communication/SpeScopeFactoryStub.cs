@@ -41,13 +41,21 @@ internal static class SpeScopeFactoryStub
     /// download of a row's pointer. Defaults to an environment whose business units stamp every <c>drive-…</c>
     /// container, which is the world every existing assertion was written against.
     /// </param>
+    /// <param name="messageAttachmentMaterializer">
+    /// The Message send's attachment writer (messaging-communication-app-r4 task 004), resolved from the same scope as the SPE
+    /// facade. <c>null</c> (the default): the scope has none, as every test before task 004 assumed.
+    /// </param>
     public static IServiceScopeFactory Create(
         SpeFileStore speFileStore,
         CommunicationContainerResolver containerResolver,
-        RecordContainerResolver? documentPointerResolver = null)
+        RecordContainerResolver? documentPointerResolver = null,
+        Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer? messageAttachmentMaterializer = null)
     {
         var scopedProvider = new Mock<IServiceProvider>();
         scopedProvider.Setup(sp => sp.GetService(typeof(SpeFileStore))).Returns(speFileStore);
+        scopedProvider
+            .Setup(sp => sp.GetService(typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer)))
+            .Returns(messageAttachmentMaterializer);
         scopedProvider
             .Setup(sp => sp.GetService(typeof(CommunicationContainerResolver)))
             .Returns(containerResolver);

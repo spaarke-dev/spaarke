@@ -247,7 +247,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
         problem.StatusCode.Should().Be(502);
         problem.Code.Should().Be("ATTACHMENT_LOOKUP_FAILED");
         problem.Title.Should().Be("Attachment Lookup Failed");
-        problem.Detail.Should().Contain(docId).And.Contain("dataverse down");
+        problem.Detail.Should().Contain(docId).And.NotContain("dataverse down", "#3903: the exception text is logged, never returned");
         problem.Extensions!["failedDocumentId"].Should().Be(docId);
         problem.Extensions["attachmentIndex"].Should().Be(0);
         AssertNothingSent(rig);
@@ -344,7 +344,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
         problem.StatusCode.Should().Be(502);
         problem.Code.Should().Be("ATTACHMENT_DOWNLOAD_FAILED");
         problem.Title.Should().Be("Attachment Download Failed");
-        problem.Detail.Should().StartWith("Failed to retrieve metadata for document").And.Contain("graph down");
+        problem.Detail.Should().StartWith("Failed to retrieve metadata for document").And.NotContain("graph down", "#3903: the exception text is logged, never returned");
         problem.Extensions!["failedDocumentId"].Should().Be(doc.ItemId, "from here on the id named is the SPE item id, not the sprk_document id");
         problem.Extensions["attachmentIndex"].Should().Be(0);
         AssertNothingSent(rig);
@@ -434,7 +434,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
         problem.StatusCode.Should().Be(502);
         problem.Code.Should().Be("ATTACHMENT_DOWNLOAD_FAILED");
         problem.Title.Should().Be("Attachment Download Failed");
-        problem.Detail.Should().StartWith("Failed to download document").And.Contain("spe down");
+        problem.Detail.Should().StartWith("Failed to download document").And.NotContain("spe down", "#3903: the exception text is logged, never returned");
         problem.Extensions!["failedDocumentId"].Should().Be(doc.ItemId);
         problem.Extensions["attachmentIndex"].Should().Be(0);
         AssertNothingSent(rig);
