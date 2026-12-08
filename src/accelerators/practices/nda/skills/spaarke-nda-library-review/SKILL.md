@@ -27,7 +27,8 @@ is missing.
 1. Find the documents: the folder the user names (team site or OneDrive) or the attached files.
    List them with their count; `.docx` and `.pdf` only. Skip anything else and say so.
 2. Read the attorney profile if present (`Documents/Cowork/Profile/legal-profile.md`): side,
-   posture, playbook folder, house positions.
+   posture, playbook folder, house positions. No side from the user or the profile: mutual (protocol),
+   also under an automation.
 3. Standards: follow `references/standards-protocol.md`. One playbook applies to every document
    in the run; validate it with `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile>`
    (leave out `--profile` when there is no profile) and fix the provenance line. The profile's house
@@ -48,7 +49,8 @@ next, and do not carry its text forward.
 2. `.pdf`: read the text yourself. Quotes from a PDF cannot be checked by script; they will show as
    "unchecked".
 3. Classify **every** topic in `references/review-checklist.md` against the playbook position
-   (silent topics: the baseline in `references/baseline-mutual.md`, basis "playbook silent"). A topic
+   (silent topics: the baseline for the side, `references/baseline-mutual.md`, `references/baseline-receiving.md`
+   or `references/baseline-disclosing.md`, basis "playbook silent"). A topic
    with a house position is rated against the attorney's position instead, fallback included: short
    of it is `deviation`, basis `House position: <their words>` (protocol, "House positions").
 4. Write `work/<document stem>.review.json` in the shape of `references/review-result.schema.json`:

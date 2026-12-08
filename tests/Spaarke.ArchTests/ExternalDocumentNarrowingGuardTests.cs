@@ -458,6 +458,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Access.SecureChildReconciler"] =
             "uac-r2 197b: constructs DirectMessageParticipantShares on the refile path WITHOUT the visibility seam (the optional " +
             "parameter stays null), so participants flagged external are deferred there and the share job grants them.",
+        ["Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess"] =
+            "#1548 (D-98): asks the visibility seam, for a notification recipient flagged external only, whether the ONE record " +
+            "the notification names is Visible; anything else withholds the notification. No rows, nothing returned to any " +
+            "caller but a yes/no on writing the notification.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",
@@ -1363,7 +1367,6 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
         ["Sprk.Bff.Api.Services.Finance.InvoiceReviewService::RejectInvoiceAsync"] =
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
-        ["Sprk.Bff.Api.Services.Finance.SignalEvaluationService::UpsertSignalAsync"] = "Writes sprk_spendsignal only (SignalEntity).",
         // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
         // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).

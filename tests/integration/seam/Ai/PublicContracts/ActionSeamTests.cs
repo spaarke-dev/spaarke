@@ -8,9 +8,11 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Models;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Seam.Ai.PublicContracts;
@@ -66,10 +68,12 @@ public class ActionSeamTests
         _scopeFactoryMock = new Mock<IServiceScopeFactory>(MockBehavior.Strict);
     }
 
-    private IActionSeam CreateSeam() => new ActionSeam(
+    /// <param name="scopeFactory">#1548: the scopes the seam resolves its recipient access check from. The default strict factory
+    /// creates none, so a test whose notification names a regarding record must pass one (or it reads as unverified).</param>
+    private IActionSeam CreateSeam(IServiceScopeFactory? scopeFactory = null) => new ActionSeam(
         _entityServiceMock.Object,
         _fieldMappingMock.Object,
-        _scopeFactoryMock.Object,
+        scopeFactory ?? _scopeFactoryMock.Object,
         Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
         new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
         Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
@@ -172,8 +176,27 @@ public class ActionSeamTests
     }
 
     [Fact]
-    public async Task CreateNotificationAsync_WithDuplicateUnread_SkipsCreate(
-        )
+    public async Task CreateNotificationAsync_RegardingIdWithoutRegardingType_IsAValidationFailure_NotAnUnverifiedCheck()
+    {
+        // #1548: a malformed request is the caller's error, reported as such; the recipient check is never asked
+        // (the default strict scope factory would make an asked check read as recipient_access_unverified).
+        var request = new CreateNotificationRequest
+        {
+            Title = "Shared",
+            Body = "Body",
+            RecipientId = RecipientId,
+            RegardingId = RegardingDocument,
+            RegardingType = " ",
+        };
+
+        var result = await CreateSeam().CreateNotificationAsync(request, CancellationToken.None);
+
+        result.Should().Be(new CreateNotificationResult(false, null, false, "regardingType is required when regardingId is given"));
+        _entityServiceMock.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateNotificationAsync_WithDuplicateUnread_SkipsCreate()
     {
         // Idempotency parity — reached without a playbook run.
         _entityServiceMock
@@ -190,13 +213,81 @@ public class ActionSeamTests
             RegardingType = "sprk_document"
         };
 
-        var result = await CreateSeam().CreateNotificationAsync(request, CancellationToken.None);
+        // #1548: the recipient may read the document, so the duplicate check (not the access check) decides.
+        var result = await CreateSeam(AllowedRecipient()).CreateNotificationAsync(request, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.Skipped.Should().BeTrue();
+        result.SkipReason.Should().Be("Duplicate unread notification exists");
         _entityServiceMock.Verify(
             s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // ── #1548: the recipient access check's three answers, as the seam reports them ─────────────────────────────────
+
+    private static readonly Guid RegardingDocument = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+    private static CreateNotificationRequest Regarding() => new()
+    {
+        Title = "Shared",
+        Body = "Body",
+        Category = "document-upload",
+        RecipientId = RecipientId,
+        RegardingId = RegardingDocument,
+        RegardingType = "sprk_document",
+    };
+
+    private static IServiceScopeFactory AllowedRecipient() =>
+        NotificationRecipientAccessDoubles.ScopeFactoryWith(NotificationRecipientAccessDoubles.Answering(NotificationRecipientDecision.Allowed).Object);
+
+    [Fact]
+    public async Task CreateNotificationAsync_RecipientRefused_IsASkip_WithTheRefusalReason_AndWritesNothing()
+    {
+        var scopes = NotificationRecipientAccessDoubles.ScopeFactoryWith(
+            NotificationRecipientAccessDoubles.Answering(NotificationRecipientDecision.Refused).Object);
+
+        var result = await CreateSeam(scopes).CreateNotificationAsync(Regarding(), CancellationToken.None);
+
+        result.Should().Be(new CreateNotificationResult(true, null, true, null, NotificationRecipientAccess.SkipReason));
+        _entityServiceMock.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _entityServiceMock.Verify(
+            s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.Never,
+            "a withheld notification is not looked up as a duplicate");
+    }
+
+    [Fact]
+    public async Task CreateNotificationAsync_RecipientUnverified_IsAFailure_WithItsCode_NotASkip()
+    {
+        var scopes = NotificationRecipientAccessDoubles.ScopeFactoryWith(
+            NotificationRecipientAccessDoubles.Answering(NotificationRecipientDecision.Unverified).Object);
+
+        var result = await CreateSeam(scopes).CreateNotificationAsync(Regarding(), CancellationToken.None);
+
+        result.Should().Be(new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified));
+        result.Error.Should().Be("recipient_access_unverified");
+        _entityServiceMock.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateNotificationAsync_CheckNotResolvable_IsUnverified_NotADuplicate()
+    {
+        // The default strict scope factory creates no scope: the check cannot even be resolved. Fail closed, as a failure.
+        var result = await CreateSeam().CreateNotificationAsync(Regarding(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.Skipped.Should().BeFalse();
+        result.Error.Should().Be(CreateNotificationResult.RecipientAccessUnverified);
+        _entityServiceMock.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateNotificationAsync_RecipientAllowed_IsWritten_WithNoSkipReason()
+    {
+        var result = await CreateSeam(AllowedRecipient()).CreateNotificationAsync(Regarding(), CancellationToken.None);
+
+        result.Should().Be(new CreateNotificationResult(true, CreatedNotificationId, false, null));
+        result.SkipReason.Should().BeNull();
     }
 
     // ── CreateTask: parity + degraded success ─────────────────────────────────────────────────

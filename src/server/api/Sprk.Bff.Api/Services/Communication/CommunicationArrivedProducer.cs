@@ -279,7 +279,15 @@ public sealed class CommunicationArrivedProducer
                     },
                     ct);
 
-                if (notify is { Success: false, Skipped: false })
+                if (notify is { Success: false, Error: CreateNotificationResult.RecipientAccessUnverified })
+                {
+                    // #1548: the bell is withheld because the recipient's access to the thread could not be checked. Still
+                    // non-fatal (the outbox row and the ping above already happened); ids only.
+                    _logger.LogWarning(
+                        "[communication-arrived] app-notification not created for recipient {Recipient} on thread {ThreadId}: {Error}",
+                        recipientSystemUserId, threadRef.Id, notify.Error);
+                }
+                else if (notify is { Success: false, Skipped: false })
                 {
                     _logger.LogDebug(
                         "[communication-arrived] app-notification not created for recipient {Recipient} on thread {ThreadId}: {Error}",

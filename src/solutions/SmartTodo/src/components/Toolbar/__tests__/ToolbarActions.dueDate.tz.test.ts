@@ -16,7 +16,7 @@ jest.mock('@spaarke/ui-components', () => ({
 jest.mock('@spaarke/smart-todo-components', () => ({ computeDueLabel: jest.fn() }));
 
 import { createToolbarActions, type ToolbarActionContext } from '../ToolbarActions';
-import type { ITodo } from '../../../types/entities';
+import type { ITodo } from '@spaarke/smart-todo-components';
 
 const todo = (id: string, name: string, due?: string): ITodo =>
   ({ sprk_todoid: id, sprk_name: name, sprk_duedate: due, statuscode: 1, statecode: 0, sprk_todopinned: false }) as ITodo;

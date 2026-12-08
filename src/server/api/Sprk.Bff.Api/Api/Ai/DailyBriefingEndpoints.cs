@@ -112,7 +112,9 @@ public static class DailyBriefingEndpoints
     {
         // The route's rules live in RenderCoreAsync, shared with the MCP tool spaarke_get_briefing (RenderForCallerAsync). This handler
         // only maps the answer: the 200 body, or the exact failure result the route has always returned.
-        var result = await RenderCoreAsync(request, loggerFactory, composite, entityService, httpContext, cancellationToken)
+        // No preference reader: the Console sends the user's saved windows itself and drops the disabled channels itself, so the route's
+        // request and response bytes are exactly what the caller asked for.
+        var result = await RenderCoreAsync(request, loggerFactory, composite, entityService, httpContext, preferences: null, cancellationToken)
             .ConfigureAwait(false);
         return result.Briefing is not null ? TypedResults.Ok(result.Briefing) : result.Failure!;
     }
@@ -130,6 +132,10 @@ public static class DailyBriefingEndpoints
     /// of the result (the route's own 503 detail for an unconfigured Binding is the route's, not this method's).</item>
     /// <item>Only a cancellation of <paramref name="cancellationToken"/> propagates.</item>
     /// </list>
+    /// <para><b>Saved preferences (issue #3232).</b> Unlike the route, this method applies the caller's saved Daily Digest preferences the way the
+    /// Console does, because a tool's caller has no Console to do it: a window <paramref name="request"/> leaves null is the saved window (the
+    /// Console's default when none is saved), a window it gives wins, and the channels the user disabled are dropped from
+    /// <c>channelNarratives</c>. The route (<see cref="HandleRender"/>) never does this.</para>
     /// Pass the request's own context (<c>IHttpContextAccessor.HttpContext</c>) only: the principal and the services must come from the
     /// same validated request.
     /// </summary>
@@ -151,13 +157,15 @@ public static class DailyBriefingEndpoints
             services.GetRequiredService<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCompositeService>(),
             services.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
             httpContext,
+            services.GetRequiredService<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>(),
             cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// THE rules of <c>POST /api/ai/daily-briefing/render</c> (the route and <see cref="RenderForCallerAsync"/> both run them): resolve the
     /// caller's systemuserid, clamp the windows, render through the composite, and classify a failure. <see cref="DailyBriefingRenderResult.Failure"/>
-    /// is the exact result the route returns for it (status, title and detail unchanged).
+    /// is the exact result the route returns for it (status, title and detail unchanged). <paramref name="preferences"/> is null for the route
+    /// (nothing changes) and the reader for <see cref="RenderForCallerAsync"/> (saved windows and disabled channels apply, see there).
     /// </summary>
     private static async Task<DailyBriefingRenderResult> RenderCoreAsync(
         RenderDailyBriefingRequest? request,
@@ -165,6 +173,7 @@ public static class DailyBriefingEndpoints
         Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCompositeService composite,
         Spaarke.Dataverse.IGenericEntityService entityService,
         HttpContext httpContext,
+        Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader? preferences,
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger("DailyBriefingEndpoints");
@@ -187,13 +196,26 @@ public static class DailyBriefingEndpoints
         // (Due-soon window in days, Recency window in hours) so the collector's per-channel
         // windows reflect the user's saved preferences. Clamp to sane bounds; an absent body
         // (scheduled callers / older clients) falls back to the fixed defaults.
+        // A caller with no Console (the MCP tool) gets its saved Display Parameters here: read as the caller, never failing the briefing.
+        var saved = preferences is null
+            ? null
+            : await preferences.ReadAsync(identity.SystemUserId, cancellationToken).ConfigureAwait(false);
+        if (saved is not null)
+        {
+            request = new RenderDailyBriefingRequest
+            {
+                DueWithinDays = request?.DueWithinDays ?? saved.DueWithinDays,
+                RecencyHours = request?.RecencyHours ?? saved.RecencyHours,
+            };
+        }
+
         var windows = BuildWindowOptions(request);
 
         try
         {
             var response = await composite.RenderAsync(
                 identity.SystemUserId, GetTenantId(httpContext), windows, cancellationToken).ConfigureAwait(false);
-            return DailyBriefingRenderResult.Rendered(response);
+            return DailyBriefingRenderResult.Rendered(saved is null ? response : WithoutDisabledChannels(response, saved));
         }
         catch (FeatureDisabledException ex)
         {
@@ -487,6 +509,22 @@ public static class DailyBriefingEndpoints
         var recencyHours = ClampOrDefault(request.RecencyHours, 1, 744, def.RecencyHours);
         return new Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCollector.BriefingWindowOptions(
             dueWithinDays, recencyHours);
+    }
+
+    /// <summary>
+    /// The briefing without the channels the user disabled, the Console's rule (<c>DailyBriefingApp</c>: a channel narrative whose category is in
+    /// <c>disabledChannels</c> is not shown). Only <c>channelNarratives</c> is filtered, as there; the summary and the failed-channel list are not.
+    /// </summary>
+    private static DailyBriefingNarrateResponse WithoutDisabledChannels(
+        DailyBriefingNarrateResponse response, Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferences saved)
+    {
+        if (saved.DisabledChannels.Count == 0)
+        {
+            return response;
+        }
+
+        var disabled = new HashSet<string>(saved.DisabledChannels, StringComparer.Ordinal);
+        return response with { ChannelNarratives = [.. response.ChannelNarratives.Where(c => !disabled.Contains(c.Category))] };
     }
 
     /// <summary>Clamp a nullable/optional value into [min,max]; null or ≤0 → <paramref name="fallback"/>.</summary>

@@ -4,7 +4,8 @@
 # @spaarke/auth's AuthenticatedFetchFn (returns OkResponse since #1541): a `!res.ok` / status check after
 # it is dead code. Today's violations are recorded in scripts/quality/client-lint/eslint-suppressions.json
 # (ESLint bulk suppressions). It also enforces the catch policy (no empty / console-only / telemetry-only /
-# logger-only catch; a disable needs a reason) -- see the docs below. A NEW violation fails this check; so does a suppression that no longer occurs
+# logger-only catch; a disable needs a reason) -- see the docs below -- and, since #3808, no-floating-promises,
+# no-misused-promises (async JSX handlers allowed) and no-deprecated. A NEW violation fails this check; so does a suppression that no longer occurs
 # (run `node scripts/quality/client-lint/client-lint.mjs prune` and commit).
 #
 # Standalone on purpose: it changes no file of the CI router/tier1/tier2 set, so the CI shadow window's
@@ -39,6 +40,8 @@ on:
       - 'src/solutions/RecordProcedures/**'
       - 'src/solutions/_ebilling-shared/**'
       - 'src/client/code-pages/SemanticSearch/**'
+      - 'src/solutions/SpeAdminApp/**'
+      - 'src/client/code-pages/PlaybookBuilder/**'
       - 'scripts/quality/client-lint/**'
       - '.github/workflows/client-lint.yml'
   workflow_dispatch:
@@ -79,6 +82,8 @@ jobs:
               - 'src/solutions/RecordProcedures/**'
               - 'src/solutions/_ebilling-shared/**'
               - 'src/client/code-pages/SemanticSearch/**'
+              - 'src/solutions/SpeAdminApp/**'
+              - 'src/client/code-pages/PlaybookBuilder/**'
               - 'scripts/quality/client-lint/**'
               - '.github/workflows/client-lint.yml'
 
@@ -116,7 +121,7 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
+          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/solutions/DocumentUploadWizard/package-lock.json', 'src/solutions/SpeAdminApp/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'src/client/code-pages/PlaybookBuilder/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-client-lint-
 

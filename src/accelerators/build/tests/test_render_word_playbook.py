@@ -16,7 +16,9 @@ import build_accelerator  # noqa: E402
 import playbook_parse  # noqa: E402
 import render_word_playbook as rw  # noqa: E402
 
-BASELINE = os.path.join(ROOT, "practices", "nda", "positions", "Spaarke NDA \u2013 Mutual v1.2.md")  # the skills' baseline too
+with open(os.path.join(ROOT, "practices", "nda", "accelerator.yaml"), encoding="utf-8") as _f:
+    # the declared NDA standard, also the skills' baseline-mutual.md
+    BASELINE = os.path.join(ROOT, build_accelerator.standard_source(build_accelerator.yaml.safe_load(_f)))
 
 
 class WordTableTests(unittest.TestCase):
@@ -53,7 +55,8 @@ class WordTableTests(unittest.TestCase):
         self.assertNotIn("MUST", "".join(p.text for p in d.paragraphs))  # no run-rule narrative (backlog 3-5)
 
     def test_name_scope_and_example_text(self):
-        self.assertEqual(rw.word_name(self.pb), "Spaarke NDA \u2013 Mutual v1.2")
+        self.assertEqual(rw.word_name(self.pb), os.path.splitext(os.path.basename(BASELINE))[0])  # the file's name
+        self.assertTrue(rw.word_name(self.pb).endswith(f" v{self.pb['meta']['version']}"))
         self.assertEqual(rw.word_name({"title": "Acme NDA – Mutual v1.1", "meta": {"version": "1.1"}}),
                          "Acme NDA – Mutual v1.1")
         scope = rw.scope_paragraph(self.pb)
@@ -134,7 +137,7 @@ class WordTableTests(unittest.TestCase):
         self.assertEqual(heads[0], f"1. {title} ({first['id']})")
         body = [p.text for p in d.paragraphs if p.text.strip()]
         self.assertEqual([p.style.name for p in d.paragraphs[:2]], ["Title", "Normal"])
-        self.assertTrue(body[1].startswith("Version 1.2"), body[1])
+        self.assertTrue(body[1].startswith(f"Version {self.pb['meta']['version']}"), body[1])
         self.assertIn(f"Instructions: {first['preferred']}", body)
 
     def test_readable_copy_lists_only_the_fields_a_topic_has(self):
@@ -174,7 +177,10 @@ class WordTableTests(unittest.TestCase):
 
     def test_parser_keeps_the_introduction(self):
         self.assertTrue(self.pb["intro"].startswith("Scope. Agreement family: non-disclosure agreement"))
-        self.assertTrue(self.pb["intro"].endswith("employee confidentiality agreements."))
+        with open(BASELINE, encoding="utf-8") as f:  # the introduction runs up to the first topic
+            before_topics = f.read().split("\n## topic:", 1)[0]
+        last_line = [ln.strip() for ln in before_topics.splitlines() if ln.strip()][-1]
+        self.assertTrue(self.pb["intro"].endswith(last_line), last_line)
 
 
 if __name__ == "__main__":

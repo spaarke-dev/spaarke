@@ -20,7 +20,12 @@ public static class JobProcessingModule
         ILoggingBuilder logging)
     {
         // Job submission (unified entry point)
-        services.AddSingleton<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>();
+        // By factory so the container uses the shared-sender-cache constructor (the (options, logger, client) overload exists for
+        // unit tests and would otherwise be ambiguous with it).
+        services.AddSingleton(sp => new Sprk.Bff.Api.Services.Jobs.JobSubmissionService(
+            sp.GetRequiredService<IOptions<ServiceBusOptions>>(),
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Auth.ServiceBusSenderCache>()));
 
         // Job handlers — split by feature gate.
         // Handlers that depend on AI/RAG services (IFileIndexingService, IOpenAiClient, SearchIndexClient)
@@ -148,6 +153,10 @@ public static class JobProcessingModule
         services.AddSingleton(sp => Sprk.Bff.Api.Infrastructure.Auth.ServiceBusClientFactory.Create(
             sp.GetRequiredService<IOptions<ServiceBusOptions>>().Value,
             sp.GetRequiredService<Azure.Core.TokenCredential>()));
+
+        // One shared sender (AMQP link) per queue/topic for every send site on that client, so a send reuses a link instead of
+        // opening one (~300 ms on dev). The container disposes it at host shutdown, before the client it wraps.
+        services.AddSingleton<Sprk.Bff.Api.Infrastructure.Auth.ServiceBusSenderCache>();
 
         // Registered as a singleton FIRST, then handed to the hosted-service and health-check
         // pipelines, so all three share ONE instance. AddHostedService<T>() alone registers only

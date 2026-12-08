@@ -212,6 +212,12 @@ internal sealed partial class RecordCreationService
                 RecordCreationRefusal.CheckFailedCode,
                 $"A check before the {noun} was created could not be completed, so it was not created."));
         }
+        finally
+        {
+            // Create-latency item 2: the route's access window answers the checks above only. It is closed here, before the one
+            // write, so nothing after the write is answered from it (ArchTest PostCreateNoCallerAccessGuardTests).
+            request.AccessWindowClosedAtWrite?.Close();
+        }
 
         if (decision.Refusal is { } refused)
             return trace.Refused(refused);
@@ -2483,18 +2489,91 @@ internal sealed partial class RecordCreationService
     /// subjects to the reconciliation job; it runs the same inline full pass as the other case, so an external subject is
     /// granted and invited in the request. A send that is merely slow and then succeeds is not a failure and runs nothing
     /// inline.</remarks>
+    /// <remarks>Create-latency design 2026-12-07, item 4 (uac-r2 conditions): before the maker's inline grant, one app-only read of
+    /// the maker's effective rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The inline grant is skipped
+    /// only when the maker already holds every right of the exact share the pass writes
+    /// (<see cref="AssignedAccessMaterializer.CollaborateMask"/>) AND the full pass was queued; the queued pass then writes the
+    /// share and the ledger as before. Any other answer (unknown, faulted, refused, a right missing) grants inline, as before;
+    /// when the rights are held but the queue is down, the maker's grant runs inline after the failed send, then the unchanged
+    /// inline full pass.</remarks>
     private async Task GrantAssignedAccessAsync(string table, Guid id, RecordTableRule rule, Decision decision, string correlationId)
     {
-        if (await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false) is { } makersContact)
+        var makersContact = await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false);
+        AccessRights? makersRights = null;
+        if (makersContact is { } contactToGrant)
         {
-            await AssignedAccessMaterializer.RunAfterWriteAsync(
-                _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
-                onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact)).ConfigureAwait(false);
+            makersRights = await MakerHoldsTheShareRightsAsync(table, id, decision.MakerSystemUserId!.Value).ConfigureAwait(false);
+            if (makersRights is null)
+                await GrantMakerInlineAsync(table, id, contactToGrant, decision).ConfigureAwait(false);
         }
 
         var queued = await QueueAssignedAccessGrantAsync(table, id, decision.GrantorOid, correlationId).ConfigureAwait(false);
+        if (makersContact is { } heldContact && makersRights is { } held)
+        {
+            if (queued.Queued)
+            {
+                _logger.LogInformation(
+                    "[ASSIGNED-ACCESS] MakerGrantSkipped {Table} {Id}: maker {MakerSystemUserId} already holds {Rights} on the new " +
+                    "row; the queued pass writes the share (correlationId={CorrelationId}).",
+                    table, id, decision.MakerSystemUserId, held, correlationId);
+            }
+            else
+            {
+                await GrantMakerInlineAsync(table, id, heldContact, decision).ConfigureAwait(false);
+            }
+        }
+
         if (!queued.Queued)
             await RunFullPassNotQueuedAsync(table, id, decision.GrantorOid, correlationId, queued.SendFailure).ConfigureAwait(false);
+    }
+
+    /// <summary>The maker's own subject, granted in the request (task 049 fix round 1, UAC-r2 ruling).</summary>
+    private Task GrantMakerInlineAsync(string table, Guid id, Guid makersContact, Decision decision) =>
+        AssignedAccessMaterializer.RunAfterWriteAsync(
+            _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
+            onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact));
+
+    /// <summary>
+    /// How long the create waits for the maker's rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The read
+    /// fails closed: when it outlasts this, the maker is granted in the request, so a slow read costs at most this much on top
+    /// of the grant it could have skipped.
+    /// </summary>
+    internal static readonly TimeSpan MakerRightsReadTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Create-latency item 4: the maker's effective rights on the new row (one app-only
+    /// <see cref="IDataverseRecordShareService.GetPrincipalRightsOrUnknownAsync"/>), returned only when they include every right
+    /// of <see cref="AssignedAccessMaterializer.CollaborateMask"/>; otherwise <see langword="null"/>. Fails closed to
+    /// <see langword="null"/> (the inline grant runs): no root type, no service in this host, an unknown answer, a refusal
+    /// (answered as no rights), a missing right, a fault, or a read that outlasts <see cref="MakerRightsReadTimeout"/>.
+    /// </summary>
+    private async Task<AccessRights?> MakerHoldsTheShareRightsAsync(string table, Guid id, Guid maker)
+    {
+        if (!AssignedAccessMaterializer.TryParseRootLogicalName(table, out var rootType))
+            return null;
+
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            if (scope.ServiceProvider.GetService<IDataverseRecordShareService>() is not { } shares)
+                return null;
+
+            using var timeout = new CancellationTokenSource(MakerRightsReadTimeout);
+            var entitySet = ExternalGrantRoot.BindFor(rootType).EntitySet;
+            if (await shares.GetPrincipalRightsOrUnknownAsync(maker, entitySet, id, timeout.Token).ConfigureAwait(false) is not { } rights)
+                return null;
+
+            var mask = AssignedAccessMaterializer.CollaborateMask;
+            var share = new RecordShareRights(RecordShareLevels.RightsCsvForMask(mask), mask);
+            return RecordShareLevels.Intersect(share, rights).AccessRightsMask == mask ? rights : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "[ASSIGNED-ACCESS] The maker's rights on {Table} {Id} could not be read ({ExceptionType}); the maker is granted " +
+                "in the request.", table, id, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>
@@ -2790,6 +2869,18 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// <c>HttpContext</c> of its own and runs off-request too, so the route that owns the request names the scope. Cost of doing
     /// nothing: the decision commit's four creates read 21 distinct metadata paths 37 times (25 with the scope).</remarks>
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
+
+    /// <summary>
+    /// Create-latency design 2026-12-07, item 2: the access window the child-records route opened for THIS create
+    /// (<see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow.OpenForCreate"/>), which <see cref="RecordCreationService.CreateAsync"/>
+    /// closes when its checks end, before the one write (step 11), so no post-write step is answered from it. <see langword="null"/>
+    /// for every other create, and inside a decision commit (the commit's window is the commit's to step and close).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <see cref="MetadataReads"/> (the route hands the service a
+    /// request-scoped store the same way). Extension: the window is the existing type; this only names it to the service, which has
+    /// no <c>HttpContext</c>. Cost of doing nothing: the route could only close the window after the create returned, so step 12
+    /// would run with it open (uac-r2 condition: it must stop answering at the write).</remarks>
+    internal Sprk.Bff.Api.Services.Signals.DecisionAccessWindow? AccessWindowClosedAtWrite { get; init; }
 
     /// <summary>
     /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that

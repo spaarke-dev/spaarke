@@ -193,8 +193,6 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
         ["Sprk.Bff.Api.Services.Finance.InvoiceCorrectionReevaluation"] = new(
             "(a) writes a submission's findings and status and a line's status only",
             ["DeriveStatusAsync", "PatchFindingsAsync", "ReconcileSignalsAsync", "RecordFollowedThroughAsync", "RederivePendingAsync"]),
-        ["Sprk.Bff.Api.Services.Finance.SpendSnapshotService"] = new(
-            "(a) upserts its own spend-snapshot rows (its matter / project lookups are the snapshot's, not a family row's)", ["UpsertSnapshotAsync"]),
         ["Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate"] = new(
             "(a) writes a submission's status and failure columns, reopens a superseded invoice's status and rolls back its own rows",
             ["CompensateAsync", "NoteUndoHeldAsync", "ReopenSupersededAsync", "UndoAsync"]),

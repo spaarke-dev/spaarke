@@ -56,6 +56,9 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
         var description = tool.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for:").And.Contain("Not for:");
+        // EB-D-277 (ebilling-r1 task 198): alerts are not read here yet (task 201), so the description does not promise them.
+        description.Should().Contain("Spend and budget alerts are not included in this answer.")
+            .And.NotContain("active spend signals").And.NotContain("velocity spike").And.NotContain("budget exceeded");
         var annotations = tool.GetProperty("annotations");
         annotations.GetProperty("readOnlyHint").GetBoolean().Should().BeTrue();
         annotations.GetProperty("destructiveHint").GetBoolean().Should().BeFalse();
@@ -107,13 +110,15 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
         var raw = tool.GetRawText();
         raw.Should().NotContain("SECRET").And.NotContain("INV-SECRET-0042", "ADR-015: totals only");
         Encoding.UTF8.GetByteCount(raw).Should().BeLessThan(64 * 1024, "NFR-02: 300 signals in, a bounded result out");
-        tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString().Should().Contain("81,250.50").And.Contain("100,000.00");
+        tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString().Should().Contain("81,250.50").And.Contain("100,000.00")
+            .And.Contain("Active spend signals: 300", "a non-empty list keeps its count (EB-D-277)").And.NotContain("not available here");
     }
 
     // ---- review F1: the budget sentence says what the figures say -----------------------------------------------------------------------
 
-    // The service reports a matter with no budget record as Budget 0 and BudgetVariance 0 (FinanceSummaryService), so a variance of 0 beside a
-    // budget of 0 is "no budget", never "under budget". Spend and budget are strings because a decimal is not an attribute argument.
+    // The service reports a matter with no Budget row as Budget 0 and BudgetVariance 0 (FinanceSummaryService, ebilling-r1 task 198 review F1;
+    // pinned on the real service by Issue3832_FinanceSummaryCountedSpendTests), so a variance of 0 beside a budget of 0 is "no budget", never
+    // "under budget". Spend and budget are strings because a decimal is not an attribute argument.
     [Theory]
     [InlineData("5000", "0", "0", "No budget is recorded for this matter.", "Budget variance")]
     [InlineData("120000", "100000", "-20000", "Budget variance: -20,000.00 (over budget)", "under budget")]
@@ -143,6 +148,8 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
         var text = tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString()!;
         text.Should().Contain(expectedLine);
         text.Should().NotContainEquivalentOf(forbiddenText);
+        // EB-D-277: no signal list is "not available", never "0" alerts (the over-budget row is the case that matters most).
+        text.Should().Contain("Spend and budget alerts: not available here.").And.NotContain("Active spend signals");
         var structured = tool.GetProperty("structuredContent");
         foreach (var figure in new[] { "currentSpend", "budget", "budgetVariance" })
         {

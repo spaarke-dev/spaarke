@@ -105,7 +105,7 @@ export interface IActivityFeedListProps {
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   /**
    * Called when the user clicks "AI Summary" on a feed item card.
-   * The parent (ActivityFeed) opens the AI Summary dialog (task 013).
+   * The parent (ActivityFeed) opens the AI Summary dialog.
    */
   onAISummary?: (eventId: string) => void;
   /** Called when the user clicks the Email action (stub). */
@@ -143,13 +143,10 @@ export const ActivityFeedList: React.FC<IActivityFeedListProps> = ({
 }) => {
   const styles = useStyles();
 
-  // Stable no-op fallback for onAISummary — task 013 will supply the real handler
+  // Stable handler reference for the cards; the parent decides what "AI Summary" does.
   const handleAISummary = React.useCallback(
     (eventId: string) => {
-      if (onAISummary) {
-        onAISummary(eventId);
-      }
-      // else: no-op until AI Summary dialog (task 013) is implemented
+      onAISummary?.(eventId);
     },
     [onAISummary]
   );

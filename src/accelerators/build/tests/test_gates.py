@@ -156,6 +156,21 @@ class GateTests(unittest.TestCase):
         self.put("references/x.md", "Load references/absent.md first.")
         self.assertIn("missing-reference", self.rules())
 
+    def test_missing_reference_in_an_asset_or_a_json_reference(self):
+        """A dropped reference file must not stay named in any text file the skill ships, not only Markdown."""
+        for rel, text in (("references/x.json", '{"description": "see references/absent-format.md"}'),
+                          ("assets/cover.html", "<p>Template: assets/absent.html</p>")):
+            with self.subTest(rel=rel):
+                self.put(rel, text)
+                self.assertTrue(any(r == "missing-reference" and os.path.join(*rel.split("/")) in m
+                                    for r, m in gates.lint_skill(self.skill, TOPICS)), rel)
+                os.remove(os.path.join(self.skill, *rel.split("/")))
+
+    def test_a_path_pattern_is_not_a_missing_reference(self):
+        self.put("references/x.md", "Use references/baseline-<side>.md, references/baseline-*.md or assets/{{name}}.")
+        self.put("assets/note.txt", "Automatic for a shipped references/baseline-*.md.")
+        self.assertNotIn("missing-reference", self.rules())
+
     def test_reference_inside_a_longer_path_is_not_checked(self):
         self.put("references/x.md", "Upstream keeps it in my-scripts/other.py and docs/assets/logo.png.")
         self.assertNotIn("missing-reference", self.rules())

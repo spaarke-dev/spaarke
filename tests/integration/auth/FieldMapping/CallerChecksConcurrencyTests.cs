@@ -37,18 +37,17 @@ public partial class CallerChecksConcurrencyTests
     // ── AC2: concurrency, and its bound ────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task AppendTo_OnFourRecords_IsAskedConcurrently_InAboutOneDelay_NotFour()
+    public async Task AppendTo_OnFourRecords_IsAskedConcurrently_InOneDelay_NotFour()
     {
         var lookups = Contacts(4, appendable: true);
-        _caller.DelayAll = Slow;
 
-        var clock = Stopwatch.StartNew();
-        var outcome = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
-        clock.Stop();
+        var (outcome, waves) = await InWavesAsync(
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None), 4);
 
         outcome.Succeeded.Should().BeTrue();
         _caller.MaxInFlight.Should().Be(4, "the four records are asked at once");
-        clock.Elapsed.Should().BeLessThan(Slow * 2.5, "one delay, not four (sequential took 4 x 300 ms)");
+        waves.Should().ContainSingle("one wave, not four (sequentially each record waited for the one before)")
+            .Which.Should().HaveCount(4).And.OnlyContain(p => p.Contains("RetrievePrincipalAccess", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -73,15 +72,18 @@ public partial class CallerChecksConcurrencyTests
     {
         // Sequentially: metadata, privileges, columns and three records = six reads (6 x 300 ms). Together: the longest
         // chain, metadata then privileges (2 x 300 ms).
+        // Measured in waves of reads, not on the wall clock (#2067: a loaded runner took 1.24 s for the 0.6 s chain).
         var item = Item(Contacts(3, appendable: true));
-        _caller.DelayAll = Slow;
 
-        var clock = Stopwatch.StartNew();
-        var outcome = await CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None);
-        clock.Stop();
+        var (outcome, waves) = await InWavesAsync(
+            () => CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None), 5, 1);
 
         outcome.Succeeded.Should().BeTrue();
-        clock.Elapsed.Should().BeLessThan(Slow * 4, "about two delays, not six");
+        waves.Should().HaveCount(2, "the longest chain is two reads deep, not the six reads one after another");
+        waves[0].Should().HaveCount(5, "the metadata, the columns and the three records are asked at once");
+        waves[0].Count(p => p.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)).Should().Be(3);
+        waves[1].Should().ContainSingle(p => p.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal),
+            "only the privileges wait, on the metadata that names them");
     }
 
     // ── AC1 / NFR-07: the same refusal answers as before, whichever check finishes first ───────────────────────────
@@ -304,6 +306,41 @@ public partial class CallerChecksConcurrencyTests
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Runs <paramref name="check"/> with every read held until released, one wave at a time: wave N is the reads asked once
+    /// every read of wave N-1 had answered, so the number of waves is the depth of the check's longest chain of reads, and a
+    /// wave's size is how many reads were asked at once. It waits for each wave to hold <paramref name="waveSizes"/> reads (a
+    /// read never leaves a wave before it is released, so the count only grows), never on a clock, so the machine's load cannot
+    /// change the answer (#2067). A read beyond the waves named is never released and the check does not answer.
+    /// </summary>
+    private async Task<(T Result, IReadOnlyList<IReadOnlyList<string>> Waves)> InWavesAsync<T>(
+        Func<Task<T>> check, params int[] waveSizes)
+    {
+        _caller.HoldReads = true;
+        var answer = check();
+        var waves = new List<IReadOnlyList<string>>();
+        foreach (var size in waveSizes)
+        {
+            await Until(() => _caller.WaitingInWave >= size || answer.IsCompleted, $"wave {waves.Count + 1} to hold {size} read(s)");
+            waves.Add(_caller.ReleaseWave());
+        }
+
+        await Until(() => answer.IsCompleted, "the check to answer after the last wave");
+        _caller.WaitingInWave.Should().Be(0, "no read was asked after the last wave named");
+        return (await answer, waves);
+    }
+
+    /// <summary>Waits for <paramref name="condition"/>; the 30-second limit only stops a test that would otherwise hang.</summary>
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var limit = Stopwatch.StartNew();
+        while (!condition())
+        {
+            limit.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), $"waiting for {what}");
+            await Task.Delay(5);
+        }
+    }
+
     private DataverseWriteItemMapper.MappedLookup[] Contacts(int count, bool appendable, bool exists = true)
     {
         var lookups = new DataverseWriteItemMapper.MappedLookup[count];
@@ -360,6 +397,40 @@ public partial class CallerChecksConcurrencyTests
 
         public TimeSpan DelayAll { get; set; }
 
+        private readonly object _waveLock = new();
+        private readonly List<string> _held = [];
+        private TaskCompletionSource _wave = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Every read waits until the test releases the wave it arrived in (see <see cref="InWavesAsync{T}"/>).</summary>
+        public bool HoldReads { get; set; }
+
+        /// <summary>The reads waiting in the current wave.</summary>
+        public int WaitingInWave
+        {
+            get
+            {
+                lock (_waveLock)
+                    return _held.Count;
+            }
+        }
+
+        /// <summary>Lets every read of the current wave go on, and returns their paths; later reads wait in a new wave.</summary>
+        public IReadOnlyList<string> ReleaseWave()
+        {
+            TaskCompletionSource wave;
+            List<string> released;
+            lock (_waveLock)
+            {
+                wave = _wave;
+                released = [.. _held];
+                _held.Clear();
+                _wave = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            wave.SetResult();
+            return released;
+        }
+
         public DataverseUserResponse? MetadataFailure { get; set; }
 
         public Func<string, Exception?>? ThrowOn { get; set; }
@@ -389,6 +460,18 @@ public partial class CallerChecksConcurrencyTests
             try
             {
                 var record = RecordOf(path);
+                if (HoldReads)
+                {
+                    TaskCompletionSource wave;
+                    lock (_waveLock)
+                    {
+                        wave = _wave;
+                        _held.Add(path);
+                    }
+
+                    await wave.Task.WaitAsync(cancellationToken);
+                }
+
                 var delay = DelayFor.TryGetValue(record, out var own) ? own : DelayAll;
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, cancellationToken);

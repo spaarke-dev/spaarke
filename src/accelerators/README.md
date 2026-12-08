@@ -22,9 +22,10 @@ core/
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
   skills/spaarke-accelerator-setup/
 practices/nda/
-  accelerator.yaml    what the build assembles
+  accelerator.yaml    what the build assembles; its top-level `standard:` declares the one mutual NDA standard
   topics.yaml         topic catalogue: the join key
-  positions/          the one Spaarke NDA standard (Spaarke NDA – Mutual v1.2): the library playbook and the skills' baseline
+  positions/          the NDA playbooks: the declared mutual standard (library playbook and the skills' baseline-mutual.md)
+                      and the one-sided Receiving and Disclosing baselines (baseline-receiving.md, baseline-disclosing.md)
   samples/            sample customer playbook
   skills/spaarke-nda-review/
   agent/              Agent Builder instructions (the recipe's text)
@@ -100,6 +101,7 @@ Release gates (build/gates.py, tests in build/tests):
   playbooks) must give every non-retired topic model language, or say `Model language: n/a` on purpose. With
   `status: release` in accelerator.yaml a gap fails the build; with the other statuses it prints a WARNING with the topic ids.
 - **Verbatim wording.** `playbook_parse.py <playbook> --topics ... --check-plan edit-plan.json` fails (exit 4) when a whole
-  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language leaves that
-  wording out (design rule 5.7-14). Party role names adapted to the agreement's defined terms are `warnings`; a whole
+  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language is not made
+  of that wording's sentences, word for word and in order (design rule 5.7-14). Party role names adapted to the
+  agreement's defined terms, part of the model language and a swapped state are `warnings`; a whole
   clause with no or an unknown topic is `unchecked`; with `--profile`, house-position topics are `skipped`.
