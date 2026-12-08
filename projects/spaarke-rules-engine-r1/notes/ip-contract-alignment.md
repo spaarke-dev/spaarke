@@ -139,3 +139,13 @@ IP task 016 exported 47 filing types (IP commit ce84261759, `scripts/seed-data/r
 
 - **U-22 / uac-r2 §3c, walled records:** treated like any other record. The engine evaluates all records, walled or not, unless a user switches the scope off or to monitor only. Every output (docket views, impact previews, release and simulation reports, notifications, Decision Records) shows each person only the records they can access; a walled item is simply absent, with no aggregate count. Folded into 401-403, 405, 407, 413, 414 (condition b), 419, 601, 603.
 - **Filing-type subtype:** empty for trademark and design filing types. Trademark and design rules match on route or kind, never on subtype; a migrated rule that needs one is reported as a gap. Folded into 200, 203, 205-209.
+
+## 14. uac-r2 absent-record and stored-output rules (IP commit 93c8509542)
+
+(1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, "N more" or summary counts it; notifications and digests per recipient after trimming. (2) Stored outputs inherit the source record's access (child of the record, owned through RecordOwnershipResolver, `sprk_createdbyperson` only when a person started the chain); combined outputs are trimmed per reader at read time, never stored as one combined row. Folded into 401-403, 405, 407, 412-416, 419, 513, 601, 603, 608.
+
+Design points this changes, sent to ip-module-r1 / uac-r2 for the gate:
+- 401 run record: per-right child rows; totals per reader at read time.
+- 413 change sets and 416 docket-build apply: items per right; the one approval Decision Record names and counts no rights.
+- 414 impact preview: the stored shared `sprk_reportfile` is replaced by per-right rows rendered per reader; any file is generated per requester.
+- 513 KPIs and 419 reports: computed per caller at read time.

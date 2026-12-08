@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row. Here: Intake coverage and KPI figures are computed per caller at read time after trimming; no stored portfolio-wide KPI row that counts walled rights.</constraint>
     <constraint source="ADR-008">Admin authorization uses the docketing policy-store admin marker (ADR-008, ADR-019, NFR-12) through an endpoint filter; the response contains aggregates only and never candidate content, source text or client identifiers. Scope: RulesIntakeMetricsEndpoints.</constraint>
   </constraints>
 
