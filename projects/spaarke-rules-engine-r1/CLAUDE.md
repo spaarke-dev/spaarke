@@ -124,7 +124,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 ## 7. Key documents
 
 - `spec.md` · `design.md` · `plan.md` · `tasks/TASK-INDEX.md` · `notes/task-briefs.md` · `notes/decisions.md` · `notes/defer-issues.md`
-- Phase 0 notes (FR-40): `notes/schema-v1.md`, `notes/migration-spike.md`, `notes/schema-fit-todo-rules.md`, `notes/policy-store-fit.md`, `notes/block-id-decision.md`, `notes/field-write-inventory.md`, `notes/ip-contract-alignment.md`, `notes/extraction-probe.md`, `notes/volume-sizing.md`, `notes/nodatime-net10.md`
+- Phase 0 notes (FR-40): `notes/schema-v1.md`, `notes/migration-spike.md`, `notes/todo-rules-fit.md`, `notes/policy-store-fit.md`, `notes/block-id-and-field-writes.md`, `notes/ip-contract-alignment.md`, `notes/extraction-probe.md`, `notes/volume-sizing.md`, `notes/nodatime-net10.md`
 - Reviews and research: `notes/review-legacy-rules-2026-12.md`, `notes/review-helios-docketing-2026-12.md`, `notes/research-rules-ai-ipdata-2026-12.md`, `notes/reuse-scan.md`, `notes/discovery-2026-12-08.md`
 - Applicable ADRs: 001, 002, 003, 004, 007, 008, 009, 010, 012, 013, 014, 015, 016, 017, 018, 019, 021, 024, 028, 029, 032, 036, 038 (docs/adr only), 039, 040, 041, 043, 044, 045, 047, 048, 050, 052
 - Related projects: `spaarke-ip-module-r1`, `spaarke-data-onboarding-r1`, `spaarke-ontology-platform-r1`, `spaarke-intake-pipeline-r1`, `spaarke-ai-platform-consolidation-r1`, `spaarke-connect-integration-module-r1`, `field-mapping-server-write-path-r1`, `unified-access-control-r2` (deploy gate)

@@ -142,7 +142,7 @@ R1 delivers a deterministic, versioned, explainable legal rules engine and appli
 
 **G. Phase 0 deliverables**
 
-40. **FR-40**: Phase 0 notes and decisions — `notes/policy-store-fit.md` (with ontology owner sign-off), `notes/schema-fit-todo-rules.md`, `notes/migration-spike.md`, `notes/extraction-probe.md` (D-DK-17), `notes/volume-sizing.md` (model + M1–M9 + D-DK-19 decision), and the block-id decision. - Acceptance: each note states its decision; D-DK-17 and D-DK-19 are recorded in design §17 before dependent Phase 1–2 tasks start.
+40. **FR-40**: Phase 0 notes and decisions — `notes/policy-store-fit.md` (with ontology owner sign-off), `notes/todo-rules-fit.md`, `notes/migration-spike.md`, `notes/extraction-probe.md` (D-DK-17), `notes/volume-sizing.md` (model + M1–M9 + D-DK-19 decision), and the block-id decision (`notes/block-id-and-field-writes.md`). - Acceptance: each note states its decision; D-DK-17 and D-DK-19 are recorded in design §17 before dependent Phase 1–2 tasks start.
 
 ### Non-Functional Requirements
 

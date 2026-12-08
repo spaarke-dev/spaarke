@@ -174,9 +174,9 @@ Off-path but long:
 | Date edge-case golden corpus (38 + R5/R6 extensions) | 002 | `content/docketing/golden/date-edge-cases/` |
 | Migration spike steps 0–3, 4–7, 8–10, 11 | 003, 004, 005, 006 | `src/server/tools/Spaarke.Rules.Migration/`, `content/docketing/migration/reports/`, `content/docketing/drafts/spike/`, `notes/migration-spike.md` |
 | NodaTime on .NET 10 | 007 | `notes/nodatime-net10.md` |
-| Todo-rules fit | 008 | `notes/schema-fit-todo-rules.md` |
+| Todo-rules fit | 008 | `notes/todo-rules-fit.md` |
 | Policy-store fit with ontology sign-off | 009 | `notes/policy-store-fit.md` |
-| Block id (`sprk_EventSet` vs column) and field-write inventory | 010 | `notes/block-id-decision.md`, `notes/field-write-inventory.md` |
+| Block id (`sprk_EventSet` vs column) and field-write inventory | 010 | `notes/block-id-and-field-writes.md` |
 | IP fact fixtures (contract 1.2.0) and open-question alignment | 011 | `content/docketing/golden/facts/`, `notes/ip-contract-alignment.md` |
 | Labelled synthetic notice corpus | 012 | `tests/fixtures/docketing/notices/` |
 | Extraction probe (D-DK-17) | 013 | `notes/extraction-probe.md` |
