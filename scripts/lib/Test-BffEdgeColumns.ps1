@@ -99,13 +99,17 @@ function Resolve-BffDataverseUrls {
         [string]$ResourceGroupName,
         [string]$AppServiceName,
         [string[]]$SlotNames = @($null),
+        # Reads ONLY the named Dataverse URL settings (a JMESPath filter by name): the other app settings include secret
+        # references and are never returned, printed or logged. Only the URL's host is ever printed.
         [scriptblock]$ReadAppSettings = {
             param($ResourceGroupName, $AppServiceName, $SlotName)
             $previous = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
                 $slotArgs = if ($SlotName) { @('--slot', $SlotName) } else { @() }
-                $json = & az webapp config appsettings list --resource-group $ResourceGroupName --name $AppServiceName @slotArgs -o json 2>$null
+                $filter = ($script:BffDataverseUrlSettingNames | ForEach-Object { "name=='$_'" }) -join ' || '
+                $json = & az webapp config appsettings list --resource-group $ResourceGroupName --name $AppServiceName @slotArgs `
+                    --query "[?$filter].{name:name, value:value}" -o json 2>$null
                 if ($LASTEXITCODE -ne 0 -or -not $json) { throw "az webapp config appsettings list failed for '$AppServiceName'." }
                 return @($json | Out-String | ConvertFrom-Json)
             }

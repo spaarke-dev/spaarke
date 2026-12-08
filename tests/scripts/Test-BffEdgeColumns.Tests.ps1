@@ -147,6 +147,22 @@ Describe 'Invoke-BffEdgeColumnProbe (the whole step)' {
         $r.Missing[0] | Should Match 'prod-org'
     }
 
+    It 'reads the App Service settings by NAME only (a JMESPath filter), never the full list, and prints only the host' {
+        # The other app settings include secret references (uac-r2 gate): the default reader must ask az for the two URL
+        # settings alone. Must-fire: a reader that lists every setting has no --query and fails here.
+        $global:EdgeProbeAzArgs = $null
+        function global:az { $global:EdgeProbeAzArgs = $args; $global:LASTEXITCODE = 0; '[{"name":"Dataverse__ServiceUrl","value":"https://named-org.crm.dynamics.com/api/data/v9.2"}]' }
+        try {
+            $out = Resolve-BffDataverseUrls -ResourceGroupName 'rg' -AppServiceName 'app' 6>&1 | Out-String
+            $line = $global:EdgeProbeAzArgs -join ' '
+            $line | Should Match '--query'
+            $line | Should Match "\[\?name=='Dataverse__ServiceUrl' \|\| name=='Dataverse__EnvironmentUrl'\]"
+            $out | Should Match 'https://named-org\.crm\.dynamics\.com'
+            $out | Should Not Match 'api/data'
+        }
+        finally { Remove-Item function:global:az -ErrorAction SilentlyContinue; Remove-Variable EdgeProbeAzArgs -Scope Global -ErrorAction SilentlyContinue }
+    }
+
     It 'FAILS CLOSED when the URL is a Key Vault reference' {
         $settings = { param($Rg, $App, $Slot) @([pscustomobject]@{ name = 'Dataverse__ServiceUrl'; value = '@Microsoft.KeyVault(SecretUri=https://kv.vault.azure.net/secrets/x)' }) }
         { Resolve-BffDataverseUrls -ResourceGroupName 'rg' -AppServiceName 'app' -ReadAppSettings $settings } | Should Throw 'Key Vault reference'
