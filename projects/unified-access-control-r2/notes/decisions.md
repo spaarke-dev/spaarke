@@ -884,3 +884,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The six Q2 tests are updated to expect the approver team.
   - Must-not-fire: a StoredFile with no batch lookup is unchanged.
   - 099b F4 passes with no census edit. I review 036a and 036b together.
+- **provisioning-r1 P2-C (2026-12-08): their reasoning is confirmed against master.**
+  - The base sync drops flagged users from the environment and business-unit containers, and Office edit never gives a flagged caller a container role, so a proven-fresh stamp may leave FlaggedOfficeEdit off.
+  - Note added: a user flagged LATER on a stamp with the setting off can keep a secure-container role from before. So every later flag run counts as "existing environment", meaning the manual gate citing §7.7 steps 6–8.
+  - #3943 is cited as the known limit until it lands.
