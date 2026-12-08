@@ -131,9 +131,12 @@ internal sealed class FindRecordsTool : McpToolDefinition
                     + "topic. It returns the records the signed-in user may open, best match first, each with its id, name, type, a short "
                     + "description, reference numbers and a link to open it. recordTypes narrows to matter, project or invoice (default: all "
                     + "three); use offset to continue a list, and hasMore means the page came back full (false is not the end of the list). "
+                    + "Finding the matter is usually a first step: then call the tool for what the user asked, with its id: its tasks "
+                    + "(spaarke_list_tasks), a new task on it (spaarke_create_task), a summary or briefing on it (spaarke_get_matter_summary), "
+                    + "its finances (spaarke_get_matter_finance), an email about it (spaarke_compose_email). "
                     + "Not for: searching what documents say (use spaarke_search_documents); listing "
-                    + "the documents of a matter (use spaarke_list_documents); tasks (use spaarke_list_tasks); totals, counts or reports "
-                    + "across records.",
+                    + "the documents of a matter (use spaarke_list_documents); listing or creating tasks; summarising a matter; totals, "
+                    + "counts or reports across records.",
                 ReadOnly = true,
                 Idempotent = true,
                 Destructive = false,

@@ -155,7 +155,7 @@ export class DataverseService extends TodoDataverseService {
      * (`PATCH /api/v1/child-records/sprk_todo/{id}`), which refuses closing an open inquiry's outcome To Do. Injectable for tests.
      */
     updateTodoRecord: (todoId: string, payload: WebApiEntity) => Promise<void> = (todoId, payload) =>
-      updateChildRecordViaBff(authenticatedFetch, getBffBaseUrl(), 'sprk_todo', todoId, payload)
+      updateChildRecordViaBff(authenticatedFetch, getBffBaseUrl(), 'sprk_todo', todoId, payload).then(() => undefined)
   ) {
     super(_webApi, createTodoRecord, updateTodoRecord);
   }

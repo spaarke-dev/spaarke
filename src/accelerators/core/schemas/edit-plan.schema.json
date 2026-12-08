@@ -32,7 +32,21 @@
         },
         "version": { "type": ["string", "null"] },
         "source": { "enum": ["customer", "spaarke-baseline", "general-practice"] },
-        "side": { "enum": ["mutual", "disclosing", "receiving"], "description": "Omit for a non-contract document type (for example a legal hold notice)" },
+        "side": {
+          "enum": [
+            "mutual",
+            "disclosing",
+            "receiving",
+            "customer",
+            "supplier",
+            "provider",
+            "licensor",
+            "licensee",
+            "controller",
+            "processor"
+          ],
+          "description": "The side the review represents: one of the sides in legal-playbook.schema.json (meta.side). Omit for a non-contract document type (for example a legal hold notice)"
+        },
         "posture": { "enum": ["balanced", "aggressive", "light"] }
       }
     },
@@ -57,7 +71,17 @@
         "properties": {
           "topic": { "type": "string", "pattern": "^[a-z]+\\.[a-z0-9-]+$" },
           "title": { "type": "string", "minLength": 1 },
-          "rating": { "enum": ["Meets", "Acceptable fallback", "Needs review", "Does not meet", "Escalate", "Not applicable", "Unable to assess"] },
+          "rating": {
+            "enum": [
+              "Meets",
+              "Acceptable fallback",
+              "Needs review",
+              "Does not meet",
+              "Escalate",
+              "Not applicable",
+              "Unable to assess"
+            ]
+          },
           "action": { "type": "string", "minLength": 1, "description": "'Accept' or a concrete change" }
         }
       }

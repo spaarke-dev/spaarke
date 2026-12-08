@@ -442,7 +442,7 @@ public static class DocumentAssociationMap
 /// event or a contact it is a related column, and then nothing goes direct. Every other record goes to its table's
 /// <c>sprk_related{type}</c> column. That is the shape every create path already writes, so the readers that follow only the
 /// direct lookup (form subgrids, the external record lists, Matter search, the graph) keep showing the document. One mapping,
-/// read by the archive create's record links (<c>CommunicationService.StageArchiveRecordLink</c>, which keeps D-218's direct
+/// read by the email documents' create-time filing (<c>EmailDocumentFilingMirror.CreateFiling</c>, which keeps D-218's direct
 /// link), the re-file mirror (<c>EmailDocumentFilingMirror</c>), the no-caller re-file's K1 check (<c>DocumentRefileCore</c>) and
 /// task 158's alignment pass; never a copy, so none of them can disagree about which record is direct.
 /// </summary>
@@ -563,7 +563,7 @@ public static class EmailDocumentFilingMap
 
     /// <summary>
     /// THE choice of the communication's GOVERNING record, made as D-218's archive link (ontology task 177 A3,
-    /// <c>CommunicationService.StageArchiveRecordLink</c> on master) made it: walk the records primary first (the one of
+    /// <c>CommunicationService.StageArchiveRecordLink</c>, now <c>EmailDocumentFilingMirror.CreateFiling</c>) made it: walk the records primary first (the one of
     /// <paramref name="filing"/> whose id is <paramref name="pairId"/>, its <c>sprk_regardingrecordid</c>), then in
     /// <c>RegardingFieldMap.All</c> order, and stop at the first one <see cref="DocumentAssociationMap"/> maps
     /// (<see cref="DocumentAssociationMap.AssociationFieldFor"/>). A primary that map does not cover (a service request, a budget,

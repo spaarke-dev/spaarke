@@ -319,6 +319,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             CommunicationRecordRoute.ThreadRename
                 or CommunicationRecordRoute.ThreadPin
                 or CommunicationRecordRoute.ThreadDeactivate => await gate.AuthorizeThreadWriteAsync(),
+            // Task 158 part 3c (uac-r2's corrected condition a, NFR-01): the filing route's status-only body takes this same path as
+            // a filing body, so an unknown, unreadable or Read-only caller gets the one 403 either way (no existence oracle).
             CommunicationRecordRoute.MessageDeactivate
                 or CommunicationRecordRoute.Refile => await gate.AuthorizeMessageWriteAsync(),
             _ => Denial.Problem(new SdapProblemException("COMMUNICATION_ROUTE_UNDECLARED", "Forbidden", "Access denied", 403)),
@@ -505,12 +507,14 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             _ => null,
         };
 
-        /// <summary>Task 147 r1c: the filing route's body — only the regarding lookups and resolver fields (the shared rule).</summary>
+        /// <summary>Task 147 r1c: the filing route's body — only the regarding lookups and resolver fields (the shared rule); task
+        /// 158 part 3b (uac-r2 condition a): or, its ONE alternative, the association status alone, a defined value or null.</summary>
         private Denial? FilingShape() =>
-            ChildRecordEndpoints.FilingShapeProblem(
-                    _arguments.OfType<JsonElement>().FirstOrDefault(), "sprk_communication") is { } problem
+            ChildRecordEndpoints.CommunicationFilingShapeProblem(FilingBody) is { } problem
                 ? Denial.Of(problem)
                 : null;
+
+        private JsonElement FilingBody => _arguments.OfType<JsonElement>().FirstOrDefault();
 
         /// <summary>The thread's regarding entity set, or the 400 the request gets for its shape.</summary>
         private (string? EntitySet, Denial? Invalid) RecordThreadTarget()

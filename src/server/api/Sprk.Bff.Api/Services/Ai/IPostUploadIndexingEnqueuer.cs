@@ -47,17 +47,15 @@ public interface IPostUploadIndexingEnqueuer
     /// <param name="request">Upload outcome + context. <see cref="PostUploadIndexingRequest.TenantId"/>,
     /// <see cref="PostUploadIndexingRequest.DriveId"/>, <see cref="PostUploadIndexingRequest.ItemId"/>,
     /// and <see cref="PostUploadIndexingRequest.FileName"/> are required.</param>
-    /// <param name="httpContext">HTTP context — required for OBO token extraction. The indexing
-    /// runs as the user (same identity that just wrote the file to SPE), which is the only identity
-    /// guaranteed read access on the file's SPE ACL (per <c>sdap-auth-patterns.md</c> Pattern 4).</param>
+    /// <param name="httpContext">HTTP context — used for the OBO read when the request names no
+    /// <c>sprk_document</c> (a drive item no record stands behind).</param>
     /// <param name="ct">Cancellation token (request-scope).</param>
     /// <returns>Result indicating whether indexing succeeded, was skipped, or failed.</returns>
     /// <remarks>
-    /// **SPE writer-identity rule** (per Pattern 4): user-OBO-uploaded files can ONLY be read by
-    /// the same user, unless the reader's app id is explicitly registered on the SPE container type.
-    /// Spaarke's MI is intentionally NOT registered. Therefore this method MUST dispatch synchronously
-    /// in the OBO request scope. NEVER enqueue a Service Bus job for a user-OBO-uploaded file — the
-    /// MI-based handler will 403 on the SPE download.
+    /// <see cref="IFileIndexingService.IndexFileAsync"/> reads app-only, after the document-pointer check, when
+    /// the request names a document, and OBO only when it names none (unified-access-control-r2 task 171;
+    /// <c>.claude/constraints/auth.md</c>, "SPE File Access — broker-only byte identity"). The 2026-06-08
+    /// writer-identity rule in <c>sdap-auth-patterns.md</c> Pattern 4 is superseded for record-backed files.
     /// </remarks>
     Task<PostUploadIndexingResult> EnqueueIfApplicableAsync(
         PostUploadIndexingRequest request,

@@ -163,11 +163,25 @@ export interface SearchResult {
 }
 
 /**
+ * A warning from the search (`metadata.warnings`). Read defensively: the field may be absent, and an entry may be a
+ * plain code string.
+ */
+export interface SearchWarning {
+  code: string;
+  message?: string;
+}
+
+/**
  * Metadata about the search execution
  */
 export interface SearchMetadata {
   searchTimeMs: number;
   query: string;
+  /**
+   * Warnings from the server. `ACCESS_CHECK_UNAVAILABLE` (the check of which documents the caller can open could not
+   * run, so rows were withheld) and `PARTIAL_RESULTS` (some rows were withheld) are shown to the user (#3528).
+   */
+  warnings?: SearchWarning[];
   /**
    * Where the next page starts for a search within a record (send as `options.offset`). Null or
    * absent when there is nothing more to load. Always absent for an all-records search, which

@@ -34,48 +34,22 @@ public class RuleSetRolePrivilegeGuardTests
         "^prv(Create|Read|Write|Delete|Append|AppendTo|Assign|Share)sprk_ruleset$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// D-76 / D-108 with uac-r2's depths: name (live privilege-name casing, as <c>BillingAdminAuthorization</c>) -> level. Read is Deep;
-    /// the markers are Basic. Global Read (task 120, kept by EB-D-150) reached the Secure Record business unit under every layout, and with
-    /// task 089 a Secure record's rule set and record rules live there; the owner lowered it to Deep (EB-D-162, 2026-10-27), which stops at
-    /// the admin's business-unit subtree once UAC design section 5.2 makes Secure a sibling.
+    /// D-76 / D-108 with uac-r2's depths: name (live privilege-name casing, as <c>BillingAdminAuthorization</c>) -> level, read from
+    /// <c>config/billing-admin-role-grants.json</c> (its <c>adminTables</c> x <c>adminVerbs</c> and its <c>procedureGrants</c>; the reasons
+    /// are cited there). Read is Deep; the markers are Basic. Global Read (task 120, kept by EB-D-150) reached the Secure Record business
+    /// unit under every layout, and with task 089 a Secure record's rule set and record rules live there; the owner lowered it to Deep
+    /// (EB-D-162, 2026-10-27), which stops at the admin's business-unit subtree once UAC design section 5.2 makes Secure a sibling. The
+    /// Procedure grants are task 121's Create, Read and Write on the Procedure and Read on the Procedure Version at Global (uac-r2
+    /// e876f5b6ff) and task 084f's Read on the Procedure Assignment at Deep (EB-D-220; uac-r2 ca894866e3).
     /// </summary>
-    private static readonly Dictionary<string, string> BillingAdminSet = new(StringComparer.Ordinal)
-    {
-        ["prvReadsprk_ruleset"] = "Deep",
-        ["prvReadsprk_Policy"] = "Deep",
-        ["prvReadsprk_PolicyVersion"] = "Deep",
-        ["prvCreatesprk_ruleset"] = "Basic",
-        ["prvWritesprk_ruleset"] = "Basic",
-        ["prvAppendsprk_ruleset"] = "Basic",
-        ["prvAppendTosprk_ruleset"] = "Basic",
-        ["prvCreatesprk_Policy"] = "Basic",
-        ["prvWritesprk_Policy"] = "Basic",
-        ["prvAppendsprk_Policy"] = "Basic",
-        ["prvAppendTosprk_Policy"] = "Basic",
-        ["prvCreatesprk_PolicyVersion"] = "Basic",
-        ["prvWritesprk_PolicyVersion"] = "Basic",
-        ["prvAppendsprk_PolicyVersion"] = "Basic",
-        ["prvAppendTosprk_PolicyVersion"] = "Basic",
-        // Task 121 (D-76; uac-r2 e876f5b6ff, after uac-r2 task 191): Create, Read and Write on the Procedure and Read on the Procedure
-        // Version, at Global. They replace the 089e and 084f Reads at Deep.
-        ["prvCreatesprk_procedure"] = "Global",
-        ["prvReadsprk_procedure"] = "Global",
-        ["prvWritesprk_procedure"] = "Global",
-        ["prvReadsprk_procedureversion"] = "Global",
-        // Task 084f (EB-D-220, owner 2026-11-12; uac-r2 agreed): Read on the Procedure Assignment, at Deep. Kept by 121 (uac-r2 ca894866e3).
-        ["prvReadsprk_procedureassignment"] = "Deep",
-    };
+    private static readonly IReadOnlyDictionary<string, string> BillingAdminSet = BillingAdminRoleGrants.Live.RoleSet;
 
     /// <summary>
     /// What Dataverse puts on every role it creates or extends (plugin-metadata reads at create; <c>AddPrivilegesRole</c> re-injects the
-    /// SharePoint four): docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4, and every Spaarke role export in this folder.
+    /// SharePoint four): docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4, and every Spaarke role export in this folder. Read
+    /// from <c>config/billing-admin-role-grants.json</c> <c>platformDefaults</c>, the list the script uses.
     /// </summary>
-    private static readonly string[] PlatformDefaults =
-    {
-        "prvReadPluginAssembly", "prvReadPluginType", "prvReadSdkMessage", "prvReadSdkMessageProcessingStep",
-        "prvReadSdkMessageProcessingStepImage", "prvCreateSharePointData", "prvReadSharePointData", "prvWriteSharePointData",
-        "prvReadSharePointDocument",
-    };
+    private static readonly IReadOnlyList<string> PlatformDefaults = BillingAdminRoleGrants.Live.PlatformDefaults;
 
     [Fact(DisplayName = "120 / D-185: only Spaarke Billing Administrator holds a privilege on sprk_ruleset")]
     public void SourceRolesGrantRuleSetPrivilegesOnlyToTheBillingAdministrator()
@@ -143,21 +117,21 @@ public class RuleSetRolePrivilegeGuardTests
         Assert.Empty(extraPrivilege.Missing);
         Assert.Equal("prvDeletesprk_ruleset (Basic)", Assert.Single(extraPrivilege.Extra));
 
-        // Task 121: each Procedure grant is part of the set: missing, or at another depth (the old Deep included), it is reported.
-        foreach (var (privilege, depth, other) in new[]
+        // Task 121: each Procedure grant (config/billing-admin-role-grants.json procedureGrants) is part of the set: missing, or at any
+        // other depth (the old Deep included), it is reported.
+        var procedureGrants = BillingAdminRoleGrants.Live.ProcedureGrants;
+        Assert.NotEmpty(procedureGrants);
+        foreach (var grant in procedureGrants)
         {
-            ("prvCreatesprk_procedure", "Global", "Deep"),
-            ("prvReadsprk_procedure", "Global", "Deep"),
-            ("prvWritesprk_procedure", "Global", "Basic"),
-            ("prvReadsprk_procedureversion", "Global", "Deep"),
-            ("prvReadsprk_procedureassignment", "Deep", "Global"),
-        })
-        {
+            var (privilege, depth) = (grant.Privilege, grant.Depth);
             var missingGrant = ExactSetFindings(BillingAdminRole(exact.Where(p => p.Item1 != privilege).ToList()));
             Assert.Equal($"{privilege} at {depth}", Assert.Single(missingGrant.Missing));
             Assert.Empty(missingGrant.Extra);
-            var otherDepth = ExactSetFindings(BillingAdminRole(exact.Select(p => p.Item1 == privilege ? (p.Item1, other) : p).ToList()));
-            Assert.Equal($"{privilege} at {depth} (held at {other})", Assert.Single(otherDepth.Missing));
+            foreach (var other in BillingAdminRoleGrants.Depths.Where(d => d != depth))
+            {
+                var otherDepth = ExactSetFindings(BillingAdminRole(exact.Select(p => p.Item1 == privilege ? (p.Item1, other) : p).ToList()));
+                Assert.Equal($"{privilege} at {depth} (held at {other})", Assert.Single(otherDepth.Missing));
+            }
         }
 
         // ... and any other privilege on the Procedure tables is an extra (Delete on the Procedure; Write on the Version or the Assignment).
@@ -184,15 +158,21 @@ public class RuleSetRolePrivilegeGuardTests
 
     /// <summary>The Billing Administrator exact-set check on one role definition: set members missing or at another depth, and privileges
     /// outside the set and the platform defaults.</summary>
-    private static (List<string> Missing, List<string> Extra) ExactSetFindings(string roleXml)
+    private static (List<string> Missing, List<string> Extra) ExactSetFindings(string roleXml) =>
+        ExactSetFindings(roleXml, BillingAdminSet, PlatformDefaults);
+
+    /// <summary>The same check against a given set and platform-default list (<see cref="BillingAdminRoleGrantsFileGuardTests"/>
+    /// reuses it to compare the grants file with the role source).</summary>
+    internal static (List<string> Missing, List<string> Extra) ExactSetFindings(
+        string roleXml, IReadOnlyDictionary<string, string> set, IReadOnlyCollection<string> platformDefaults)
     {
         var held = Privileges(roleXml);
-        var missing = BillingAdminSet
+        var missing = set
             .Where(p => !held.Any(h => h.Name == p.Key && h.Level == p.Value))
             .Select(p => $"{p.Key} at {p.Value}{string.Concat(held.Where(h => h.Name == p.Key).Select(h => $" (held at {h.Level})"))}")
             .ToList();
         var extra = held
-            .Where(h => !BillingAdminSet.ContainsKey(h.Name) && !PlatformDefaults.Contains(h.Name, StringComparer.Ordinal))
+            .Where(h => !set.ContainsKey(h.Name) && !platformDefaults.Contains(h.Name, StringComparer.Ordinal))
             .Select(h => $"{h.Name} ({h.Level})")
             .ToList();
         return (missing, extra);
