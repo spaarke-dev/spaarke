@@ -940,3 +940,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **data-onboarding:**
   - All six 036a+036b fix-now findings were accepted.
   - Condition 9 goes through a read-only pre-deploy metadata probe in `Deploy-BffApi.ps1`. It takes its column list from `RecordFamilyEdges` and stops the deploy when a column is missing. It comes to this gate as its own PR, with must-fire and must-not-fire tests.
+- **Candidate 68 (`4db44d0870`) LIVE on dev, 2026-12-08:**
+  - Owner go in this session; swap ~22:02Z; GATE PASS ~22:11Z with 0 5xx and known failures only.
+  - The swap-window logger error now also shows as an InvalidProgramException ("error writing to logger(s)"), next to the BadImageFormatExceptions. It is the same window and family, so it is not a new failure.
+  - #3958 goes in candidate 69.
