@@ -40,7 +40,7 @@ Work through these in order. Tell the intake session when you finish each one (w
 
 ## E. NDA v1.3 onto dev (after #3857 merged 2026-12-08)
 
-- [ ] **E1. Go to put v1.3 on dev:** the dev BFF deploy through uac-r2 and the re-seed of the `agreement-edit-plan` and `agreement-edit-replan` Action rows, done together so the prompt and the pinned standard never disagree.
+- [x] **E1. Go to put v1.3 on dev:** the dev BFF deploy through uac-r2 and the re-seed of the `agreement-edit-plan` and `agreement-edit-replan` Action rows, done together so the prompt and the pinned standard never disagree. **Done 2026-12-08:** BFF candidate 67 live 18:16Z, gate pass 18:20Z; both Action rows re-seeded 18:24Z; a dry run afterwards shows no drift.
 - [ ] **E2. Go for the accelerator to delete v1.2** (its step 4), after E1.
 
 ## D. Before customer rollout / later phases
