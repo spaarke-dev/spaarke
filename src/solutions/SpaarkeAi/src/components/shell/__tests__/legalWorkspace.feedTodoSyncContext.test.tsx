@@ -1,5 +1,5 @@
 /**
- * FeedTodoSyncContext.test.tsx — Unit tests for the R3 cross-block notification bus.
+ * legalWorkspace.feedTodoSyncContext.test.tsx — Unit tests for the R3 cross-block notification bus.
  *
  * Scope (R3 FR-14 acceptance criteria):
  *   1. Payload type uses `todoId`; no `eventId` in the new path.
