@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08 (wave 4 complete)
+> **Last Updated**: 2026-12-08 (checkpoint at 85% context, wave 5 running)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Standing directives and gotchas are in the project `CLAUDE.md`.
 
@@ -11,16 +11,17 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 5 (owner OK "Yes, run wave 5", 2026-12-08): 017 runs in this worktree (agent `ip-task-017`; dev seed writes). 022, 026, 030 run in their own worktrees `C:\wt\ip022`, `C:\wt\ip026`, `C:\wt\ip030` on branches `ip-r1/task-0NN` from cabb367b11 (agents `ip-task-022b`, `ip-task-026`, `ip-task-030`); they commit there. 034 has worktree `C:\wt\ip034` (branch `ip-r1/task-034`) but is NOT started yet (4-agent cap). 024 waits for 030 (same create pipeline) |
-| **Step** | Agents running |
+| **Task** | Wave 5 (owner OK "Yes, run wave 5", 2026-12-08). 017 ✅ (`6d782a301d`, codes sent to the rules engine). 022, 026, 030, 034 run in their own worktrees `C:\wt\ip022`, `C:\wt\ip026`, `C:\wt\ip030`, `C:\wt\ip034` on branches `ip-r1/task-0NN` from cabb367b11 (agents `ip-task-022b`, `ip-task-026`, `ip-task-030`, `ip-task-034`); each commits on its branch. 024 waits for 030 (same create pipeline) |
+| **Step** | Waiting for the four agents' reports |
 | **Status** | in progress |
-| **Next Action** | When a slot frees, launch 034 in `C:\wt\ip034` (same brief style as 022b). As each reports: 017 → review, commit here, send the rules engine the stage / closed-reason / link-type codes and the three new filing types. 022/026/030/034 → review the branch, merge `ip-r1/task-0NN` into work/spaarke-ip-module-r1 (030 first), build + tests, push; send uac-r2 the 030 review packet (`notes/task-030-uac-review-packet.md`); then remove the `C:\wt\ip0NN` worktrees with `scripts/worktree/Remove-WorktreeSafe.ps1` and delete the branches. 026's masking proof needs the owner's OK to add a non-admin test user. Then run 024. **Do not use the Agent tool's isolation: worktree** (it bases on master, not this branch). |
+| **Next Action** | As each reports: review its branch diff and report; merge `ip-r1/task-0NN` into work/spaarke-ip-module-r1 (030 first; resolve conflicts in ArchTest lists, negative-cases.json, defer-issues.md); BFF build + ArchTests + the IP test folders; push. At merge also fix DEF-5 (7 hyphen link codes in `tests/fixtures/ip-module/`: README 1, negative-cases 3, patent-family 1 `PROV-BENEFIT`, trademark-madrid 2, single-class-office `FILED-TOGETHER` → contract style), mark DEF-5 "none: fixed same day", tell the rules engine. Send uac-r2 the 030 packet (`notes/task-030-uac-review-packet.md`) before anything merges to master. Remove each `C:\wt\ip0NN` with `scripts/worktree/Remove-WorktreeSafe.ps1`, delete its branch. 026's masking proof: ask the owner to OK adding a non-admin test user. Then run 024 (own worktree from the new tip). **Never use the Agent tool's `isolation: worktree`** (it bases on master). |
 
 ### Open owner questions
 1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
 2. **For later review:**
    - Helios review R-05..R-27 (R-07 is adopted);
    - contract gaps G-1 (unknown vs not applicable), G-5 (expiry for annuity patents) and G-8 (legacy facts);
+   - stage list for utility models and SPCs = patent list without NATIONAL_PHASE (task 017 choice, owner to confirm);
    - unverified seed content: OA Madrid/Hague, CN/AU Hague, JP/IN one-design; and `XX-TM-REREG` / `XX-DES-REREG` name HK and SG, which are not seeded offices.
 
 ### Critical Context
@@ -52,7 +53,8 @@
 
 ## Uncommitted files
 
-None.
+- `notes/defer-issues.md`: DEF-5 entry from task 017 (commit with the DEF-5 fixture fix at the wave-5 merge).
+- Agent branches `ip-r1/task-022/026/030/034` hold their own commits (not merged).
 
 ---
 
