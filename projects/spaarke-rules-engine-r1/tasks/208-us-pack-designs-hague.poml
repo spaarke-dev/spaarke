@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="IP task 016">Scope: IP filing-type codes. The reference list is IP scripts/seed-data/reference/sprk_ipfilingtype_ref.json (IP commit ce84261759, 47 codes, hyphen style e.g. US-PAT-UTIL, EP-PAT-EPCT, WO-PAT-PCT, XX-PAT-VAL; the hyphen code is the key, upper snake case applies only to stage, closed-reason and link-type codes). Use it as Analysis IpReferenceCodes (filing types) and map every migrated or authored filingType to one of these codes; XX-TM-REREG and XX-DES-REREG are valid nowhere until IP seeds HK/SG offices. Stage, closed-reason and link-type lists (incl. MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE, REREG_SOURCE) come later from IP task 017.</constraint>
     <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
     <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
     <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>

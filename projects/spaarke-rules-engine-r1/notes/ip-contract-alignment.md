@@ -130,3 +130,7 @@ Still open on the IP side (their owner): G-1 (unknown vs not applicable), G-5 (e
 ## 11. Engine identity conditions (OQ-2, uac-r2, 2026-12-08)
 
 OQ-2 is agreed by the owner and unified-access-control-r2 with binding conditions (IP note `engine-identity-uac-r2-conditions-2026-12.md`, commit 9162533f56): check-then-write-app-only in the request path (user as RequestedBy, no OBO), per-right filtering on batch reads, PersonLessWriters census + RecordOwnershipResolver + ids-only queue messages in the background path, "Rules engine" as an actor code (never a principal row), no new privileges, and no walled content emitted outside its family. Folded as one constraint into tasks 401, 402, 403, 405, 407, 413, 414, 419, 601 and 603. Task 405 is unblocked on OQ-2 (its other dependencies still apply); IP task 031 must land before any engine write.
+
+## 12. IP filing-type reference list (2026-12-08)
+
+IP task 016 exported 47 filing types (IP commit ce84261759, `scripts/seed-data/reference/sprk_ipfilingtype_ref.json`; table with routes, parent rules and offices in IP `notes/task-016-notes.md`). Codes keep the hyphen style (the key). All 5 filing-type codes used in `content/docketing/**` today are on the list. XX-TM-REREG and XX-DES-REREG name HK/SG, which are not seeded offices yet. Link-type, stage and closed-reason lists follow from IP task 017. Folded into tasks 200, 203, 205-209.
