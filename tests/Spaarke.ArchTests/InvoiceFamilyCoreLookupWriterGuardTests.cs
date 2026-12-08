@@ -190,6 +190,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             ["CompensateAsync", "CompleteAsync", "CreateBatchAsync", "ReleaseClaimAsync"]),
         ["Sprk.Bff.Api.Services.Finance.EligibleApproverResolver"] = new(
             "(a) associates eligible approvers and stamps the resolved-on column of an approval", ["SyncAsync"]),
+        ["Sprk.Bff.Api.Services.Finance.FinanceRollupService"] = new(
+            "(a) reads an invoice's matter and project lookups (task 199 refresh); writes only the roll-up figures on the matter or project row itself",
+            ["WriteRollupAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceCorrectionReevaluation"] = new(
             "(a) writes a submission's findings and status and a line's status only",
             ["DeriveStatusAsync", "PatchFindingsAsync", "ReconcileSignalsAsync", "RecordFollowedThroughAsync", "RederivePendingAsync"]),
