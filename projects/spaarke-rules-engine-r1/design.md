@@ -320,14 +320,14 @@ Filing the response closes **all** the open response deadlines, but it does not 
 |---|---|---|
 | `firstCompletes` | Completing any member closes the rest of its group as **Closed by block** (not Missed, not Waived) | The 3/4/5/6-month response deadlines |
 | `each` | Each member closes on its own; the block stays open until all are closed | Report to client; docketing checklist items |
-| `closedByAction` | A later Action closes the group or the whole block | A notice of allowance closes the open response deadlines; an abandonment closes the block |
+| `closedByAction` | A later Action closes the group or the whole block, and declares the **close outcome** it records: Completed (completion date = the Action's base date) or Not applicable (legacy review R4) | An office "response filed" signal completes the open response tiers as done, with the document date; a notice of allowance closes them as not applicable; an abandonment closes the block |
 
 Rules for blocks:
 - **One row per member, one block id.** Every member is its own `sprk_event` (own due date, reminders, assignee), stamped with the block id, closure group and the rule that created it. Lists and the docket report can show the block as one expandable row.
 - **Closing records why.** A member closed by its block keeps a link to the member or Action that closed it, so the docket shows "closed because the response was filed on 2027-02-20".
 - **Undo reopens.** If the completing member is reopened (marked complete by mistake), the members its completion closed reopen too, unless their date has already passed; those go on a verify list instead of becoming silent misses.
 - **Static checks** at publish: every member belongs to exactly one closure group; a `firstCompletes` group has one terminal (bar) member; a block cannot close its own creating Action.
-- The legacy set already expresses parts of this as "Close Task" outcomes (§12). Migration maps them onto closure groups.
+- **Legacy source (corrected by the legacy review, 2026-12).** The legacy "Close Task" outcome type has **no rows**. Closing is done by 78 rules that set another task's status, 49 of them fired by a document; migration maps these onto `closedByAction` groups. `firstCompletes` has no legacy source: it is authored new.
 
 ### 6.3 Watch outcomes (new)
 
@@ -372,7 +372,7 @@ Source: research §5 `[Research]` `[Counsel]`.
 
 ### 6.7 Identity by code, never by label (owner, 2026-12-07)
 
-**The legacy problem.** The legacy set identified rules by their `Activity` name. Its triggers and conditions related rules through Action types, document codes and 22 "labels" `[Code]`, and in practice the subject text of an Action or Task was what linked a rule to its trigger and to its follow-on rules (owner). That made rule relationships hard to manage: renaming "Response to Office Action" broke whatever matched on it. It also left 17 duplicate name combinations and 95 names with stray line breaks `[Code]`.
+**The legacy problem.** The legacy set identified rules by their `Activity` name. Its triggers and conditions related rules through Action types and document codes (792 distinct values tested; the 22 master "labels" are unused; legacy review 2026-12) `[Code]`, and in practice the subject text of an Action or Task was what linked a rule to its trigger and to its follow-on rules (owner). That made rule relationships hard to manage: renaming "Response to Office Action" broke whatever matched on it. It also left 17 duplicate name combinations and 95 names with stray line breaks `[Code]`.
 
 **The rule here: every relationship is a code; labels are display only.**
 
@@ -393,7 +393,7 @@ Consequences:
 - **The catalog is content.** Action and Task type codes ship in the official release bundle, with their default labels. Firms rename or translate labels and add their own **org Task types** under their own code prefix. They never reuse or change a Spaarke code.
 - **Task types declare their completion outcomes** (§8.8). A Task type lists the outcomes it can be closed with (Completed, Waived, Abandoned, …) and, for each one that matters for what comes next, the **completion Action** that outcome records: e.g. `TM.RENEWAL` completed → `TM.RENEWAL.FILED`; abandoned → `TM.RENEWAL.LAPSE.INSTRUCTED`. This is how a completion can start the next rule while every trigger stays an Action type code.
 - **Users see words, not codes.** Pickers show labels. Codes appear only in rule authoring, administration, import mapping and the "show me where this came from" view.
-- **Migration** maps every legacy `Activity` name, label and document code to a catalog code once, with a review list for names that collide or don't map (§12).
+- **Migration** maps every legacy `Activity` name, label and document code to a catalog code once, with a review list for names that collide or don't map (§12). Measured vocabulary (legacy review R13): **769 Action names, 932 task labels** (52 differ only by whitespace or case), 5 status values, 16 + 15 picklist labels. Status mapping: Extension Filed → Extended; Closed - No Action Required → Not applicable; Historical → Completed (imported). Legacy Task types are generic ("Pay Renewal Fee" is created by 277 rules), so the specifics belong on member keys and parameters, not on new Task types.
 
 ---
 
@@ -440,7 +440,7 @@ Controlled-English rendering of a rule is produced **by code from the rule body*
 |---|---|---|---|
 | `CreateEvent` (Task) | Deadline task / family member with reminders | Auto | `IEventsCapability` |
 | `CreateEvent` (system Action) | Internal chaining (miss, status change) | Auto | same |
-| `CloseEvent` / `SupersedeEvent` | Close or supersede tasks (legacy "Close Task") | Auto; Confirm when closing a Mandatory task | same |
+| `CloseEvent` / `SupersedeEvent` | Close or supersede tasks (legacy: status writes on another task, 78 rules; the "Close Task" type has no rows) | Auto; Confirm when closing a Mandatory task | same |
 | `UpdateField` | **Allow-listed** fields only | Auto for internal; **Confirm** for legal-status fields | `IActionSeam.UpdateRecordAsync` + write path |
 | `CreateRecord` | Related record (child asset, placeholder) | Confirm | write path |
 | `CreateFamilyMembers` | N related records (national entries, designations, divisionals, designs), fields copied by a purpose-keyed field-mapping profile, then each member's own rules (§8.6) | Confirm with preview (records × fields × tasks) | `RecordCreationService` + `CreateTimeFieldMapping` |
@@ -691,7 +691,7 @@ Where there is no code, offices use **standard titles and wording** ("Notice of 
 5. **Coverage is measured.** For each office and channel: the share of items auto-docketed green, yellow and red; the unmapped signals; and the time from receipt to Tasks. This is the auto-docketing KPI for customers and for the content team.
 
 **Seed content and where it comes from**
-- The legacy rule set already keys rules on `USPTOCode` / `ActivityCode` and 16 USPTO document codes, and its conditions test Action Type 1,296 times and Document Code 854 times `[Code]` (§12). Migration turns these into signal-map entries.
+- The legacy rule set already keys rules on `USPTOCode` / `ActivityCode` and its conditions test Action Type 1,296 times and Document Code 854 times `[Code]` (§12). Migration turns these into signal-map entries. **Measured seed (legacy review R12):** 792 distinct document-code and title values (US 436, EPO 208, WIPO 110, EUIPO 35) plus 50 title phrases, not 16 codes. Several signals may map to one Action type; 58 `Contains` conditions are prefix patterns; PCT forms need both USPTO-alias and office spellings; US trademark entries are TSDR **titles**, so they earn yellow at most until the Phase 0 extraction probe finds TSDR status or prosecution codes; Madrid and Hague have no seed; the base-date rule has no legacy source and is authored per entry.
 - The Helios platform's USPTO scrapers and the "IDE" field mappings show which facts it extracted per document type (`spaarke-ip-module-r1/notes/helios-ip-record-structure-inventory.md`).
 - Office documentation of code lists (USPTO IFW document codes, EPO form catalogue, PCT forms, Madrid / Hague notification types) is the authority each entry cites, like any rule source (§7.2).
 
@@ -915,23 +915,23 @@ From `notes/legacy-ip-rules-inventory.md` `[Code]`:
 | Volume | 3,415 rules (998 Action, 2,417 Task), 5,699 conditions, 9,485 outcomes |
 | Coverage | 327 jurisdictions, 13 treaty groups. US 794 rules, EPO 419, WIPO 374 |
 | IP types | Patent 1,923, Design 900, Trademark 811, Utility Model 282 |
-| Shape | Trigger conditions with boolean `ConditionFormat`; base / due / final-due offsets; Extendable flag; 5 outcome types (New Action, New Task, Update Task, Close Task, Update IPRight); 6 stages |
-| Not usable as-is | No evaluator (a Salesforce app evaluated it); three offset mini-syntaxes, empty on 1,058 rules; months and days only; `Start`/`Stop` not a usable effective range (equal on 3,071 rules); comma-list IDs without foreign keys; 1,008 free-text outcome values; 17 duplicate combinations |
+| Shape | Trigger conditions with boolean `ConditionFormat`; base / due / final-due offsets; Extendable flag; 5 outcome types defined (New Action, New Task, Update Task, Close Task, Update IPRight), of which **Close Task has no rows**; 6 stages |
+| Not usable as-is | No evaluator (a Salesforce app evaluated it); offsets held completely in `tblOutcomes` (2,200 dated-task rules), with `CalcCode` a hand-typed mirror the legacy app never parsed (caret order `days^months^years`; conflicts on 40 numbers and 9 units; empty on 1,058 rules that need no offset or have it in the outcome rows); months and days only; `Start`/`Stop` not a usable effective range (equal on 3,071 rules); comma-list IDs without foreign keys; 1,008 free-text outcome values; 17 duplicate combinations |
 | Authority | Free-text `Reference` on 2,710 rules (link on 233); 445 rules have neither reference nor notes |
 | Recency | 790 rules edited in 2025, 416 in 2024; last edit 2025-07-31 |
 | Testing | `LastDataTested` set on 21 rules; "Released" on 18 |
 
 **Plan** `[Judgment]`:
 
-1. **Migration tool** (Phase 0 spike, then Phase 1). Parse the three `CalcCode` syntaxes and outcome rows into the new schema, and map the taxonomy: IP types; the 32 sub-types onto IP module **filing-type codes**; the 13 treaty groups onto **office treaty flags**; stages; countries. Output: draft rule JSON files in the content repo, each flagged with its migration confidence and every gap ("no offset", "free-text outcome", "no source").
+1. **Migration tool** (Phase 0 spike, then Phase 1). Build offsets, base fields and units from `tblOutcomes`, the only complete source, and parse `CalcCode` **only as a cross-check**, reporting every disagreement (legacy review R1). Then **assemble** (R2): group tier, extension, miss and closing rules into one family by the subject chain (111 US tier rules fold into 32 families; ambiguous and dangling references go to a review list), pair first-cycle and recurrence rules, and emit **three kinds of artifact**: signal-map entries (602 legacy rules), Action / Task type catalog entries (323), and rules. Translate into the new schema, and map the taxonomy: IP types; the 32 sub-types onto IP module **filing-type codes**; the 13 treaty groups onto **office treaty flags**; stages; countries. Output: draft rule JSON files in the content repo, each flagged with its migration confidence and every gap ("no offset", "free-text outcome", "no source").
 2. **Treat migrated rules as drafts, never as verified.**
    - Each still needs a structured source citation with a quote (§7.2), golden tests, and counsel verification.
-   - Treaty-level rules repeated across 100+ jurisdictions (267 rules list ≥ 100 jurisdictions) become **shared rules with national exceptions** (§6.1).
+   - The 267 rules listed for ≥ 100 jurisdictions are **generic defaults, not treaty rules** (123 catalog entries, 108 stated-period response deadlines). They become office-independent catalog entries and parameterised rules. Treaty periods come from paired country-list rules (PCT 30 / 31, Madrid 12 / 18, Hague 6 / 12) and become **per-office parameters**; the 733 `tblTreatyGroup` links seed office treaty flags (legacy review R14).
 3. **Order** (D-DK-07, decided 2026-12-07):
    - **First: the United States** (patents, trademarks, designs), with the treaty routes US filings depend on (Paris priority, PCT national stage into the US, Madrid and Hague designations of the US).
    - **Then the top 10 filing jurisdictions**, including DE and FR. Working list, to be confirmed against WIPO filing statistics and the design partners' portfolios: EP (EPO, including Unitary Patent), CN, JP, KR, DE, FR, GB, IN, CA, AU, with the treaty layers EUIPO, PCT/WIPO, Madrid and Hague.
    - **Long tail**: AI-assisted drafting from the migrated rules plus sources, at a lower-assurance tier labelled in the UI.
-4. **Regression oracle.** The 2019–2022 snapshot tables and historical dockets give differential tests: legacy outcome vs new outcome, with differences explained.
+4. **Snapshots are not an oracle** (legacy review R15). The snapshot tables hold rule **definitions** only, and only 2020-10-02 is complete. They serve as change history (280 rules changed offsets since then; these seed the version-boundary tests) and as a migration regression test. A differential oracle needs **historical dockets**, which the owner or a design partner must supply (spec U-13); until then the acceptance bar rests on official worked examples.
 5. **Rights: confirmed** (D-DK-01, owner 2026-12-07). Spaarke has the rights to a rule set made of a **SQL database and an Excel report** that hold the Actions and Tasks, and may ship it in the product to customers.
    - The 3,415 count above comes from the SQL database: the `IPRulesEngine-2026-1-1-15-49.bacpac` export, table `tblRuleDefination`, decoded in Phase 0 inventory work.
    - The Excel report has not been located yet. The owner supplies it; the migration compares its rows with the database (counts per jurisdiction and IP type) so the two sources agree before migration starts.
@@ -941,6 +941,24 @@ From `notes/legacy-ip-rules-inventory.md` `[Code]`:
      - **`hip_holiday`** (451 rows) is a starting point for office calendars. Every closure still needs an official source before it enters a calendar release (§6.4).
      - **IDE field mappings** (`hip_crmidefieldmapping`) record the facts the old docket engine received per IP type: 33 for patents, 33 for designs, 20 for trademarks. They are a completeness check for the fact contract (§5.3).
 6. **Catch-up review for staleness.** The content was last edited on 2025-07-31, so it is 12–18 months behind the law. Before a jurisdiction is marked verified, its rules get a **law-change catch-up** for the period since the last edit, using the same process as law-change monitoring (§10.4): official gazettes, rule and fee notices, and practice changes. Known examples in the period include the EU design reform's second phase (1 Jul 2026, §6.6) and USPTO fee and practice changes `[Counsel]`. Each change found becomes a new rule version with its source and a golden case.
+
+### 12.1 Legacy rule-set review (Fable, 2026-12)
+
+Full report: `notes/review-legacy-rules-2026-12.md` (all 3,415 rules classified, 178 sampled, about 75 read by hand; percentages are ± a few points). It corrects §12 above and adds these changes; the R-numbers are the report's:
+
+- **US pack size (R16).** About 771 legacy US rules become roughly 175–190 rules plus about 400 signal entries: 59% convert automatically, 39% need a reviewed transformation, 1% need a schema change; 342 have no reference text. **Not in the legacy set at all, so authored new:** US patent maintenance fees, trademark window opening dates, entity-size tiers, block-related tasks, and every `roll` and base-date rule. No roll, calendar or notification logic exists anywhere in the data.
+- **27% are not rules (R2).** 925 rules are signal-map entries (602) or Action-type catalog entries (323).
+- **Milestone Actions (R5, §5.3, §8.8).** 684 rules anchor on asset dates that arrive after creation (issue, allowance, publication, local filing). A catalog of milestone Action types (published, allowed, granted / registered, national phase entered, regulatory approval) records them; milestone date fields are written only by recording those Actions; a change to an anchor date re-evaluates the rules anchored on it as a recalculation. Static check: every asset-date anchor has a milestone Action. Asked of the IP module: who raises them (BFF on record change, or engine `FieldDerivation`).
+- **Schema v1 operators (R6, §6.1).** 194 rules (5.7%) cannot be expressed today. Add, or reserve in schema v1 so they do not force a major version: a signed `plus` (or `minus`) and `roll: backward`; `shiftDays(n)` (day before); `plusBusinessDays(n, calendarId)`; `nextFixedDate(month, day)`; a typed Action fact `statedPeriod` for `plus`; anchor kind `actionFactDate(name)`. The first, second and fifth are decided in Phase 0; the rest may ship later.
+- **`CycleSchedule` (R7, §6.5).** Add `firstPeriod` distinct from `period`, an optional instalment table, `until` (asset date or cycle count), a per-period `appliesWhenCycleDate` range, and the rule that the **current period is computable from the asset anchor as of a date**, with no completion history, so the docket build and mid-life imports get the right next period.
+- **`FieldDerivation` (R8).** A derivation may set a date formula (expiry = filing + N), not only a code. Proposed answer to the fact contract's OQ-3: the engine writes `dates.expiry` and a new maximum-term date through the BFF.
+- **`RightDateReached(fact)` (R9, §8.3).** A system Action from the same sweep as `TaskMissed`, for a closed list of asset dates (expiry → stage, redemption and restoration periods).
+- **Nulls (R10).** Tests declare null handling (`isNull`; `notIn … matchesNull`), and the fact contract distinguishes "does not apply" from "unknown"; "cannot evaluate" fires only for unknown. 212 legacy "not equal" tests must fire on empty facts.
+- **Governing date per rule (R11, §7.1).** The Action date for prosecution rules; an asset date (filing or registration) for the 137 regime rules; the cycle date for 20 recurrence rules.
+- **Static checks from legacy defects (R18, §13.3).** Final due before due; outcome rows that name a task label the rule does not create; a condition format that omits a condition; tiers computed from a sibling's due date; two active rules with the same trigger, label and overlapping scope.
+- **No legacy seed (R19, R20).** `Watch` (candidates: tasks named "End of …" and "Look for …"), `Notice`, `CreateFamilyMembers`, `UpdateRecordFamily`, `CreateRecord`, `Notify`, `Email`. PCT national phase exists only as deadline tasks.
+- **Fact contract asks (R17, to `spaarke-ip-module-r1`, sent 2026-12-07).** National-phase entry (local filing) date; allowance date or anchoring on the Action; maximum-term date; SPC / PTE eligibility and regulatory approval date; applicant residency (code); a named derived function `priorityElseFiling`. Scope decisions for contentious proceedings (55 rules) and domain names (59 rules) go to the owner (spec U-14).
+- **Phase 0 migration spike** follows the report's 12-step plan (§4 there): freeze the input, normalise from `tblOutcomes`, classify, extract vocabulary, assemble five US blocks and one cycle, the US signal map, an EP / PCT slice, the gap decisions, the coverage report, the 2020-10-02 regression, and the Excel reconciliation when supplied.
 
 ---
 
@@ -975,7 +993,7 @@ Official rules are verified by counsel; org rules by the tenant approver (D-DK-0
   - an override never comes later than the official bar;
   - a publish never mutates existing outcomes.
 - **Mutation testing of rules.** Shift an offset by one unit; at least one golden case must fail, or coverage is inadequate.
-- **Differential testing** against the legacy rule outcomes and office calculators where they exist.
+- **Differential testing** against replayed historical dockets (when supplied, spec U-13) and office calculators where they exist. The legacy snapshots hold definitions, not outcomes, so they serve as a migration regression test and a version-boundary seed, not as an oracle (§12 item 4).
 
 ### 13.3 Static analysis (publish time)
 

@@ -27,18 +27,18 @@ Sources: `C:\code_files\spaarke legal rules\` (ASP.NET MVC 5 / EF6 authoring app
 - Operators: contains, !contains, startsWith, endsWith, =, !=, >, <, >=, <=, between, notBetween.
 - Value types: 1 Exact Field, 2 Exact Value, 3 Exact Date, 4 Today, 5 LAST_N_Days, 6 NEXT_N_Days, 7 LAST_N_Months, 8 NEXT_N_Months.
 
-**Outcomes** (`tblOutcomes`): `OutcomeType` (1 New Action, 2 New Task, 3 Update Task, 4 Close Task, 5 Update IPRight), `Label`, `Field` (target), `Value` + `ValueType`, `BaseField` + `BaseFieldValueType`, `Checklist`.
+**Outcomes** (`tblOutcomes`): `OutcomeType` (1 New Action, 2 New Task, 3 Update Task, 4 Close Task (defined, **0 rows**; closing is done by status writes on another task, review 2026-12), 5 Update IPRight), `Label`, `Field` (target), `Value` + `ValueType`, `BaseField` + `BaseFieldValueType`, `Checklist`.
 - A deadline is expressed by several outcome rows. A New Task row sets `Task.Base Date = <BaseField> +0 months`. Update Task rows then set `Due Date = Base +N months` and `Final Due Date = Base +M months`. Further rows set `Extendable = True`, `Status = Missed` or free-text `Comments`.
 
 **Stage type** (`tblStageMaster`, `stageTypeDTO` = ID + Value) is a lifecycle bucket with 6 values: Filing, Prosecution, Grant, Maintenance, Formalities, Appeals. Classification only.
 
 **Date computation, as encoded in the data:**
-- Offset units are months and days only (`+Nmonths` / `+Ndays` value types, plus `CalcCode`'s `y^m^d`). Years are written as 12 x months (for example 120). The schema has no business-day, holiday or month-end field.
+- Offset units are months and days only (`+Nmonths` / `+Ndays` value types, plus `CalcCode`'s caret form, whose order is **`d^m^y`** (days^months^years; corrected by `review-legacy-rules-2026-12.md`)). Years are written as 12 x months (for example 120). The schema has no business-day, holiday or month-end field.
 - `CalcCode` is a free-text mirror of the outcomes, in 4 shapes (of 3415 rules):
 
 | Shape | Count | Example |
 |---|---|---|
-| Caret `[Base] y^m^d` | 1283 | `[Issue Date] 0^120^0 \| 0^126^0` (due, then final due) |
+| Caret `[Base] d^m^y` | 1283 | `[Issue Date] 0^120^0 \| 0^126^0` (due, then final due) |
 | Empty | 1058 | |
 | Other short forms | 829 | `[PD]6/M`, `723/D`, `3/M/+6/M` |
 | `[FD]`-style | 245 | `[FD]/10/Y+12/M/` |
@@ -82,7 +82,7 @@ Coverage:
 - **Jurisdictions:** 327 distinct country/office IDs referenced by rules (328 in master). Rules per jurisdiction: United States 794, EPO 419, WIPO 374, China 353, Korea 346, Japan 342.
 - **IP types (multi-type rules counted in each):** Patent 1923, Design 900, Trademark 811, Utility Model 282, Domain Names 59, Special Proceeding 38.
 - **Rule shape:** 2741 rules are single-jurisdiction; 267 list 100 or more jurisdictions (one rule fanned across many countries). 998 Action rules, 2417 Task (deadline) rules.
-- **Events and outcomes:** 5 outcome types and 5 trigger sources. 16 document codes (US-only) and 22 labels act as event types. Conditions most often test Action Type (1296), Document Code (854), and IPRight fields (Relationship to Parent 547, Filing Date 480, Procedure 457, Issue Date 444).
+- **Events and outcomes:** 5 outcome types and 5 trigger sources. The conditions test **792 distinct document-code and title values** (US 436, EPO 208, WIPO 110, EUIPO 35); the 16 codes in `tblDocCodeMaster` are a small subset, and the 22 labels in `tblLabelMaster` are unused (corrected by `review-legacy-rules-2026-12.md`). Conditions most often test Action Type (1296), Document Code (854), and IPRight fields (Relationship to Parent 547, Filing Date 480, Procedure 457, Issue Date 444).
 
 ## C. Example rules in plain English
 
