@@ -7,9 +7,10 @@ namespace Spaarke.Rules.Migration;
 /// <summary>
 /// Entry point of the spike migration tool (task 003, steps 0 to 3 of the migration plan).
 /// <code>
-/// Spaarke.Rules.Migration &lt;command&gt;... [--legacy folder] [--out folder] [--expect-rules n]
+/// Spaarke.Rules.Migration &lt;command&gt;... [--legacy folder] [--out folder] [--drafts folder] [--expect-rules n]
 ///   commands: freeze (freeze-manifest.json), classify (classification.json), vocabulary (vocabulary.json),
-///             all. counts.md is written on every run.
+///             all, assemble (spike steps 4 to 7: drafts under --drafts, default content/docketing/drafts/spike,
+///             and assembly.json). counts.md is written on every run.
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>. The tool refuses any argument that names a forbidden legacy
 /// file (credentials or personal data) before it touches the file system.
@@ -22,8 +23,11 @@ public static class Program
     /// <summary>Where the reports go, relative to the repository root.</summary>
     public static readonly string[] ReportFolderSegments = ["content", "docketing", "migration", "reports"];
 
+    /// <summary>Where the spike drafts go, relative to the repository root.</summary>
+    public static readonly string[] DraftFolderSegments = ["content", "docketing", "drafts", "spike"];
+
     private const string Usage =
-        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all>... [--legacy <folder>] [--out <folder>] [--expect-rules <n>]";
+        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--expect-rules <n>]";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -41,8 +45,9 @@ public static class Program
 
         string? legacy = null;
         string? output = null;
+        string? drafts = null;
         var expectedRules = ReviewExpectations.Rules;
-        bool freeze = false, classify = false, vocabulary = false;
+        bool freeze = false, classify = false, vocabulary = false, assemble = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -60,11 +65,17 @@ public static class Program
                 case "all":
                     freeze = classify = vocabulary = true;
                     break;
+                case "assemble":
+                    assemble = true;
+                    break;
                 case "--legacy" when i + 1 < args.Length:
                     legacy = args[++i];
                     break;
                 case "--out" when i + 1 < args.Length:
                     output = args[++i];
+                    break;
+                case "--drafts" when i + 1 < args.Length:
+                    drafts = args[++i];
                     break;
                 case "--expect-rules" when i + 1 < args.Length:
                     if (!int.TryParse(args[++i], NumberStyles.None, CultureInfo.InvariantCulture, out expectedRules))
@@ -83,14 +94,15 @@ public static class Program
             }
         }
 
-        if (!freeze && !classify && !vocabulary)
+        if (!freeze && !classify && !vocabulary && !assemble)
         {
             stderr.WriteLine(Usage);
             return ExitCodes.Usage;
         }
 
         output ??= FindDefaultReportFolder();
-        if (output is null)
+        drafts ??= FindDefaultReportFolder(DraftFolderSegments);
+        if (output is null || (assemble && drafts is null))
         {
             stderr.WriteLine("No Spaarke.sln found above the current folder: pass --out <folder>.");
             return ExitCodes.Usage;
@@ -98,7 +110,7 @@ public static class Program
 
         try
         {
-            var result = MigrationRunner.Run(new MigrationRequest(legacy ?? DefaultLegacyFolder, expectedRules, freeze, classify, vocabulary));
+            var result = MigrationRunner.Run(new MigrationRequest(legacy ?? DefaultLegacyFolder, expectedRules, freeze, classify, vocabulary, assemble));
             foreach (var message in result.Messages)
             {
                 (result.ExitCode == ExitCodes.Ok ? stdout : stderr).WriteLine(message);
@@ -108,6 +120,13 @@ public static class Program
             {
                 ReportWriter.Write(output, name, content);
                 stdout.WriteLine($"Wrote {name} ({ReportWriter.Bytes(content).Length:N0} bytes).");
+            }
+
+            foreach (var (name, content) in result.Drafts)
+            {
+                var path = Path.Combine(drafts!, name);
+                ReportWriter.Write(Path.GetDirectoryName(path)!, Path.GetFileName(path), content);
+                stdout.WriteLine($"Wrote draft {name} ({ReportWriter.Bytes(content).Length:N0} bytes).");
             }
 
             if (result.ExitCode == ExitCodes.Ok)
@@ -135,7 +154,10 @@ public static class Program
     }
 
     /// <summary>The report folder under the repository root: found by walking up from the current folder, then from the tool, to <c>Spaarke.sln</c>.</summary>
-    public static string? FindDefaultReportFolder()
+    public static string? FindDefaultReportFolder() => FindDefaultReportFolder(ReportFolderSegments);
+
+    /// <summary>A folder under the repository root, found the same way as the report folder.</summary>
+    public static string? FindDefaultReportFolder(string[] segments)
     {
         foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
         {
@@ -144,7 +166,7 @@ public static class Program
             {
                 if (File.Exists(Path.Combine(directory.FullName, "Spaarke.sln")))
                 {
-                    return Path.Combine([directory.FullName, .. ReportFolderSegments]);
+                    return Path.Combine([directory.FullName, .. segments]);
                 }
 
                 directory = directory.Parent;

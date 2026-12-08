@@ -1,3 +1,4 @@
+using Spaarke.Rules.Migration.Assemble;
 using Spaarke.Rules.Migration.Classify;
 using Spaarke.Rules.Migration.Input;
 using Spaarke.Rules.Migration.Normalise;
@@ -23,17 +24,24 @@ public static class ExitCodes
 
     /// <summary>A table that is not on the allow-list was asked for.</summary>
     public const int NotAllowListed = 5;
+
+    /// <summary>The spike plan and the legacy data disagree (a missing rule, a broken chain or a legacy contradiction): no draft is written.</summary>
+    public const int AssemblyStopped = 6;
 }
 
-/// <summary>What to run. <see cref="ExpectedRules"/> is the hard rule-count check (3,415 for the frozen legacy database).</summary>
-public sealed record MigrationRequest(string LegacyFolder, int ExpectedRules, bool Freeze, bool Classify, bool Vocabulary);
+/// <summary>What to run. <see cref="ExpectedRules"/> is the hard rule-count check (3,415 for the frozen legacy database). <see cref="Assemble"/> runs spike plan steps 4 to 7 (task 004).</summary>
+public sealed record MigrationRequest(string LegacyFolder, int ExpectedRules, bool Freeze, bool Classify, bool Vocabulary, bool Assemble = false);
 
-/// <summary>The outcome of a run: the exit code, the report texts to write (file name to content) and a summary for the console.</summary>
-public sealed record MigrationResult(int ExitCode, IReadOnlyDictionary<string, string> Reports, IReadOnlyList<string> Messages);
+/// <summary>The outcome of a run: the exit code, the report texts to write (file name to content), a summary for the console and the spike drafts (path under the drafts folder to content; empty unless assembled).</summary>
+public sealed record MigrationResult(int ExitCode, IReadOnlyDictionary<string, string> Reports, IReadOnlyList<string> Messages)
+{
+    public IReadOnlyDictionary<string, string> Drafts { get; init; } = new SortedDictionary<string, string>(StringComparer.Ordinal);
+}
 
 /// <summary>
 /// Spike plan steps 0 to 3 as one pipeline: freeze (hash and count every allow-listed file), normalise,
-/// classify, extract the vocabulary, then self-check against the review's numbers. Loading, computing and
+/// classify, extract the vocabulary, then self-check against the review's numbers. On request it also runs
+/// steps 4 to 7 (<see cref="SpikeAssembly"/>): the drafts pass the same privacy check. Loading, computing and
 /// rendering are pure; writing the files is the caller's job, so the whole run is testable without a disk
 /// except for the legacy folder.
 /// </summary>
@@ -75,8 +83,26 @@ public static class MigrationRunner
             [VocabularyFile] = new VocabularyReport(vocabulary).Render(),
         };
 
+        AssemblyOutput? assembly = null;
+        if (request.Assemble)
+        {
+            try
+            {
+                assembly = SpikeAssembly.Run(data, rules, analyses);
+            }
+            catch (AssemblyException ex)
+            {
+                return new MigrationResult(ExitCodes.AssemblyStopped, new SortedDictionary<string, string>(StringComparer.Ordinal), [$"STOPPED assembly: {ex.Message}"]);
+            }
+        }
+
+        // The drafts and the assembly report pass the same privacy check as the reports.
+        var assembled = assembly is null
+            ? []
+            : assembly.Drafts.Select(d => KeyValuePair.Create("drafts/" + d.Key, d.Value)).Append(KeyValuePair.Create(SpikeAssembly.ReportFile, assembly.Report)).ToArray();
+
         var labels = data.Outcomes.Select(o => o.Label).Concat(data.Conditions.Select(c => c.Value)).ToArray();
-        var leaks = ReportLeakCheck.Find(data.Rules, labels, rendered).ToList();
+        var leaks = ReportLeakCheck.Find(data.Rules, labels, rendered.Concat(assembled)).ToList();
         var counts = new CountsReport(manifest, data, rules, classification, vocabulary, request.ExpectedRules, leaks);
         var countsText = counts.Render();
         var countsLeaks = ReportLeakCheck.Find(data.Rules, labels, [new KeyValuePair<string, string>(CountsFile, countsText)]);
@@ -127,6 +153,13 @@ public static class MigrationRunner
         }
 
         reports[CountsFile] = countsText;
-        return new MigrationResult(ExitCodes.Ok, reports, messages);
+        if (assembly is null)
+        {
+            return new MigrationResult(ExitCodes.Ok, reports, messages);
+        }
+
+        reports[SpikeAssembly.ReportFile] = assembly.Report;
+        messages.AddRange(assembly.Messages);
+        return new MigrationResult(ExitCodes.Ok, reports, messages) { Drafts = assembly.Drafts };
     }
 }

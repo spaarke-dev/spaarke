@@ -1,0 +1,527 @@
+{
+  "assurance": "migrated-draft",
+  "statement": "Draft - not counsel-verified. Migration spike steps 4 to 7 (task 004): what was assembled from which legacy rules, and what did not fit schema v1 (MS gaps, see notes/migration-spike.md). Ids, codes and counts only.",
+  "drafts": [
+    {
+      "file": "EP-PCT/EP-PAT-ART94-3-P2M.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "EP-PAT-ART94-3-P2M",
+      "migratedFrom": [
+        203,
+        916,
+        917,
+        918,
+        919,
+        3312,
+        3774
+      ],
+      "findings": [
+        {
+          "gap": "MS-01",
+          "what": "missed-completion-date-dropped",
+          "rules": [
+            919
+          ]
+        },
+        {
+          "gap": "MS-06",
+          "what": "no-closing-rule",
+          "rules": [
+            3312
+          ]
+        },
+        {
+          "gap": "MS-11",
+          "what": "duplicate-tier-merged",
+          "rules": [
+            203,
+            3774
+          ]
+        },
+        {
+          "gap": "MS-14",
+          "what": "one-document-code-five-period-actions",
+          "rules": [
+            915,
+            2035,
+            3776,
+            3779,
+            3780
+          ]
+        }
+      ]
+    },
+    {
+      "file": "EP-PCT/EP-PAT-ORAL-PROC-F2008.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "EP-PAT-ORAL-PROC-F2008",
+      "migratedFrom": [
+        3913,
+        3919,
+        3920
+      ],
+      "findings": [
+        {
+          "gap": "MS-13",
+          "what": "hearing-date-entered-as-action-date",
+          "rules": [
+            2462,
+            3913
+          ]
+        }
+      ]
+    },
+    {
+      "file": "EP-PCT/EP-PAT-ORAL-PROC-F2310.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "EP-PAT-ORAL-PROC-F2310",
+      "migratedFrom": [
+        3918,
+        3921,
+        3922
+      ],
+      "findings": [
+        {
+          "gap": "MS-12",
+          "what": "final-due-date-not-drafted",
+          "rules": [
+            3921,
+            3922
+          ]
+        },
+        {
+          "gap": "MS-13",
+          "what": "hearing-date-entered-as-action-date",
+          "rules": [
+            3917,
+            3918
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-PAT-371-FORMALITIES.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "US-PAT-371-FORMALITIES",
+      "migratedFrom": [
+        546,
+        3366,
+        3367,
+        3368,
+        3369,
+        3370,
+        3371
+      ],
+      "findings": [
+        {
+          "gap": "MS-01",
+          "what": "missed-completion-date-dropped",
+          "rules": [
+            546
+          ]
+        },
+        {
+          "gap": "MS-06",
+          "what": "no-closing-rule",
+          "rules": [
+            3370
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-PAT-ISSUE-FEE.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "US-PAT-ISSUE-FEE",
+      "migratedFrom": [
+        104,
+        206,
+        207
+      ],
+      "findings": [
+        {
+          "gap": "MS-07",
+          "what": "asset-date-trigger-becomes-milestone-action",
+          "rules": [
+            104
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-PAT-MISSING-PARTS.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "US-PAT-MISSING-PARTS",
+      "migratedFrom": [
+        82,
+        83,
+        84,
+        85,
+        86,
+        292,
+        743,
+        3775
+      ],
+      "findings": [
+        {
+          "gap": "MS-08",
+          "what": "member-rules-differ-in-ip-type",
+          "rules": [
+            82
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-PAT-OA-FINAL.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "US-PAT-OA-FINAL",
+      "migratedFrom": [
+        71,
+        72,
+        73,
+        93,
+        499,
+        545,
+        741,
+        1133
+      ],
+      "findings": [
+        {
+          "gap": "MS-01",
+          "what": "missed-completion-date-dropped",
+          "rules": [
+            545
+          ]
+        },
+        {
+          "gap": "MS-02",
+          "what": "closes-a-task-of-another-block",
+          "rules": [
+            741
+          ]
+        },
+        {
+          "gap": "MS-03",
+          "what": "closing-widened-to-whole-group",
+          "rules": [
+            499
+          ]
+        },
+        {
+          "gap": "MS-04",
+          "what": "allowance-or-abandonment-closes-as-completed",
+          "rules": [
+            499
+          ]
+        },
+        {
+          "gap": "MS-05",
+          "what": "advisory-follow-up-not-assembled",
+          "rules": [
+            94
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-PAT-OA-NONFINAL.json",
+      "kind": "DeadlineFamily",
+      "ruleKey": "US-PAT-OA-NONFINAL",
+      "migratedFrom": [
+        67,
+        68,
+        69,
+        88,
+        544,
+        633
+      ],
+      "findings": []
+    },
+    {
+      "file": "US/US-TM-MADRID-S71.json",
+      "kind": "CycleSchedule",
+      "ruleKey": "US-TM-MADRID-S71",
+      "migratedFrom": [
+        1234,
+        1869
+      ],
+      "findings": [
+        {
+          "gap": "MS-09",
+          "what": "until-count-placeholder",
+          "rules": [
+            1234,
+            1869
+          ]
+        },
+        {
+          "gap": "MS-10",
+          "what": "due-is-window-opening",
+          "rules": [
+            1234,
+            1869
+          ]
+        }
+      ]
+    },
+    {
+      "file": "US/US-TM-RENEWAL-S8-S9.json",
+      "kind": "CycleSchedule",
+      "ruleKey": "US-TM-RENEWAL-S8-S9",
+      "migratedFrom": [
+        1033,
+        1211
+      ],
+      "findings": [
+        {
+          "gap": "MS-07",
+          "what": "asset-date-trigger-becomes-milestone-action",
+          "rules": [
+            1033
+          ]
+        },
+        {
+          "gap": "MS-08",
+          "what": "first-and-recurrence-differ-in-procedure",
+          "rules": [
+            1033,
+            1211
+          ]
+        },
+        {
+          "gap": "MS-09",
+          "what": "until-count-placeholder",
+          "rules": [
+            1033,
+            1211
+          ]
+        }
+      ]
+    }
+  ],
+  "signalMap": {
+    "file": "signal-map/US.json",
+    "counts": {
+      "entries": 416,
+      "entriesBeforeMerge": 421,
+      "entriesCode": 311,
+      "entriesTitlePhrase": 105,
+      "entriesWithFixture": 3,
+      "rulesClosingSignal": 7,
+      "rulesCompletedTask": 89,
+      "rulesDocumentAction": 305,
+      "valuesWithSeveralActionTypes": 10
+    },
+    "migratedFromRules": 400,
+    "findings": [
+      {
+        "gap": "MS-18",
+        "what": "substring-test-approximated",
+        "rules": [
+          57,
+          205,
+          3182
+        ]
+      },
+      {
+        "gap": "MS-19",
+        "what": "one-signal-several-action-types",
+        "rules": [
+          128,
+          247,
+          369,
+          461,
+          536,
+          575,
+          578,
+          617,
+          655,
+          679,
+          680,
+          702,
+          741,
+          875,
+          3268,
+          3292,
+          3294,
+          3815,
+          3820,
+          3863
+        ]
+      },
+      {
+        "gap": "MS-20",
+        "what": "completed-task-synthesised-action",
+        "rules": [
+          632,
+          634,
+          635,
+          636,
+          637,
+          639,
+          640,
+          641,
+          646,
+          647,
+          649,
+          650,
+          651,
+          652,
+          653,
+          655,
+          656,
+          657,
+          659,
+          660,
+          661,
+          662,
+          663,
+          664,
+          665,
+          666,
+          667,
+          668,
+          669,
+          670,
+          673,
+          674,
+          675,
+          676,
+          677,
+          678,
+          679,
+          680,
+          681,
+          682,
+          683,
+          684,
+          685,
+          686,
+          687,
+          688,
+          689,
+          690,
+          691,
+          692,
+          693,
+          694,
+          695,
+          696,
+          697,
+          698,
+          699,
+          701,
+          702,
+          703,
+          704,
+          705,
+          712,
+          737,
+          738,
+          739,
+          742,
+          753,
+          754,
+          755,
+          756,
+          757,
+          759,
+          760,
+          761,
+          762,
+          763,
+          769,
+          770,
+          771,
+          784,
+          785,
+          786,
+          801,
+          845,
+          875,
+          3394,
+          3398,
+          3399
+        ]
+      },
+      {
+        "gap": "MS-23",
+        "what": "value-drafted-as-title",
+        "rules": [
+          657
+        ]
+      }
+    ]
+  },
+  "coverage": {
+    "EP": {
+      "activeRules": 402,
+      "byVerdict": {
+        "A": 233,
+        "B": 154,
+        "C": 15
+      },
+      "byKind": {
+        "ACT-TASK": 107,
+        "CLOSE": 5,
+        "DOC-ACTION": 192,
+        "IP-ACTION": 2,
+        "IP-CYCLE1": 1,
+        "IP-DERIVE": 6,
+        "IP-TASK": 25,
+        "MANUAL-ACTION": 39,
+        "T-CREATED": 8,
+        "T-DONE-CLOSE": 1,
+        "T-DONE-TASK": 2,
+        "T-EXT": 13,
+        "T-MISS": 1
+      }
+    },
+    "WO-patent": {
+      "activeRules": 190,
+      "byVerdict": {
+        "A": 150,
+        "B": 38,
+        "C": 2
+      },
+      "byKind": {
+        "ACT-TASK": 37,
+        "CLOSE": 10,
+        "DOC-ACTION": 75,
+        "DOC-TASK": 17,
+        "IP-ACTION": 2,
+        "IP-DERIVE": 2,
+        "IP-TASK": 22,
+        "MANUAL-ACTION": 22,
+        "T-DONE-ACTION": 1,
+        "T-DONE-CLOSE": 2
+      }
+    }
+  },
+  "gaps": {
+    "MS-01": "A miss rule also writes a completion date of today; TaskMissed records Missed without a completion date, so the write is dropped.",
+    "MS-02": "A closing rule also closes a Task of another block; that close belongs to the other block's rule, which is not assembled here.",
+    "MS-03": "A closing rule closes only some members of the inferred group; group closing Actions close every open member, so the draft widens the close.",
+    "MS-04": "Legacy records Completed when an allowance or abandonment closes the response tiers; design 6.2 suggests Not applicable or a block close. The legacy outcome is kept.",
+    "MS-05": "A follow-up Task keyed on the completion of one extension tier depends on tiers being created on a miss; with tiers created up front it would fire on any response. Not assembled.",
+    "MS-06": "No legacy rule closes the block when the response is filed; the group closes only by a manual completion.",
+    "MS-07": "The legacy rule fires when an asset date is set; the draft triggers on a milestone Action and anchors on its base date (review R5).",
+    "MS-08": "Rules merged into one draft test different scopes; the draft covers only the scope where they agree.",
+    "MS-09": "The series has no end (trademark terms renew indefinitely) but schema v1 requires until; drafted as the maximum count of 100 terms.",
+    "MS-10": "The legacy due date of this series is the opening of the filing window, not the deadline; drafted faithfully as first period plus an 18-month grace.",
+    "MS-11": "Two active legacy rules create the same tier from the same Task and status under different labels; merged into one member.",
+    "MS-12": "The legacy final due date differs from the due date and no member of the block has it; the outcome rows also disagree with CalcCode. The final due date is not drafted.",
+    "MS-13": "The legacy procedure overwrites the Action date with the hearing date by hand; anchor kind actionFactDate is reserved (SV-23), so the draft triggers on a manually recorded Action whose base date is the hearing date.",
+    "MS-14": "The response period is encoded in the Action name, and one document code creates five Action types (statedPeriod is reserved, SV-23); the signal cannot choose among them.",
+    "MS-15": "The legacy rules carry no effective dates; every draft uses the placeholder effective.from 1900-01-01.",
+    "MS-16": "A document condition uses NotEqualTo (or another operator a signal-map entry cannot express); not converted.",
+    "MS-17": "The document rule also tests other facts (AND); a signal-map entry carries only office, IP type and filing type, so those tests are not carried.",
+    "MS-18": "A value is matched with Contains or StartsWith; drafted as a code prefix or a normalised title phrase, both stricter than the legacy substring test.",
+    "MS-19": "One signal value maps to more than one Action type; the map needs a tie-break (or SV-23) before it can be used.",
+    "MS-20": "The legacy rule logs an outgoing filing as a Task completed at birth; the draft maps the signal to a synthesised Action type code instead.",
+    "MS-21": "The rule's only matter types (Domain Names, Special Proceeding) have no ipType in contract 1.2.0; not converted.",
+    "MS-22": "Every legacy document Action is dated at the document date; the base date is drafted as documentDate, and the mail-date versus notification-date choice is new content.",
+    "MS-23": "A document-code value does not have the shape of a code (spaces or other characters); drafted as a title phrase capped at yellow."
+  }
+}

@@ -73,3 +73,170 @@ The self-check sets 149 numbers from the review beside what the tool measured. A
 - **Task 203:** the test project is small and fast (107 tests in about 2 seconds, no network, a synthetic fixture folder in the temp directory).
 - The default legacy folder is a Windows path. Another machine passes `--legacy`.
 - The snapshots (2019 to 2022) and the `rule_*` prototype tables are hashed and counted but not loaded row by row; later tasks may need them for change history.
+
+## Steps 4 to 7 (task 004)
+
+> Draft - not counsel-verified. Every artifact below is `migrated-draft`; codes are proposals, every roll and class is new content.
+
+### 8. What exists now
+
+- `assemble` command: `dotnet run --project src/server/tools/Spaarke.Rules.Migration -- all assemble`. It runs steps 0 to 3 unchanged, then assembles, and writes the drafts under `content/docketing/drafts/spike/` (`--drafts` overrides) plus `content/docketing/migration/reports/assembly.json`. The task 003 reports stay byte-identical, and two runs give identical files.
+- Code is in `src/server/tools/Spaarke.Rules.Migration/Assemble/`:
+  - `SpikeSpecs.cs` holds the curated plan: which rules form each draft; member keys, Task type codes, classes, rolls and calendars; the Action-name-to-code crosswalk; and the corpus fixtures.
+  - `BlockAssembler`, `CycleAssembler` and `SignalMapAssembler` read the offsets from the legacy outcome rows and check the plan against the data. They check:
+    - the subject chain of every tier;
+    - the trigger Action;
+    - that every closing rule tests only the signals the plan maps and sets members of one group to Completed;
+    - that duplicates repeat their member exactly;
+    - that miss rules mark the member they test.
+  - When the plan and the data disagree, the run stops with exit code 6 and writes nothing. The run never picks a value.
+  - `SpikeGaps.cs` defines the MS gap ids.
+- The drafts and `assembly.json` pass the same privacy check as the task 003 reports. They hold ids, codes, counts, authored text and legacy vocabulary (document codes and title phrases from conditions); they hold no notes, references or comments.
+- Tests: 21 new tests in `tests/unit/Spaarke.Rules.Migration.Tests/Assemble/`, 128 in the project.
+- Validation: every draft validates against schema v1 (Ajv, draft 2020-12, all five schemas loaded by `$id`). A must-fire control was run: copies of a draft with closeGate set to Auto, with assurance set to verified, and with a 13-month period are all rejected.
+
+### 9. Drafts
+
+| File | Rule key | migratedFrom | MS findings |
+|---|---|---|---|
+| `US/US-PAT-OA-NONFINAL.json` | US-PAT-OA-NONFINAL | 67, 68, 69, 88, 544, 633 | none |
+| `US/US-PAT-OA-FINAL.json` | US-PAT-OA-FINAL | 71, 72, 73, 93, 499, 545, 741, 1133 | MS-01 (545), MS-02 (741), MS-03 (499), MS-04 (499), MS-05 (94) |
+| `US/US-PAT-MISSING-PARTS.json` | US-PAT-MISSING-PARTS | 82, 83, 84, 85, 86, 292, 743, 3775 | MS-08 (82) |
+| `US/US-PAT-ISSUE-FEE.json` | US-PAT-ISSUE-FEE | 104, 206, 207 | MS-07 (104) |
+| `US/US-PAT-371-FORMALITIES.json` | US-PAT-371-FORMALITIES | 546, 3366, 3367, 3368, 3369, 3370, 3371 | MS-01 (546), MS-06 (3370) |
+| `US/US-TM-RENEWAL-S8-S9.json` (cycle) | US-TM-RENEWAL-S8-S9 | 1033, 1211 | MS-07 (1033), MS-08 (1033, 1211), MS-09 |
+| `US/US-TM-MADRID-S71.json` (cycle) | US-TM-MADRID-S71 | 1234, 1869 | MS-09, MS-10 |
+| `EP-PCT/EP-PAT-ART94-3-P2M.json` | EP-PAT-ART94-3-P2M | 203, 916, 917, 918, 919, 3312, 3774 | MS-01 (919), MS-06 (3312), MS-11 (203, 3774), MS-14 (915, 2035, 3776, 3779, 3780) |
+| `EP-PCT/EP-PAT-ORAL-PROC-F2008.json` | EP-PAT-ORAL-PROC-F2008 | 3913, 3919, 3920 | MS-13 (2462, 3913) |
+| `EP-PCT/EP-PAT-ORAL-PROC-F2310.json` | EP-PAT-ORAL-PROC-F2310 | 3918, 3921, 3922 | MS-12 (3921, 3922), MS-13 (3917, 3918) |
+| `signal-map/US.json` | signal map `US` | 400 rules | MS-18, MS-19, MS-20, MS-23 (see section 12) |
+
+Every draft has `assurance: migrated-draft`, `effective.from: 1900-01-01` (MS-15), `hitPolicy: Unique` and `sources: []`. Every closure group has `closeGate: Confirm`. Inferred tier groups are `firstCompletes` with `inferred: true`. The oral-proceedings groups are `each`, and the issue-fee group is a single member.
+
+Per-draft notes:
+
+- **US-PAT-OA-FINAL:**
+  - Rule 1133 (the advisory-action response) is a member of the response group. Its final due date is the bar's.
+  - Rule 94 (look for the advisory action after the two-month tier is completed) is not assembled: MS-05.
+- **US-PAT-ISSUE-FEE:** the single member is terminal; its due and final due dates are the same.
+- **EP-PAT-ART94-3-P2M:** the tiers are T-EXT, so each activates on `outcome(previous, Extended)`. No legacy rule closes the block (MS-06).
+- **EP oral proceedings:**
+  - The hearing member has roll `none`.
+  - The written-submission and language members are anchored on `memberDate(hearing, due, computed)`, minus the legacy period, with roll `backward`.
+- **US-TM-MADRID-S71:** see MS-10.
+
+### 10. Transformations (not gaps)
+
+1. **T-MISS tiers are created with the block.**
+   - Applies to: 67-69, 71-73, 82-85, 3775, 3366-3369 and 3371.
+   - Each such tier gets activation `trigger` (design 8.8: all response tiers exist up front; firstCompletes closes the rest).
+   - This follows the design and the task 001 example, not the review's "activation on Missed". Task 005 confirms it under G1/R4.
+2. **The legacy write of Missed to the previous tier is dropped.**
+   - The system TaskMissed Action records it.
+   - Miss rules 544, 545, 546 and 919 are absorbed; they are listed in migratedFrom.
+3. **T-EXT tiers activate on the Extended outcome.**
+   - Applies to: 203, 916, 917 and 918.
+   - Each becomes `outcome(previous, Extended)`.
+4. **Tiers dated from their own base date are anchored on the Action base date.**
+   - Each tier copies its base date unchanged from the Task it follows, so the whole chain starts at the trigger Action's date.
+   - The assembler checks that the chain starts at `actionBaseDate`.
+5. **Final due dates become `finalDueMember`.** The member is the terminal member of the same group whose due date (same anchor) equals the legacy final due date. Where none matches, the final due date is not drafted (MS-12).
+6. **Closing rules become closing Actions.**
+   - The rules are 633, 499, 741, 292, 743, 206 and 207.
+   - Each becomes a closing Action on its group: outcome `Completed` (as in legacy, with the Action's base date), target `allOpen`.
+   - Document codes become Action types through the signal map. Rule 207's Action name maps to `US.PAT.ISSUE_FEE.PAID` directly.
+7. **Cycles are assembled from a first-period rule and its recurrence rule.**
+   - The first rule gives `firstPeriod`. The recurrence rule (which fires when the previous Task is Completed) gives `period`.
+   - The gap between due and final due date gives `grace`. It is 6 months for 1033/1211 and 18 months for 1234/1869, and each pair agrees with itself.
+   - `asTier` is false; `until` is count 100 (MS-09).
+
+### 11. Gaps found in steps 4 to 7 (MS series)
+
+Schema v1 is not loosened. Each construct below is drafted as stated or left out; task 005 decides.
+
+| Id | Construct | Legacy ids | Drafted as |
+|---|---|---|---|
+| MS-01 | A miss rule also writes completion date = today | 545, 546, 919 | Dropped (TaskMissed has no completion date) |
+| MS-02 | A closing rule also closes a Task of another block (the appeal-with-conference Task, Closed - No Action Required) | 741 (the Task is created by rules 123-126) | Only this block's part is drafted |
+| MS-03 | A closing rule closes fewer members than its group (the advisory member stays open in legacy) | 499 | Widened: group closing Actions close every open member |
+| MS-04 | Allowance and abandonment close the response tiers as Completed; design 6.2 suggests Not applicable or a block close `[Counsel]` | 499 (NOA, ABN) | Kept as Completed (faithful) |
+| MS-05 | A follow-up Task keyed on completion of one extension tier depends on tiers created on a miss | 94 | Not assembled |
+| MS-06 | No legacy rule closes the block when the response is filed | 3370 block, 3312 block | Group closes by manual completion only |
+| MS-07 | Trigger on an asset date being set (review R5) | 104 (Allowance Date), 1033 (Issue Date) | Milestone Action trigger: `US.PAT.NOA.MAILED`; `US.TM.REGISTERED` with base `asset.dates.registration` |
+| MS-08 | Merged rules test different scopes | 82 (Patent and Design; the block is Patent only); 1033 (procedure National or Divisional) and 1211 (National only) | Intersection: PATENT; routeCode NATIONAL |
+| MS-09 | Perpetual series; schema v1 requires `until` | 1033/1211, 1234/1869 | `until: count 100` |
+| MS-10 | The S71 "due" date is the opening of the filing window (9 years), not the deadline | 1234, 1869 | Faithful: firstPeriod P9Y, grace P1Y6M. Likely correct model `[Counsel]`: firstPeriod P10Y, windowOpenBefore P1Y, grace P6M |
+| MS-11 | Two active rules create the same tier under different labels | 203, 3774 | Merged into member `ext1` (offsets checked equal) |
+| MS-12 | Final due date differs from the due date and no terminal member carries it; the outcome rows (2 days before) disagree with CalcCode (2 months) | 3921, 3922 | Final due date not drafted; the due date (2 months before, uncontradicted) is drafted |
+| MS-13 | The hearing date is entered by hand as the Action date (`actionFactDate` reserved, SV-23) | 2462/3913, 3917/3918 | Trigger on `EP.PAT.ORAL_PROCEEDINGS.F2008.DATE_RECORDED` / `F2310.DATE_RECORDED`, a manually recorded Action whose base date is the hearing date |
+| MS-14 | Stated period in the Action name; one document code creates five Actions (`statedPeriod` reserved, SV-23) | 915, 2035, 3776, 3779, 3780 | Only the 2-month Action (`EP.PAT.EXAM.ART94_3.P2M.RECEIVED`) is drafted |
+| MS-15 | No legacy effective dates | all | `effective.from: 1900-01-01` placeholder |
+| MS-16 | NotEqualTo (or another inexpressible operator) on a document condition | none among US rules | Not converted |
+| MS-17 | Document rule also tests other facts | none among US rules | Not carried |
+| MS-18 | Contains or StartsWith on a document value | 3 US rules (ids in `assembly.json`) | Code prefix / normalised phrase (stricter) |
+| MS-19 | One signal value maps to several Action types | 10 values, 20 rules | All kept; needs a tie-break (or SV-23) before use |
+| MS-20 | Outgoing filing logged as a Task completed at birth | 89 US rules | Signal to a synthesised `ACTION.<SLUG>` code |
+| MS-21 | Matter type with no ipType (Domain Names, Special Proceeding) | none among US signal rules | Not converted |
+| MS-22 | Base date: legacy dates every document Action at the document date | whole map | `baseDate: documentDate`; mail date or notification date is new content `[Counsel]` |
+| MS-23 | A document-code value that is not code-shaped | 1 US rule | Drafted as a title phrase |
+
+The rule ids for MS-18 to MS-23 are in `assembly.json` (`signalMap.findings`).
+
+### 12. Signal map `signal-map/US.json`
+
+- **Sources:**
+  - 305 active US DOC-ACTION rules (the review says 305);
+  - 89 DOC-TASK rules with no due date (review: 89);
+  - the 7 closing rules of the US blocks.
+- **Entries:**
+  - 421 drafted, merged to 416: 304 for USPTO_PATENTS and 112 for USPTO_TRADEMARKS; 311 codes and 105 title phrases.
+  - Merging unions the IP types and rule ids of entries with the same signal and Action type.
+- **Defaults:** every entry has `maxTrust: yellow` and `baseDate: documentDate`. Codes use `precedence: structuredCode` (PAIR feed codes) and `signalKind: ifwDocumentCode`.
+- **Fixtures:** 3 entries carry notice-corpus fixtures (CTNF, CTFR and NOA, the corpus items recognised by code).
+- **Action type codes:**
+  - 20 entries use a curated code. The crosswalk is `SpikeSpecs.ActionCodes`.
+  - The other entries use the vocabulary candidate code (`ACTION.<SLUG>`) until the catalog task (209) names them.
+  - The crosswalk maps three outgoing-filing names to the codes the block closing rules use (amendment after non-final rejection, supplemental response, notice of appeal), so each of those signals has one Action type.
+- **The remaining 10 conflicts (MS-19) are legacy disagreements.** Examples:
+  - ANE.I is treated as a response after final by rule 741 but as an amendment after allowance by its document rule;
+  - several reexamination codes have two Action names;
+  - three trademark title phrases differ only in wording.
+
+### 13. EP and PCT slice
+
+- Assembled: Art. 94(3) two-month block (3312 with tiers 203, 916-918, miss rule 919, duplicate 3774) and both oral-proceedings forms (3913/3919/3920 and 3918/3921/3922).
+- Coverage of the rest by verdict, active rules only (from `classification.json`, in `assembly.json`):
+
+  | Scope | Active rules | A | B | C |
+  |---|---|---|---|---|
+  | EP | 402 | 233 | 154 | 15 |
+  | WO, patent | 190 | 150 | 38 | 2 |
+
+  The review counts 367 EPO rules and 187 WIPO patent rules. Its scope definition differs: these counts are active rules whose jurisdiction set includes the office, including shared-jurisdiction rules. Task 005 reconciles this against review Q10.
+- The slice found no construct beyond MS-12 to MS-14 and the MS-01/MS-06/MS-11 patterns shared with the US blocks. The other EP T-EXT and T-CREATED rules were not assembled.
+
+### 14. Owner and counsel questions
+
+1. MS-04: should allowance and abandonment close the response tiers as Completed (legacy) or Not applicable / block close (design 6.2)? `[Counsel]`
+2. MS-10: re-model S71 as a deadline at 10 years with a window opening 1 year before and a 6-month grace? `[Counsel]`
+3. MS-12: is the final date for written submissions (Form 2310) 2 months or 2 days before the hearing? The legacy rows disagree. `[Counsel]`
+4. MS-19: one tie-break policy for a signal that maps to several Action types (first by rule id, a curated choice per value, or SV-23).
+5. Trademark document signals are drafted with `signalKind: ifwDocumentCode` under source `USPTO_TRADEMARKS`. TSDR has no IFW codes. Confirm the kind (task 209).
+6. The rolls are all new content: forward for response deadlines, backward for dates before a hearing, none for the hearing itself. So are the classes: tiers Recommended, the first deadline and bar Mandatory. `[Counsel]`
+
+### 15. For task 005
+
+- **Gap decisions in scope:** G1, G2, G9, G10, G11, R4 and R5. The relevant drafts are:
+  - G1/R4 (tiers and close outcomes): MS-01, MS-03, MS-04 and the transformation in section 10.1;
+  - R5 (asset-date triggers): MS-07;
+  - G10 (cycles): MS-09 and MS-10;
+  - G11 (null semantics): no notIn test was drafted.
+- **Acceptance commands.** "The 003 and 004 acceptance commands still pass" means:
+  - `dotnet run --project src/server/tools/Spaarke.Rules.Migration -- all assemble` exits 0, `counts.md` reports 0 review differences, and the four task 003 reports stay byte-identical;
+  - the drafts validate against schema v1 (Ajv 2020-12, the five schemas loaded by `$id`).
+- **Changing the plan:**
+  - Change `SpikeSpecs` (rule ids, codes) and re-run; a mismatch stops with exit code 6 and a message naming the rule.
+  - To add a gap, add an id to `SpikeGaps` and describe it here.
+- **coverage.json** can start from `assembly.json` `coverage` and `classification.json`.
+- **The drafts are not wired to any loader.** Tasks 102 and 105 will catch cross-file problems the schema cannot see (SV-21, SV-24). Examples: Task type codes not in a catalog; `finalDueMember` targets, which the assembler builds correctly but which nothing else checks yet.
+- **ADR-038 tension carries over from task 003.** The tests live under `tests/unit/Spaarke.Rules.Migration.Tests/`, which is not a KEEP path; spec U-17 asks for a Path A exception. Nothing goes under `tests/unit/domain/**`.

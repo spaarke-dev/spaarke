@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-RENEWAL-S8-S9",
+  "version": 1,
+  "title": "US trademark renewal with declaration of use (Sections 8 and 9), every ten years (migrated)",
+  "description": "Draft - not counsel-verified. Assembled by the migration spike (task 004) from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1033,
+    1211
+  ],
+  "migrationConfidence": "medium",
+  "gaps": [
+    "MS-07",
+    "MS-08",
+    "MS-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "US.TM.REGISTERED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-RENEWAL-S8-S9",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": {
+      "kind": "assetDate",
+      "fact": "asset.dates.registration"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "grace": {
+      "period": "P6M",
+      "asTier": false
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "forward",
+      "calendar": "USPTO"
+    },
+    "dueTaskType": "TM.RENEWAL.S8_S9",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

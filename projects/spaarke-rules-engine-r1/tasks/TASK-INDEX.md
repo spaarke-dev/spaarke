@@ -23,7 +23,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 001 | Rule schema v1 draft (rules, catalog, signal map, calendars, parameters) | 0 | ✅ [done] | none | W01a | true | opus / high | STANDARD | migration, testing | FR-01, FR-04–07, FR-40 | startable |
 | 002 | Date edge-case golden corpus (38 + extensions) | 0 | ✅ [done] | none | W01a | true | opus / high | STANDARD | testing, unit-test | FR-02, FR-40 | startable |
 | 003 | Migration spike steps 0–3: freeze, normalise, classify, vocabulary | 0 | ✅ [done] | none | W01a | true | sonnet / xhigh | FULL | migration, backend | FR-11, FR-40 | startable |
-| 004 | Migration spike steps 4–7: US blocks, cycles, US signal map, EP/PCT slice | 0 | 🔲 [open] | 001, 003 | W02b | true | opus / high | FULL | migration, backend | FR-11, FR-05, FR-29, FR-40 | startable after deps |
+| 004 | Migration spike steps 4–7: US blocks, cycles, US signal map, EP/PCT slice | 0 | ✅ [done] | 001, 003 | W02b | true | opus / high | FULL | migration, backend | FR-11, FR-05, FR-29, FR-40 | startable after deps |
 | 005 | Migration spike steps 8–10: gap decisions, coverage, regression, note | 0 | 🔲 [open] | 002, 004 | W03c | true | opus / high | STANDARD | migration | FR-11, FR-40 | owner accepts schema gap decisions (schema v1 gate) |
 | 006 | Migration spike step 11: Excel report reconciliation | 0 | 🔲 [open] | 003 | blocked | true | sonnet / high | STANDARD | migration | FR-11 | **blocked**: owner supplies Excel report (U-10) |
 | 007 | NodaTime on .NET 10 check | 0 | ✅ [done] | none | W01a | true | sonnet / high | STANDARD | backend, config | FR-02, NFR-11 | startable |
