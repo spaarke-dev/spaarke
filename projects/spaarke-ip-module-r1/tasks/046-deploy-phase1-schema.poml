@@ -78,6 +78,7 @@
     <criterion testable="true">Negative: no plugin, no solution ZIP in git, no non-IP drift committed.</criterion>
     <criterion testable="true">Provisioning carries the IP reference seed (found by task 011, 2026-12-08): each IP seed file (sprk_countryregion_ref.json from 011, the filing-type, stage, closed-reason and link-type files from 010/016/017) is an EmbeddedResource in src/server/services/Sprk.Provisioning.ControlPlane.Core/Sprk.Provisioning.ControlPlane.Core.csproj and listed in ReferenceDataSet; the seeder creates a row's self-referenced target (sprk_regionaloffice) before the row, with a test. This is customer-provisioning-orchestration-r1 code: agree the change with that session before editing, and run /conflict-check first.</criterion>
     <criterion testable="true">DEF-4 (#3954): SpaarkeMaster gains entity folders for every IP table, and ReferenceSeedColumnsExistTests passes for every IP reference seed with no exemption added to the guard; close #3954.</criterion>
+    <criterion testable="true">Purpose key deploy order (task 034 DEF-9, #3964): sprk_purposekey (String 100, optional) is in src/dataverse/solutions/SpaarkeMaster/Entities/sprk_FieldMappingProfile/Entity.xml; the release notes / deploy checklist for the first build carrying task 034 say SpaarkeMaster imports before the BFF, or Set-FieldMappingPurposeSchema.ps1 -Verify runs per environment; optionally the key moves into FieldMappingColumns.ProfileSelect so FieldMappingSelectColumnsTests pins it.</criterion>
   </acceptance-criteria>
 
   <execution>
