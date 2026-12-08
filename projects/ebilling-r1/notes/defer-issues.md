@@ -3257,3 +3257,25 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 **Estimated effort**: 2–3 hours. **Blockers**: the spaarke-data-onboarding-r1 master PR (it adds the census rule and the baseline). **Related**: ADR-002, ebilling-r1 tasks 014 and 049 part C.
 
 ---
+
+### ISS-068 — To Do Generation Rule 4 creates an "Invoice Pending" to-do for every In Review invoice
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owner decision; the job belongs to uac-r2 task 152 / smart-todo) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Found in passing while answering spaarke-data-onboarding-r1's import-volume check (ontology-r1 Q4 list) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3935 |
+
+**Description**: `TodoGenerationService` Rule 4 ("Pending invoices") creates a `sprk_todo` titled "Invoice Pending: {name}" for every `sprk_invoice` with statecode 0 and statuscode 1. Since D-41, statuscode 1 is In Review, so every invoice under eBilling review gets a generic to-do next to the eBilling approval worklist (D-33, D-78). The `EnableEventSourcedGeneration` flag gates only Rules 1 and 3, so it does not gate Rule 4; Rule 4 also ignores the eBilling kill switch. Dedup is by title only, so two invoices with the same name share one to-do. Failure mode: duplicate work items for every In Review invoice, a silently missing one for a same-named invoice, and one to-do per row on the next run for any bulk-written In Review invoices.
+
+**Entry-points**:
+- `src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs` `ProcessPendingInvoicesAsync`, `QueryPendingInvoicesAsync`
+- `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceLifecycleService.cs` `InvoiceStatusCodes.InReview = 1`
+
+**Suggested fix**: decide with the job's owner. Either retire Rule 4 now that eBilling owns invoice review, or gate it on `Ebilling:Enabled`, assign it from the resolved approvers and dedup on the invoice id.
+
+**Estimated effort**: 1–3 hours once decided. **Blockers**: owner decision; the job's owner agrees. **Related**: D-41, D-33, D-78.
+
+---
