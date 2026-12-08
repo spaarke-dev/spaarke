@@ -760,3 +760,18 @@ Accepted: ComputedTableBaseline (InvoiceLifecycleService; its only caller is the
 - systemuser: Read + AppendTo, Deep, AppendTo only once a person lookup is mapped. businessunit and team: Read, Global.
 - BINDING for task 015: the registry refuses before the send any row whose resolved owner is outside the app user's business-unit subtree (root, Direct Messages, Secure Record). An unreadable parent is refused, so R1 cannot load under secure records.
 - A preflight checks that the default team holds Read on each R1 table.
+
+## 2026-12-08 — IP module OQ-2: rules-engine caller identity (agreed with conditions)
+
+Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public endpoint. In a request, access is the signed-in user's; in background jobs, the BFF managed identity plus a named system actor. uac-r2 agrees, with these conditions:
+- **Request path:** check the user's record access per right/family, then write app-only with RequestedBy = the user (a PersonBearingWriters entry). Batch reads (docket, impact preview) filter per right and leave unreadable rights out entirely.
+- **Background path:** follows SignalReevaluationJob/TodoGenerationService.
+  - Each creating member gets a PersonLessWriters entry; sprk_createdbyperson stays null.
+  - Owners come from RecordOwnershipResolver (a Routed entry).
+  - "Rules engine" is an actor code plus the §7.3 stamps, never a person, user or team row (the creator column confers access).
+  - Queue messages carry ids only, and the job reloads before deciding.
+  - No new privileges.
+- **IP family as a secure root:**
+  - The family plumbing lands first and is a uac-r2 review gate: sprk_ipfamily as a core root; its children in SecureChildLineage, secure-record-owner-role.json and the census ChildTables; the family stamp derived by CoreAncestorResolver.
+  - Engine outputs outside the family carry no walled content (an aggregate count at most, the owner's call).
+  - Ownership is decided at write time, never cached across a run.
