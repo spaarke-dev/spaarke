@@ -792,3 +792,18 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Reserved units are resolved by name to ids, the same as provisioning: read every unit answering each name (case- and accent-insensitive), names from the BFF's per-environment config; a rename means a config change or a refusal (known limit).
   - Inherited Delete or Share from the default team is REFUSED at every depth when the role passes privileges to members. Basic reaches rows owned by the default team.
   - If that blocks a real stamp, it is an owner escalation.
+
+## 2026-12-08: data-onboarding 014 round 2 PASS; D-ON-20 importer identity and D-ON-18 four-eyes switch (uac-r2 gate)
+
+- **014 round 2 (c57720a224): PASS.** CopyValue deep-copies exactly the types Canonical accepts. Any other derived type is refused (`row-value-unsupported`) before a target is built. Every build gets its own objects. The send guard bans Upsert calls and `UpsertRequest`, and requires every CreateRequest Target to be `CreateTargetOf(`, with no `.Target =`. Each rule has a must-fire seed. Optional nit: in ApplyDecision, store `CopyValue(value)` for derived values. The baseline stays accepted (#3934). The merge needs their owner's go and both required checks.
+- **D-ON-20, importer identity: agreed with conditions.**
+  - `sprk_stagedby` / `sprk_releasedby` / `sprk_rolledbackby`: set server-side from the resolved caller only, and field-locked.
+  - The BFF admin stage route: a record check on the batch (an internal, unflagged systemuser who is a member of the batch's owner team, checked server-side; an unknown batch gets the same answer as a denied one). It also needs the §10 and §11 answers.
+  - The person is committed before the job starts. A failed start is shown on the batch.
+  - The job gets the batch id only. It re-reads the batch's state and stamps the person from the stored `sprk_stagedby`. Self-started runs are PersonLessWriters.
+  - The BFF managed identity gets a custom role at the one job resource's scope: `jobs/start`, `jobs/read`, and executions read (stop only if needed). Contributor is refused. No secret. The grant goes through Bicep on the owner's go; agents never write it.
+- **D-ON-18, four-eyes as a switch, default ON: agreed.**
+  - A server-side, per-environment setting, read at approval time. Turning it OFF is an owner decision.
+  - ON: the approver must differ from the stored stager; an unknown stager refuses.
+  - OFF: both people are still recorded, and the Decision Record notes that four-eyes was off.
+- **The batch row:** created by the admin route, owned by the approver team through the no-core rule, with `sprk_createdbyperson`, and counted in the census.
