@@ -294,6 +294,10 @@ Also raised:
 - data-onboarding's MigrationGuard (D-240) must exclude only `sprk_source` = 4, so Engine (5) Tasks surface in the Do lane. ontology-r1 will check its PR.
 - `AssignTaskNotifier` skips only Migration, so engine-created Tasks with an assignee will send the assign email. **Owner decision (new U-21).**
 
+### 10.2 uac-r2 review of `sprk_rulesimulation` (2026-12-08) — review input
+
+Not a secure-family table, **provided** (a) `sprk_settingsversion` names only an org-level policy version (a matter-scoped version is that matter's content; the BFF refuses it; the lookup is a citation, not a filing parent) and (b) the report file omits lines for events in effectively secure matters (unknown counts as secure); counts carry them only as one unidentified aggregate, or exclude them (owner call, U-22). Owner: UserOwned via `ResolveOwnerAsync` with no parents. Writer-only in `RecordTableRules` (GenericCreateRefused; all columns but `sprk_name` writer-only). Docketing admin: org-depth Read only. No census, lineage or secure-role entries; nothing in access inheritance. Folded into tasks 303, 414 and 305 (engine-created `sprk_event` rows are Routed census children; stamps refused on the onboarding bulk path; #3907 textual merge expected).
+
 Still needed for sign-off: the owner's decision on U-06, plus ebilling-r1 (Q2, Q3, Q7 L-1, Q10 storedfile) and uac-r2 (Q10 I-6).
 
 ## 11. Questions for the ontology owner (exact wording to relay)
