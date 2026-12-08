@@ -375,7 +375,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
-## AM. Financials section control (task 200, PR #3915): MERGE PAUSED. After your merge go, two commits were added: a lint fix and a chart dark-mode fix. It needs your go again. Not deployed. Test after the dev deploy and form placement (both need your go)
+## AM. Financials section control (task 200, PR #3915, tip 2cd0c4f4a9 with the lint and chart dark-mode fixes): set to merge when CI is green (your renewed go 2026-12-08); not deployed. Test after the dev deploy and form placement (both need your go)
 
 New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
 
