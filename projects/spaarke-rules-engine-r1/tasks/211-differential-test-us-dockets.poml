@@ -35,6 +35,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 200">Scope: diff command. Add diff to Program.Run&apos;s switch in src/server/tools/Spaarke.Rules.Cli and reuse ContentTree.Load; exit codes per ExitCodes.cs.</constraint>
     <constraint source="ADR-015">Scope: the report and the repo. Historical data stays outside the repo; the report holds aggregates only and no client names, matter numbers or personal data.</constraint>
     <constraint source="project">Scope: `Spaarke.Rules.Cli`. File I/O belongs to the CLI only; the core stays pure.</constraint>
     <constraint source="project">Scope: content. Nothing is labelled `verified`; the report states the assurance tier of the compared rules.</constraint>

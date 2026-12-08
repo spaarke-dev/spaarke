@@ -4,7 +4,7 @@
     <title>Content layout and `Spaarke.Rules.Cli` (validate, analyze, golden)</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New CLI project with more than 6 steps, and tests/CI-gate behaviour (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -106,7 +106,9 @@
     <criterion testable="true">The README layout section matches the folders on disk.</criterion>
   </acceptance-criteria>
 
-  <notes>Exit codes: 0 clean, 1 errors, 2 usage. Task 201 adds `build-bundle` and task 211 adds `diff` to this CLI.</notes>
+  <notes>Exit codes: 0 clean, 1 errors, 2 usage. Task 201 adds `build-bundle` and task 211 adds `diff` to this CLI.
+    Done 2026-12-08: validate, analyze (SA1xx + SA2xx, --with-validator folding) and golden (date + fact suites) in src/server/tools/Spaarke.Rules.Cli; 77 tests in tests/unit/Spaarke.Rules.Cli.Tests; seed catalog/GENERIC.json, area folders and the README "Layout and the CLI" section. Deviations, hand-offs and owner questions: notes/task-200-content-cli.md. Ajv is left to CI task 202. Adversarial review launch was refused at the agent cap; self-review done, the wave review is owed.
+    rework: fix-round-1 task 200</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

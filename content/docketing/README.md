@@ -18,9 +18,44 @@ The official docketing rule library, kept as canonical JSON in this repository s
 | `releases/{release}/` | Built release bundles: `manifest.json`, `bundle.json`, `RELEASE-NOTES.md` | built by the CLI | 212 onward |
 | `drafts/` | Machine-assembled drafts not yet in `rules/`: `spike/` (migration spike), `{JUR}/` (full migration), `_deferred/` (areas awaiting an owner decision) | as for `rules/` | 004, 203 |
 | `migration/reports/` | Migration reports — aggregates, codes and ids only, never a raw legacy row | — | 003–006, 203 |
-| `settings/` | Default settings files (seeded into environments) | `schema/settings.schema.json` (303) | 303 |
+| `settings/` | Default settings files (seeded into environments); not on disk yet | `schema/settings.schema.json` (303) | 303 |
 
-Task 200 adds a layout section with the CLI commands that validate this tree.
+## Layout and the CLI
+
+The folders on disk, and which of them the content CLI (`src/server/tools/Spaarke.Rules.Cli`, task 200) reads. A test (`tests/unit/Spaarke.Rules.Cli.Tests/LayoutTests.cs`) fails when this table and the top-level folders disagree: update it when a folder is added or removed.
+
+| Path | Read by the CLI as | File location rule (error code when broken) |
+|---|---|---|
+| `schema/` | not read; the JSON Schemas are checked by Ajv in CI (see "Validating") | — |
+| `rules/{JUR}/{AREA}/*.json` | `validate` and `analyze`: one rule per file; `golden`: the facts suite evaluates every rule | exactly `rules/{JUR}/{AREA}/{file}.json` (`LAYOUT-RULE-PATH`); the seed has empty `rules/US/PAT`, `rules/US/TM` and `rules/US/DES` |
+| `catalog/{catalogId}.json` | all catalogs loaded as one release (codes are unique across files) | the file name is the `catalogId` (`LAYOUT-CATALOG-NAME`); `GENERIC.json` must exist (`LAYOUT-CATALOG-GENERIC`) |
+| `signal-map/{JUR}-{AREA}.json` | signal maps, checked against the catalogs | upper-case, hyphenated name (`LAYOUT-SIGNALMAP-NAME`) |
+| `calendars/**/*.json` | all office calendars, loaded as one set | — |
+| `parameters/*.json` | parameter sets | — |
+| `golden/` | `golden`: `date-edge-cases/case-*.json` and `facts/*.json`; per-rule cases under `golden/{JUR}/{AREA}/` are reported as not run | the date corpus and the fact fixtures must exist |
+| `releases/` | not read (built bundles, task 201 onward) | — |
+| `drafts/` | not read: drafts are not release content | — |
+| `migration/` | not read: migration reports | — |
+
+Each area has its own catalog and signal-map file (`catalog/US-PAT.json`, `signal-map/US-PAT.json`), so content tasks never edit the same file. Only `catalog/GENERIC.json` is shared: it holds the system Actions the engine emits (today `SYS.TASK.MISSED`). An area catalog must not define a code that `GENERIC.json` defines (`CATALOG-DUPLICATE-CODE`). The seed folders are empty and kept by a `.gitkeep`.
+
+### Commands
+
+```
+dotnet run --project src/server/tools/Spaarke.Rules.Cli -- validate [content-folder] [--stage load|publish] [--updatable-field path]...
+dotnet run --project src/server/tools/Spaarke.Rules.Cli -- analyze  [content-folder] [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...
+dotnet run --project src/server/tools/Spaarke.Rules.Cli -- golden   [content-folder]
+```
+
+The content folder defaults to this folder, found from `Spaarke.sln`. Findings are printed one per line as `error|warning CODE file#pointer: message`, sorted, so the same tree always gives the same bytes. **Exit codes: 0 clean (warnings allowed), 1 errors, 2 usage** (unknown command or option, bad value, no content folder).
+
+| Command | What it does |
+|---|---|
+| `validate` | Loads the whole tree as one release and validates it at the publish stage (default; `--stage load` relaxes missing reference data and citations to warnings): loaders for catalogs, parameters, signal maps and calendars, the rule validator (`RVnnn`) over every rule against that reference data, then the cross-file catalog and signal-map checks once. `--updatable-field` supplies the UpdateField allow-list (open item U-05; not decided yet). |
+| `analyze` | Static analysis over the release: the structural checks (`SA1xx`) and the deep checks (`SA2xx`), reported together in check-id order with their ids. Gap findings (`SA211`, `SA212`, `SA219`) are warnings. The signal maps are passed in. The default stage is `load`, because the IP reference lists are not published yet (`SA149` at publish). `--ip-filing-types` reads the IP filing-type export (`rows[].sprk_code`) as the filing-type list. `--with-validator` also runs the validator and folds each pair (`SA111`/`RV050`, `SA112`/`RV051`, `SA115`/`RV110`) into one line. |
+| `golden` | Runs the date golden corpus (every active scenario on `expected.computed` and `expected.rolled`; reserved, unconfirmed and phase 3 scenarios are skipped, listed and never counted as passing) and the fact fixtures (each read and evaluated under every rule trigger of the release: no throw, a valid plan, the same bytes twice). With no rules it only reads the fixtures and says so. |
+
+The JSON Schema check is not part of the CLI: the core has no schema engine (ADR-029), so CI runs Ajv over every content file (owner question Q-105-1; task 202). Task 201 adds `build-bundle` and task 211 adds `diff` to this CLI.
 
 ## Rules for every file
 

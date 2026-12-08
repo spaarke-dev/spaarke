@@ -54,7 +54,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 113 | Property, metamorphic and mutation test suites | 1 | 🔲 [open] | 107, 109 | W06a | true | opus / high | FULL | testing, unit-test | FR-03, NFR-10 | startable after deps |
 | 114 | Projected timeline and possible next steps (pure) | 1 | 🔲 [open] | 108, 109 | W06a | true | sonnet / xhigh | FULL | backend, unit-test | FR-20, FR-37 | startable after deps |
 | 115 | Signal-map resolver (pure) | 1 | ✅ [done] | 102 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-29 | startable after 102 |
-| 200 | Content layout and `Spaarke.Rules.Cli` (validate, analyze, golden) | 1 | 🔲 [open] | 105, 107 | W05b | true | sonnet / high | FULL | backend, ci-cd | FR-10 | startable after deps |
+| 200 | Content layout and `Spaarke.Rules.Cli` (validate, analyze, golden) | 1 | ✅ | 105, 107 | W05b | true | sonnet / high | FULL | backend, ci-cd | FR-10 | startable after deps |
 | 201 | Release bundle builder (deterministic, manifest, hash) | 1 | 🔲 [open] | 200 | W06a | true | sonnet / high | FULL | backend, unit-test | FR-10, FR-13 | startable after 200 |
 | 202 | Content CI workflow | 1 | 🔲 [open] | 113, 201 | W07a | true | sonnet / high | FULL | ci-cd, testing | FR-10, NFR-10 | `/conflict-check` (ci-workflows hot path) |
 | 203 | Migration tool: all jurisdictions and taxonomy mapping | 1 | 🔲 [open] | 005, 101, 102 | W04b | true | opus / high | FULL | migration, backend | FR-06, FR-11, FR-12 | U-14 scope for coverage targets |
