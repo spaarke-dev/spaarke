@@ -943,3 +943,14 @@ Task 168, owner questions Q1 and Q2 (asked 2026-10-28, explained in detail 2026-
   - Audited; editable only by an admin role (with uac-r2; any role or field-security change is the owner's).
   - Built by data onboarding in the same `Services/Signals/**` PR as the baseline mode; ontology reviews.
 - **Related owner answers the same day:** mixed-row hits are live only when the subject and at least one witness are live; rollback deletes Baselined Signals through a delete role the owner assigns; the baseline pass reports "N baselined, M will raise" and waits for a person to confirm.
+
+## D-242 — Schema approvals for data onboarding's Signals work; field-security exception for the Don't Monitor column (owner, 2026-12-08)
+
+**Decision.** The owner approved, in the ontology session:
+- `sprk_signal.sprk_resolutiontype` value **Baselined** (100000005 unless taken on dev; D-241 baseline pass);
+- three Decision-Record-only regarding lookups on `sprk_decisionrecord`: `sprk_regardingbudget`, `sprk_regardingbudgetrevision`, `sprk_regardingimportbatch` (data onboarding tasks 046 and 036a, Option B);
+- an **exception** to the standing rule "never add a field security profile to the ontology tables": the `sprk_dontmonitor` column on `sprk_budgetrevision` is field-secured like the other nine flagged tables. The exception covers that one column only.
+
+**Conditions.** Each item is applied on dev only after its data onboarding PR passes ontology review, in the order schema → roles/profiles → BFF. The repo solution XML is an export from dev after the live apply (pattern T218e, 65eb1cb2b2), never hand-written; a BFF PR that reads or writes these columns merges to master only after they are live on dev and exported. Every identity that evaluates the guard term needs Read on the field-secured column, and the evaluator refuses to run without it (a secured column reads as null, which the "ne true OR null" term would treat as not flagged, so the check fails open otherwise).
+
+**Related.** The flag goes on 10 tables: the 8 writer subjects plus budget and budgetrevision as `exists` witnesses (not memo; not billingevent, ebilling's decision). The term applies to the subject and `exists` links only, never `notExists`. Data onboarding confirmed the overall shape in its D-ON-23.
