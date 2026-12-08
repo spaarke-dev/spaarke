@@ -888,3 +888,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The base sync drops flagged users from the environment and business-unit containers, and Office edit never gives a flagged caller a container role, so a proven-fresh stamp may leave FlaggedOfficeEdit off.
   - Note added: a user flagged LATER on a stamp with the setting off can keep a secure-container role from before. So every later flag run counts as "existing environment", meaning the manual gate citing §7.7 steps 6–8.
   - #3943 is cited as the known limit until it lands.
+- **ebilling 202b (their owner adopted item 4, "close them"), 2026-12-08:** Rule 4 closes its own open to-dos once the invoice leaves In Review.
+  - Match: regarding the invoice, name BeginsWith "Invoice Pending: ", open, `sprk_createdbyperson` null (a person's to-do is never touched), with no assignee limit.
+  - Write: state only, with no ownerid, regarding or person; a PersonLess census entry.
+  - Behaviour: the `Ebilling:Enabled` gate, bounded batches, fail closed.
+  - Completed vs Cancelled is their owner's choice. One review pass at my gate.
