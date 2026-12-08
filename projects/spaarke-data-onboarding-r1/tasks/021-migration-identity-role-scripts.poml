@@ -4,7 +4,7 @@
     <title>Migration identity, application user and role scripts</title>
     <phase>1 Platform foundation</phase>
     <gate>startable after 012</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include auth: it creates a Dataverse application user for a managed identity and a security role. An over-broad privilege (bypass, global delete) is a security defect.</rigor-reason>
     <model-tier>opus</model-tier>

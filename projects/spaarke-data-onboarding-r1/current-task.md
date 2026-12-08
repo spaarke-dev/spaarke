@@ -7,10 +7,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 2 committed (012, 014, 018, 019 + review fixes) |
+| **Task** | Wave 3a: 036 blockers resolved by design (uac-r2 + ontology-r1 Option B; see 036-BLOCKED.md); 018 follow-up (BFF Reader grant, agent `fix018bff`) running; 021 BLOCKED on uac-r2 Q-021-1..7 and owner Q-021-3 |
 | **Step** | Wave 2 verified and committed; messages to uac-r2 (014 diff), field-mapping-r1 (061 visibility), ebilling-r1 (InvoiceLifecycleService baseline) |
 | **Status** | in-progress |
-| **Next Action** | Wave 3 where unblocked, code and dry runs only: 016, 021, 030, 036. 015 waits on 010 (owner); 020 waits on SQL approval. Wave 2 verification (2026-12-08): builds clean; job 149/0; Pester 26/4/22; ArchTests 3,100/0; BFF unit 60,786 pass, 10 fail = 2 `DataverseEntitySchemaTests` failing on master too (claimed by quality-alert #2060) + 8 load flakes that pass alone (233/0). 014 publish delta +57 KB. |
+| **Next Action** | When 036 and 021 report: verify, run two adversarial passes on 036 (auth) and one on 021, measure the BFF publish delta for 036, then commit. Then 016 (after 036: both touch `Spaarke.Dataverse/Onboarding/`; 016 overlaps open PRs #3907, #1507 and #3805 in the communication, notification and ebilling Signals code, so coordinate first). 030 waits on 015 (its descriptors need registry names), 015 on Q-O1, 020 on the SQL approval. Wave 2 verification (2026-12-08): builds clean; job 149/0; Pester 26/4/22; ArchTests 3,100/0; BFF unit 60,786 pass, 10 fail = 2 `DataverseEntitySchemaTests` failing on master too (claimed by quality-alert #2060) + 8 load flakes that pass alone (233/0). 014 publish delta +57 KB. |
 ### Task 014 unblocked by the owning projects (2026-12-08)
 - uac-r2 ruled, and field-mapping-r1 agreed: the existing `Seam` census disposition (no waiver) and Upsert resolved to Create or Update(storedRow) before checks. Contract **rev. 4** is pushed (bd39d8079d), and both projects were sent it.
 - **Rework list:** `tasks/014-BLOCKED.md` "RESOLVED" (items 1–7). Fold it into the Wave 2 review-fix agent, then send the code diff to uac-r2 (census and scanner) and tell field-mapping-r1 if the scanner fix exposes the writer to Task 061. When the rework is green, delete `014-BLOCKED.md`.
@@ -59,6 +59,9 @@
 - **Q-O3:** confirm secure records load later via the BFF single path.
 - **Q-O4:** confirm ontology D-240 "until release".
 - **Q-O5:** drop `sprk_externalidentifier` from R1 (recommended, ebilling agrees)? Decide before the 012 apply: its script currently adds landing columns + a second key to that table.
+- **Q-O6:** may the import report and approval Decision Record carry one aggregate count of secure items (uac-r2: never names or values)?
+- **Q-021-3:** reference taxonomy loaded by the reference-pack seeder (recommended) or by the onboarding job?
+- **Q-O7:** four-eyes: bar the operator who staged a batch from approving it (uac-r2 recommends yes)?
 - **Q-F3:** legacy matter/project/event numbers. Keep (needs a non-colliding shape or a moved seed) or platform-assigned?
 - Earlier items:
   - 054 is beyond FR-22.

@@ -250,3 +250,32 @@ ebilling's follow-up PR:
 No live gap meanwhile: the one caller is the persister, which refuses before the transaction when the owner is unresolved.
 
 **Owed:** our master PR number to ebilling-r1.
+
+## 2026-12-08 — Task 036 blocked (tasks/036-BLOCKED.md); asked ontology-r1 and uac-r2
+
+- **ontology-r1:** may `sprk_importbatch` become a Decision Record subject? That needs a new lookup column, `sprk_decisionrecord.sprk_regardingimportbatch`, and a map entry in `TodoRegardingBuilder`. Also asked: whether Signals should share the subject, and who edits the shared map.
+- **uac-r2:**
+  - who owns a Decision Record whose subject is an import batch;
+  - whether a read-only Storage Blob Data Reader grant on `onboarding-staging`, at container scope, is acceptable for the BFF identity. This fills a gap in our own plan: 036 lists "the BFF identity's read role" as a dependency on 018, and 018 never added it.
+- Approvers: a configured Dataverse team, not the SystemAdmin app role. Trigger 3 did not fire.
+
+## 2026-12-08 — uac-r2 rulings for task 036
+
+- **Approval Decision Record owner:** the approver team, through a fail-closed no-core rule in `RecordOwnershipResolver`, with the same answer on the create and existing-row paths.
+- **BFF Reader grant on `onboarding-staging`:** accepted with conditions (a)–(e).
+- **Approvers:** an owner team, with membership checked server-side on every approval.
+- Full text: `tasks/036-BLOCKED.md` "Rulings received".
+- New owner questions: Q-O6 (aggregate secure count) and Q-O7 (four-eyes).
+- The task 014 review verdict is still to come; uac-r2's independent review is running.
+
+## 2026-12-08 — ontology-r1: importbatch as Decision Record subject, Option B
+
+Accepted in principle, but the shared map cannot carry the entry: it is also `sprk_signal`'s map, and five readers `$select` all its values. We chose a Decision-Record-only map with the column on `sprk_decisionrecord` only, because task 063's signals are job envelopes, not `sprk_signal` rows.
+
+Also required:
+- the Decision Record is written last and idempotently;
+- `prvAppendTosprk_ImportBatch` goes in the ontology role and its guard;
+- the column is registered in `SecureChildLineage`;
+- schema deploys before the BFF.
+
+Who does what: we edit on our branch; ontology-r1 reviews the map, and uac-r2 reviews lineage and the owner rule. Details: `tasks/036-BLOCKED.md`.
