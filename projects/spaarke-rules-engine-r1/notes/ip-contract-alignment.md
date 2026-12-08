@@ -126,3 +126,7 @@ The IP session drafted contract 1.3.0 (IP commit e7e8591217) answering this note
 | Q-1, Q-2, Q-6/G-7 | header fixed; ownership note agreed; codes upper snake case; inferred codes APPROVED_TO_FILE, REGISTERED, MADRID_BASIC, US_PROVISIONAL_BENEFIT, TERMINAL_DISCLAIMER, FILED_TOGETHER confirmed (IP tasks 016/017 will export the lists) | 209, 110 (IpReferenceCodes) |
 
 Still open on the IP side (their owner): G-1 (unknown vs not applicable), G-5 (expiry for annuity patents), G-8 (legacy facts).
+
+## 11. Engine identity conditions (OQ-2, uac-r2, 2026-12-08)
+
+OQ-2 is agreed by the owner and unified-access-control-r2 with binding conditions (IP note `engine-identity-uac-r2-conditions-2026-12.md`, commit 9162533f56): check-then-write-app-only in the request path (user as RequestedBy, no OBO), per-right filtering on batch reads, PersonLessWriters census + RecordOwnershipResolver + ids-only queue messages in the background path, "Rules engine" as an actor code (never a principal row), no new privileges, and no walled content emitted outside its family. Folded as one constraint into tasks 401, 402, 403, 405, 407, 413, 414, 419, 601 and 603. Task 405 is unblocked on OQ-2 (its other dependencies still apply); IP task 031 must land before any engine write.
