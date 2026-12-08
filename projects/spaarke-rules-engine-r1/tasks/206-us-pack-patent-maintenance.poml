@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="IP fact contract 1.3.0">Scope: term and priority anchors. Rules read the right&apos;s own dates.earliestPriority, never family.earliestPriorityDate (a list summary). parentChain gives the procedural ancestors (rightId, filingTypeCode, officeSt3Code, filingDate) up to the root; which ancestor anchors a term (e.g. the earliest US non-provisional of a continuation chain) is computed by the rule, not by IP. Codes are upper snake case (e.g. US_PROVISIONAL_BENEFIT, TERMINAL_DISCLAIMER).</constraint>
     <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
     <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
     <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>

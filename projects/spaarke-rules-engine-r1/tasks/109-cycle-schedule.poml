@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="IP fact contract 1.3.0">Scope: renewal cycle inputs. Read the right&apos;s own renewal state: renewal.lastRecordedPeriod (highest period with a terminal outcome, incl. imported history; W3 writes lastRecordedPeriod + 1), renewal.lastPaidPeriod / lastPaidOn, renewal.openPeriodNumber (W3 refuses a new period while one is open: ip.renewal.openPeriodExists). All null when the right has no renewal row. Do not raise the next period after an ABANDON outcome unless the right status says it is still in force. Closes IP gap G-2.</constraint>
     <constraint source="task 106">Scope: renewal intents. Plans/RaiseRenewalIntent follows the W3 text in notes/ip-contract-alignment.md; IP gap G-2 (right-level last paid period) is still open, so refine the intent when the IP session answers, without changing IntentId inputs.</constraint>
     <constraint source="project">Scope: every cycle date this evaluator computes. All dates go through the task 103/104 date library (computed and rolled pair). Do not reproduce Helios defects: no unrolled date and no month-end drift.</constraint>
     <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>

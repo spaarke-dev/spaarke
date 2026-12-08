@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="IP fact contract 1.3.0">Scope: renewal decisions. Decision closures call IP W5 RecordIpRenewalDecision (contract 1.3.0 section 3.6) after writing the Decision Record entry: payload renewalId, decision PAY | ABANDON | HOLD, decisionRecordId, actorKind USER | STANDING_INSTRUCTION, actorId, reason (required for ABANDON), occurredAt; idempotencyKey = {renewalId}:{decision}:{decisionRecordId}. W5 is the only path for decision, outcome and pipeline fields; W3 refuses them. Errors: ip.renewal.notFound, ip.renewal.reasonRequired, ip.renewal.decisionClosed.</constraint>
     <constraint source="spec U-18">Ownership split with spaarke-ip-module-r1, agreed 2026-12-08 (spec.md U-18; IP note ip-ownership-split-2026-12-08.md): the PCT national-phase wizard owns its screen and Decide lane but previews and commits rights through IP tasks 036 and 037 (one duplicate check); pay-or-abandon: the engine owns the decision closure on the instruction Task and its Decision Record entry, and applies the outcome through IP write W5 RecordIpRenewalDecision (fact contract 1.3.0, IP task 064), never W3 and never sprk_iprenewal directly. Scope: this task.</constraint>
     <constraint source="ADR-050">The flows render inside the ADR-050 modal shell (header, footer, focus trap); no new wizard component is created. Scope: both flows.</constraint>
     <constraint source="project">Commit is disabled until the preview has loaded; a commit error keeps the user's selections. Scope: both flows.</constraint>

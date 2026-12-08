@@ -110,3 +110,19 @@ Observations on the IP fixtures (read only, for the IP owner): `design-hague-eu.
 - Fixtures add one non-contract key, `_fixture`, per file (documented in the README). The contract's tolerant-reader rule permits it.
 - The fixtures were generated and checked with scripts kept outside the repo (scratchpad). The checks are in the task completion report. A repo-resident fixture validator is not in the task's outputs; task 200 (`Spaarke.Rules.Cli golden`) is the natural home.
 - No live DEV, Dataverse or Azure access was used. No file in the IP worktree or under `tests/fixtures/ip-module/` was changed.
+
+## 10. Contract 1.3.0 (2026-12-08)
+
+The IP session drafted contract 1.3.0 (IP commit e7e8591217) answering this note's gaps. The rules engine session reviewed the diff and **agrees to 1.3.0**:
+
+| Gap | 1.3.0 answer | Engine task |
+|---|---|---|
+| G-2 right-level renewal state | `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber`, derived from the right's renewal rows incl. imported history; null when none | 109 |
+| G-3 procedural ancestors | `parentChain` (rightId, filingTypeCode, officeSt3Code, filingDate), data only | 206 |
+| G-6 which priority date | rules read the right's own `dates.earliestPriority`; the family field is a list summary | 206 |
+| W5 decisions | `RecordIpRenewalDecision` (section 3.6): the only path for decision, outcome and pipeline fields | 603 |
+| OQ-2 identity | owner decided: in-process seam; signed-in user in requests; BFF managed identity + system actor "Rules engine" in background jobs; wiring agreed with unified-access-control-r2 | 405 |
+| OQ-6 provider scope | "monitor only" = renewal row + due-date Task, no instruction Task | 405 |
+| Q-1, Q-2, Q-6/G-7 | header fixed; ownership note agreed; codes upper snake case; inferred codes APPROVED_TO_FILE, REGISTERED, MADRID_BASIC, US_PROVISIONAL_BENEFIT, TERMINAL_DISCLAIMER, FILED_TOGETHER confirmed (IP tasks 016/017 will export the lists) | 209, 110 (IpReferenceCodes) |
+
+Still open on the IP side (their owner): G-1 (unknown vs not applicable), G-5 (expiry for annuity patents), G-8 (legacy facts).
