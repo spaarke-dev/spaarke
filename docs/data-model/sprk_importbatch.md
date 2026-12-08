@@ -26,7 +26,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | Customer Id | `sprk_customerid` | Text (8) | BFF at creation | The customerId (`docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md`). |
 | Source System | `sprk_sourcesystem` | Text (50) | BFF at creation | Short code of the source system; same meaning as the landing column of the same name. |
 | Batch Kind | `sprk_batchkind` | Choice (local) | BFF at creation | 100000000 Pre-load, 100000001 Main, 100000002 Delta, 100000003 Correction. |
-| Batch Status | `sprk_batchstatus` | Choice (local) | BFF (approve, release, rollback) and job (stage, validate, load, verify, fail) | 100000000 Draft, 100000001 Staged, 100000002 Validated, 100000003 Approved, 100000004 Loading, 100000005 Loaded, 100000006 Verified, 100000007 Released, 100000008 Failed, 100000009 Rolled back. See [Status transitions](#status-transitions). |
+| Batch Status | `sprk_batchstatus` | Choice (local) | BFF (approve, release, rollback) and job (stage, validate, load, verify, fail) | 100000000 Draft, 100000001 Staged, 100000002 Validated, 100000003 Approved, 100000004 Loading, 100000005 Loaded, 100000006 Verified, 100000007 Released, 100000008 Failed, 100000009 Rolled back, 100000010 Baselining (appended by D-ON-23; the first ten never change). See [Status transitions](#status-transitions). |
 | Status Changed On | `sprk_statuschangedon` | Date and time (user local) | Whoever writes the status | When `sprk_batchstatus` last changed. Written in the same update as the status. |
 | Failure Code | `sprk_failurecode` | Text (100) | Job | Stable failure code of a Failed batch (ADR-019). A code, never a message. |
 | Cutover Date | `sprk_cutoverdate` | Date only | BFF | The customer's planned cutover date. |
@@ -43,12 +43,25 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | Crosswalk Open Uncovered | `sprk_crosswalkopenuncovered` | Whole number | Job at validate | Open docket rows that are not Confirmed or Custom. Null means the batch has no docket rows. Above 0 blocks Validated on a Main or Delta batch (FR-22, NFR-11). |
 | Table Counts | `sprk_tablecounts` | Multiline text (100,000) | Job | JSON per table: in, rejected, created, updated. Counts only. |
 | Run Metrics | `sprk_runmetrics` | Multiline text (100,000) | Job | JSON: rows per second, 429 count, Retry-After total, DOP hint, chunk failures (NFR-09). Metrics only. |
+| Trigger Policy Request | `sprk_triggerpolicyrequest` | Multiline text (100,000) | BFF (task 048), never with a status move | The operator's preset request, as JSON (D-ON-23). Predicates and codes only. |
+| Trigger Policy | `sprk_triggerpolicy` | Multiline text (100,000) | Job at validate (task 034) | The canonical expanded per-table policy: status in, date on or after the cutoff, type in or not in. |
+| Trigger Policy Hash | `sprk_triggerpolicyhash` | Text (64) | BFF at approve (task 036c); cleared by a re-map | SHA-256 (hex) of the policy the approval covered. |
+| Flagged Row Count | `sprk_flaggedrowcount` | Whole number | Job at load (tasks 044, 037) | Rows stamped Don't Monitor. |
+| Baselined Count | `sprk_baselinedcount` | Whole number | BFF baseline pass (task 045) | N: rows the pass baselined. Cleared when a new pass starts. |
+| Will Raise Count | `sprk_willraisecount` | Whole number | BFF baseline pass (task 045) | M: rows that will raise after release. Cleared when a new pass starts. |
+| Baseline Pass Completed On | `sprk_baselinepasscompletedon` | Date and time (user local) | BFF baseline pass (task 045) | When the pass finished; empty until it has. |
+| Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser`, field-secured | BFF at batch creation (task 048) | The person who asked for the batch; the four-eyes check reads it (config `OnboardingAdminOptions.RequireFourEyes`, no column). RemoveLink. |
+| Staged By | `sprk_stagedby` | Lookup -> `systemuser`, field-secured | BFF at stage start (task 042) | The authenticated caller of the stage-start route. RemoveLink. |
+| Released By | `sprk_releasedby` | Lookup -> `systemuser`, field-secured | BFF at release (task 062) | RemoveLink. |
+| Rolled Back By | `sprk_rolledbackby` | Lookup -> `systemuser`, field-secured | BFF at rollback (task 062) | RemoveLink. |
+
+**Field security (D-ON-23).** The four person lookups are secured and use the stored-file parent's profile pair: the writer profile ("Spaarke BFF-Managed Field Writers", read, create and update) holds the BFF application user only; the reader profile ("Spaarke BFF-Managed Field Readers", read) is the approver side. The migration identity holds neither (the script refuses with `-MigrationClientId` when it does). There is no four-eyes column: four-eyes is per-environment server config.
 
 Whole-number columns have no schema default (Dataverse allows none): the BFF reads null as "not set", never as 0.
 
 ### Status transitions
 
-The forward chain is Draft -> Staged -> Validated -> Approved -> Loading -> Loaded -> Verified -> Released (FR-02). Failed and Rolled back are the two other end states. Rollback after Released needs a Decision Record entry (FR-05). Every transition is persisted (ADR-017). An illegal transition (for example Loading without Approved) is refused with a stable error code.
+The forward chain is Draft -> Staged -> Validated -> Approved -> Loading -> Loaded -> Verified -> Baselining -> Released (FR-02, D-ON-23). Failed and Rolled back are the two other end states. Rollback after Released needs a Decision Record entry (FR-05). Every transition is persisted (ADR-017). An illegal transition (for example Loading without Approved) is refused with a stable error code.
 
 **The schema does not enforce any of this.** The state machine, its exact allowed edges (which states may move to Failed or Rolled back) and its error codes are code, owned by task 036 (`Spaarke.Dataverse/Onboarding`); this page lists the values, not the edges. A form or wizard may preview a transition but never enforces it (ADR-002).
 
@@ -86,6 +99,7 @@ Every text and multiline column on this table holds **ids, codes, hashes, counts
 1. Run the script live, then run it again: the second run must report "Nothing to create or change" and exit 0.
 2. The script's own verify step reads back every column type, both choice value sets, the 0 to 7 job type options plus 8, `RemoveLink` on each new lookup, auditing, the entity set name, and (with `-IncludeStoredFile`) the five purpose values and `IsSecured` on `sprk_storedfile.sprk_importbatch`.
 3. Dry run against DEV (no write call): `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile`.
+4. **After the SpaarkeMaster export merges (D-242)**, a customer stamp imports the solution and runs `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<env>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup`: read calls only, exit 0 when every item exists as planned, exit 1 with every missing item listed, exit 2 for a conflicting one. It also checks that the four person lookups are secured with their profile rows, and (with `-MigrationClientId`) that the migration identity holds neither profile. The create path is for DEV only.
 
 ## Related
 

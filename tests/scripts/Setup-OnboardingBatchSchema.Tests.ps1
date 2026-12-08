@@ -1,35 +1,72 @@
 # tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1
 # ---------------------------------------------------------------------------
-# spaarke-data-onboarding-r1 task 011: scripts/dataverse/Setup-OnboardingBatchSchema.ps1, LIVE mode against a fake Dataverse
-# (tests/scripts/fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1, a child process, no network). They prove the final Verify step
-# really checks what the run planned:
-#   - the world as planned: Verify passes, exit 0, nothing written;
-#   - an existing lookup with the wrong delete behaviour (nothing before Verify reads it): exit 1 and the finding names the column;
-#   - a created column that reads back with the wrong type: exit 1 and the finding names the column and both types.
-# Before the fix (the script never copied Expect from the shared state, so Verify looped over nothing) the two failing worlds exited 0.
+# spaarke-data-onboarding-r1 task 011: scripts/dataverse/Setup-OnboardingBatchSchema.ps1 against a fake, stateful Dataverse
+# (tests/scripts/fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1, a child process, no network, no authentication). They prove:
+#   - the final Verify step really checks what the run planned (a wrong cascade, a wrong type after a create);
+#   - section D (task 036a), the Decision Record subject lookup;
+#   - the D-ON-23 amendment: the Baselining status, the policy / count / time columns and the four field-secured person lookups are
+#     created on the first run and nothing is left to do on the second; a dry run writes nothing; every conflicting existing item
+#     (another label at 100000010, a column of another type, a lookup to another table, a profile holding the migration identity,
+#     a processingjob person column that is missing) exits 2 before any write;
+#   - -VerifyOnly (D-242, the customer stamp after the SpaarkeMaster export): read calls only; passes on a complete world, fails loudly
+#     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL.
 #
 # Pester 3.4 under pwsh 7 (not Windows PowerShell 5.1, not Pester 6):  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1
 # ---------------------------------------------------------------------------
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:ScriptPath = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingBatchSchema.ps1'
+$script:CustomerUrl = 'https://customer1.crm.dynamics.com'
 
-function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup) {
+function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '') {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1'
-    $extra = @(if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' })
-    $raw = (& pwsh -NoProfile -File $fixture -ScriptPath $script:ScriptPath -Scenario $Scenario @extra 2>&1 | Out-String)
+    $extra = @(
+        if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' }
+        if ($DryRun) { '-DryRun' }
+        if ($VerifyOnly) { '-VerifyOnly' }
+        if ($MigrationClientId) { '-MigrationClientId' }
+        if ($Url) { '-Url'; $Url }
+    )
+    $raw = (& pwsh -NoProfile -File $fixture -ScriptPath $script:ScriptPath -Scenario $Scenario -Runs $Runs @extra 2>&1 | Out-String)
     $text = [regex]::Replace($raw, "\x1b\[[0-9;]*m", '')
     $exit = [regex]::Match($text, 'RUNNER-EXIT: (-?\d+)').Groups[1].Value
     $writes = [regex]::Match($text, 'RUNNER-NONGET: (\d+)').Groups[1].Value
     $drReads = [regex]::Match($text, 'RUNNER-DRLOOKUPREADS: (\d+)').Groups[1].Value
-    return [pscustomobject]@{ Text = $text; Exit = $exit; Writes = $writes; DecisionLookupReads = $drReads }
+    # The text of run n (the script's own output between the run markers).
+    $runText = @{}
+    foreach ($m in [regex]::Matches($text, '(?s)RUNNER-RUN-BEGIN: (\d+)(.*?)RUNNER-RUN-\1-EXIT')) { $runText[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
+    return [pscustomobject]@{ Text = $text; Exit = $exit; Writes = $writes; DecisionLookupReads = $drReads; RunText = $runText }
 }
+
+function Get-RunExit($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-EXIT: (-?\d+)").Groups[1].Value }
+function Get-RunWrites($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-NONGET: (\d+)").Groups[1].Value }
+
+$script:PersonColumns = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby')
+# name, type: what the amendment adds to sprk_importbatch (the data model: docs/data-model/sprk_importbatch.md).
+$script:AddedColumns = @(
+    @('sprk_triggerpolicyrequest', 'Memo'), @('sprk_triggerpolicy', 'Memo'), @('sprk_triggerpolicyhash', 'String'),
+    @('sprk_flaggedrowcount', 'Integer'), @('sprk_baselinedcount', 'Integer'), @('sprk_willraisecount', 'Integer'), @('sprk_baselinepasscompletedon', 'DateTime'),
+    @('sprk_createdbyperson', 'Lookup'), @('sprk_stagedby', 'Lookup'), @('sprk_releasedby', 'Lookup'), @('sprk_rolledbackby', 'Lookup')
+)
 
 Describe 'the script text' {
     $text = Get-Content -LiteralPath $script:ScriptPath -Raw
 
     It 'copies Expect from the shared state, as the sibling schema scripts do' {
         $text | Should Match '\$script:Expect\s*=\s*\$State\.Expect'
+    }
+
+    It 'declares the status labels as ONE single-line list ending in the appended Baselining (the C# enum test parses this line)' {
+        $text | Should Match "(?m)^\`$BatchStatusLabels = @\('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back', 'Baselining'\)\s*$"
+    }
+
+    It 'has no four-eyes column (four-eyes is server config, D-ON-18)' {
+        $text | Should Not Match "(?i)'sprk_\w*eyes\w*'"
+        $text | Should Not Match '(?i)Schema\s*=\s*''sprk_\w*Eyes'
+    }
+
+    It 'names the processingjob person columns it only verifies' {
+        $text | Should Match '\$JobPersonColumns = @\(''sprk_createdbyperson'', ''sprk_initiatedby''\)'
     }
 }
 
@@ -39,6 +76,7 @@ Describe 'the Verify step (LIVE run against the fake Dataverse)' {
         $r.Exit | Should Be '0'
         $r.Writes | Should Be '0'
         $r.Text | Should Match 'all columns, options, lookups and field security read back as planned'
+        $r.Text | Should Match 'Nothing to create or change'
     }
 
     It 'fails (exit 1) when an existing lookup has the wrong delete behaviour' {
@@ -86,5 +124,281 @@ Describe 'section D: the Decision Record subject lookup (-IncludeDecisionRecordL
         $text = Get-Content -LiteralPath $script:ScriptPath -Raw
         $text | Should Match "Delete = 'RemoveLink'; Archive = 'RemoveLink'"
         $text | Should Match "-RelSchema 'sprk_decisionrecord_regimportbatch' -Target \`$Batch"
+    }
+}
+
+# spaarke-data-onboarding-r1 task 011, D-ON-23 amendment. The Legacy world is the batch table as the script created it BEFORE the
+# amendment: ten statuses, none of the new columns, none of the person lookups.
+Describe 'D-ON-23 amendment: a live run on the pre-amendment world, twice' {
+    $r = Invoke-AgainstFake 'Legacy' -Runs 2
+    $first = $r.RunText[1]
+    $second = $r.RunText[2]
+
+    It 'the first run succeeds and writes' {
+        Get-RunExit $r 1 | Should Be '0'
+        [int](Get-RunWrites $r 1) | Should BeGreaterThan 0
+    }
+
+    It 'the second run exits 0, writes nothing and reports nothing to do' {
+        Get-RunExit $r 2 | Should Be '0'
+        Get-RunWrites $r 2 | Should Be '0'
+        $second | Should Match 'Nothing to create or change'
+        $second | Should Match 'Summary: created 0, changed 0'
+        $second | Should Match 'nothing changed - no publish'
+    }
+
+    It 'inserts Baselining 100000010 as one option insert, and 100000000 to 100000009 are unchanged' {
+        $first | Should Match "INSERTED option 100000010 'Baselining' on sprk_importbatch\.sprk_batchstatus"
+        $second | Should Match "skipped\s+sprk_batchstatus \(exists, choice with 11 options\)"
+        ([regex]::Matches($r.Text, 'RUNNER-WRITE: POST .*InsertOptionValue')).Count | Should Be 0   # the last run (the second) wrote nothing
+        $statuses = @([regex]::Matches($r.Text, 'RUNNER-STATUS: (\d+=[^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        ($statuses -join ',') | Should Be '100000000=Draft,100000001=Staged,100000002=Validated,100000003=Approved,100000004=Loading,100000005=Loaded,100000006=Verified,100000007=Released,100000008=Failed,100000009=Rolled back,100000010=Baselining'
+    }
+
+    foreach ($c in $script:AddedColumns) {
+        It "creates $($c[0]) as $($c[1])" {
+            $first | Should Match "CREATED\s+$($c[0]) \($($c[1])"
+            $r.Text | Should Match "RUNNER-ATTR: sprk_importbatch\.$($c[0]) $($c[1])"
+        }
+    }
+
+    It 'creates the four person lookups to systemuser with RemoveLink, field-secured, in the first run' {
+        foreach ($p in $script:PersonColumns) {
+            $first | Should Match "CREATED\s+$p \(Lookup -> systemuser\)"
+            $first | Should Match "DONE\s+secured sprk_importbatch\.$p"
+            $r.Text | Should Match "RUNNER-ATTR: sprk_importbatch\.$p Lookup secured"
+        }
+    }
+
+    It 'grants the writer profile read/create/update and the reader profile read, on each person lookup and nowhere else' {
+        foreach ($p in $script:PersonColumns) {
+            $r.Text | Should Match "RUNNER-PERM: Spaarke BFF-Managed Field Writers sprk_importbatch\.$p 4/4/4"
+            $r.Text | Should Match "RUNNER-PERM: Spaarke BFF-Managed Field Readers sprk_importbatch\.$p 4/0/0"
+        }
+        ([regex]::Matches($r.Text, 'RUNNER-PERM: ')).Count | Should Be 8
+    }
+
+    It 'creates no column for four-eyes' {
+        $r.Text | Should Not Match '(?i)RUNNER-ATTR: \S*eyes'
+    }
+
+    It 'verifies the processingjob person columns without creating them' {
+        $first | Should Match 'sprk_processingjob\.sprk_createdbyperson present \(lookup -> systemuser; verified only\)'
+        $first | Should Match 'sprk_processingjob\.sprk_initiatedby present \(lookup -> systemuser; verified only\)'
+        $first | Should Not Match 'CREATED\s+sprk_initiatedby'
+        $first | Should Not Match 'WOULD CREATE sprk_initiatedby'
+    }
+}
+
+Describe 'D-ON-23 amendment: -DryRun on the pre-amendment world' {
+    $r = Invoke-AgainstFake 'Legacy' -DryRun
+
+    It 'makes no write call and exits 0' {
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+    }
+
+    It 'lists Baselining, the policy / count / time columns, the four person lookups and their field security' {
+        $r.Text | Should Match "WOULD INSERT option 100000010 'Baselining'"
+        foreach ($c in $script:AddedColumns) { $r.Text | Should Match "WOULD CREATE $($c[0]) \($($c[1])" }
+        foreach ($p in $script:PersonColumns) {
+            $r.Text | Should Match "WOULD SECURE sprk_importbatch\.$p after it is created, then grant: Spaarke BFF-Managed Field Writers \(read=4 create=4 update=4\); Spaarke BFF-Managed Field Readers \(read=4 create=0 update=0\)"
+        }
+        $r.Text | Should Match 'dry run: created / changed are what a live run WOULD do'
+    }
+
+    It 'leaves the world as it was (ten statuses, no new column)' {
+        $r.Text | Should Not Match 'RUNNER-STATUS: 100000010'
+        $r.Text | Should Not Match 'RUNNER-ATTR: sprk_importbatch\.sprk_stagedby'
+    }
+}
+
+Describe 'D-ON-23 amendment: an existing status column with only the ten original values (all other columns present)' {
+    $r = Invoke-AgainstFake 'NoBaselining' -Runs 2
+
+    It 'inserts only the option on the first run (no column is created) and finds nothing on the second' {
+        Get-RunExit $r 1 | Should Be '0'
+        $r.RunText[1] | Should Match "INSERTED option 100000010 'Baselining'"
+        $r.RunText[1] | Should Not Match '(?-i)CREATED\s+sprk_'
+        $r.RunText[1] | Should Match 'Summary: created 1, changed 0'
+        Get-RunExit $r 2 | Should Be '0'
+        Get-RunWrites $r 2 | Should Be '0'
+        $r.RunText[2] | Should Match 'Nothing to create or change'
+    }
+}
+
+Describe 'D-ON-23 amendment: conflicts exit 2 before any write' {
+    It 'refuses 100000010 pre-seeded with another label' {
+        $r = Invoke-AgainstFake 'BaseliningTaken'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "ESCALATION: sprk_importbatch\.sprk_batchstatus value 100000010 is already taken by 'Archived', not 'Baselining'"
+    }
+
+    It 'refuses the label Baselining at another value' {
+        $r = Invoke-AgainstFake 'BaseliningElsewhere'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "already has the label 'Baselining' at value 100000011, not 100000010"
+    }
+
+    It 'refuses an existing new column of the wrong type, and changes nothing' {
+        $r = Invoke-AgainstFake 'ExistingTypeWrong'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'sprk_importbatch\.sprk_triggerpolicyhash exists as Integer, expected String'
+    }
+
+    It 'refuses an existing person lookup that targets another table' {
+        $r = Invoke-AgainstFake 'PersonWrongTarget'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "sprk_importbatch\.sprk_stagedby is a lookup to 'contact', expected systemuser"
+    }
+
+    It 'refuses a missing processingjob person column and never creates it' {
+        $r = Invoke-AgainstFake 'JobPersonMissing'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'sprk_processingjob\.sprk_initiatedby does not exist'
+        $r.Text | Should Match 'this script never creates it'
+    }
+
+    It 'refuses a processingjob person column of the wrong type' {
+        $r = Invoke-AgainstFake 'JobPersonWrongType'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'sprk_processingjob\.sprk_createdbyperson exists as String, expected a lookup to systemuser'
+    }
+
+    It 'refuses a permission row that differs from the plan, and does not change it' {
+        $r = Invoke-AgainstFake 'WrongPermission'
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'Spaarke BFF-Managed Field Readers on sprk_importbatch\.sprk_releasedby is read=4 create=4 update=4; expected read=4 create=0 update=0'
+    }
+
+    It 'refuses when the migration identity is a member of the writer profile' {
+        $r = Invoke-AgainstFake 'MigrationOnWriter' -MigrationClientId
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "the migration identity \('Spaarke Migration'.*\) is a member of 'Spaarke BFF-Managed Field Writers'"
+    }
+
+    It 'refuses when the migration identity is a member of the reader profile' {
+        $r = Invoke-AgainstFake 'MigrationOnReader' -MigrationClientId
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "the migration identity \('Spaarke Migration'.*\) is a member of 'Spaarke BFF-Managed Field Readers'"
+    }
+
+    It 'does not refuse when the migration identity holds neither profile (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -MigrationClientId
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+    }
+}
+
+Describe 'D-ON-23 amendment: a live run completes an existing person lookup that is not secured or not granted' {
+    It 'secures an unsecured person lookup and grants both profiles' {
+        $r = Invoke-AgainstFake 'UnsecuredPerson'
+        $r.Exit | Should Be '0'
+        $r.Text | Should Match 'DONE\s+secured sprk_importbatch\.sprk_stagedby'
+        $r.Text | Should Match 'RUNNER-ATTR: sprk_importbatch\.sprk_stagedby Lookup secured'
+        $r.Text | Should Match 'RUNNER-PERM: Spaarke BFF-Managed Field Writers sprk_importbatch\.sprk_stagedby 4/4/4'
+        $r.Text | Should Match 'RUNNER-PERM: Spaarke BFF-Managed Field Readers sprk_importbatch\.sprk_stagedby 4/0/0'
+    }
+
+    It 'grants a missing writer row' {
+        $r = Invoke-AgainstFake 'MissingPermission'
+        $r.Exit | Should Be '0'
+        $r.Text | Should Match 'DONE\s+granted Spaarke BFF-Managed Field Writers on sprk_importbatch\.sprk_rolledbackby'
+        $r.Text | Should Match 'RUNNER-PERM: Spaarke BFF-Managed Field Writers sprk_importbatch\.sprk_rolledbackby 4/4/4'
+    }
+}
+
+# D-242: after the DEV apply the SpaarkeMaster export carries everything; a customer stamp imports it and runs -VerifyOnly.
+Describe '-VerifyOnly (D-242): the customer stamp after the SpaarkeMaster export' {
+    It 'passes on a complete world: exit 0, read calls only (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -VerifyOnly
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'Mode\s+: VERIFY-ONLY'
+        $r.Text | Should Match 'VERIFY-ONLY OK: every item exists as planned'
+        $r.Text | Should Match 'Nothing to create or change'
+    }
+
+    It 'passes on a complete world in a non-DEV environment, where the create path is refused' {
+        $ok = Invoke-AgainstFake 'Ok' -VerifyOnly -Url $script:CustomerUrl
+        $ok.Exit | Should Be '0'
+        $ok.Writes | Should Be '0'
+        $live = Invoke-AgainstFake 'Ok' -Url $script:CustomerUrl
+        $live.Exit | Should Be '2'
+        $live.Writes | Should Be '0'
+        $live.Text | Should Match 'creates items only in https://spaarkedev1\.crm\.dynamics\.com'
+        $live.Text | Should Match 'Use -VerifyOnly to check another environment'
+    }
+
+    It 'fails loudly, listing every missing item, on the pre-amendment world, and creates nothing (must-fire)' {
+        $r = Invoke-AgainstFake 'Legacy' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'VERIFY-ONLY FAILED: \d+ item\(s\) are missing'
+        $r.Text | Should Match 'sprk_importbatch\.sprk_batchstatus=100000010'
+        foreach ($c in $script:AddedColumns) { $r.Text | Should Match "- sprk_importbatch\.$($c[0])\s" }
+        $r.Text | Should Not Match 'RUNNER-ATTR: sprk_importbatch\.sprk_stagedby'
+        $r.Text | Should Not Match 'VERIFY-ONLY OK'
+    }
+
+    It 'fails when one column is missing (must-fire)' {
+        $r = Invoke-AgainstFake 'MissingColumn' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'VERIFY-ONLY FAILED: 1 item\(s\)'
+        $r.Text | Should Match '- sprk_importbatch\.sprk_willraisecount'
+    }
+
+    It 'fails when only the Baselining option is missing from an existing status column (must-fire)' {
+        $r = Invoke-AgainstFake 'NoBaselining' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'VERIFY-ONLY FAILED: 1 item\(s\)'
+        $r.Text | Should Match '- sprk_importbatch\.sprk_batchstatus=100000010'
+    }
+
+    It 'fails when a person lookup is not field-secured (must-fire)' {
+        $r = Invoke-AgainstFake 'UnsecuredPerson' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match '- secure sprk_importbatch\.sprk_stagedby'
+    }
+
+    It 'fails when a profile permission row is missing (must-fire)' {
+        $r = Invoke-AgainstFake 'MissingPermission' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match '- field permission Spaarke BFF-Managed Field Writers on sprk_importbatch\.sprk_rolledbackby'
+    }
+
+    It 'still exits 2 for a conflicting item, and a missing processingjob person column' {
+        (Invoke-AgainstFake 'BaseliningTaken' -VerifyOnly).Exit | Should Be '2'
+        $j = Invoke-AgainstFake 'JobPersonMissing' -VerifyOnly
+        $j.Exit | Should Be '2'
+        $j.Writes | Should Be '0'
+    }
+
+    It 'with the Decision Record switch, reads the lookup and fails on a wrong cascade (the deep checks run, read-only)' {
+        $ok = Invoke-AgainstFake 'Ok' -VerifyOnly -IncludeDecisionRecordLookup
+        $ok.Exit | Should Be '0'
+        [int]$ok.DecisionLookupReads | Should BeGreaterThan 0
+        $bad = Invoke-AgainstFake 'BadDecisionArchive' -VerifyOnly -IncludeDecisionRecordLookup
+        $bad.Exit | Should Be '1'
+        $bad.Writes | Should Be '0'
+        $bad.Text | Should Match "sprk_decisionrecord\.sprk_regardingimportbatch cascade Archive is 'NoCascade', expected RemoveLink"
+    }
+
+    It 'declares the switch in the script text' {
+        $text = Get-Content -LiteralPath $script:ScriptPath -Raw
+        $text | Should Match '\[switch\]\$VerifyOnly'
     }
 }

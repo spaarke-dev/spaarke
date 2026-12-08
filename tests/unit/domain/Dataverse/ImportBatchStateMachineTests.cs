@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.IO;
 using System.Linq;
 using System.ServiceModel;
 using System.Threading;
@@ -92,8 +93,21 @@ public class ImportBatchStateMachineTests
     [Fact]
     public void Statuses_MatchTheSchemaChoiceValues()
     {
-        // scripts/dataverse/Setup-OnboardingBatchSchema.ps1: $BatchStatusLabels, assigned 100000000.. in label order.
-        var expected = new Dictionary<string, int>
+        // The schema script is the one source of the choice: $BatchStatusLabels in scripts/dataverse/Setup-OnboardingBatchSchema.ps1,
+        // assigned 100000000.. in label order. Parsed from the script, so the enum and the script cannot drift apart.
+        var script = File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "scripts", "dataverse", "Setup-OnboardingBatchSchema.ps1"));
+
+        StatusDifferences(script).Should().BeEmpty("the enum must carry exactly the values the schema script creates");
+    }
+
+    [Fact]
+    public void Statuses_ThePinnedValuesStillHold()
+    {
+        // Written out on purpose, apart from the script: 100000000 to 100000009 are mirrored by deployed data and never change;
+        // Baselining is appended at 100000010 (D-ON-23, task 011 amendment).
+        var script = File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "scripts", "dataverse", "Setup-OnboardingBatchSchema.ps1"));
+
+        ParseBatchStatusLabels(script).Should().BeEquivalentTo(new Dictionary<string, int>
         {
             ["Draft"] = 100000000,
             ["Staged"] = 100000001,
@@ -105,10 +119,77 @@ public class ImportBatchStateMachineTests
             ["Released"] = 100000007,
             ["Failed"] = 100000008,
             ["RolledBack"] = 100000009,
-            ["Baselining"] = 100000010, // appended by D-ON-23 (task 011 amendment); the ten above keep their values
-        };
+            ["Baselining"] = 100000010,
+        });
+    }
 
-        Enum.GetValues<ImportBatchStatus>().ToDictionary(s => s.ToString(), s => (int)s).Should().BeEquivalentTo(expected);
+    [Fact]
+    public void StatusDifferences_ReportAValueMissingFromTheScript()
+    {
+        // Must-fire control: the comparison is not vacuous. A script without Baselining, or with a value relabelled, is a difference.
+        var withoutBaselining = "$BatchStatusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back')";
+        StatusDifferences(withoutBaselining).Should().ContainSingle().Which.Should().Contain("Baselining");
+
+        var relabelled = "$BatchStatusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back', 'Baseline pass')";
+        StatusDifferences(relabelled).Should().HaveCount(2, "Baselining is missing and 'BaselinePass' is unknown to the enum");
+
+        var reordered = "$BatchStatusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Baselining', 'Released', 'Failed', 'Rolled back')";
+        StatusDifferences(reordered).Should().NotBeEmpty("an inserted label moves every later value");
+    }
+
+    [Fact]
+    public void ParseBatchStatusLabels_RefusesAScriptWithoutTheLabelList()
+    {
+        // Must-fire control: a renamed variable must break the test, never pass it with an empty list.
+        var act = () => ParseBatchStatusLabels("$SomethingElse = @('Draft')");
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    private static string[] StatusDifferences(string script)
+    {
+        var fromScript = ParseBatchStatusLabels(script);
+        var fromEnum = Enum.GetValues<ImportBatchStatus>().ToDictionary(s => s.ToString(), s => (int)s);
+        var differences = new List<string>();
+        foreach (var (name, value) in fromEnum)
+        {
+            if (!fromScript.TryGetValue(name, out var scriptValue))
+                differences.Add($"{name} ({value}) is in the enum but not in the script");
+            else if (scriptValue != value)
+                differences.Add($"{name} is {value} in the enum but {scriptValue} in the script");
+        }
+
+        differences.AddRange(fromScript.Keys.Where(k => !fromEnum.ContainsKey(k)).Select(k => $"{k} ({fromScript[k]}) is in the script but not in the enum"));
+        return differences.ToArray();
+    }
+
+    /// <summary>The script's <c>$BatchStatusLabels</c> as name (words joined in Pascal case: "Rolled back" is RolledBack) to option value (100000000 plus the label's position).</summary>
+    private static Dictionary<string, int> ParseBatchStatusLabels(string script)
+    {
+        var list = System.Text.RegularExpressions.Regex.Match(script, @"\$BatchStatusLabels\s*=\s*@\((?<labels>[^)]*)\)");
+        if (!list.Success)
+            throw new InvalidOperationException("$BatchStatusLabels was not found in the schema script.");
+
+        var labels = System.Text.RegularExpressions.Regex.Matches(list.Groups["labels"].Value, "'(?<l>[^']+)'")
+            .Select(m => string.Concat(m.Groups["l"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]) + w[1..])))
+            .ToArray();
+        if (labels.Length == 0)
+            throw new InvalidOperationException("$BatchStatusLabels holds no labels.");
+
+        return labels.Select((label, index) => (label, value: 100000000 + index)).ToDictionary(x => x.label, x => x.value);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            var git = System.IO.Path.Combine(dir, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+                return dir;
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root not found above " + AppContext.BaseDirectory);
     }
 
     [Fact]

@@ -1,16 +1,21 @@
 <#
 .SYNOPSIS
     Test fixture for tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1 (spaarke-data-onboarding-r1 task 011): runs
-    scripts/dataverse/Setup-OnboardingBatchSchema.ps1 LIVE (no -DryRun, no -IncludeStoredFile) in THIS process against a fake
-    Dataverse. No network call is made.
+    scripts/dataverse/Setup-OnboardingBatchSchema.ps1 in THIS process against a fake, STATEFUL Dataverse. No network call is made.
 
 .DESCRIPTION
     Invoke-RestMethod (and `az`, Start-Sleep) are replaced by global functions, so the module's own Invoke-Dv reaches the fake. A GET is
-    answered from a world in which the batch table, all its columns, the three lookups and the job type option 8 already exist exactly
-    as the script plans them (so the run changes nothing and reaches its Verify step). Any GET the fake does not know throws, so a new
-    read in the script fails the test loudly instead of being answered with a guess. Every non-GET is recorded.
+    answered from a world; the default world ('Ok') is the one the script plans (batch table, every column including the D-ON-23 ones,
+    the four secured person lookups with their field permissions, the job type option 8, the processingjob person columns), so the run
+    changes nothing and reaches its Verify step. Any GET the fake does not know throws, so a new read in the script fails the test
+    loudly instead of being answered with a guess.
 
-    Prints the script's output, then "RUNNER-EXIT: n", "RUNNER-NONGET: n" and one "RUNNER-WRITE: METHOD uri" line per non-GET.
+    Every non-GET is recorded AND applied to the world (an attribute create, a relationship create, an option insert, a column secure
+    (PUT) and a field permission grant), so -Runs 2 shows what a second run finds after the first one created everything.
+
+    Prints the script's output, then per run "RUNNER-RUN-n-EXIT: n code" and "RUNNER-RUN-n-NONGET: n count", then (for the last run)
+    "RUNNER-EXIT: code", "RUNNER-NONGET: count", "RUNNER-DRLOOKUPREADS: count", one "RUNNER-WRITE: METHOD uri" line per non-GET of the last
+    run, and the final world: "RUNNER-ATTR: table.column Type [secured]", "RUNNER-STATUS: value=label" and "RUNNER-PERM: profile table.column r/c/u".
 
 .PARAMETER Scenario
     Ok                    the world as planned: Verify must pass (exit 0).
@@ -20,16 +25,54 @@
                           Memo instead of a String (what a half-propagated or mis-typed create looks like). Only Verify re-checks the type.
     BadDecisionArchive    (task 036a, with -IncludeDecisionRecordLookup) sprk_decisionrecord.sprk_regardingimportbatch exists with
                           Archive NoCascade instead of RemoveLink. Only Verify reads the full cascade.
+    Legacy                the world BEFORE the D-ON-23 amendment: ten statuses (no Baselining), none of the policy / count / time columns,
+                          none of the four person lookups. A live run creates them; a second run finds nothing to do.
+    BaseliningTaken       Legacy, but 100000010 exists with another label ('Archived'): exit 2 before any write.
+    BaseliningElsewhere   Legacy, but the label 'Baselining' exists at 100000011: exit 2 before any write.
+    ExistingTypeWrong     Legacy plus sprk_triggerpolicyhash existing as an Integer: exit 2 before any write.
+    PersonWrongTarget     Ok, but sprk_stagedby is a lookup to 'contact': exit 2 before any write.
+    JobPersonMissing      Ok, but sprk_processingjob.sprk_initiatedby does not exist: exit 2 before any write (verified, never created).
+    JobPersonWrongType    Ok, but sprk_processingjob.sprk_createdbyperson is a String: exit 2 before any write.
+    UnsecuredPerson       Ok, but sprk_stagedby is not secured and has no permission rows.
+    MissingPermission     Ok, but the writer profile has no permission row on sprk_rolledbackby.
+    WrongPermission       Ok, but the reader profile holds read/create/update 4/4/4 on sprk_releasedby (expected 4/0/0): exit 2.
+    MigrationOnWriter     Ok, but the migration application user is a member of the writer profile.
+    MigrationOnReader     Ok, but the migration application user is a member of the reader profile.
+    MissingColumn         Ok, but sprk_willraisecount does not exist.
+    NoBaselining          Ok, but the status choice has only the ten original values.
 
 .PARAMETER IncludeDecisionRecordLookup
     Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
     Without it the world has no such lookup: any read of it would answer 404, and the script must not read it.
+
+.PARAMETER Runs
+    How many times the script runs in this process, against the same (mutating) world.
+
+.PARAMETER DryRun
+    Pass -DryRun to the script.
+
+.PARAMETER VerifyOnly
+    Pass -VerifyOnly to the script.
+
+.PARAMETER MigrationClientId
+    Pass -MigrationClientId to the script (the fixture's migration application user is MigrationAppId below).
+
+.PARAMETER Url
+    The -DataverseUrl passed to the script. Default: the DEV URL.
 #>
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
-    [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive')][string]$Scenario = 'Ok',
-    [switch]$IncludeDecisionRecordLookup
+    [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive', 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong',
+        'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
+        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining')][string]$Scenario = 'Ok',
+    [switch]$IncludeDecisionRecordLookup,
+    [int]$Runs = 1,
+    [switch]$DryRun,
+    [switch]$VerifyOnly,
+    [switch]$MigrationClientId,
+    [string]$Url = 'https://spaarkedev1.crm.dynamics.com'
 )
+$global:FakeScenario = $Scenario
 $global:FakeReads = [System.Collections.Generic.List[string]]::new()
 
 $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
@@ -37,14 +80,20 @@ $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
 function global:az { $global:LASTEXITCODE = 0; 'fake-token' }
 function global:Start-Sleep { }
 
+$MigrationAppId = '5b3a1f10-0000-4000-8000-0000000000aa'
+$BffAppId = '0bff0000-0000-4000-8000-000000000001'
+
 $b = 'sprk_importbatch'
 $j = 'sprk_processingjob'
+$statusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back', 'Baselining')
+$personCols = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby')
+$newCols = @('sprk_triggerpolicyrequest', 'sprk_triggerpolicy', 'sprk_triggerpolicyhash', 'sprk_flaggedrowcount', 'sprk_baselinedcount', 'sprk_willraisecount', 'sprk_baselinepasscompletedon') + $personCols
 $global:FakeAttrs = @{
     "$b.sprk_name"                      = @{ Type = 'String'; MaxLength = 200; Required = 'ApplicationRequired' }
     "$b.sprk_customerid"                = @{ Type = 'String' }
     "$b.sprk_sourcesystem"              = @{ Type = 'String' }
     "$b.sprk_batchkind"                 = @{ Type = 'Picklist'; Options = @('Pre-load', 'Main', 'Delta', 'Correction') }
-    "$b.sprk_batchstatus"               = @{ Type = 'Picklist'; Options = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back') }
+    "$b.sprk_batchstatus"               = @{ Type = 'Picklist'; Options = $statusLabels }
     "$b.sprk_statuschangedon"           = @{ Type = 'DateTime' }
     "$b.sprk_failurecode"               = @{ Type = 'String' }
     "$b.sprk_cutoverdate"               = @{ Type = 'DateTime' }
@@ -61,15 +110,71 @@ $global:FakeAttrs = @{
     "$b.sprk_crosswalkopenuncovered"    = @{ Type = 'Integer' }
     "$b.sprk_tablecounts"               = @{ Type = 'Memo' }
     "$b.sprk_runmetrics"                = @{ Type = 'Memo' }
+    "$b.sprk_triggerpolicyrequest"      = @{ Type = 'Memo' }
+    "$b.sprk_triggerpolicy"             = @{ Type = 'Memo' }
+    "$b.sprk_triggerpolicyhash"         = @{ Type = 'String' }
+    "$b.sprk_flaggedrowcount"           = @{ Type = 'Integer' }
+    "$b.sprk_baselinedcount"            = @{ Type = 'Integer' }
+    "$b.sprk_willraisecount"            = @{ Type = 'Integer' }
+    "$b.sprk_baselinepasscompletedon"   = @{ Type = 'DateTime' }
     "$j.sprk_importbatch"               = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink' }
-    "$j.sprk_jobtype"                   = @{ Type = 'Picklist'; Options = @('Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Onboarding stage') }
+    "$j.sprk_jobtype"                   = @{ Type = 'Picklist'; Base = 0; Options = @('Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Onboarding stage') }
+    "$j.sprk_createdbyperson"           = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink'; Secured = $true }
+    "$j.sprk_initiatedby"               = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
 }
+foreach ($c in $personCols) { $global:FakeAttrs["$b.$c"] = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink'; Secured = $true } }
+
+# Field security: the profile pair (uac-r2's), the BFF application user on the writer, and the permission rows of the person lookups.
+$global:FakeProfiles = @{ 'prof-reader' = 'Spaarke BFF-Managed Field Readers'; 'prof-writer' = 'Spaarke BFF-Managed Field Writers' }
+$global:FakeMembers = @{
+    'prof-writer' = @([pscustomobject]@{ systemuserid = 'u-bff'; fullname = 'Spaarke BFF'; applicationid = $BffAppId })
+    'prof-reader' = @()
+}
+$global:FakePerms = [System.Collections.Generic.List[object]]::new()
+function global:Add-FakePerm([string]$Profile, [string]$Table, [string]$Column, [int]$R, [int]$C, [int]$U) {
+    $global:FakePerms.Add([pscustomobject]@{ Profile = $Profile; Table = $Table; Column = $Column; canread = $R; cancreate = $C; canupdate = $U; fieldpermissionid = "perm-$($global:FakePerms.Count)" })
+}
+foreach ($c in $personCols) { Add-FakePerm 'prof-writer' $b $c 4 4 4; Add-FakePerm 'prof-reader' $b $c 4 0 0 }
+
 if ($Scenario -eq 'BadCascade') { $global:FakeAttrs["$b.sprk_approval"].Delete = 'Cascade' }
 if ($Scenario -eq 'WrongTypeAfterCreate') { $global:FakeAttrs.Remove("$b.sprk_failurecode") }
 if ($IncludeDecisionRecordLookup) {
     $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Archive = 'RemoveLink' }
     if ($Scenario -eq 'BadDecisionArchive') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'].Archive = 'NoCascade' }
 }
+if ($Scenario -in 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong') {
+    foreach ($c in $newCols) { $global:FakeAttrs.Remove("$b.$c") }
+    $global:FakeAttrs["$b.sprk_batchstatus"].Options = $statusLabels[0..9]
+    $global:FakePerms.Clear()
+}
+if ($Scenario -eq 'ExistingTypeWrong') { $global:FakeAttrs["$b.sprk_triggerpolicyhash"] = @{ Type = 'Integer' } }
+if ($Scenario -eq 'NoBaselining') { $global:FakeAttrs["$b.sprk_batchstatus"].Options = $statusLabels[0..9] }
+if ($Scenario -eq 'PersonWrongTarget') { $global:FakeAttrs["$b.sprk_stagedby"].Target = 'contact' }
+if ($Scenario -eq 'JobPersonMissing') { $global:FakeAttrs.Remove("$j.sprk_initiatedby") }
+if ($Scenario -eq 'JobPersonWrongType') { $global:FakeAttrs["$j.sprk_createdbyperson"] = @{ Type = 'String' } }
+if ($Scenario -eq 'UnsecuredPerson') {
+    $global:FakeAttrs["$b.sprk_stagedby"].Secured = $false
+    [void]$global:FakePerms.RemoveAll([Predicate[object]] { param($p) $p.Column -eq 'sprk_stagedby' })
+}
+if ($Scenario -eq 'MissingPermission') { [void]$global:FakePerms.RemoveAll([Predicate[object]] { param($p) $p.Column -eq 'sprk_rolledbackby' -and $p.Profile -eq 'prof-writer' }) }
+if ($Scenario -eq 'WrongPermission') {
+    foreach ($p in $global:FakePerms) { if ($p.Column -eq 'sprk_releasedby' -and $p.Profile -eq 'prof-reader') { $p.cancreate = 4; $p.canupdate = 4 } }
+}
+if ($Scenario -eq 'MigrationOnWriter') { $global:FakeMembers['prof-writer'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
+if ($Scenario -eq 'MigrationOnReader') { $global:FakeMembers['prof-reader'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
+if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraisecount") }
+
+# The picklist options as value / label pairs (a local choice numbers 100000000.. in label order; the job type is 0..).
+foreach ($k in @($global:FakeAttrs.Keys)) {
+    $a = $global:FakeAttrs[$k]
+    if ($a.Type -ne 'Picklist') { continue }
+    $base = if ($null -ne $a.Base) { [int]$a.Base } else { 100000000 }
+    $n = $base
+    $a.OptionList = [System.Collections.Generic.List[object]]::new()
+    foreach ($l in $a.Options) { $a.OptionList.Add([pscustomobject]@{ Value = $n++; Label = $l }) }
+}
+if ($Scenario -eq 'BaseliningTaken') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000010; Label = 'Archived' }) }
+if ($Scenario -eq 'BaseliningElsewhere') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000011; Label = 'Baselining' }) }
 
 function global:New-FakeLabel([string]$t) { [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = $t } } }
 function global:New-FakeNotFound {
@@ -81,16 +186,39 @@ function global:New-FakeNotFound {
 function global:Invoke-RestMethod {
     [CmdletBinding()]
     param([string]$Uri, [string]$Method = 'GET', $Headers, $Body, [string]$ContentType)
+    $p = $Uri -replace '^https://[^/]+/api/data/v9\.2/', ''
     if ($Method -ne 'GET') {
         $global:FakeWrites.Add("$Method $Uri")
-        # An accepted column create: the column now exists. In this scenario it reads back with the wrong type.
-        if ($Method -eq 'POST' -and $Uri -match "EntityDefinitions\(LogicalName='(\w+)'\)/Attributes$") {
-            $schema = [string](($Body | ConvertFrom-Json).SchemaName)
-            $global:FakeAttrs["$($Matches[1]).$($schema.ToLowerInvariant())"] = @{ Type = 'Memo' }
+        $json = if ($Body) { $Body | ConvertFrom-Json } else { $null }
+        # An accepted column create: the column now exists. In the WrongTypeAfterCreate scenario it reads back with the wrong type.
+        if ($Method -eq 'POST' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes$") {
+            $schema = [string]$json.SchemaName
+            $type = if ($global:FakeScenario -eq 'WrongTypeAfterCreate') { 'Memo' } else { [regex]::Match([string]$json.'@odata.type', '\.(\w+)AttributeMetadata$').Groups[1].Value }
+            $global:FakeAttrs["$($Matches[1]).$($schema.ToLowerInvariant())"] = @{ Type = $type }
+        }
+        # An accepted relationship create: the lookup column now exists on the referencing table.
+        elseif ($Method -eq 'POST' -and $p -eq 'RelationshipDefinitions') {
+            $global:FakeAttrs["$($json.ReferencingEntity).$(([string]$json.Lookup.SchemaName).ToLowerInvariant())"] = @{ Type = 'Lookup'; Target = $json.ReferencedEntity; Delete = $json.CascadeConfiguration.Delete }
+        }
+        # An accepted option insert on a local choice.
+        elseif ($Method -eq 'POST' -and $p -eq 'InsertOptionValue') {
+            $a = $global:FakeAttrs["$($json.EntityLogicalName).$($json.AttributeLogicalName)"]
+            if (-not $a -or -not $a.OptionList) { throw "FAKE: InsertOptionValue on a column the world does not hold as a local choice" }
+            $a.OptionList.Add([pscustomobject]@{ Value = [int]$json.Value; Label = [string]$json.Label.LocalizedLabels[0].Label })
+        }
+        # A column secured (the script GETs the lookup, sets IsSecured and PUTs it back).
+        elseif ($Method -eq 'PUT' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.LookupAttributeMetadata$") {
+            $global:FakeAttrs["$($Matches[1]).$($Matches[2])"].Secured = [bool]$json.IsSecured
+        }
+        # A field permission grant: refused (0x8004f508) unless the column is secured.
+        elseif ($Method -eq 'POST' -and $p -eq 'fieldpermissions') {
+            $a = $global:FakeAttrs["$($json.entityname).$($json.attributelogicalname)"]
+            if (-not $a -or -not $a.Secured) { throw "FAKE: 0x8004f508 $($json.entityname).$($json.attributelogicalname) is NOT secured" }
+            $prof = ([regex]::Match([string]$json.'fieldsecurityprofileid@odata.bind', '\(([\w-]+)\)')).Groups[1].Value
+            Add-FakePerm $prof $json.entityname $json.attributelogicalname $json.canread $json.cancreate $json.canupdate
         }
         return $null
     }
-    $p = $Uri -replace '^https://[^/]+/api/data/v9\.2/', ''
     $global:FakeReads.Add($p)
     $attrs = $global:FakeAttrs
 
@@ -101,12 +229,11 @@ function global:Invoke-RestMethod {
         $o = [pscustomobject]@{
             LogicalName = $c; AttributeType = $a.Type; MetadataId = "meta-$c"
             MaxLength = $a.MaxLength; RequiredLevel = [pscustomobject]@{ Value = $(if ($a.Required) { $a.Required } else { 'None' }) }
-            Targets = @($a.Target)
+            Targets = @($a.Target); IsSecured = [bool]$a.Secured
+            CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true
         }
         if ($a.Type -eq 'Picklist') {
-            $n = 100000000
-            $opts = @($a.Options | ForEach-Object { [pscustomobject]@{ Value = $n++; Label = (New-FakeLabel $_) } })
-            if ($c -eq 'sprk_jobtype') { $opts = @(0..8 | ForEach-Object { [pscustomobject]@{ Value = $_; Label = (New-FakeLabel $a.Options[$_]) } }) }
+            $opts = @($a.OptionList | ForEach-Object { [pscustomobject]@{ Value = $_.Value; Label = (New-FakeLabel $_.Label) } })
             $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ IsGlobal = $false; Options = $opts })
         }
         return $o
@@ -124,16 +251,42 @@ function global:Invoke-RestMethod {
     }
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)(\?.*)?$") {
         $t = $Matches[1]
-        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord') {
+        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'systemuser') {
             return [pscustomobject]@{ LogicalName = $t; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true }; MetadataId = "meta-$t"; EntitySetName = $(if ($t -eq 'sprk_importbatch') { 'sprk_importbatches' } else { "${t}s" }) }
         }
         New-FakeNotFound
     }
+    # Field security: the profile pair, its members and the permission rows.
+    if ($p -match "^fieldsecurityprofiles\?.*name eq '([^']+)'") {
+        $name = $Matches[1].Replace("''", "'")
+        return [pscustomobject]@{ value = @($global:FakeProfiles.Keys | Where-Object { $global:FakeProfiles[$_] -eq $name } | ForEach-Object { [pscustomobject]@{ fieldsecurityprofileid = $_; name = $global:FakeProfiles[$_] } }) }
+    }
+    if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/(systemuserprofiles_association|teamprofiles_association)') {
+        if ($Matches[2] -eq 'teamprofiles_association') { return [pscustomobject]@{ value = @() } }
+        return [pscustomobject]@{ value = @($global:FakeMembers[$Matches[1]]) }
+    }
+    if ($p -match "^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([\w-]+) and entityname eq '(\w+)' and attributelogicalname eq '(\w+)'") {
+        $prof = $Matches[1]; $t = $Matches[2]; $c = $Matches[3]
+        return [pscustomobject]@{ value = @($global:FakePerms | Where-Object { $_.Profile -eq $prof -and $_.Table -eq $t -and $_.Column -eq $c }) }
+    }
     throw "FAKE: unexpected GET $p"
 }
 
-& $ScriptPath -DataverseUrl 'https://spaarkedev1.crm.dynamics.com' -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup
+$extra = @{}
+if ($DryRun) { $extra.DryRun = $true }
+if ($VerifyOnly) { $extra.VerifyOnly = $true }
+if ($MigrationClientId) { $extra.MigrationClientId = $MigrationAppId }
+for ($run = 1; $run -le $Runs; $run++) {
+    $global:FakeWrites.Clear()
+    "RUNNER-RUN-BEGIN: $run"
+    & $ScriptPath -DataverseUrl $Url -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup @extra
+    "RUNNER-RUN-$run-EXIT: $LASTEXITCODE"
+    "RUNNER-RUN-$run-NONGET: $($global:FakeWrites.Count)"
+}
 "RUNNER-EXIT: $LASTEXITCODE"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
 "RUNNER-NONGET: $($global:FakeWrites.Count)"
 $global:FakeWrites | ForEach-Object { "RUNNER-WRITE: $_" }
+$global:FakeAttrs.Keys | Where-Object { $_ -like "$b.*" } | Sort-Object | ForEach-Object { "RUNNER-ATTR: $_ $($global:FakeAttrs[$_].Type)$(if ($global:FakeAttrs[$_].Secured) { ' secured' })" }
+@($global:FakeAttrs["$b.sprk_batchstatus"].OptionList) | Sort-Object Value | ForEach-Object { "RUNNER-STATUS: $($_.Value)=$($_.Label)" }
+$global:FakePerms | ForEach-Object { "RUNNER-PERM: $($global:FakeProfiles[$_.Profile]) $($_.Table).$($_.Column) $($_.canread)/$($_.cancreate)/$($_.canupdate)" }

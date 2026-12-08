@@ -15,8 +15,17 @@
          (docs/data-model/sprk_importbatch.md): batch kind and status choices, status-changed time, failure code, cutover date,
          extract-as-of time, mapping version, report hash, approved mapping version and report hash, approval lookup, crosswalk
          version / hash / signed hash / sign-off lookup / open-uncovered count, per-table counts and run metrics (JSON).
+         D-ON-23 (task 011 amendment): the Baselining status (100000010, APPENDED; 100000000-100000009 never change; added to an
+         existing column by an option insert, refused with exit 2 if 100000010 holds another label), the trigger policy request /
+         policy / policy hash, the flagged / baselined / will-raise counts and the baseline-pass-completed time, and the four person
+         lookups to systemuser (sprk_createdbyperson, sprk_stagedby, sprk_releasedby, sprk_rolledbackby), each field-secured: the
+         writer profile (Read, Create, Update) holds the BFF application user only, the reader profile (Read) is the approver side;
+         with -MigrationClientId the run refuses when the migration identity holds either profile. There is NO four-eyes column:
+         four-eyes is the per-environment server config OnboardingAdminOptions.RequireFourEyes.
       B  sprk_processingjob: the sprk_jobtype option 8 "Onboarding stage" (refused with exit 2 if 8 exists with another label or the
-         label exists at another value; options 0-7 are never touched) and the lookup sprk_importbatch (RemoveLink).
+         label exists at another value; options 0-7 are never touched) and the lookup sprk_importbatch (RemoveLink). The person
+         columns the stage-run creator stamps, sprk_createdbyperson and sprk_initiatedby (lookups to systemuser), are VERIFIED only:
+         they ship in SpaarkeMaster; a missing or mistyped one is refused with exit 2 and this script never creates it.
       C  sprk_storedfile (ONLY with -IncludeStoredFile; the table belongs to ebilling-r1, which agreed the change on 2026-12-07):
          the purpose value 100000004 "Import report" on the global choice sprk_storedfilepurpose (refused if taken) and the parent
          lookup sprk_importbatch (RemoveLink, same shape as sprk_procedureversion / sprk_invoice / sprk_billingexport, no relationship
@@ -50,6 +59,20 @@
 .PARAMETER DryRun
     Read-only preview: prints WOULD lines, writes nothing, publishes nothing.
 
+.PARAMETER VerifyOnly
+    The deploy pattern for an environment where SpaarkeMaster already carries these items (D-242): after the DEV apply, the solution
+    export brings sprk_importbatch, its columns, the processingjob and stored-file additions and the Decision Record lookup into
+    SpaarkeMaster, so a customer stamp imports the solution and then runs THIS switch, never the create path. Read calls only (like
+    -DryRun); checks that every item exists with the right type, choice values, lookup target and delete behaviour, that the person
+    lookups are field-secured with their profile rows, and (with -MigrationClientId) that the migration identity holds no profile.
+    Anything missing or different fails loudly: exit 1 for a missing item (every one is listed), exit 2 for a conflicting one; nothing is
+    created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup) the DEV apply used.
+    Unlike the create path, it may target a customer environment (it writes nothing): pass that environment's -DataverseUrl.
+
+.PARAMETER MigrationClientId
+    Optional. The application (client) id of the migration identity. When given, the run refuses (exit 2) if that application user is a
+    member of the field security profiles the person lookups use: the migration identity gets neither the writer nor the reader profile.
+
 .PARAMETER IncludeStoredFile
     Also run section C (sprk_storedfile). Needs ebilling-r1's agreement (given in writing 2026-12-07; see
     projects/spaarke-data-onboarding-r1/notes/coordination-log.md) and the stored-file code change in the same release.
@@ -63,10 +86,10 @@
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution the ebilling and intake schema scripts use).
 
 .PARAMETER ReaderProfileName
-    Section C. Field security profile that reads the new parent lookup. Default: uac-r2's "Spaarke BFF-Managed Field Readers".
+    Field security profile that reads the secured lookups (the person lookups, and the stored-file parent in section C). Default: uac-r2's "Spaarke BFF-Managed Field Readers".
 
 .PARAMETER WriterProfileName
-    Section C. Field security profile that creates / updates the new parent lookup. Default: uac-r2's "Spaarke BFF-Managed Field Writers".
+    Field security profile that creates / updates the secured lookups. Default: uac-r2's "Spaarke BFF-Managed Field Writers".
 
 .EXAMPLE
     pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun
@@ -76,6 +99,10 @@
 .EXAMPLE
     # Live (needs the owner's OK; run it twice - the second run must report nothing to do):
     pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile
+
+.EXAMPLE
+    # After the SpaarkeMaster export merges (customer stamps; read-only, any environment):
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<customer>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup
 
 .NOTES
     Project: spaarke-data-onboarding-r1, task 011. Structure copied from scripts/Add-ProcessingJobIntakeRunColumns.ps1,
@@ -88,8 +115,10 @@ using module ../ebilling/EbillingSchema.psm1
 param(
     [string]$DataverseUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
     [switch]$DryRun,
+    [switch]$VerifyOnly,
     [switch]$IncludeStoredFile,
     [switch]$IncludeDecisionRecordLookup,
+    [string]$MigrationClientId,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [string]$ReaderProfileName = 'Spaarke BFF-Managed Field Readers',
     [string]$WriterProfileName = 'Spaarke BFF-Managed Field Writers'
@@ -98,6 +127,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $DataverseUrl = $DataverseUrl.TrimEnd('/')
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
+# -VerifyOnly is the read-only mode: every write helper below already stops at -DryRun, so it runs the same checks as a dry run and
+# then turns anything a live run would have created or changed into a failure.
+if ($VerifyOnly) { $DryRun = [switch]$true }
 
 # ---------------------------------------------------------------------------------------------------------------
 # Constants (the column contract is fixed: tasks 034, 036-038 and 054 cite these names)
@@ -126,9 +158,25 @@ $PurposeLabel = 'Import report'
 # The four values ebilling-r1 created (verified, never changed).
 $KnownPurposes = @{ 100000000 = 'Procedure source'; 100000001 = 'Invoice PDF'; 100000002 = 'Invoice supporting file'; 100000003 = 'Export file' }
 
-# Local choices: values are assigned 100000000.. in label order by Add-LocalChoice.
+# Local choices: values are assigned 100000000.. in label order by Add-LocalChoice. The status labels are the ONE source of the choice:
+# the C# ImportBatchStatus enum is checked against this very line (ImportBatchStateMachineTests parses it), so keep it a single
+# @('...', '...') list on one line and only ever APPEND (100000000 to 100000009 are mirrored by deployed data).
 $BatchKindLabels = @('Pre-load', 'Main', 'Delta', 'Correction')
-$BatchStatusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back')
+$BatchStatusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back', 'Baselining')
+$BatchStatusColumn = 'sprk_batchstatus'
+# Baselining (D-ON-23) was appended after the first ten: an existing column gets it by an option insert (never a re-create).
+$BaseliningValue = 100000010
+$BaseliningLabel = 'Baselining'
+
+# D-ON-23 person lookups on the batch -> systemuser (RemoveLink), each field-secured: writer profile = the BFF only, reader profile = the approver side.
+$PersonLookups = @(
+    @{ Column = 'sprk_createdbyperson'; Schema = 'sprk_CreatedByPerson'; Display = 'Created By (Person)'; Description = 'The person who asked for this batch (the calling person''s systemuser, resolved server-side), because createdby is the BFF application user. The four-eyes check at approval reads it. Written only by the BFF at batch creation (task 048). Field-secured: the BFF writes, the approver side reads.' }
+    @{ Column = 'sprk_stagedby'; Schema = 'sprk_StagedBy'; Display = 'Staged By'; Description = 'The person who started staging (the stage-start route''s authenticated caller). Written only by the BFF at stage start (task 042). Field-secured: the BFF writes, the approver side reads.' }
+    @{ Column = 'sprk_releasedby'; Schema = 'sprk_ReleasedBy'; Display = 'Released By'; Description = 'The person who released the batch after confirming the baseline counts. Written only by the BFF at release (task 062). Field-secured: the BFF writes, the approver side reads.' }
+    @{ Column = 'sprk_rolledbackby'; Schema = 'sprk_RolledBackBy'; Display = 'Rolled Back By'; Description = 'The person who rolled the batch back. Written only by the BFF at rollback (task 062). Field-secured: the BFF writes, the approver side reads.' }
+)
+# Columns of sprk_processingjob the stage-run creator stamps (OnboardingStageRunCreator): they ship in SpaarkeMaster and are only VERIFIED here.
+$JobPersonColumns = @('sprk_createdbyperson', 'sprk_initiatedby')
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $DataverseUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -Entity $Batch
 $script:Created = $State.Created
@@ -240,6 +288,16 @@ function Test-ProfilePreconditions {
         foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.fullname)' - only the BFF may write these columns") }
         foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid,name").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.name)' as a member") }
     }
+    # The migration identity gets neither profile on the person lookups (D-ON-23): it must not write them, and it has no need to read them.
+    if ($MigrationClientId) {
+        foreach ($p in @(@{ Id = $script:WriterId; Name = $WriterProfileName }, @{ Id = $script:ReaderId; Name = $ReaderProfileName })) {
+            if (-not $p.Id) { continue }
+            $direct = @((Invoke-Dv "fieldsecurityprofiles($($p.Id))/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
+            foreach ($m in @($direct | Where-Object { $_.applicationid -and "$($_.applicationid)" -ieq $MigrationClientId })) {
+                $problems.Add("the migration identity ('$($m.fullname)', applicationid $MigrationClientId) is a member of '$($p.Name)': it gets neither the writer nor the reader profile")
+            }
+        }
+    }
     if ($problems.Count -gt 0) {
         throw [EscalationException]::new("Field security profile preconditions failed (nothing was written):`n    - " + ($problems -join "`n    - "))
     }
@@ -332,6 +390,23 @@ function Invoke-LookupSecurity([string]$Table, [string]$Column) {
     }
 }
 
+# One D-ON-23 person lookup on the batch (-> systemuser, RemoveLink, no Related-menu entry) and its field security. The relationship is
+# named sprk_systemuser_{table}_{column without the prefix}, as the other creator-person lookups are (Set-ChildRecordCreatorPersonSchema.ps1).
+function Add-SecuredPersonLookup($Spec) {
+    $rel = "sprk_systemuser_${Batch}_$($Spec.Column -replace '^sprk_', '')"
+    Add-Lookup -Column $Spec.Column -SchemaName $Spec.Schema -RelSchema $rel -Target 'systemuser' -Display $Spec.Display -Description $Spec.Description `
+        -DeleteBehavior 'RemoveLink' -MenuBehavior 'DoNotDisplay'
+    if (-not $DryRun) {
+        $a = $null
+        for ($i = 0; $i -lt 6 -and -not $a; $i++) {
+            $a = Get-Attr $Batch $Spec.Column 'LogicalName,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate'
+            if (-not $a) { Start-Sleep -Seconds 5 }
+        }
+        if (-not $a) { throw "$Batch.$($Spec.Column) is missing after its create." }
+    }
+    Invoke-LookupSecurity $Batch $Spec.Column
+}
+
 # Entity-scoped publish of what this run changed (never tenant-wide).
 function Publish-Changes {
     if ($DryRun) { Write-Host "  DryRun: publish skipped" -ForegroundColor Cyan; return }
@@ -349,15 +424,23 @@ function Publish-Changes {
 Write-Host ''
 Write-Host 'Onboarding batch schema - sprk_importbatch, processingjob job type + lookup, stored-file report parent (task 011)' -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-Write-Host "Mode        : $(if ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
 Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
 Write-Host ''
 
 $exit = 0
 try {
-    if ($DataverseUrl -ne $DevUrl) {
-        throw [EscalationException]::new("This script runs only against $DevUrl in R1 (project constraint); got $DataverseUrl. Nothing was changed.")
+    if ($MigrationClientId) {
+        $g = [guid]::Empty
+        if (-not [guid]::TryParse($MigrationClientId, [ref]$g) -or $g -eq [guid]::Empty) { throw [EscalationException]::new("-MigrationClientId '$MigrationClientId' is not a GUID. Nothing was changed.") }
+    }
+    if ($VerifyOnly) {
+        # Read-only: a customer stamp verifies after the SpaarkeMaster import (D-242), so any https environment is allowed.
+        if ($DataverseUrl -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*$') { throw [EscalationException]::new("-DataverseUrl '$DataverseUrl' is not an https environment URL. Nothing was changed.") }
+    }
+    elseif ($DataverseUrl -ne $DevUrl) {
+        throw [EscalationException]::new("This script creates items only in $DevUrl in R1 (project constraint); got $DataverseUrl. Use -VerifyOnly to check another environment. Nothing was changed.")
     }
 
     # --- 0. Pre-flight: every refusal that can be known before the first write ----------------------------------------------
@@ -415,10 +498,24 @@ try {
         elseif (Get-DvOrNull "RelationshipDefinitions(SchemaName='$sfRel')") {
             throw [EscalationException]::new("Relationship $sfRel already exists but $StoredFile.$Batch does not: the name is taken with another meaning. Nothing was changed.")
         }
-        Test-ProfilePreconditions
     }
 
-    # Existing batch columns of another type must stop the run before any write (Add-Column throws too, but late).
+    # The person columns the stage-run creator stamps on sprk_processingjob are SpaarkeMaster's: verified, never created here.
+    foreach ($c in $JobPersonColumns) {
+        $a = Get-Attr $Job $c
+        if (-not $a) { throw [EscalationException]::new("$Job.$c does not exist in $DataverseUrl. It ships in SpaarkeMaster (OnboardingStageRunCreator stamps it) and this script never creates it: import the solution first. Nothing was changed.") }
+        if ($a.AttributeType -ne 'Lookup') { throw [EscalationException]::new("$Job.$c exists as $($a.AttributeType), expected a lookup to systemuser. Nothing was changed.") }
+        $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Job')/Attributes(LogicalName='$c')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
+        if ($lk -and $lk.Targets -and ($lk.Targets -notcontains 'systemuser')) { throw [EscalationException]::new("$Job.$c is a lookup to '$($lk.Targets -join ',')', expected systemuser. Nothing was changed.") }
+        Write-Host "  $Job.$c present (lookup -> systemuser; verified only)"
+    }
+
+    # The writer / reader profile pair of the person lookups (and of the stored-file parent when section C is on).
+    Test-ProfilePreconditions
+
+    # Existing batch columns of another type (or a lookup to another table) must stop the run before any write (Add-Column throws too, but late).
+    $statusOptions = $null
+    $statusDecision = 'Insert'
     if ($batchEntity) {
         $planned = @{
             sprk_customerid = 'String'; sprk_sourcesystem = 'String'; sprk_batchkind = 'Picklist'; sprk_batchstatus = 'Picklist'; sprk_statuschangedon = 'DateTime'
@@ -426,13 +523,37 @@ try {
             sprk_approvedmappingversion = 'Integer'; sprk_approvedreporthash = 'String'; sprk_approval = 'Lookup'; sprk_crosswalkversion = 'Integer'
             sprk_crosswalkhash = 'String'; sprk_crosswalksignedhash = 'String'; sprk_crosswalksignoff = 'Lookup'; sprk_crosswalkopenuncovered = 'Integer'
             sprk_tablecounts = 'Memo'; sprk_runmetrics = 'Memo'
+            # D-ON-23
+            sprk_triggerpolicyrequest = 'Memo'; sprk_triggerpolicy = 'Memo'; sprk_triggerpolicyhash = 'String'
+            sprk_flaggedrowcount = 'Integer'; sprk_baselinedcount = 'Integer'; sprk_willraisecount = 'Integer'; sprk_baselinepasscompletedon = 'DateTime'
         }
+        foreach ($p in $PersonLookups) { $planned[$p.Column] = 'Lookup' }
         $problems = @()
         foreach ($c in $planned.Keys) {
             $a = Get-Attr $Batch $c
             if ($a -and $a.AttributeType -ne $planned[$c]) { $problems += "$Batch.$c exists as $($a.AttributeType), expected $($planned[$c])" }
+            if ($a -and $planned[$c] -eq 'Lookup' -and $c -in @($PersonLookups | ForEach-Object { $_.Column })) {
+                $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$c')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
+                if ($lk -and $lk.Targets -and ($lk.Targets -notcontains 'systemuser')) { $problems += "$Batch.$c is a lookup to '$($lk.Targets -join ',')', expected systemuser" }
+            }
         }
         if ($problems.Count -gt 0) { throw [EscalationException]::new("Existing columns conflict (nothing written, nothing changed):`n    - " + ($problems -join "`n    - ")) }
+
+        # The status choice of an existing column: 100000000 to 100000009 exactly as planned, 100000010 absent (inserted) or exactly Baselining.
+        $statusOptions = Get-LocalOptions $Batch $BatchStatusColumn
+        if ($statusOptions) {
+            $statusDecision = Get-OptionDecision $statusOptions $BaseliningValue $BaseliningLabel "$Batch.$BatchStatusColumn"
+            $known = @{}
+            for ($i = 0; $i -lt $BatchStatusLabels.Count; $i++) { $known[100000000 + $i] = $BatchStatusLabels[$i] }
+            foreach ($o in @($statusOptions)) {
+                if (-not $known.ContainsKey($o.Value)) { throw [EscalationException]::new("$Batch.$BatchStatusColumn has the value $($o.Value) '$($o.Label)', which this task does not know. Editing options needs an owner decision. Nothing was changed.") }
+                if ($o.Label -ne $known[$o.Value]) { throw [EscalationException]::new("$Batch.$BatchStatusColumn value $($o.Value) is '$($o.Label)', expected '$($known[$o.Value])' (the C# ImportBatchStatus mirrors these values). Nothing was changed.") }
+            }
+            foreach ($v in $known.Keys) {
+                if ($v -ne $BaseliningValue -and -not (@($statusOptions | Where-Object { $_.Value -eq $v }))) { throw [EscalationException]::new("$Batch.$BatchStatusColumn lost the value $v '$($known[$v])'. Options are never re-created by script. Nothing was changed.") }
+            }
+            Write-Host "  option $BaseliningValue '$BaseliningLabel' on $Batch.${BatchStatusColumn}: $(if ($statusDecision -eq 'Skip') { 'present' } else { 'free (will be inserted)' })"
+        }
     }
     Write-Host '  no existing item conflicts' -ForegroundColor Green
 
@@ -452,7 +573,19 @@ try {
     Add-Column 'sprk_customerid' (New-StringDef 'sprk_CustomerId' 'Customer Id' 'The customerId (8 characters; docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md). An id only. Written by the BFF at batch creation.' 8) 'String'
     Add-Column 'sprk_sourcesystem' (New-StringDef 'sprk_SourceSystem' 'Source System' 'Short code of the source system (same meaning as the sprk_sourcesystem landing column). A code only, never a customer label. Written by the BFF at batch creation.' 50) 'String'
     Add-LocalChoice -Column 'sprk_batchkind' -Schema 'sprk_BatchKind' -Display 'Batch Kind' -Description 'Pre-load (100000000), Main (100000001), Delta (100000002) or Correction (100000003). Written by the BFF at batch creation.' -Labels $BatchKindLabels
-    Add-LocalChoice -Column 'sprk_batchstatus' -Schema 'sprk_BatchStatus' -Display 'Batch Status' -Description 'Draft, Staged, Validated, Approved, Loading, Loaded, Verified, Released, Failed, Rolled back (100000000 to 100000009). Written only by the BFF and the onboarding job; illegal transitions are refused in code.' -Labels $BatchStatusLabels
+    if ($statusOptions) {
+        # The column exists (verified in the pre-flight): Add-LocalChoice would refuse the eleventh option, so Baselining is inserted on its own.
+        $script:Expect.Add(@{ Table = $Batch; Column = $BatchStatusColumn; Type = 'Picklist' })
+        if ($statusDecision -eq 'Skip') { $script:Skipped.Add("$Batch.$BatchStatusColumn"); Write-Host "  skipped  $BatchStatusColumn (exists, choice with $($BatchStatusLabels.Count) options)" -ForegroundColor Yellow }
+        else {
+            Add-OptionValue -Tally "$Batch.$BatchStatusColumn=$BaseliningValue" -Description "$BaseliningValue '$BaseliningLabel' on $Batch.$BatchStatusColumn" -Body @{
+                EntityLogicalName = $Batch; AttributeLogicalName = $BatchStatusColumn; Value = $BaseliningValue; Label = (New-Label $BaseliningLabel); SolutionUniqueName = $SolutionUniqueName
+            }
+        }
+    }
+    else {
+        Add-LocalChoice -Column $BatchStatusColumn -Schema 'sprk_BatchStatus' -Display 'Batch Status' -Description 'Draft, Staged, Validated, Approved, Loading, Loaded, Verified, Released, Failed, Rolled back (100000000 to 100000009), Baselining (100000010, appended by D-ON-23). Written only by the BFF and the onboarding job; illegal transitions are refused in code.' -Labels $BatchStatusLabels
+    }
     Add-Column 'sprk_statuschangedon' (New-DateTimeDef 'sprk_StatusChangedOn' 'Status Changed On' 'When sprk_batchstatus last changed. Written together with the status.') 'DateTime'
     Add-Column 'sprk_failurecode' (New-StringDef 'sprk_FailureCode' 'Failure Code' 'Stable failure code of a Failed batch (ADR-019); never a message or customer data. Written by the job.' 100) 'String'
     Add-Column 'sprk_cutoverdate' (New-DateOnlyDef 'sprk_CutoverDate' 'Cutover Date' 'The planned cutover date of the customer (date only). Written by the BFF.') 'DateTime'
@@ -469,6 +602,18 @@ try {
     Add-Column 'sprk_crosswalkopenuncovered' (New-WholeNumberDef 'sprk_CrosswalkOpenUncovered' 'Crosswalk Open Uncovered' 'Open docket rows that are not Confirmed or Custom, written by the job at validate; null means the batch has no docket rows. Blocks Validated when above 0 on a Main or Delta batch (FR-22, NFR-11).') 'Integer'
     Add-Column 'sprk_tablecounts' (New-MemoDef 'sprk_TableCounts' 'Table Counts' 'JSON per table of in / rejected / created / updated counts. Counts only, never row data (ADR-015). Written by the job.' 100000) 'Memo'
     Add-Column 'sprk_runmetrics' (New-MemoDef 'sprk_RunMetrics' 'Run Metrics' 'JSON of rows per second, 429 count, Retry-After total, DOP hint and chunk failures (NFR-09). Metrics only, never row data (ADR-015). Written by the job.' 100000) 'Memo'
+
+    # D-ON-23: trigger policy, counts and the baseline pass time (no four-eyes column: four-eyes is server config, OnboardingAdminOptions.RequireFourEyes).
+    Add-Column 'sprk_triggerpolicyrequest' (New-MemoDef 'sprk_TriggerPolicyRequest' 'Trigger Policy Request' 'The operator''s trigger policy request (a preset name and its parameters, as JSON). Predicates and codes only, never row data (ADR-015). Written only by the BFF (task 048), never with a status move.' 100000) 'Memo'
+    Add-Column 'sprk_triggerpolicy' (New-MemoDef 'sprk_TriggerPolicy' 'Trigger Policy' 'The canonical expanded trigger policy (JSON: per table status in, date on or after the cutoff, type in or not in). Predicates only, never row data (ADR-015). Written by the job at validate (task 034).' 100000) 'Memo'
+    Add-Column 'sprk_triggerpolicyhash' (New-StringDef 'sprk_TriggerPolicyHash' 'Trigger Policy Hash' 'SHA-256 (hex) of the canonical trigger policy the approval covered. A hash only. Written only by the BFF at approval (task 036c); cleared by a re-map.' 64) 'String'
+    Add-Column 'sprk_flaggedrowcount' (New-WholeNumberDef 'sprk_FlaggedRowCount' 'Flagged Row Count' 'Rows the load stamped Don''t Monitor (inactive historical rows). Written by the job at load (tasks 044 and 037).') 'Integer'
+    Add-Column 'sprk_baselinedcount' (New-WholeNumberDef 'sprk_BaselinedCount' 'Baselined Count' 'N: rows the baseline pass baselined. Written only by the BFF baseline pass (task 045); cleared when a new pass starts.') 'Integer'
+    Add-Column 'sprk_willraisecount' (New-WholeNumberDef 'sprk_WillRaiseCount' 'Will Raise Count' 'M: rows that will raise after release. Written only by the BFF baseline pass (task 045); cleared when a new pass starts.') 'Integer'
+    Add-Column 'sprk_baselinepasscompletedon' (New-DateTimeDef 'sprk_BaselinePassCompletedOn' 'Baseline Pass Completed On' 'When the baseline pass finished (explicit DateTimeBehavior UserLocal); empty until it has. Written only by the BFF baseline pass (task 045).') 'DateTime'
+
+    # D-ON-23: who staged, released, rolled back and created the batch. Field-secured lookups to systemuser; the BFF writes them from the authenticated caller.
+    foreach ($spec in $PersonLookups) { Add-SecuredPersonLookup $spec }
 
     # --- B. sprk_processingjob -----------------------------------------------------------------------------------------------
     Write-Section "B. $Job : option $JobTypeValue '$JobTypeLabel' and lookup $Batch (RemoveLink)"
@@ -528,13 +673,20 @@ try {
     Write-Section 'Publish'
     Publish-Changes
 
-    # --- Verify (live runs only) ---------------------------------------------------------------------------------------------------
-    if (-not $DryRun) {
+    # --- -VerifyOnly: anything a live run would have created or changed is MISSING (every one listed), and fails the run ---------------
+    if ($VerifyOnly -and ($script:Created.Count -gt 0 -or $script:Changed.Count -gt 0)) {
+        $missing = @($script:Created) + @($script:Changed)
+        throw "VERIFY-ONLY FAILED: $($missing.Count) item(s) are missing or differ from the plan (a live run would create or change them). Import the SpaarkeMaster solution that carries them, or run the create path in DEV first:`n    - $($missing -join "`n    - ")"
+    }
+
+    # --- Verify (live runs and -VerifyOnly; read calls only) --------------------------------------------------------------------
+    if (-not $DryRun -or $VerifyOnly) {
         Write-Section 'Verify'
         $bad = [System.Collections.Generic.List[string]]::new()
+        $settleTries = if ($VerifyOnly) { 1 } else { 12 }   # a live run waits for metadata to settle; a verify-only run reads what is there
         foreach ($x in $script:Expect) {
             $a = $null
-            for ($i = 0; $i -lt 12 -and -not $a; $i++) { $a = Get-Attr $x.Table $x.Column; if (-not $a) { Start-Sleep -Seconds 5 } }
+            for ($i = 0; $i -lt $settleTries -and -not $a; $i++) { $a = Get-Attr $x.Table $x.Column; if (-not $a) { Start-Sleep -Seconds 5 } }
             if (-not $a) { $bad.Add("$($x.Table).$($x.Column) missing"); continue }
             if ($a.AttributeType -ne $x.Type) { $bad.Add("$($x.Table).$($x.Column) is $($a.AttributeType), expected $($x.Type)"); continue }
             if ($x.Type -eq 'Lookup') {
@@ -571,8 +723,19 @@ try {
             $sa = Get-Attr $StoredFile $Batch 'LogicalName,IsSecured'
             if (-not $sa -or -not $sa.IsSecured) { $bad.Add("$StoredFile.$Batch is not IsSecured") }
         }
+        # D-ON-23 person lookups: secured, with the writer (read/create/update) and reader (read) permission rows.
+        foreach ($p in $PersonLookups) {
+            $pa = Get-Attr $Batch $p.Column 'LogicalName,IsSecured'
+            if (-not $pa -or -not $pa.IsSecured) { $bad.Add("$Batch.$($p.Column) is not IsSecured") }
+            foreach ($g in @(@{ Id = $script:WriterId; Name = $WriterProfileName; Write = 4 }, @{ Id = $script:ReaderId; Name = $ReaderProfileName; Write = 0 })) {
+                $perm = Get-FieldPermission $g.Id $Batch $p.Column
+                if (-not $perm) { $bad.Add("$($g.Name) has no permission row on $Batch.$($p.Column)") }
+                elseif ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) { $bad.Add("$($g.Name) on $Batch.$($p.Column) is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate), expected read=4 create=$($g.Write) update=$($g.Write)") }
+            }
+        }
         if ($bad.Count -gt 0) { throw "Verification failed:`n    - $($bad -join "`n    - ")" }
         Write-Host '  all columns, options, lookups and field security read back as planned' -ForegroundColor Green
+        if ($VerifyOnly) { Write-Host "  VERIFY-ONLY OK: every item exists as planned in $DataverseUrl" -ForegroundColor Green }
     }
 }
 catch [EscalationException] {
@@ -587,7 +750,7 @@ catch {
 }
 finally {
     Write-Host ''
-    Write-Host "Summary: created $($script:Created.Count), changed $($script:Changed.Count), skipped $($script:Skipped.Count)$(if ($DryRun) { ' (dry run: created / changed are what a live run WOULD do)' })" -ForegroundColor White
+    Write-Host "Summary: created $($script:Created.Count), changed $($script:Changed.Count), skipped $($script:Skipped.Count)$(if ($VerifyOnly) { ' (verify-only: nothing was written; created / changed are what is MISSING)' } elseif ($DryRun) { ' (dry run: created / changed are what a live run WOULD do)' })" -ForegroundColor White
     if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
 }
 exit $exit
