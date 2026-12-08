@@ -10,13 +10,14 @@
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1`. |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Project Complete in README and `projects/INDEX.md`. |
 | **Merged** | #3917 (docs), #3923 (project close-out), #3922 (close-out fixes; reopened 2026-12-08 after #3923's "fixes: #3922" body line closed it unmerged). |
-| **Open PR** | #3936 CI: NativeCreate, ThemeSwitch and solution-publish Pester suites in the Pester 5.7.1 job (owner said yes 2026-12-08; merge needs the owner's "merge when green"). Branch `ci/pester-ribbon-script-tests`, worktree `C:\tmp\fmci` (remove with `Remove-WorktreeSafe.ps1` after it merges). SpaarkePackageScope stays out (#2594). |
-| **Worktrees left** | Only `C:\tmp\fmci`. This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
+| **Open PR** | None. #3936 (CI: NativeCreate, ThemeSwitch and solution-publish Pester suites in the Pester 5.7.1 job) merged 2026-12-08 at e9e9596a66; its worktree and branch are removed. SpaarkePackageScope stays out (#2594). |
+| **Worktrees left** | None besides this one. This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
+| **Waiting on peers** | word-add-in-r1: #3879 (DI-062) PR link for review of the field-mapping side. data-onboarding-r1: task 015 diff (after its owner's WP-7 decision). |
 | **Dev state** | Candidate 66 (5e9f2c610c) LIVE + GATE PASS (uac-r2). |
 
 ## Open owner questions
 
-1. Merge #3936 when green?
+1. (Answered 2026-12-08: #3936 merged.)
 2. Go for one matter create on dev to re-time (expect PostCreate < ~1.5 s, `MakerGrantSkipped` log)?
 3. Go for the Console `sprk_spaarkeai` deploy (code-page-deploy, Deploy-SpaarkeAi.ps1; carries #3900), then browser check DI-063/064?
 4. DI-013: delete the two `scripts/backfill-multi-container-multi-index/` scripts (contradict FR-40) or keep with a warning?
