@@ -10,6 +10,7 @@
 
 ## Now — read first
 
+- **2026-12-07 data-onboarding-r1 (#3911) asked to extend `sprk_storedfile` (new parent `sprk_importbatch`, purpose Import report) and `ebilling-file-store.bicep` (container `onboarding-reports`).** Replied: acceptable with constraints (one parent lookup named after the table; register in StoredFileParentKind/ParentLookups/ContainerOf AND the reconciler or rule A deletes the rows; writes only via StoredFileService; parent Read gate; Consistency Strong; merge any lifecycle rule into the existing intake policy). They send us the PR for review. Owner informed in the closing message.
 - **ACTIVE 2026-12-06: Phase 3 of `notes/status-report-2026-12-06.md` §11 (owner "Yes, start Phase 3").**
   - 3.2 DONE: `notes/issue-triage-2026-12-06.md` (083e5c8f55, cedafe2f8b). **Owner approved the classes 2026-12-06 ("Yes, as proposed"); applied the same day** (triage note "Owner decision" section): closed #1968 #1975 #1829; #2454 #1929 #2375 → next-round; #2901 commented as a release item; defer-issues.md flipped. STILL TO DO: **FIX-R1 PR (#1957 ribbon hide, #2641 retire SpendSnapshot job + close #1923, #2274 firm-visibility columns in the app-only refusal set)**, one PR after 121's PR, via task-execute (needs a task POML or an ad-hoc fix PR; FULL; ArchTests incl. InvoiceFamilyCoreLookupWriterGuard). #1973 waits on owner yes in uac-r2 + uac-r2 confirm. ISS-009 = owner Azure check.
   - 3.4 DONE: `notes/deploy-readiness-112-136-153.md` (06ffb6aa29).
