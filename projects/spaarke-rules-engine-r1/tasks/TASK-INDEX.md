@@ -67,7 +67,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 210 | Release import, rule store adapter, compiled index (+ module/endpoint skeleton) | 1 | 🔲 [open] | 107, 201, 302 | W07a | true | sonnet / xhigh | FULL | bff-api, dataverse, di | FR-13 | `/conflict-check`; Placement Justification |
 | 211 | Differential test against historical US dockets | 1 | 🔲 [open] | 205 | blocked | true | sonnet / high | STANDARD | testing | FR-12 | **blocked**: historical dockets (U-13) |
 | 212 | First US draft release bundle (2027.Q1-draft) | 1 | 🔲 [open] | 110, 111, 202, 205, 206, 207, 208, 209 | W08b | true | sonnet / high | STANDARD | testing, ci-cd | FR-10, FR-12 | startable after deps |
-| 300 | `sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5) | 1 | 🔲 [open] | 010 | W02c | true | sonnet / high | STANDARD | dataverse, fields | FR-14 | script only; live apply in 700 |
+| 300 | `sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5) | 1 | ✅ [done] | 010 | W02c | true | sonnet / high | STANDARD | dataverse, fields | FR-14 | script only; live apply in 700 |
 | 301 | `sprk_eventtype_ref` codes, completion outcomes and catalog sync | 1 | 🔲 [open] | 102, 210, 300 | W08a | true | sonnet / high | FULL | dataverse, bff-api | FR-06, FR-15 | startable after deps |
 | 302 | Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation | 1 | 🔲 [open] | 009 | W03b | true | opus / high | FULL | dataverse, bff-api | FR-13, FR-15 | ontology sign-off (U-06) |
 | 303 | `sprk_rulesimulation` and docketing settings rows | 1 | 🔲 [open] | 009 | W03b | true | sonnet / high | STANDARD | dataverse | FR-15, FR-24, FR-26 | ontology sign-off (U-06) |

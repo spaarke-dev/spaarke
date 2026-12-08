@@ -4,7 +4,7 @@
     <title>`sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5)</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>script only; live apply in 700</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Additive schema script and doc, no code surface and no live change; STANDARD per task-create Step 3.5.5 (Dataverse schema script).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,7 +94,8 @@
     <criterion testable="true">Negative: no live environment is changed by this task.</criterion>
   </acceptance-criteria>
 
-  <notes>Live apply is task 700.</notes>
+  <notes>Live apply is task 700. Script: scripts/rules/Deploy-RulesEventSchema.ps1 (modes -PlanOnly offline, -WhatIf read-only, -Apply, -Verify). 20 columns on sprk_event, alternate key sprk_event_intentkey on sprk_intentkey, sprk_source Engine = 5 (value 4 untouched). Block id is the text column sprk_blockid (task 010, U-09). Added per coordinator: sprk_engineversion, sprk_calendarversion, sprk_familystatus (Active/Dormant/Superseded), sprk_sourcedocument (lookup to sprk_document, as sprk_ruleset), sprk_confirmationstate (Pending/Confirmed/Corrected/Auto-created/Dismissed, derived from FR-28/FR-36 gate actions; design lists no enumeration). Not added: separate date-library version, numeric extraction confidence, family sequence. Proof: tests/scripts/Deploy-RulesEventSchema.Tests.ps1 (15 pass, in-memory Dataverse, seeding proof run); no environment contacted. Task 305: register every stamp column as WriterOnlyColumns for sprk_event: sprk_rulekey, sprk_ruleversion, sprk_releaseid, sprk_contenthash, sprk_engineversion, sprk_calendarversion, sprk_sourceaction, sprk_runid, sprk_fieldprovenance, sprk_blockid, sprk_memberkey, sprk_closuregroup, sprk_familystatus, sprk_intentkey, sprk_candidateid, sprk_sourcedocument, sprk_confirmationstate (sprk_completionoutcome, sprk_intakechannel and sprk_confidenceband follow the engine and intake paths; decide there).
+  rework: none task 300</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
