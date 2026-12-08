@@ -330,8 +330,11 @@ internal sealed class EmailDraftToolHandler : IToolHandler
         try
         {
             // Entity-set resolution under the USER's token (task-009 pattern): a user for whom
-            // the communication table is invisible fails HERE, before any write is attempted.
-            var metaResponse = await _dataverse.GetAsync(
+            // the communication table is invisible fails HERE, before any write is attempted. Task 011: this call's metadata
+            // reads (this one and the write mapper's) are asked once per request (ChatToolMetadataReads); every other read,
+            // each access check and the create stay on the caller's own client.
+            var metadata = ChatToolMetadataReads.For(_dataverse, _httpContextAccessor);
+            var metaResponse = await metadata.GetAsync(
                 $"EntityDefinitions(LogicalName='{CommunicationTable}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
@@ -427,7 +430,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
 
             // Reuse the task-009 write mapper: metadata-driven lookup navigation-property
             // resolution for the regarding association, OData-annotation smuggling blocked.
-            var mapped = await DataverseWriteItemMapper.MapAsync(_dataverse, CommunicationTable, item, cancellationToken).ConfigureAwait(false);
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, CommunicationTable, item, cancellationToken).ConfigureAwait(false);
             if (mapped.ValidationError is not null)
             {
                 return LogOutcome(context, args, Error(tool, mapped.ValidationError, ToolErrorCodes.ValidationFailed, startedAt), stopwatch);

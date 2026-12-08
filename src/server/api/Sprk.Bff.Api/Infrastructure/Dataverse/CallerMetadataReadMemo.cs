@@ -130,7 +130,9 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// <c>ChildRecordEndpoints.CreateAsync</c> sets from its own request: the shared store applies to every create that goes
     /// through it, including the decision commit from the MCP complete-decision tool (via <c>DecisionRouteCores.CreateChildAsync</c>).
     /// Any create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) names none
-    /// and keeps the per-create memo.</para>
+    /// and keeps the per-create memo. bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers also open
+    /// it, through their one shared call (<c>ChatToolMetadataReads</c>), for their own table-metadata reads; they run inside the
+    /// chat request, and their <see cref="DataverseUserClient"/> takes its bearer token from that same request.</para>
     /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: this memo (one step of one create) and
     /// <see cref="CallerWhoAmIMemo"/> (the caller's <c>WhoAmI</c> per request, static over <c>HttpContext.Items</c>). Extension:
     /// this IS the extension of the memo, scoped to a request instead of a step; the WhoAmI memo holds one keyed answer per

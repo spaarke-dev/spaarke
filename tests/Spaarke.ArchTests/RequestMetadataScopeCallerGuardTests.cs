@@ -5,7 +5,10 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// ISS-010 (#3184), field-mapping-r1 review K2: <c>CallerMetadataReadMemo.RequestScope.Of(httpContext)</c> is called from exactly
-/// one production file, <c>Api/ChildRecordEndpoints.cs</c> (the child-records route's <c>CreateAsync</c>).
+/// the production files listed here: <c>Api/ChildRecordEndpoints.cs</c> (the child-records route's <c>CreateAsync</c>) and, since
+/// bff-performance-r1 task 011 (FR-07), <c>Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs</c> (the one call the
+/// <c>dataverse.*</c> chat tool handlers share: they run inside the chat request, and their <c>DataverseUserClient</c> takes its
+/// bearer token from that same request, so the request is one caller).
 /// </summary>
 /// <remarks>
 /// <para><b>Why.</b> The request-scoped table-metadata store is shared by every create of one request over one caller's
@@ -25,6 +28,11 @@ public class RequestMetadataScopeCallerGuardTests
 {
     private const string AllowedCaller = "src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs";
 
+    /// <summary>bff-performance-r1 task 011 (FR-07): the chat tool handlers' one call (see the class summary for why it is one caller).</summary>
+    private const string ChatToolsCaller = "src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs";
+
+    private static readonly string[] AllowedCallers = [AllowedCaller, ChatToolsCaller];
+
     private static readonly Regex ScopeCall = new(
         @"\bRequestScope\s*\.\s*Of\s*\(", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -34,8 +42,8 @@ public class RequestMetadataScopeCallerGuardTests
     internal static int ScopeCalls(string source) =>
         ScopeCall.Matches(SourceScan.CodeText(BlockComment.Replace(source, " ").Split('\n'))).Count;
 
-    [Fact(DisplayName = "ISS-010 K2: RequestScope.Of is called from ChildRecordEndpoints.cs and nowhere else")]
-    public void OnlyTheChildRecordsRoute_OpensARequestMetadataScope()
+    [Fact(DisplayName = "ISS-010 K2: RequestScope.Of is called from ChildRecordEndpoints.cs and ChatToolMetadataReads.cs and nowhere else")]
+    public void OnlyTheListedCallers_OpenARequestMetadataScope()
     {
         var problems = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -47,16 +55,16 @@ public class RequestMetadataScopeCallerGuardTests
                 continue;
 
             seen.Add(relative);
-            if (relative != AllowedCaller)
-                problems.Add($"{relative}: {calls} call(s) of CallerMetadataReadMemo.RequestScope.Of outside the child-records route");
+            if (!AllowedCallers.Contains(relative, StringComparer.Ordinal))
+                problems.Add($"{relative}: {calls} call(s) of CallerMetadataReadMemo.RequestScope.Of outside the listed callers");
         }
 
-        if (!seen.Contains(AllowedCaller))
-            problems.Add($"{AllowedCaller}: listed but calls RequestScope.Of nowhere: the scan lost its signal or the route no longer opts in");
+        foreach (var allowed in AllowedCallers.Where(a => !seen.Contains(a)))
+            problems.Add($"{allowed}: listed but calls RequestScope.Of nowhere: the scan lost its signal or the caller no longer opts in");
 
         Assert.True(problems.Count == 0,
-            "The request-scoped metadata store is shared across every create of one request, so only the child-records route "
-            + "(one request, one caller) may open it (ISS-010, #3184):\n" + string.Join("\n", problems));
+            "The request-scoped metadata store is shared across every read of one request, so only a listed caller "
+            + "(one request, one caller) may open it (ISS-010, #3184; bff-performance-r1 task 011):\n" + string.Join("\n", problems));
     }
 
     [Fact(DisplayName = "ISS-010 K2 guard control (must fire): a call from any other file is counted")]
