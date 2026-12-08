@@ -921,3 +921,14 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   1. The tables are UserOwned, or an org-owned table is stated as global read.
   2. The External Collaborator role (and any role 191 marks external) holds nothing on either table, with a must-fire test.
   3. The rows hold configuration only, never record content; anything else needs record-family ownership and returns to my gate.
+- **data-onboarding 036a+036b (9efde5cd1c): CHANGES REQUESTED, 2026-12-08** (Opus adversarial review; finding 1 verified by me).
+  - Fix now:
+    - (1) `sprk_importbatch` must not be a global ownership parent. It applies only to the Decision Record, stage-run and StoredFile batch lookups; on the 8 landing tables the lookup is a citation.
+    - (2) Approved → Loading requires `ApprovedFieldsMatch`; Validated → Approved requires a complete, matching approval.
+    - (3) Person columns go through a per-move allow-list, written only from the resolved caller; reserved names compared case-insensitively.
+    - (4) A reused stage run must match its person.
+    - (5) `ConfiguredOwnerTeam` refuses a Secure Record unit anywhere up the team's chain.
+    - (6) Keep the explicit root list in the agreement test.
+  - Before master: "edge ⇒ live column" enforced mechanically (deploy probe or edge held).
+  - Later: 045 baseline-pass store method; 036c unknown = denied and the batch row owner.
+  - The `AddImportBatchState` exemption is accepted until 036c.
