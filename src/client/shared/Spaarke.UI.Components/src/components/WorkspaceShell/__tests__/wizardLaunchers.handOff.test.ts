@@ -53,12 +53,13 @@ afterEach(() => {
 });
 
 describe('publishInAppWizardOpener — publish and unpublish', () => {
-  it('publishes { version: 1, open } on the window and nothing else (no token, ADR-028)', () => {
+  it('publishes { version: 1, open, isAlive } on the window and nothing else (no token, ADR-028)', () => {
     unpublish = publishInAppWizardOpener(window);
     const opener = readOpener();
     expect(unpublish).toEqual(expect.any(Function));
     expect(opener).toBeDefined();
-    expect(Object.keys(opener as object).sort()).toEqual(['open', 'version']);
+    expect(Object.keys(opener as object).sort()).toEqual(['isAlive', 'open', 'version']);
+    expect(opener?.isAlive()).toBe(true);
     expect(opener?.version).toBe(1);
     expect(Object.isFrozen(opener)).toBe(true);
   });
@@ -163,5 +164,99 @@ describe('the published opener — routing through the registered host', () => {
     host.unregister();
     host = null;
     await expect(readOpener()!.open('sprk_createeventwizard', '')).resolves.toBe('not-handled');
+  });
+});
+
+describe('a stale or dead host (review round 1, finding 7)', () => {
+  it('replaces an existing opener whose isAlive() is false', () => {
+    let firstAlive = true;
+    const firstUnpublish = publishInAppWizardOpener(window, () => firstAlive);
+    const first = readOpener();
+    // A live owner keeps the window.
+    expect(publishInAppWizardOpener(window, () => true)).toBeNull();
+    expect(readOpener()).toBe(first);
+
+    firstAlive = false; // its provider element left the document
+    unpublish = publishInAppWizardOpener(window, () => true);
+    expect(unpublish).toEqual(expect.any(Function));
+    expect(readOpener()).not.toBe(first);
+    expect(readOpener()?.isAlive()).toBe(true);
+
+    // The dead owner's own unpublish must not remove the new owner's opener.
+    const second = readOpener();
+    firstUnpublish?.();
+    expect(readOpener()).toBe(second);
+  });
+
+  it('treats an opener published without isAlive (an older bundle) as alive', () => {
+    (window as unknown as Record<string, unknown>)[IN_APP_WIZARD_OPENER_GLOBAL] = Object.freeze({
+      version: 1,
+      open: () => Promise.resolve('closed'),
+    });
+    expect(publishInAppWizardOpener(window)).toBeNull();
+  });
+
+  it('treats an opener whose isAlive throws as dead (and replaces it)', () => {
+    publishInAppWizardOpener(window, () => {
+      throw new Error('boom');
+    });
+    unpublish = publishInAppWizardOpener(window, () => true);
+    expect(unpublish).toEqual(expect.any(Function));
+  });
+
+  it('a dead host reports "not-handled" and opens nothing, even with a host registered', async () => {
+    host = fakeHost();
+    let alive = true;
+    unpublish = publishInAppWizardOpener(window, () => alive);
+    alive = false;
+    await expect(readOpener()!.open('sprk_createeventwizard', 'bffBaseUrl=x')).resolves.toBe('not-handled');
+    expect(host.requests).toHaveLength(0);
+  });
+
+  it('a launch whose host dies while the wizard is open ends "not-handled"; a host destroyed on purpose ends "closed"', async () => {
+    host = fakeHost();
+    let alive = true;
+    const unpublishOwner = publishInAppWizardOpener(window, () => alive);
+    const crashed = readOpener()!.open('sprk_createeventwizard', '');
+    await Promise.resolve();
+    alive = false; // a render crash: the host settles the launch when it unmounts
+    host.closeLast();
+    await expect(crashed).resolves.toBe('not-handled');
+
+    alive = true;
+    const destroyed = readOpener()!.open('sprk_createeventwizard', '');
+    await Promise.resolve();
+    alive = false;
+    unpublishOwner?.(); // the control's destroy: unpublish, then the host settles the launch
+    host.closeLast();
+    await expect(destroyed).resolves.toBe('closed');
+  });
+});
+
+describe('Invoice corrections stay on navigateTo (review round 1, finding 6)', () => {
+  it('reports "not-handled" for sprk_createinvoicewizard with correctionInvoiceId, and opens nothing', async () => {
+    host = fakeHost();
+    unpublish = publishInAppWizardOpener(window);
+    await expect(
+      readOpener()!.open(
+        'sprk_createinvoicewizard',
+        'correctionInvoiceId=aaaaaaaa-1111-4111-8111-111111111111&bffBaseUrl=x'
+      )
+    ).resolves.toBe('not-handled');
+    await expect(
+      readOpener()!.open('sprk_createinvoicewizard', 'entityType=sprk_matter&correctionInvoiceId=')
+    ).resolves.toBe('not-handled');
+    expect(host.requests).toHaveLength(0);
+  });
+
+  it('must not fire: a plain Invoice launch opens in-app, and correctionInvoiceId on another wizard is not special', async () => {
+    host = fakeHost();
+    unpublish = publishInAppWizardOpener(window);
+    void readOpener()!.open('sprk_createinvoicewizard', 'entityType=sprk_matter&entityId=abc');
+    await Promise.resolve();
+    host.closeLast();
+    void readOpener()!.open('sprk_createeventwizard', 'correctionInvoiceId=abc');
+    await Promise.resolve();
+    expect(host.requests.map(r => r.webresourceName)).toEqual(['sprk_createinvoicewizard', 'sprk_createeventwizard']);
   });
 });

@@ -10,6 +10,11 @@
  *   yields (no backdrop taking pointer input, inert) and returns to blocking when it settles; typed values stay;
  *   Escape never closes it. Framed (the Console's code page), nothing changes.
  *
+ * Review round 1 (2026-12-08) adds: Summarize Files' platform dialog yields like a lookup (1); a host crash is contained by
+ * the shared error boundary and its launch ends `not-handled` (2); the Report Card record pre-link (3); a record name
+ * with `&`, `=`, `%` or `+` reaches the wizard intact and cannot inject launch parameters (4); an invalid record id or
+ * type pre-links nothing (5).
+ *
  * Classification (ADR-038 §7): MAINTAIN.
  */
 import * as React from 'react';
@@ -23,6 +28,7 @@ import {
   type IPublishedInAppWizardOpener,
 } from '../../WorkspaceShell/wizardLaunchers';
 import { isFramedWindow } from '../../../utils/focusReturn';
+import { WidgetErrorBoundary } from '../../WidgetErrorBoundary/WidgetErrorBoundary';
 
 jest.mock('../../../utils/focusReturn', () => {
   const actual = jest.requireActual('../../../utils/focusReturn');
@@ -30,13 +36,14 @@ jest.mock('../../../utils/focusReturn', () => {
 });
 
 const openLookup = jest.fn();
+const openDialog = jest.fn();
 jest.mock('../../../utils/adapters/xrmDataServiceAdapter', () => ({
   createXrmDataService: () => require('../../../__mocks__/mockDataService').createMockDataService(),
 }));
 jest.mock('../../../utils/adapters/xrmNavigationServiceAdapter', () => ({
   createXrmNavigationService: () => ({
     openRecord: jest.fn(),
-    openDialog: jest.fn(),
+    openDialog: (...args: unknown[]) => openDialog(...args),
     closeDialog: jest.fn(),
     openLookup: (...args: unknown[]) => openLookup(...args),
   }),
@@ -48,11 +55,13 @@ jest.mock('../../EmailComposer/createXrmEmailComposeHandlers', () => ({
   }),
 }));
 
+let eventShouldThrow = false;
 // Create Event is a stub that renders a REAL SprkModal (as the wizard's WizardShell does) and records its props.
 const mockEventProps: { current: any } = { current: null };
 jest.mock('../../CreateEventWizard/CreateEventWizard', () => ({
   CreateEventWizard: (p: any) => {
     mockEventProps.current = p;
+    if (eventShouldThrow) throw new Error('wizard render crashed');
     return (
       <SprkModal open title="Create New Event" dismiss="explicit" uiScale={p.uiScale} onClose={p.onClose}>
         <input aria-label="Event name" defaultValue="" />
@@ -68,13 +77,46 @@ jest.mock('../../CreateEventWizard/CreateEventWizard', () => ({
   },
 }));
 
+// Summarize Files is a stub with a SprkModal and the button its "Work on Analysis" step has: navigationService.openDialog.
+jest.mock('../../SummarizeFilesWizard/SummarizeFilesDialog', () => ({
+  SummarizeFilesDialog: (p: any) => (
+    <SprkModal open title="Summarize Files" dismiss="explicit" onClose={p.onClose}>
+      <input aria-label="Notes" defaultValue="" />
+      <button
+        onClick={() =>
+          void p.navigationService.openDialog('sprk_playbooklibrary', 'documentIds=1').catch(() => undefined)
+        }
+      >
+        stub-open-dialog
+      </button>
+    </SprkModal>
+  ),
+}));
+
+// Report Card is the REAL wizard; the wrapper only records the props the host gives it.
+const mockReportCardProps: { current: any } = { current: null };
+jest.mock('../../CreateReportCardWizard/CreateReportCardWizard', () => {
+  const actual = jest.requireActual('../../CreateReportCardWizard/CreateReportCardWizard');
+  const React = require('react');
+  return {
+    ...actual,
+    CreateReportCardWizard: (p: any) => {
+      mockReportCardProps.current = p;
+      return React.createElement(actual.CreateReportCardWizard, p);
+    },
+  };
+});
+
 let navigateTo: jest.Mock;
 let unpublish: (() => void) | null = null;
 
 beforeEach(() => {
   openLookup.mockReset();
+  openDialog.mockReset();
   onLookupRecipients.mockReset();
   mockEventProps.current = null;
+  mockReportCardProps.current = null;
+  eventShouldThrow = false;
   (isFramedWindow as jest.Mock).mockImplementation(jest.requireActual('../../../utils/focusReturn').isFramedWindow);
   navigateTo = jest.fn().mockResolvedValue(undefined);
   (window as unknown as { Xrm?: unknown }).Xrm = {
@@ -277,5 +319,186 @@ describe('lookup side pane above the hosted wizard (step 4.1)', () => {
       pending.resolve([]);
       await pending.promise;
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review round 1
+// ---------------------------------------------------------------------------------------------------------------
+
+const MATTER_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
+
+/** Launch data as the ribbon (`sprk_wizard_commands.js`) builds it: each value encoded once. */
+function ribbonData(recordName: string, entityType = 'sprk_matter', entityId = MATTER_ID): string {
+  return `entityType=${entityType}&entityId=${encodeURIComponent(entityId)}&recordName=${encodeURIComponent(recordName)}&bffBaseUrl=${encodeURIComponent('https://bff.example')}`;
+}
+
+describe('Summarize Files platform dialog yields like a lookup (finding 1)', () => {
+  async function openSummarize() {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_summarizefileswizard', 'bffBaseUrl=x');
+    });
+    await screen.findByRole('dialog');
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'keep me' } });
+  }
+
+  it('in the top window, navigationService.openDialog makes the modal yield only while the dialog is open', async () => {
+    const pending = deferred<unknown>();
+    openDialog.mockReturnValue(pending.promise);
+    await openSummarize();
+    expect(backdropTakesPointer()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'stub-open-dialog' }));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveAttribute('inert'));
+    expect(backdropTakesPointer()).toBe(false);
+    expect(openDialog).toHaveBeenCalledWith('sprk_playbooklibrary', 'documentIds=1');
+
+    await act(async () => {
+      pending.resolve({ confirmed: true });
+      await pending.promise;
+    });
+    await waitFor(() => expect(screen.getByRole('dialog')).not.toHaveAttribute('inert'));
+    expect(backdropTakesPointer()).toBe(true);
+    expect(screen.getByLabelText('Notes')).toHaveValue('keep me');
+  });
+
+  it('must not fire: framed (the Console), the dialog opens above the frame and the modal keeps blocking', async () => {
+    (isFramedWindow as jest.Mock).mockReturnValue(true);
+    const pending = deferred<unknown>();
+    openDialog.mockReturnValue(pending.promise);
+    await openSummarize();
+    fireEvent.click(screen.getByRole('button', { name: 'stub-open-dialog' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(openDialog).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('inert');
+    expect(backdropTakesPointer()).toBe(true);
+    await act(async () => {
+      pending.resolve({ confirmed: false });
+      await pending.promise;
+    });
+  });
+});
+
+describe('Report Card record pre-link (finding 3)', () => {
+  it('a launch from a Matter form passes that Matter, locked, as CreateReportCardWizard/main.tsx does', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createreportcardwizard', ribbonData('Acme v. Roadrunner'));
+    });
+    await screen.findByRole('dialog');
+    expect(mockReportCardProps.current.initialAssociation).toEqual({
+      entityType: 'sprk_matter',
+      recordId: MATTER_ID,
+      recordName: 'Acme v. Roadrunner',
+    });
+    expect(mockReportCardProps.current.lockAssociation).toBe(true);
+  });
+
+  it('must not fire: a launch with no record passes no association and no lock', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createreportcardwizard', 'bffBaseUrl=x');
+    });
+    await screen.findByRole('dialog');
+    expect(mockReportCardProps.current.initialAssociation).toBeUndefined();
+    expect(mockReportCardProps.current.lockAssociation).toBe(false);
+  });
+});
+
+describe('launch values are decoded once (finding 4)', () => {
+  it.each([
+    ['an ampersand', 'Smith & Jones'],
+    ['an equals sign', 'a=b'],
+    ['a percent sign', '100% Owned'],
+    ['a plus sign', 'C++ Licensing'],
+    ['an injected parameter', 'x&entityId=bbbbbbbb-2222-4222-8222-222222222222&entityType=sprk_project'],
+  ])('a record name with %s reaches the wizard intact and the pre-link is the real record', async (_label, name) => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createeventwizard', ribbonData(name));
+    });
+    await screen.findByRole('dialog');
+    expect(mockEventProps.current.initialAssociation).toEqual({
+      entityType: 'sprk_matter',
+      recordId: MATTER_ID,
+      recordName: name,
+    });
+    expect(mockEventProps.current.lockAssociation).toBe(true);
+  });
+});
+
+describe('pre-link validation (finding 5)', () => {
+  it.each([
+    ['a record id that is not a GUID', ribbonData('N', 'sprk_matter', 'not-a-guid')],
+    ['a GUID with trailing text', ribbonData('N', 'sprk_matter', `${MATTER_ID}&x`)],
+    ['a table name with illegal characters', ribbonData('N', 'sprk_matter; drop', MATTER_ID)],
+    ['a table name that starts with a digit', ribbonData('N', '1matter', MATTER_ID)],
+  ])('%s gives no pre-link (the wizard opens unlinked)', async (_label, data) => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createeventwizard', data);
+    });
+    await screen.findByRole('dialog');
+    expect(mockEventProps.current.initialAssociation).toBeUndefined();
+    expect(mockEventProps.current.lockAssociation).toBe(false);
+  });
+
+  it('Report Card validates the same way', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createreportcardwizard', ribbonData('N', 'sprk_matter', 'zzz'));
+    });
+    await screen.findByRole('dialog');
+    expect(mockReportCardProps.current.initialAssociation).toBeUndefined();
+    expect(mockReportCardProps.current.lockAssociation).toBe(false);
+  });
+});
+
+describe('a host crash is contained (finding 2)', () => {
+  let consoleError: jest.SpyInstance;
+  beforeEach(() => {
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    consoleError.mockRestore();
+  });
+
+  it('the shared boundary shows nothing, the open launch ends "not-handled", and later launches are not "busy"', async () => {
+    // As FormWizardHostRoot composes it: opener with a liveness the boundary's onError flips, boundary with an empty fallback.
+    unpublish?.();
+    let crashed = false;
+    unpublish = publishInAppWizardOpener(window, () => !crashed);
+    const onError = jest.fn(() => {
+      crashed = true;
+    });
+    const { container } = renderWithProviders(
+      <WidgetErrorBoundary widgetType="FormWizardHost" onError={onError} fallback={() => null}>
+        {host}
+      </WidgetErrorBoundary>
+    );
+
+    eventShouldThrow = true;
+    let first: string | undefined;
+    act(() => {
+      void opener()
+        .open('sprk_createeventwizard', ribbonData('Acme'))
+        .then(status => {
+          first = status;
+        });
+    });
+    await waitFor(() => expect(first).toBeDefined());
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(first).toBe('not-handled');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(container.textContent).toBe('');
+    // The host unmounted and released its registration: the next launch is not "busy" and not swallowed.
+    eventShouldThrow = false;
+    await expect(opener().open('sprk_createtodowizard', '')).resolves.toBe('not-handled');
+    await expect(opener().open('sprk_createeventwizard', '')).resolves.toBe('not-handled');
+    expect(navigateTo).not.toHaveBeenCalled();
   });
 });

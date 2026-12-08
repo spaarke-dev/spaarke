@@ -47,9 +47,10 @@
  *   - Record pre-link: a launch from a record carries `entityType` / `entityId` / `recordName` in its data. Each
  *     wizard gets the association its code page `main.tsx` builds from them (`launchPrelink` below), so Event Details
  *     shows the Matter pre-selected and locked. Console launches carry no record, so nothing changes there.
- *   - Lookup side pane: the Dataverse lookup pane (`Xrm.Utility.lookupObjects`) opens in the SAME document as the
- *     wizard, under the dialog backdrop. When this host runs in the top window, every lookup it hands a wizard is
- *     tracked and, while one is pending, the wizard's SprkModal yields (`SidePaneYieldContext`): non-modal, inert,
+ *   - Lookup side pane: the Dataverse lookup pane (`Xrm.Utility.lookupObjects`) and any platform dialog a wizard
+ *     opens through `navigationService.openDialog` (Summarize Files' Playbook Library) open in the SAME document as the
+ *     wizard, under the dialog backdrop. When this host runs in the top window, every lookup and dialog it hands a wizard
+ *     is tracked and, while one is pending, the wizard's SprkModal yields (`SidePaneYieldContext`): non-modal, inert,
  *     layered under the pane; its values stay. In the Console (a code-page iframe) the pane opens in the parent
  *     page above the iframe, so nothing is tracked and the modal behaves as before.
  *
@@ -88,7 +89,7 @@ import { createXrmEmailComposeHandlers } from '../EmailComposer/createXrmEmailCo
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { withBffChildWrites } from '../../utils/adapters/bffChildWriteAdapter';
 import { getXrm } from '../../utils/xrmContext';
-import { cleanGuid } from '../../utils/guid';
+import { cleanGuid, normalizeRecordRef } from '../../utils/guid';
 import { EntityCreationService, type IUserBuCascadeDefaults } from '../../services/EntityCreationService';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
@@ -171,8 +172,8 @@ interface ILaunchPrelink {
 const NO_PRELINK: ILaunchPrelink = { initialAssociation: undefined, lockAssociation: false };
 
 /**
- * Parses the launch `data` exactly as the code page does (`parseDataParams` of `?data=<encoded data>`), then applies
- * that wizard's own `main.tsx` rule. Work Assignment and Summarize Files take no record from their launch.
+ * Parses the launch `data` exactly as the code page does (`parseDataParams` of `?data=<encoded data>`, which decodes
+ * each value once), then applies that wizard's own `main.tsx` rule. Work Assignment and Summarize Files take no record from their launch.
  */
 function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
   const params = parseDataParams(`?data=${encodeURIComponent(data)}`);
@@ -180,11 +181,13 @@ function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
     case 'sprk_createeventwizard':
     case 'sprk_createreportcardwizard':
     case 'sprk_createinvoicewizard': {
-      // useWizardPageBootstrap: any launch record (entityType + entityId), id normalised, locked.
-      const { entityType, entityId } = params;
-      if (!entityType || !entityId) return NO_PRELINK;
+      // useWizardPageBootstrap: any launch record (entityType + entityId), id normalised, locked. The launch data is
+      // untrusted text, so the record is pre-linked only when both parts have the right shape; otherwise the wizard opens
+      // unlinked.
+      const record = normalizeRecordRef(params.entityType, params.entityId);
+      if (!record) return NO_PRELINK;
       return {
-        initialAssociation: { entityType, recordId: cleanGuid(entityId), recordName: params.recordName ?? '' },
+        initialAssociation: { entityType: record.entityType, recordId: record.id, recordName: params.recordName ?? '' },
         lockAssociation: true,
       };
     }
@@ -196,12 +199,11 @@ function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
       return launchAssociationFromParams(params, 'sprk_matter');
     case 'sprk_createtodowizard': {
       // CreateTodoWizard/main.tsx: the launch record pre-fills Regarding; the user may change it.
-      const entityType = (params.entityType ?? '').trim();
-      const entityId = (params.entityId ?? '').replace(/[{}]/g, '').toLowerCase();
-      if (!entityType || !entityId) return NO_PRELINK;
+      const record = normalizeRecordRef(params.entityType, params.entityId);
+      if (!record) return NO_PRELINK;
       return {
         ...NO_PRELINK,
-        initialRegarding: { entityType, recordId: entityId, recordName: params.recordName ?? '' },
+        initialRegarding: { entityType: record.entityType, recordId: record.id, recordName: params.recordName ?? '' },
       };
     }
     default:
@@ -310,8 +312,13 @@ export const InAppWizardHost: React.FC<IInAppWizardHostProps> = ({
   const dataService = React.useMemo(() => createXrmDataService(), []);
   const navigationService = React.useMemo(() => {
     const base = createXrmNavigationService();
-    const openLookup = trackLookup(base.openLookup);
-    return openLookup && openLookup !== base.openLookup ? { ...base, openLookup } : base;
+    // `openDialog` is tracked too: Summarize Files' "Work on Analysis" step opens the Playbook Library with it
+    // (`navigateTo`, target 2), a platform dialog in this same document that would sit under the wizard's backdrop.
+    const openLookup = trackLookup(base.openLookup) ?? base.openLookup;
+    const openDialog = trackLookup(base.openDialog) ?? base.openDialog;
+    return openLookup !== base.openLookup || openDialog !== base.openDialog
+      ? { ...base, openLookup, openDialog }
+      : base;
   }, [trackLookup]);
   // The wizards' Send Email step (task 182, D-219): recipient pane, record lookup, upload, templates, AI draft.
   const emailComposeHandlers = React.useMemo<IEmailComposeHandlers>(() => {

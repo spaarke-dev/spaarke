@@ -225,19 +225,57 @@ export const IN_APP_WIZARD_OPENER_GLOBAL = '__sprkInAppWizardOpener';
  */
 export type InAppWizardOpenStatus = 'closed' | 'busy' | 'not-handled';
 
-/** The opener a form-level host publishes. Version 1: `open` only — no token, no other member. */
+/**
+ * The opener a form-level host publishes. Version 1: `open` plus the liveness check — no token, no other member.
+ * `isAlive` was added after the first cut (task 060 review round 1); an opener published without it (an older bundle) is
+ * treated as alive.
+ */
 export interface IPublishedInAppWizardOpener {
   readonly version: 1;
   /**
    * Opens `name` in-app with the launch `data` string its code page would receive (`key=value&…`, as the
-   * `navigateTo` `data` would carry it). Resolves when the wizard closes; never rejects.
+   * `navigateTo` `data` would carry it). Resolves when the wizard closes; never rejects. Reports `not-handled` when
+   * the publishing host is no longer alive.
    */
   readonly open: (name: string, data: string) => Promise<InAppWizardOpenStatus>;
+  /**
+   * Whether the publishing host can still render a wizard (its provider element is in the document, and it has not
+   * crashed). A publisher replaces an existing opener whose `isAlive()` is false; `open` reports `not-handled` for it.
+   */
+  readonly isAlive: () => boolean;
+}
+
+/** Launches whose data this hand-off must leave to `navigateTo`: the in-app wizard does not do what the code page does. */
+const NAVIGATE_TO_ONLY: ReadonlyArray<{ name: string; param: string }> = [
+  // CreateInvoiceWizard/main.tsx turns `correctionInvoiceId` into the correction flow ("Submit corrected invoice"); the
+  // in-app Invoice branch has no correction mode and would open a second, new invoice.
+  { name: 'sprk_createinvoicewizard', param: 'correctionInvoiceId' },
+];
+
+function needsNavigateTo(name: string, data: string): boolean {
+  const rule = NAVIGATE_TO_ONLY.find(r => r.name === name);
+  if (!rule) return false;
+  try {
+    return new URLSearchParams(data).has(rule.param);
+  } catch {
+    return false;
+  }
+}
+
+/** The host's liveness as seen by one published opener. */
+interface IOpenerLiveness {
+  /** Calls the host's `isAlive`; a throw counts as dead. */
+  readonly isAlive: () => boolean;
+  /** True once the host unpublished itself on purpose (its control was destroyed): not a crash. */
+  readonly isRetired: () => boolean;
 }
 
 /** Routes one hand-off launch through the registered in-app host (`tryOpenInApp`). */
-function openForHandOff(name: string, data: string): Promise<InAppWizardOpenStatus> {
+function openForHandOff(name: string, data: string, liveness: IOpenerLiveness): Promise<InAppWizardOpenStatus> {
   if (typeof name !== 'string' || typeof data !== 'string') return Promise.resolve('not-handled');
+  // A dead host (a stale instance, a crashed render tree) would accept the launch and render nothing.
+  if (!liveness.isAlive()) return Promise.resolve('not-handled');
+  if (needsNavigateTo(name, data)) return Promise.resolve('not-handled');
   let inApp: ReturnType<typeof tryOpenInApp>;
   try {
     inApp = tryOpenInApp(name, data);
@@ -248,7 +286,13 @@ function openForHandOff(name: string, data: string): Promise<InAppWizardOpenStat
   }
   if (inApp === null) return Promise.resolve('not-handled');
   return inApp.then(
-    opened => (opened && opened.busy ? 'busy' : 'closed'),
+    opened => {
+      if (opened && opened.busy) return 'busy';
+      // The launch ended because the host died under it (a render crash, its element removed), not because the wizard
+      // closed: nothing was shown, so the caller opens it with `navigateTo`. A host that was destroyed on purpose
+      // (retired) ends its launch as closed.
+      return !liveness.isRetired() && !liveness.isAlive() ? 'not-handled' : 'closed';
+    },
     (err: unknown) => {
       console.error(`[wizardLaunchers] in-app open failed for ${name}:`, err);
       return 'closed';
@@ -256,18 +300,48 @@ function openForHandOff(name: string, data: string): Promise<InAppWizardOpenStat
   );
 }
 
+function safeIsAlive(opener: Partial<IPublishedInAppWizardOpener> | undefined): boolean {
+  if (!opener) return false;
+  if (typeof opener.isAlive !== 'function') return true; // published by an older bundle: no liveness to ask
+  try {
+    return opener.isAlive() !== false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Publishes the in-app opener on `target` (the form-level host's own window) for ribbon scripts and VisualHost.
- * Returns the function that removes it, or `null` when `target` already carries an opener (another host instance
- * published first): that instance keeps it, and the caller must not mount a second `InAppWizardHost`, whose
- * registration would replace the first one's (task 060 step 4).
+ * Returns the function that removes it, or `null` when `target` already carries the opener of a LIVE host (another host
+ * instance published first): that instance keeps it, and the caller must not mount a second `InAppWizardHost`, whose
+ * registration would replace the first one's (task 060 step 4). An opener whose `isAlive()` is false is replaced, so a
+ * stale or crashed instance cannot hold the window; an idle instance calls this again when it next renders.
+ *
+ * @param isAlive - the publishing host's liveness, e.g. `() => providerElement.isConnected`. Default: always alive.
  */
-export function publishInAppWizardOpener(target: Window = window): (() => void) | null {
-  const holder = target as unknown as Record<string, unknown>;
-  if (holder[IN_APP_WIZARD_OPENER_GLOBAL]) return null;
-  const published: IPublishedInAppWizardOpener = Object.freeze({ version: 1 as const, open: openForHandOff });
+export function publishInAppWizardOpener(
+  target: Window = window,
+  isAlive: () => boolean = () => true
+): (() => void) | null {
+  const holder = target as unknown as Record<string, Partial<IPublishedInAppWizardOpener> | undefined>;
+  if (safeIsAlive(holder[IN_APP_WIZARD_OPENER_GLOBAL])) return null;
+  let retired = false;
+  const alive = (): boolean => {
+    try {
+      return isAlive();
+    } catch {
+      return false;
+    }
+  };
+  const liveness: IOpenerLiveness = { isAlive: alive, isRetired: () => retired };
+  const published: IPublishedInAppWizardOpener = Object.freeze({
+    version: 1 as const,
+    open: (name: string, data: string) => openForHandOff(name, data, liveness),
+    isAlive: alive,
+  });
   holder[IN_APP_WIZARD_OPENER_GLOBAL] = published;
   return () => {
+    retired = true;
     if (holder[IN_APP_WIZARD_OPENER_GLOBAL] === published) delete holder[IN_APP_WIZARD_OPENER_GLOBAL];
   };
 }
