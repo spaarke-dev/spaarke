@@ -833,7 +833,7 @@ public sealed class TodoGenerationService : IScheduledJob
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogError(ex, "TodoGeneration Rule 4: failed to query invoices under review");
-            return (0, 0, 1);
+            return (0, 0, failed + 1);
         }
 
         for (var start = 0; start < invoices.Count; start += ApproverReadBatchSize)
@@ -910,7 +910,8 @@ public sealed class TodoGenerationService : IScheduledJob
 
     /// <summary>
     /// Task 202b (owner "Yes, close them" 2026-12-08; scope agreed with unified-access-control-r2 the same day): closes every
-    /// open Rule 4 to-do whose invoice was read and is no longer Active / In Review (approved, sent to AP, or closed).
+    /// open Rule 4 to-do whose invoice was read and is no longer Active / In Review (approved, sent to AP, or closed), except a
+    /// Superseded invoice, which can still be reopened (see <see cref="ReadSettledInvoicesAsync"/>).
     /// </summary>
     /// <remarks>
     /// <para><b>Which rows.</b> <c>sprk_todo</c> with statecode Active, a regarding invoice, a name starting
@@ -1002,6 +1003,12 @@ public sealed class TodoGenerationService : IScheduledJob
     /// read; a result that says more rows follow throws rather than answering from part of them. A row without both status
     /// values is not counted as settled.
     /// </summary>
+    /// <remarks>
+    /// <b>Superseded is not settled</b> (202b review F1): it is the one status that can go back to In Review (the supersede undo,
+    /// <c>SubmissionCommitGate.ReopenSupersededAsync</c>, possibly days later), and the Rule 4 dedup counts a closed to-do as
+    /// existing, so closing them would leave a reopened invoice with no to-do for anyone. A superseded invoice's to-dos stay open,
+    /// as they did before this step.
+    /// </remarks>
     private async Task<IReadOnlySet<Guid>> ReadSettledInvoicesAsync(IReadOnlyCollection<Guid> invoiceIds, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_invoice")
@@ -1017,7 +1024,8 @@ public sealed class TodoGenerationService : IScheduledJob
         return result.Entities
             .Where(e => e.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state
                 && e.GetAttributeValue<OptionSetValue>("statuscode")?.Value is { } status
-                && !(state == Finance.InvoiceStatusCodes.StateActive && status == Finance.InvoiceStatusCodes.InReview))
+                && !(state == Finance.InvoiceStatusCodes.StateActive && status == Finance.InvoiceStatusCodes.InReview)
+                && status != Finance.InvoiceStatusCodes.Superseded)
             .Select(e => e.Id)
             .ToHashSet();
     }
