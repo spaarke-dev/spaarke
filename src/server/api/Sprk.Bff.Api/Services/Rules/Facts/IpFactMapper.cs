@@ -31,7 +31,8 @@ public sealed class FactContractVersionException(string? version)
 /// </para>
 /// <para>
 /// <b>Links.</b> <c>LinkFact</c> feeds <c>linkDate</c> anchors, which are priority and benefit claims of this right (task 107 hand-off).
-/// Only an OUTGOING link with <c>claimed: true</c> is passed on; a link with no <c>claimed</c> member is unclaimed (contract 1.10).
+/// Only OUTGOING links are passed on. A <c>PRIORITY</c> or <c>US_PROVISIONAL_BENEFIT</c> link also needs <c>claimed: true</c> (a missing member is
+/// unclaimed); for every other link type <c>claimed</c> means nothing and is ignored (contract 1.10, ip-module-r1 Q-400-1 answer).
 /// </para>
 /// </remarks>
 internal static class IpFactMapper
@@ -184,6 +185,8 @@ internal static class IpFactMapper
     private static LocalDate? ParseDate(string text) =>
         LocalDatePattern.Iso.Parse(text) is { Success: true } parsed ? parsed.Value : null;
 
+    private static readonly HashSet<string> ClaimLinkTypes = new(StringComparer.Ordinal) { "PRIORITY", "US_PROVISIONAL_BENEFIT" };
+
     private static IEnumerable<LinkFact> ReadClaimedLinks(JsonElement document)
     {
         if (!document.TryGetProperty("links", out var links) || links.ValueKind != JsonValueKind.Array)
@@ -195,8 +198,15 @@ internal static class IpFactMapper
         {
             if (link.ValueKind != JsonValueKind.Object
                 || ReadString(link, "direction") != "OUTGOING"
-                || !link.TryGetProperty("claimed", out var claimed) || claimed.ValueKind != JsonValueKind.True
                 || ReadString(link, "linkTypeCode") is not { Length: > 0 } typeCode)
+            {
+                continue;
+            }
+
+            // claimed only means something on priority and benefit claims (ip-module-r1, contract 1.10): there an unclaimed link is not a
+            // basis. Every other link type is read on direction and type alone.
+            if (ClaimLinkTypes.Contains(typeCode)
+                && (!link.TryGetProperty("claimed", out var claimed) || claimed.ValueKind != JsonValueKind.True))
             {
                 continue;
             }

@@ -142,7 +142,7 @@ public sealed class IpFactMapperTests
     }
 
     [Fact]
-    public void Map_Links_PassesOnlyClaimedOutgoingLinksForLinkDateAnchors()
+    public void Map_Links_ClaimLinksNeedClaimedOtherLinksReadOnDirectionAndType()
     {
         var snapshot = Map("""
             "ipType": "PATENT",
@@ -150,16 +150,20 @@ public sealed class IpFactMapperTests
               { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-05-30", "claimed": true },
               { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-01-01", "claimed": false },
               { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2024-12-01" },
+              { "direction": "OUTGOING", "linkTypeCode": "US_PROVISIONAL_BENEFIT", "date": "2024-11-01", "claimed": false },
               { "direction": "INCOMING", "linkTypeCode": "US_PROVISIONAL_BENEFIT", "date": "2026-11-01", "claimed": true },
-              { "direction": "OUTGOING", "linkTypeCode": "TERMINAL_DISCLAIMER", "date": null, "claimed": true }
+              { "direction": "OUTGOING", "linkTypeCode": "TERMINAL_DISCLAIMER", "date": null, "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "CONTINUATION_OF", "date": "2023-03-01", "claimed": false },
+              { "direction": "OUTGOING", "linkTypeCode": "DIVISIONAL_OF", "date": "2022-02-01" },
+              { "direction": "INCOMING", "linkTypeCode": "CONTINUATION_OF", "date": "2027-01-01" }
             ]
             """);
 
-        snapshot.Facts.Links.Should().HaveCount(2);
-        snapshot.Facts.Links[0].LinkTypeCode.Should().Be("PRIORITY");
-        snapshot.Facts.Links[0].Date.Should().Be(new LocalDate(2025, 5, 30));
-        snapshot.Facts.Links[1].LinkTypeCode.Should().Be("TERMINAL_DISCLAIMER");
-        snapshot.Facts.Links[1].Date.Should().BeNull();
+        snapshot.Facts.Links.Select(l => (l.LinkTypeCode, l.Date)).Should().Equal(
+            ("PRIORITY", new LocalDate(2025, 5, 30)),
+            ("TERMINAL_DISCLAIMER", (LocalDate?)null),
+            ("CONTINUATION_OF", new LocalDate(2023, 3, 1)),
+            ("DIVISIONAL_OF", new LocalDate(2022, 2, 1)));
     }
 
     [Fact]
