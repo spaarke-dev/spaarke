@@ -6,6 +6,7 @@
 
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Identity.Client;
 using Moq;
 using Sprk.Bff.Api.Api.Filters;
@@ -14,6 +15,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.Api.Ai;
 using Sprk.Bff.Api.Tests.Api.Mcp.Playbooks;
 using Xunit;
 
@@ -743,4 +745,217 @@ public sealed class DetachedPlaybookRunnerTests
 
     private static string Serialize(ModelContextProtocol.Protocol.CallToolResult result) =>
         System.Text.Json.JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+
+    // ---- task 013 (FR-04, #3658): the starter's cancel, from any instance -------------------------------------------------------------
+
+    /// <summary>A three-step run's moments: step Two is held in flight until <see cref="StepTwoGate"/> opens; <see cref="Started"/> lists the steps begun.</summary>
+    private sealed class SteppedRun
+    {
+        public TaskCompletionSource StepTwoInFlight { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource StepTwoGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public System.Collections.Concurrent.ConcurrentQueue<string> Started { get; } = new();
+    }
+
+    /// <summary>
+    /// The engine's step loop as PlaybookOrchestrationService.ExecuteNodeBasedModeAsync runs it for a person run: before each step it reads the
+    /// shared stop through the run's own context (the SAME helper the engine calls), and on a stop ends the stream with RunCancelled.
+    /// Run id <paramref name="runId"/>, so a second instance can find the run's durable status.
+    /// </summary>
+    private static Func<PlaybookRunRequest, CancellationToken, IAsyncEnumerable<PlaybookStreamEvent>> SteppedRunReadingTheStop(
+        PlaybookRunWorld world, SteppedRun steps, Guid runId) =>
+        (request, ct) => SteppedRunAsync(world, steps, runId, request, ct);
+
+    private static async IAsyncEnumerable<PlaybookStreamEvent> SteppedRunAsync(
+        PlaybookRunWorld world, SteppedRun steps, Guid runId, PlaybookRunRequest request,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return PlaybookStreamEvent.RunStarted(runId, request.PlaybookId, 3);
+        var runContext = world.Calls.Single(c => ReferenceEquals(c.Request, request)).Context;
+        foreach (var step in new[] { "One", "Two", "Three" })
+        {
+            if (await PlaybookRunRecordStore.IsCancelRequestedAsync(runContext, runId, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance))
+            {
+                yield return PlaybookStreamEvent.RunCancelled(runId, request.PlaybookId);
+                yield break;
+            }
+
+            steps.Started.Enqueue(step);
+            if (step == "Two")
+            {
+                steps.StepTwoInFlight.TrySetResult();
+                await steps.StepTwoGate.Task.WaitAsync(ct);
+            }
+
+            yield return PlaybookStreamEvent.NodeCompleted(runId, request.PlaybookId, Guid.NewGuid(), step, null!);
+        }
+
+        yield return PlaybookStreamEvent.RunCompleted(runId, request.PlaybookId, new PlaybookRunMetrics { TotalNodes = 3, CompletedNodes = 3 });
+    }
+
+    /// <summary>A second BFF instance: its own run table, the same shared cache and durable run status as <paramref name="world"/>'s.</summary>
+    private static IPlaybookRunAi SecondInstance(PlaybookRunWorld world)
+    {
+        var services = world.CallerContext().RequestServices;
+        return new DetachedPlaybookRunner(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            world.Lifetime,
+            world.Time,
+            world.Analyses.Object,
+            services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DetachedPlaybookRunner>>());
+    }
+
+    /// <summary>The run's durable status as another instance's status read sees it (the engine reads the sprk_playbookrun row).</summary>
+    private static void StoreRunning(PlaybookRunWorld world, Guid runId, Guid playbookId, string startedByOid) =>
+        world.StoredRuns[runId] = new PlaybookRunStatus
+        {
+            RunId = runId,
+            PlaybookId = playbookId,
+            State = PlaybookRunState.Running,
+            StartedAt = world.Time.GetUtcNow(),
+            StartedByOid = startedByOid,
+        };
+
+    private static string[] CancelWrites(PlaybookRunWorld world) =>
+        world.Cache.Writes.Where(w => w.Contains(":" + PlaybookRunRecordStore.CancelRequestResource + ":", StringComparison.Ordinal)).ToArray();
+
+    [Fact(DisplayName = "013 cancel: a run started on instance A and cancelled by its starter on instance B stops before the next step; the step in flight finishes but no further step starts; the run ends Cancelled (playbook.run-cancelled)")]
+    public async Task Cancel_FromAnotherInstance_StopsBeforeTheNextStep()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c001");
+        var steps = new SteppedRun();
+        world.Script = SteppedRunReadingTheStop(world, steps, runId);
+
+        var started = await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, [documentId], null, null, CancellationToken.None);
+        started.Outcome.Should().Be(PlaybookRunStartOutcome.Started);
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        StoreRunning(world, runId, playbookId, PlaybookRunWorld.CallerOid);
+
+        var cancel = await SecondInstance(world).CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+
+        cancel.Should().NotBeNull();
+        cancel!.Cancelled.Should().BeTrue();
+        cancel.Run.Phase.Should().Be(PlaybookRunPhase.Running);
+        world.Calls.Single().Token.IsCancellationRequested.Should().BeFalse("the step in flight is not aborted: its AI call finishes (FR-04)");
+        CancelWrites(world).Should().ContainSingle()
+            .Which.Should().Be($"{PlaybookAuthzTestAuthHandler.TenantId}:{PlaybookRunRecordStore.CancelRequestResource}:{runId:D} 1", "the stop carries the run id and nothing else");
+
+        steps.StepTwoGate.SetResult();
+        var ended = await world.ReadFinishedAsync(runId);
+
+        ended.Phase.Should().Be(PlaybookRunPhase.Cancelled);
+        ended.ReasonCode.Should().Be(PlaybookRunReasonCodes.Cancelled);
+        ended.FailureCategory.Should().BeNull("a caller's cancel is not a failure");
+        steps.Started.Should().Equal(["One", "Two"], "no step starts after the cancel");
+        world.Logs.Entries.Should().Contain(e => e.Contains(DetachedPlaybookRunner.CancelRequestedOutcome, StringComparison.Ordinal));
+        string.Join("\n", world.Logs.Entries).Should().NotContain(PlaybookRunWorld.TokenSecret);
+    }
+
+    [Fact(DisplayName = "013 cancel ADR-008: a caller who did not start the run gets not-found from the facade on either instance; nothing is recorded and the run completes")]
+    public async Task Cancel_ByANonStarter_IsNotFound_AndTheRunContinues()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c002");
+        var steps = new SteppedRun();
+        world.Script = SteppedRunReadingTheStop(world, steps, runId);
+
+        await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, [documentId], null, null, CancellationToken.None);
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        StoreRunning(world, runId, playbookId, PlaybookRunWorld.CallerOid);
+
+        (await world.Runs.CancelAsCallerAsync(world.CallerContext(PlaybookRunWorld.OtherOid), runId, CancellationToken.None))
+            .Should().BeNull("instance A holds the run, and it is another caller's");
+        (await SecondInstance(world).CancelAsCallerAsync(world.CallerContext(PlaybookRunWorld.OtherOid), runId, CancellationToken.None))
+            .Should().BeNull("instance B reads the durable status, and it is another caller's");
+        CancelWrites(world).Should().BeEmpty();
+
+        steps.StepTwoGate.SetResult();
+        var ended = await world.ReadFinishedAsync(runId);
+        ended.Phase.Should().Be(PlaybookRunPhase.Completed);
+        steps.Started.Should().Equal(["One", "Two", "Three"]);
+    }
+
+    [Theory(DisplayName = "013 cancel: a completed, failed or cancelled run answers Cancelled=false with its phase; nothing is recorded")]
+    [InlineData(PlaybookRunState.Completed, PlaybookRunPhase.Completed)]
+    [InlineData(PlaybookRunState.Failed, PlaybookRunPhase.Failed)]
+    [InlineData(PlaybookRunState.Cancelled, PlaybookRunPhase.Cancelled)]
+    public async Task Cancel_AFinishedRun_IsNotCancelled(PlaybookRunState state, PlaybookRunPhase phase)
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = world.SeedStoredRun(playbookId, state, PlaybookRunWorld.CallerOid, null, documentId);
+
+        var cancel = await world.Runs.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+
+        cancel.Should().NotBeNull();
+        cancel!.Cancelled.Should().BeFalse();
+        cancel.Run.Phase.Should().Be(phase);
+        CancelWrites(world).Should().BeEmpty("a finished run is left as it is");
+        world.Logs.Entries.Should().Contain(e => e.Contains(DetachedPlaybookRunner.CancelNotRunningOutcome, StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "013 cancel: an unknown run id, or a caller with no oid, is not-found; nothing is recorded")]
+    public async Task Cancel_AnUnknownRun_IsNotFound()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+
+        (await world.Runs.CancelAsCallerAsync(world.CallerContext(), Guid.NewGuid(), CancellationToken.None)).Should().BeNull();
+        (await world.Runs.CancelAsCallerAsync(world.CallerContext(), Guid.Empty, CancellationToken.None)).Should().BeNull();
+        (await world.Runs.CancelAsCallerAsync(
+            world.CallerContext(principal: new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())), Guid.NewGuid(), CancellationToken.None))
+            .Should().BeNull();
+        CancelWrites(world).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "013 cancel: once the cancelled run has ended, the caller's running-run count is one lower, so a start refused at the cap is allowed")]
+    public async Task Cancel_FreesThePlaceUnderTheCap()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c003");
+        var steps = new SteppedRun();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = -1;
+        world.Script = (request, ct) => Interlocked.Increment(ref next) == 0
+            ? SteppedRunReadingTheStop(world, steps, runId)(request, ct)
+            : PlaybookRunWorld.GatedRunOn(held, request, ct);
+
+        for (var i = 0; i < PlaybookRunLimits.MaxConcurrentRunsPerCaller; i++)
+        {
+            (await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, [documentId], null, null, CancellationToken.None))
+                .Outcome.Should().Be(PlaybookRunStartOutcome.Started);
+        }
+
+        (await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, [documentId], null, null, CancellationToken.None))
+            .Outcome.Should().Be(PlaybookRunStartOutcome.RunLimit);
+
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        (await world.Runs.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None))!.Cancelled.Should().BeTrue();
+        steps.StepTwoGate.SetResult();
+        (await world.ReadFinishedAsync(runId)).Phase.Should().Be(PlaybookRunPhase.Cancelled);
+
+        (await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, [documentId], null, null, CancellationToken.None))
+            .Outcome.Should().Be(PlaybookRunStartOutcome.Started, "the cancelled run no longer counts as running");
+        held.SetResult();
+    }
+
+    [Fact(DisplayName = "013 cancel: with no tenant cache the stop cannot be recorded, so the cancel fails loudly (not a silent success)")]
+    public async Task Cancel_WithNowhereToRecordTheStop_Throws()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = world.SeedStoredRun(playbookId, PlaybookRunState.Running, PlaybookRunWorld.CallerOid, null, documentId);
+        var http = world.CallerContext();
+        http.RequestServices = new ServiceCollection()
+            .AddSingleton(world.Engine.Object)
+            .BuildServiceProvider();
+
+        var act = () => world.Runs.CancelAsCallerAsync(http, runId, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().StartWith(DetachedPlaybookRunner.CancelUnavailableOutcome);
+    }
 }

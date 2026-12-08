@@ -3711,10 +3711,11 @@ public partial class RouteAuthorizationGuardTests
             + "durable record for the caller who started it only (PlaybookRunRecordStore.cs:203). Another "
             + "caller's run is a 404."),
         Permanent("POST /api/ai/playbooks/runs/{runId:guid}/cancel", PermanentBasis.CallerScopedOnly, "167",
-            "Cancels only a run in the current request's scoped in-memory store (AnalysisServicesModule.cs:1342; "
-            + "PlaybookOrchestrationService.cs:63). Its not-found check reads GetRunStatusAsync, which returns a stored "
-            + "run to its starter only (PlaybookRunRecordStore.cs:203); another caller's run is a 404 and is "
-            + "never cancelled."),
+            "Cancels through IPlaybookRunAi.CancelAsCallerAsync (task 013, FR-04; DetachedPlaybookRunner.cs:861), whose owner "
+            + "check is ReadAsCallerAsync's: the instance's run table by StartedByOid (DetachedPlaybookRunner.cs:811), else "
+            + "GetRunStatusAsync, which returns a stored run to its starter only (PlaybookRunRecordStore.cs:258; "
+            + "DetachedPlaybookRunner.cs:833). Another caller's run is a 404 and nothing is recorded; only then is the stop "
+            + "written to the caller's tenant cache key for that run id."),
         Permanent("GET /api/ai/playbooks/runs/{runId:guid}/detail", PermanentBasis.CallerScopedOnly, "167",
             "The request's own in-memory run (AnalysisServicesModule.cs:1342; PlaybookOrchestrationService.cs:63), "
             + "else the durable record for the caller who started it only (ReadOwnedStoredRunAsync, "
