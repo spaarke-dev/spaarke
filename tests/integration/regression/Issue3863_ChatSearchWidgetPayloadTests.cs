@@ -113,6 +113,22 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
         text.Should().Contain("Relevance: 75").And.NotContain("283", because: "the model is not told a reranker score is a percentage");
     }
 
+    // ── a2) Knowledge retrieval: the same reranker score reached the model as "283%" ─────────────
+
+    [Fact]
+    public async Task KnowledgeRetrievalExecuteChatAsync_SearchKnowledgeBase_TellsTheModelAZeroToHundredPercentRelevance()
+    {
+        IndexReturns(Chunk("chunk-1", "Engagement letter.docx", score: 2.83, semanticScore: 3.0));
+        var handler = new KnowledgeRetrievalHandler(_rag.Object, _trim, CreateLogger<KnowledgeRetrievalHandler>());
+        var tool = BuildAnalysisTool(
+            nameof(KnowledgeRetrievalHandler), $"{{\"method\":\"{KnowledgeRetrievalHandler.MethodSearchKnowledgeBase}\"}}");
+
+        var result = await handler.ExecuteChatAsync(Chat(), tool, CancellationToken.None);
+
+        var text = JsonSerializer.Serialize(result.Data);
+        text.Should().Contain("Relevance: 75").And.NotContain("Relevance: 283");
+    }
+
     // ── b) SearchDiscovery ─────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -170,7 +186,7 @@ public sealed class Issue3863_ChatSearchWidgetPayloadTests : TypedToolHandlerTes
         var result = await Handler().ExecuteChatAsync(Chat(userId: null), ToolFor(DocumentSearchHandler.MethodSearchDocuments), CancellationToken.None);
 
         HasWidget(result).Should().BeFalse();
-        result.Data!.Value.GetProperty("message").GetString().Should().Contain("withheld");
+        result.Data!.Value.GetProperty("message").GetString().Should().Contain("no signed-in user");
     }
 
     [Fact]

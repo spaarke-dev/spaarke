@@ -454,7 +454,7 @@ public sealed class DocumentSearchHandler : IToolHandler
                 documentId = r.DocumentId,
                 documentName = r.DocumentName,
                 knowledgeSourceName = r.KnowledgeSourceName,
-                score = WidgetRelevance(r),
+                score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
                 excerpt = r.Content.Length > DocumentsExcerptCap
@@ -596,7 +596,7 @@ public sealed class DocumentSearchHandler : IToolHandler
                 documentId = r.DocumentId,
                 documentName = r.DocumentName,
                 knowledgeSourceName = r.KnowledgeSourceName,
-                score = WidgetRelevance(r),
+                score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
                 excerpt = previews[i],
@@ -722,7 +722,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var r = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {WidgetRelevance(r):P0})");
+            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {RagRelevance.Of(r):P0})");
             if (!string.IsNullOrWhiteSpace(r.KnowledgeSourceName))
             {
                 sb.AppendLine($"    Knowledge Source: {r.KnowledgeSourceName}");
@@ -799,15 +799,6 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         return IndexedParentTypes.Contains(type) ? (type, parsed.ToString("D")) : (null, null);
     }
-
-    /// <summary>
-    /// A relevance in [0, 1] for the chat Search Results widget and the model-facing text. The Azure AI Search semantic
-    /// reranker score runs 0–4, so it is scaled by 4 when present; otherwise the hybrid score (already 0–1) is used.
-    /// </summary>
-    internal static double WidgetRelevance(RagSearchResult r) =>
-        r.SemanticScore is { } semantic
-            ? Math.Clamp(semantic / 4.0, 0, 1)
-            : Math.Clamp(r.Score, 0, 1);
 
     /// <summary>
     /// The result when the access check could not run (no verified caller, or the check failed): no rows, no citations,
