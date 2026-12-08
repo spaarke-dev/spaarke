@@ -385,7 +385,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] (202b) A to-do you created yourself for that invoice, in the Console or on the to-do form, stays open after approval.
 - [ ] (202b) A superseded invoice: its to-dos stay open (it can be reopened), as designed.
 
-## AM. Financials section control (task 200, PR #3915, tip 2cd0c4f4a9 with the lint and chart dark-mode fixes): set to merge when CI is green (your renewed go 2026-12-08); not deployed. Test after the dev deploy and form placement (both need your go)
+## AM. Financials section control (task 200, PR #3915, tip 6f9a5911df with the lint, suppression and chart dark-mode fixes): set to merge when CI is green (your renewed go 2026-12-08); not deployed. Test after the dev deploy and form placement (both need your go)
 
 New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
 
