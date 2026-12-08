@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-08 (task 202 in progress in C:wt202; #3915 auto-merge waiting)
+> **Last Updated:** 2026-12-08 (202 merged; 202b in progress in C:\wt202b; #3915 auto-merge waiting)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -11,28 +11,12 @@
 
 ## Now — read first
 
-- **ACTIVE: TASK 202 (EB-D-278, ISS-068 #3935; FULL, sonnet/high, directional).** It fixes To Do Generation Rule 4. The owner chose "Keep and fix" on 2026-12-08. uac-r2 agreed the same day, with conditions, recorded in `notes/202-todo-rule4.md`; we build it and uac-r2's gate reviews the PR.
-  - **PR #3942 is APPROVED by uac-r2's gate at head bd43ddd1e9** (https://github.com/spaarke-dev/spaarke/pull/3942).
-    - Conditions: Router and Client lint green on that head. A new head means uac-r2 re-checks only that diff.
-    - Nit: a double blank line after ProcessPendingInvoicesAsync; fix it only if Format flags it.
-    - The owner said "Yes, merge when green" on 2026-12-08, and auto-merge (`--merge --auto`) is set at bd43ddd1e9. Do NOT push to the branch.
-    - Once it merges, send the master SHA to uac-r2. It goes into candidate 67; the deploy needs the owner's go in uac-r2's session. After that, checklist AL (task 199) can run.
-    - Branch `fix/ebilling-todo-rule4`, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
-  - **Done:**
-    - Code and tests: 127/127 filtered; ArchTests 124/124.
-    - Publish delta: +3,210 bytes, file counts the same.
-    - One Opus adversarial review: no runtime defect. Its 2 test findings are fixed, and the approver reads now fail closed instead of paging.
-    - Known limits are in `notes/202-todo-rule4.md`.
-    - uac-r2 has the PR number and was asked to OK the fallback dedup and the old to-dos left after deploy.
-  - **NEXT:**
-    1. uac-r2 gate review. Fix any finding on the branch; no auto-merge is set yet.
-    2. The master merge needs the owner's go (`gh pr merge 3942 --merge --auto`).
-    3. After the merge:
-       - TASK-INDEX 202 ✅ with the SHA, POML completed, portfolio sync;
-       - close #3935 and set ISS-068 Done;
-       - remove C:\wt202 and C:\wt202m via Remove-WorktreeSafe (PowerShell);
-       - dev arrives with uac-r2's next BFF candidate.
-  - **Item 4 is OPEN with the owner:** should an approver's Rule 4 to-do be closed once the invoice leaves In Review? It was asked in the last wrap-up. uac-r2 supports it, scoped: only Rule 4-generated open to-dos, state only, system work through the owned-child path. If the owner says yes, add it to 202, or as 202b if the PR is already open.
+- **ACTIVE: TASK 202b (FULL, sonnet/high, directional).** Closes open Rule 4 "Invoice Pending" to-dos once the invoice leaves In Review. The owner said "Yes, close them" on 2026-12-08 (item 4). uac-r2 agreed the scope the same day; it is in `notes/202-todo-rule4.md` "Task 202b". One review pass at uac-r2's gate.
+  - Worktree C:\wt202b, branch `fix/ebilling-todo-rule4-close` from origin/master dfba1b9fd2 (contains #3942).
+  - Code: `CloseSettledInvoiceTodosAsync` + `ReadSettledInvoicesAsync` in TodoGenerationService, run first inside Rule 4 after the switch. Tests: `Rule4Close_*` in TodoGenerationAssignedToTests.
+  - **OPEN with the owner:** the closing status, Completed (2, current constant `SettledInvoiceTodoStatusCode`) or Dismissed (659490002). Record the answer in the PR.
+  - NEXT: filtered tests → ArchTests (census, CoreRecordPairUpdateCheck, InvoiceFamilyFieldLock, ChildCreateHooks, GenericUpdatePaths) → publish delta vs fresh master → one adversarial review → PR to uac-r2's gate → master merge on the owner's go.
+- **Task 202 DONE:** PR #3942 merged 20dc923205 (2026-12-08). #3935 closed, ISS-068 Done, C:\wt202 removed (C:\wt202m removal ran; check it is gone). uac-r2 candidate 67 (875882bc14) deploy to dev started 2026-12-08 on the owner's go there; after its LIVE notice, checklist AL (task 199) can run. Portfolio sync still to do.
 - **PR #3915 (task 200):** auto-merge set at tip 2cd0c4f4a9 on the owner's renewed go. Do NOT push to it.
   - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.
   - Ask the owner for the dev deploy go (pcf-deploy, own solution, Import-SolutionScoped).

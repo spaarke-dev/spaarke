@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="202b" project="ebilling-r1">
+  <metadata>
+    <title>To Do Generation Rule 4: close the open "Invoice Pending" to-dos once the invoice leaves In Review</title>
+    <phase>3 R1 fix (owner 2026-12-08 "Yes, close them", item 4 of task 202; ISS-068 #3935 follow-up)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (TodoGenerationService, owned by uac-r2 task 152); a new system write on sprk_todo.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One step in one existing rule, a complete spec agreed with uac-r2, an existing update seam; no new pattern.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>BFF hot path; another project's file (uac-r2 gate).</parallel-reason>
+    <deps>202</deps>
+    <tags>bff-api, backend, testing</tags>
+    <estimated-effort>half a day</estimated-effort>
+  </metadata>
+
+  <prompt>Task 202 made Rule 4 create one "Invoice Pending: {name}" to-do per eligible approver while an invoice is In Review. Nothing closes them when the invoice is approved, rejected, returned or otherwise leaves In Review, so the approvers who did not act keep a stale to-do. The owner chose "Yes, close them" on 2026-12-08. uac-r2 agreed the scope the same day (notes/202-todo-rule4.md, section "Task 202b").</prompt>
+
+  <goal>Each Rule 4 run, when eBilling is on, closes every open Rule 4 to-do whose invoice has been read and is no longer Active / In Review, writing only statecode and statuscode, and touches nothing else.</goal>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/ebilling-r1/notes/202-todo-rule4.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08">Match = sprk_todo with statecode Active, sprk_regardinginvoice set, sprk_name BeginsWith "Invoice Pending: " and sprk_createdbyperson null (Rule 4 writes no person; a person-made to-do has one), whose invoice was read and is not (statecode Active and statuscode In Review). No assignee condition.</constraint>
+    <constraint source="uac-r2 2026-12-08">The write is an Update carrying only statecode and statuscode: no ownerid, no regarding, no person, no other column. System work (PersonLessWriter); no grant, share or owner change.</constraint>
+    <constraint source="uac-r2 2026-12-08">Gated by Ebilling:Enabled with the rest of Rule 4. Invoice reads are batched (ApproverReadBatchSize), unpaged, and a cut-off or faulted read closes nothing for that batch and counts as failed. An invoice not returned by the read (deleted or unreadable) closes nothing.</constraint>
+    <constraint source="owner 2026-12-08">The closing status (Completed or Dismissed) is the owner's product call; it is one constant and is recorded in the PR.</constraint>
+    <constraint source="ADR-036">Stays inside the existing IScheduledJob; no new job, DI registration, endpoint or package.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Add the close step to ProcessPendingInvoicesAsync after the switch check, reading open Rule 4 to-dos through the job's pager.</step>
+    <step>Read their invoices in batches through one unpaged, fail-closed query; close the to-dos of every invoice read that is no longer In Review.</step>
+    <step>Unit tests (acceptance list); filtered ArchTests incl. RecordOwnerAssignmentCensus, CoreRecordPairUpdateCheck, InvoiceFamilyFieldLock; register the write where a guard requires it.</step>
+    <step>Publish-size delta vs fresh master; one adversarial review; PR to uac-r2's gate.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>An open Rule 4 to-do whose invoice is Approved (Active, not In Review) is updated with exactly statecode Inactive and the chosen statuscode.</criterion>
+    <criterion>The same for an invoice in an Inactive state (Rejected, Returned, Paid, Cancelled).</criterion>
+    <criterion>A to-do whose invoice is still In Review is not updated.</criterion>
+    <criterion>A person-made "Invoice Pending: ..." to-do on the same invoice stays open (the query asks for sprk_createdbyperson null; the fake honours it).</criterion>
+    <criterion>An invoice the read does not return (deleted or unreadable) closes nothing.</criterion>
+    <criterion>A faulted or cut-off invoice read closes nothing for that batch and counts as failed; other batches still close.</criterion>
+    <criterion>With Ebilling:Enabled off nothing is read or written.</criterion>
+    <criterion>A failed update counts as failed and the run continues.</criterion>
+    <criterion>Test scope: the stated contract and the cases above; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>If an ArchTest classifies the new sprk_todo Update as an owner or family write that needs more than a census entry, STOP and ask uac-r2 before changing the guard.</trigger>
+  </escalation>
+</task>

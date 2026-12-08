@@ -3262,7 +3262,7 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 
 | Field | Value |
 |---|---|
-| **Status** | Open — owner chose "Keep and fix" (EB-D-278, 2026-12-08); design goes to uac-r2 (the job's owner) before build |
+| **Status** | Done — task 202, PR #3942 merged 20dc923205 (2026-12-08); closing approvers' to-dos after review follows as task 202b (owner "Yes, close them") |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-08 |
 | **Source** | Found in passing while answering spaarke-data-onboarding-r1's import-volume check (ontology-r1 Q4 list) |

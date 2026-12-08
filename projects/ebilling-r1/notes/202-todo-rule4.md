@@ -66,3 +66,14 @@ Should Rule 4 complete the other approvers' open Rule 4 to-dos once the invoice 
 - **Existing:** `TodoExistsAsync(string title)` in the same service, the job's only dedup.
 - **Extension:** extended with a Rule 4 overload keyed on (regarding invoice, assignee), as uac-r2 asked. No second helper.
 - **Cost of doing nothing:** with the title key, a second invoice with the same name gets no to-do, and every approver of one invoice would collapse into one to-do.
+
+## Task 202b: close the to-dos after review (owner "Yes, close them", 2026-12-08)
+
+uac-r2 agreed the scope the same day:
+
+1. **Match.** Open `sprk_todo` rows with regarding = the invoice, name BeginsWith "Invoice Pending: ", and `sprk_createdbyperson` null (Rule 4 writes no person; a person-made to-do has one), whose invoice was read and is no longer Active / In Review. No assignee condition: the approver set may have changed since creation. A test proves a person-made "Invoice Pending: ..." to-do stays open.
+2. **Write.** An Update with only statecode and statuscode. No owner, regarding or person change, so access is unchanged, secure invoices included. If a guard needs it, the write is listed as a PersonLess sprk_todo Update.
+3. **Reads.** Behind `Ebilling:Enabled`, with the rest of Rule 4. Batched invoice reads; a cut-off or faulted read closes nothing for that batch and counts as failed. An invoice that cannot be read, or was deleted, closes nothing.
+4. **Completed or Dismissed.** No access effect; the owner's product call, recorded in the PR.
+
+One review pass at uac-r2's gate.
