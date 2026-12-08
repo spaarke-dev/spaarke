@@ -4,7 +4,7 @@
     <title>PCF CommunicationConversationPanel ConversationModal: wire upload, document picker and open attachment</title>
     <phase>2 Client (composer and hosts)</phase>
     <gate>after 010 and the main session's confirmation of the gate mechanism (notes/task-010-notes.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag pcf; modifies .tsx in a PCF control (React 16/17) and produces a solution zip.</rigor-reason>
     <model-tier>sonnet</model-tier>

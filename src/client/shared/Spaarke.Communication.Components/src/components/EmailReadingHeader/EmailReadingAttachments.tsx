@@ -142,6 +142,7 @@ export const EmailReadingAttachments: React.FC<IEmailReadingAttachmentsProps> = 
       void navigation.openRecord('sprk_document', id);
     },
     onOpenDesktopError: setOpenError,
+    onOpenError: setOpenError,
     // The bar renders above the list; close the modal preview so the message is not hidden behind it.
     closeOnOpenDesktopError: true,
   });

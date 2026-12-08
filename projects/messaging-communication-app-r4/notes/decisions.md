@@ -11,3 +11,5 @@
 | 2026-12-07 | Materializer split: word-add-in-r1 owns filing in MaterializeAsync; r4 owns the caller, byte read, UI and AllowedContentTypes; r4's caller merges after #3880 | word-add-in-r1 + r4 | design.md §5 |
 | 2026-12-07 | No ACS metadata reference for attachments; Dataverse is the only record | r4 (design) | design.md §4.1 |
 | 2026-12-07 | Temporary local upload discarded after a successful attach | r4 (design) | design.md §4.3; spec FR-08 |
+| 2026-12-08 | Message caps = the email caps (150 files, 35 MB total, 25 MB per file); 5 files is SprkChat's cap only | r4 (main session), owner told | spec FR-04; task 004 |
+| 2026-12-08 | FR-11 gate: BFF feature flag `messageAttachments` in `GET /api/config` `featureFlags` (`PublicConfig:FeatureFlags:messageAttachments`), default false; hosts pass the attach props only when it is true; opening attachments is not gated. Set true per environment only after a BFF build with task 004 is deployed there (task 030, through uac-r2) | owner ("follow recommendation") | task-010-notes §6 option (c); appsettings.template.json `_PublicConfig_comment` |

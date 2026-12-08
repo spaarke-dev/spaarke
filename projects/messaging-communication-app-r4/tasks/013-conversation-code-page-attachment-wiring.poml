@@ -4,7 +4,7 @@
     <title>sprk_communicationconversationpage: wire upload, document picker and open attachment</title>
     <phase>2 Client (composer and hosts)</phase>
     <gate>after 010 and the main session's confirmation of the gate mechanism (notes/task-010-notes.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx in a code page (tags frontend, react); host wiring of new UI behaviour.</rigor-reason>
     <model-tier>sonnet</model-tier>

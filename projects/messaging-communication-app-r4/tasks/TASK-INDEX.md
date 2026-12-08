@@ -14,9 +14,9 @@
 | 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — MERGE GATE #3880 | 1 | ✅ [done] | 001, 002, 003 | — | FULL | opus / xhigh |
 | 005 | Secure-source copy rule (FR-09) and NFR-01 access tests | 1 | 🔲 [open] | 004 | Group B | FULL | opus / xhigh |
 | 010 | ConversationComposeBar attach menu reusing the email composer's pieces | 2 | ✅ [done] | 003, 004 | Group B | FULL | sonnet / high |
-| 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
-| 012 | PCF ConversationModal: upload, picker, open attachment (zip for the owner) | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
-| 013 | sprk_communicationconversationpage: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
+| 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
+| 012 | PCF ConversationModal: upload, picker, open attachment (zip for the owner) | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
+| 013 | sprk_communicationconversationpage: upload, picker, open attachment | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
 | 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | ✅ [done] | none | Group A | STANDARD | opus / high |
 | 021 | ADR-046 amendment, concise + full (FR-14) — main session only | 3 | ✅ [done] | 020 (+ owner confirmation) | — (.claude/) | STANDARD | opus / high |
 | 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | 🔲 [open] | 021, 004 (merged) | — | FULL | opus / xhigh |
