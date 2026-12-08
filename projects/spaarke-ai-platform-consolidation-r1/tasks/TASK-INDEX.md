@@ -17,7 +17,7 @@
 | 020 | Ratchet: no new node-engine caller | 2 Ratchets | ✅ [done] | none | Group A |
 | 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | 🔄 [wip] | none | Group A |
 | 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | ✅ [done] | none | Group B |
-| 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | 🔄 [wip] | none | Group B |
+| 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | ✅ [done] | none | Group B |
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
