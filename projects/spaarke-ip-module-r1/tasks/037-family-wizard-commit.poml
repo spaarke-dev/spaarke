@@ -17,12 +17,12 @@
     <estimated-effort>4 hours</estimated-effort>
   </metadata>
 
-  <prompt>Implement IpFamilyWizardService.CommitAsync as a decision closure through DecisionCommitService: create the previewed rights (filing type, parent, links, inventor and ownership rows, purpose-keyed field copy, optional matter) in one change set, write a Decision Record entry, and make a retried commit create no duplicates per (parent, purpose, office).</prompt>
+  <prompt>Implement IpFamilyWizardService.CommitAsync as a decision closure through DecisionCommitService: create the previewed rights (filing type, parent, links, inventor and ownership rows, purpose-keyed field copy, optional matter) in one change set, write a Decision Record entry, and make a retried commit of the same run create no duplicates (run key, design §8 v0.4.2), and re-run the duplicate check inside the commit.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in DecisionCommitService and the BFF write path.</role>
   <goal>The commit route creates all creatable members through RecordCreationService in one change set with a Decision Record entry; a retry with the same keys returns the existing members; members can be created Planned; the 20-office fixture commits within 5 s server time on dev.</goal>
 
   <context>
-    <background>spec.md FR-19 (commit one change set through DecisionCommitService with a Decision Record entry; idempotent per (parent, purpose, office[, class]); members Planned then confirmed to Pending later; the wizard only previews, the BFF writes), FR-28 (an existing matter chosen in the wizard is set on each member; no matter works too), NFR-02 (commit of 20 members ≤ 5 s server time); design.md §8. Raising each right's creating Action is task 062; leave a call point (no-op) where it goes. Idempotency: before creating, look up existing rights with the same parent, purpose and office (class added in task 052) and return them.</background>
+    <background>spec.md FR-19 (commit one change set through DecisionCommitService with a Decision Record entry; idempotent per run key run id + parent + purpose + office [+ class or design] [+ ordinal], with a duplicate check that refuses or warns (design §8 v0.4.2, Helios review R-02); members Planned then confirmed to Pending later; the wizard only previews, the BFF writes), FR-28 (an existing matter chosen in the wizard is set on each member; no matter works too), NFR-02 (commit of 20 members ≤ 5 s server time); design.md §8. Raising each right's creating Action is task 062; leave a call point (no-op) where it goes. Idempotency: each member is written with filing batch id = run id and its wizard member key, and the alternate key on that pair (task 012) settles a concurrent retry; before creating, look up the rights already created for the run id and return them (class and design parts are added in tasks 052 and 053). Re-run the duplicate check of task 036 inside the commit; a warned member is written only if the request confirms it. Each member also stores approved by, approved on and target filing date when the request gives them, and the Decision Record entry carries the run id (Helios review R-04).</background>
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpFamilyWizardEndpoints.cs (commit handler body only; route already mapped)</file>
@@ -65,7 +65,7 @@
 
   <steps mode="directional">
     <step order="1">Run /conflict-check. Read DecisionCommitService and DecisionRecordWriter.</step>
-    <step order="2">Implement CommitAsync: idempotency lookup, batched creates through RecordCreationService, Decision Record entry, creating-Action call point (no-op).</step>
+    <step order="2">Implement CommitAsync: run-key idempotency lookup, duplicate check, batched creates through RecordCreationService, Decision Record entry, creating-Action call point (no-op).</step>
     <step order="3">Unit and integration tests (retry creates nothing new; Planned members; with and without matter).</step>
     <step order="4">Build; publish size; timing on dev when deployed (task 047) or with the integration host; record.</step>
     <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
@@ -85,7 +85,9 @@
 
   <acceptance-criteria>
     <criterion testable="true">Committing the 20-office fixture creates 20 rights with filing types and parent set automatically, their links, inventor and ownership rows and copied fields, and one Decision Record entry.</criterion>
-    <criterion testable="true">A retried commit with the same request creates no new right and returns the existing ones (idempotent per parent, purpose, office).</criterion>
+    <criterion testable="true">A retried commit with the same run id creates no new right and returns the existing ones; a retry after a partial failure creates only the missing members.</criterion>
+    <criterion testable="true">Negative: a warned member committed without its confirmation is not written; a second open US national stage for the same PCT is refused with ip_member_duplicate_open. A confirmed second divisional at the same office is created.</criterion>
+    <criterion testable="true">Every member carries filing batch id = the run id, and the Decision Record entry carries the same run id.</criterion>
     <criterion testable="true">Members can be created Planned and later confirmed to Pending through the normal update path.</criterion>
     <criterion testable="true">With a matter chosen, every member carries it; with none, every member has no matter and nothing fails.</criterion>
     <criterion testable="true">Negative: a member the IP rules refuse is reported with its errorCode and not written; the others commit.</criterion>

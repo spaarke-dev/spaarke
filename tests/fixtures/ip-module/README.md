@@ -9,12 +9,12 @@ Every file has `fixture`, `serves` (FRs), `description`, `offices` (office codes
 | Array | Row fields |
 |---|---|
 | `families` | `key`, `type`, `title`, `firstFiling` (right key), `earliestPriorityDate`. Every right names exactly one family (FR-09). |
-| `rights` | `key`, `family`, `ipType` (patent, utilityModel, design, trademark, spc), `office` (ST.3 code), `filingType` (one design 5.5.4 code, no other classification field), `parent` (right key or null: the one procedural parent), `applicationNumber` and `internationalNumber` (`printed` + `normalised`: upper case, separators and spaces removed), `filingDate`, `priorityDate`, `stage`, `expectedLifecycle` (derived, never written), `facts` (entitySize, markForm, kindOfMark, register), `title`, optional `memberKey` (office + class for single-class members). |
+| `rights` | `key`, `family`, `ipType` (patent, utilityModel, design, trademark, spc), `office` (ST.3 code), `filingType` (one design 5.5.4 code, no other classification field), `parent` (right key or null: the one procedural parent), `applicationNumber` and `internationalNumber` (`printed` + `normalised`: upper case, separators and spaces removed), `filingDate`, `priorityDate`, `stage`, optional `closedReason` (closed-reason code, design 5.5.5, when `stage` is Closed), `expectedLifecycle` (derived, never written), `facts` (entitySize, markForm, kindOfMark, register), `title`, optional `memberKey` (office + class for single-class members). |
 | `links` | `key`, `type` (link type code, below), `from` (right key), `to` (right key) **or** `outside` (`office`, `number`, `date`), `claimed`. |
 | `classes` | trademark class rows: `right`, `niceClass`, `niceEdition`, `goodsServices`, `filingBasis` (1(a), 1(b), 44(d), 44(e), 66(a) or null), use dates. |
 | `designItems` | `right`, `designNumber`, `locarnoClass`, `productIndication`, `status`, `representation` (document placeholder). |
 | `inventors`, `inventorLinks`, `ownership` | Inventor persons; ordered links on a family or right (`scope`, `target`, `inherited`); dated ownership rows. |
-| `expectedMembers` (scale files) | Wizard idempotency keys: `(parent, purpose, office)` with the expected `filingType` and resulting right key. |
+| `expectedMembers` (scale files) | The members of one wizard run: `(parent, purpose, office)` with the expected `filingType` and resulting right key. The test supplies the run id; the retry key is run id + these values, and the duplicate check uses `(parent, office, filingType)` (design 8, v0.4.2). |
 | `testOffices` | Office reference rows invented for the fixture (flags such as `classLimit`, `designLimit`, `hague`). They are not real ST.3 offices. |
 
 Link type codes used (fixture-local placeholders from design 6.3 until the link-type seed task fixes the list):

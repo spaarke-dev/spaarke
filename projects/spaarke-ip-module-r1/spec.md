@@ -2,7 +2,7 @@
 
 > **Status**: Ready for Implementation
 > **Created**: 2026-12-07
-> **Source**: design.md (v0.4.1)
+> **Source**: design.md (v0.4.2)
 
 ## Executive Summary
 
@@ -97,6 +97,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
    - each table has a `docs/data-model` doc;
    - `sprk_ipright` has exactly one hierarchical self-relationship (the procedural parent);
    - every right has a required family lookup;
+   - `sprk_ipright` carries the identity number and identity discriminator (design §5.3), the filing-plan facts (approved to file by a user or a contact, approved on, filing batch, target filing date) and the wizard member key (design §8); `sprk_ipfilingtype_ref` carries the identity discriminator part (`UP` on `EP-PAT-UP`);
    - no Dataverse plugin, plugin-backed Custom API or low-code plugin is added.
 3. **FR-03**: Extend `sprk_CountryRegion_Ref` so each row is an office:
    - an ST.3 code;
@@ -118,7 +119,12 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
    - every worked-example row maps to exactly one filing type;
    - a firm can rename, hide or change the suffix of a filing type, but the BFF refuses changes to code, offices, codes, parent rule, required links and facts, or the creation of rows (negative tests).
 5. **FR-05**: Seed `sprk_iplinktype_ref` from design §6.3, with the flags affects term, affects filing deadline, inherits dates from parent, renewal handled at parent and applicable right types, plus the Spaarke **filed together** link (no deadline flags). Acceptance: cross-type links are allowed; links of a type not applicable to the right's type are refused.
-6. **FR-06**: Seed the stage reference data and closed reasons of design §5.5.5, each stage mapped to a lifecycle (Planned, Pending, In force, Closed) and an ST.27 state and stage. Acceptance: lifecycle is derived from stage, never written directly (negative test).
+6. **FR-06**: Seed the stage reference data and closed reasons of design §5.5.5, each stage mapped to a lifecycle (Planned, Pending, In force, Closed) and an ST.27 state and stage. Each closed reason carries its ST.27 state (the state of a Closed right), a non-routine flag and a **continued in later filings** flag (design v0.4.2, Helios review R-03). Acceptance:
+   - lifecycle is derived from stage, never written directly (negative test);
+   - the patent stage **National phase** (`NATIONAL_PHASE`) exists with lifecycle Pending;
+   - the closed reasons National phase filed, PCT filed, Non-provisional filed and Validations filed exist with lifecycle Closed, ST.27 state Terminated and continued in later filings = yes;
+   - Not filed exists with ST.27 state Unspecified; Stop prosecution and No request for examination exist with ST.27 state Not active; Stop prosecution is non-routine;
+   - every other closed reason has continued in later filings = no (negative check).
 
 **Write path and integrity** (BFF only, ADR-002)
 
@@ -132,7 +138,17 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
 
    Acceptance: one positive and at least one negative test per rule, using the worked-example fixtures.
 9. **FR-09**: Every right belongs to exactly one family. Creating a right without a family creates a one-member family in the same change set. Moving a right to another family restamps its children. Acceptance: no right can exist without a family (negative test); after a move, the right's events, documents and renewals carry the new family stamp.
-10. **FR-10**: Office numbers are stored as printed and normalised (upper case, separators and spaces removed) for application, publication, registration/patent and international numbers. Alternate keys sit on the normalised columns. Office + normalised application number + IP type identifies a right. Acceptance: a second right with the same identity is refused; normalisation is one shared function with unit tests over US, PCT, EP, Madrid and Hague formats.
+10. **FR-10**: Office numbers are stored as printed and normalised (upper case, separators and spaces removed) for application, publication, registration/patent and international numbers. Alternate keys sit on the normalised columns. A right's **identity** is office + IP type + **identity number** + **identity discriminator**, held by one alternate key (design §5.3, v0.4.2, Helios review R-01):
+    - the identity number is the normalised application number, or the normalised international number when the right has no application number; the BFF writes it on every save;
+    - the identity discriminator is never null: `BASE`, or built by the BFF on create from the filing-type part (`UP` for `EP-PAT-UP`), the class or design part set by the wizard (`C09`, `D3`) and the repeat part for a second designation of one office under one IR (`R2`); it never changes automatically;
+    - a right with neither number has no enforced identity.
+
+    Acceptance:
+    - a second right with the same office, IP type, identity number and discriminator is refused (negative test);
+    - a Unitary Patent with the same EP application number as its parent EP right is accepted (discriminators `UP` and `BASE`);
+    - two per-class Madrid designations at one single-class office that share the IR number and have no national number are accepted (`C09`, `C42`); a second designation of one office under one IR is accepted with `R2`;
+    - two Planned rights at the same office and type with no number are both accepted (as the Phase 0 spike found);
+    - normalisation is one shared function with unit tests over US, PCT, EP, Madrid and Hague formats.
 11. **FR-11**: Links. A right has at most one procedural parent (the hierarchy) and any number of `sprk_iprightlink` rows to another right **or** to an outside filing (office, number, date). Acceptance: several priority claims on one right, an outside-target priority claim and a cross-type link are all stored; a second parent is impossible.
 12. **FR-12**: Trademark classes and design items:
     - each class row carries a filing basis (US 1(a), 1(b), 44(d), 44(e), 66(a)) and use dates;
@@ -152,9 +168,11 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - users and Confirm-gated rule outcomes set the stage;
     - lifecycle follows from it;
     - closing needs a closed reason;
-    - a non-routine close (abandon, withdraw, surrender) is recorded as a Decision.
+    - a non-routine close (abandon, withdraw, surrender, stop prosecution) is recorded as a Decision;
+    - for a Closed right, the ST.27 state comes from the closed reason (design §5.5.5);
+    - a Planned right the client decides not to file closes with **Not filed**; moving a right to "Approved to file" stamps approved on and approved by (the acting user) when the caller gives neither (design §8, Helios review R-04).
 
-    Acceptance: lifecycle cannot be set inconsistently with stage; abandoning writes a Decision Record entry.
+    Acceptance: lifecycle cannot be set inconsistently with stage; abandoning or Stop prosecution writes a Decision Record entry; closing a Planned right with Not filed writes none and sets ST.27 state Unspecified; closing a PCT with National phase filed sets ST.27 state Terminated; "Approved to file" with no approver given stamps the acting user and today.
 15. **FR-15**: Reference numbering (design §5.7):
     - **Family numbers** come from a firm token pattern (`{client}`, `{type}`, `{yy}`/`{yyyy}`, `{seq:n}`, literals) with a scope (firm, client or type). A unique manual number is allowed.
     - **Right numbers** are `{family}-{office}{seq:2}{suffix}`, with the sequence per family and office.
@@ -186,7 +204,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - **both** `RegardingLookupMap` copies (`CommunicationService.cs`, `EmailDraftToolHandler.cs`) and `IncomingAssociationResolver` updated.
 
     Acceptance: a task, a document and an email can each regard a right and a family, and appear in that right's lists.
-18. **FR-18**: Inbound office mail matching. `IncomingAssociationResolver` gains a rung that matches office + normalised application (or registration, or international) number to a right. Acceptance: an email naming `US 17/123,456` associates with the US right whose normalised number is `17123456`; an ambiguous match is not auto-associated.
+18. **FR-18**: Inbound office mail matching. `IncomingAssociationResolver` gains a rung that matches office + normalised application (or registration, or international) number to a right. Acceptance: an email naming `US 17/123,456` associates with the US right whose normalised number is `17123456`; an ambiguous match is not auto-associated, including a match on rights that differ only by identity discriminator (an EP application and its Unitary Patent, design §5.3).
 
 **Family wizard and propagation**
 
@@ -198,10 +216,12 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - preview N rights × links × inventor and ownership rows × copied fields × "cannot create / cannot evaluate yet" members;
     - commit one change set through the BFF (`DecisionCommitService`), with a Decision Record entry.
 
-    Acceptance:
-    - idempotent per (parent, purpose, office[, class]): a retried commit creates no duplicates;
+    Acceptance (idempotency and duplicates: design §8, v0.4.2, Helios review R-02 and R-04):
+    - a retry of the same wizard run creates no duplicates: each member's run key is run id + parent + purpose + office [+ class or design] [+ ordinal], held by an alternate key on the right's filing batch (run id) + member key; a retry of a partly failed commit creates only the missing members;
+    - **duplicate check**, within the run and against existing **open** rights, on the same parent, office and filing type (and class or design): refused with `ip_member_duplicate_open` for the PCT national phase, PCT regional phase, validation and unitary routes; warned with `ip_member_possible_duplicate` for every other route, and a warned member is committed only when the user confirms it;
+    - a second divisional and a second continuation from one parent at one office are created once the warning is confirmed (the old (parent, purpose, office) key refused them); a second US national stage from one PCT is refused;
     - filing types and parents are set automatically;
-    - members can be created **Planned** and confirmed to Pending later;
+    - members can be created **Planned** and confirmed to Pending later; each member carries its filing batch (the run id, also on the Decision Record entry), and approved by, approved on and target filing date when given;
     - the wizard only previews, and the BFF writes;
     - the 20-office national-phase fixture commits within NFR-02.
 20. **FR-20**: Field copy and ownership:
@@ -434,6 +454,7 @@ Notes:
 | Per-type isolation | Do customers need table-privilege isolation by type? | **No** | D-IP-01 reversal condition 1 does not apply; one table stands |
 | Counsel review | Counsel review of seed content before customer release? | **Proceed without counsel review** | NFR-08 relaxed: seed content ships without a counsel gate; it stays correctable reference data with a source note per row |
 | Office status mapping | Where does per-office status mapping come from? | **Run a Fable-level research for recommendations; owner reviews** | Unresolved Questions; FR-14 |
+| Helios review R-01..R-04 | Adopt the rules engine session's Helios record-review findings R-01 (identity discriminator), R-02 (wizard idempotency on the run + duplicate check), R-03 (route-completed closed reasons + National phase stage) and R-04 (filing-plan facts on Planned rights, no filing-plan table)? | **Yes, all four (2026-12-07)** | FR-02, FR-06, FR-10, FR-14, FR-18, FR-19; design v0.4.2 §5.3, §5.5.5, §8 |
 
 ## Assumptions
 

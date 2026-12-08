@@ -1,9 +1,9 @@
-# IP fact contract — v1.0.0 (IP module ↔ rules engine)
+# IP fact contract — v1.1.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.0.0` · **Status**: draft for agreement · **Date**: 2026-12-07
+> **Contract version**: `1.1.0` · **Status**: draft for agreement · **Date**: 2026-12-07
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
-> **Sources**: IP design v0.4.1 §5, §8, §9.3, §11, §11.1; spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
+> **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
 > **Agreed by rules engine session**: ☐ _open — name, date and rules-engine commit to be filled in by that session_
 > **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
 
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.0.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.1.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -72,9 +72,10 @@ The value lists above are illustrative. The authoritative lists are the referenc
 | Fact | Type | Source | Basis |
 |---|---|---|---|
 | `status.lifecycle` | code: `PLANNED` · `PENDING` · `IN_FORCE` · `CLOSED` | `sprk_ipright.sprk_lifecycle` *(proposed)*, derived from the stage by the BFF, never written directly (FR-14) | §11; also the engine's volume bucket |
-| `status.stageCode` | code (e.g. `FILED`, `EXAMINATION`, `GRANTED`, `IN_GRACE_PERIOD`) | `sprk_ipright.sprk_stageid` → stage reference row code *(proposed)* | §11.1: `FieldDerivation` writes the stage |
-| `status.closedReasonCode` | code or null (`ABANDONED`, `WITHDRAWN`, `REFUSED`, `LAPSED`, `EXPIRED`, `REVOKED`, `SURRENDERED`, `NOT_VALIDATED`, `CONVERTED`, `MERGED`, `TRANSFERRED_OUT`) | `sprk_ipright.sprk_closedreasonid` → reference code *(proposed)* | §11; §5.5.5 |
-| `status.st27State` | code or null (`ACTIVE`, `NOT_ACTIVE`, `TERMINATED`, `UNSPECIFIED`) | derived from the stage row | §5.5.5 (office data exchange); for convenience, not required by rules |
+| `status.stageCode` | code (e.g. `FILED`, `EXAMINATION`, `GRANTED`, `IN_GRACE_PERIOD`, `NATIONAL_PHASE` (1.1.0: PCT applications)) | `sprk_ipright.sprk_stageid` → stage reference row code *(proposed)* | §11.1: `FieldDerivation` writes the stage |
+| `status.closedReasonCode` | code or null (`ABANDONED`, `WITHDRAWN`, `REFUSED`, `LAPSED`, `EXPIRED`, `REVOKED`, `SURRENDERED`, `NOT_VALIDATED`, `CONVERTED`, `MERGED`, `TRANSFERRED_OUT`; 1.1.0 adds `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION`, `NO_EXAM_REQUEST`) | `sprk_ipright.sprk_closedreasonid` → reference code *(proposed)* | §11; §5.5.5 |
+| `status.closedReasonContinued` | bool or null (1.1.0) | the closed-reason row's **continued in later filings** flag *(proposed)*: `true` for the four route-completed reasons, so a rule or report can tell a completed route from a loss; null when not Closed | §5.5.5 v0.4.2 (Helios review R-03) |
+| `status.st27State` | code or null (`ACTIVE`, `NOT_ACTIVE`, `TERMINATED`, `UNSPECIFIED`) | derived from the stage row; for a Closed right, from the closed-reason row (1.1.0) | §5.5.5 (office data exchange); for convenience, not required by rules |
 
 ### 1.5 Dates
 
@@ -192,23 +193,35 @@ Names, addresses and every inventor fact are excluded (§6). Inventors are not f
 | `family.firstFilingRightId` | guid or null | `sprk_ipfamily.sprk_firstfilingrightid` *(proposed)* | §5.2 |
 | `family.earliestPriorityDate` | date or null | `sprk_ipfamily.sprk_earliestprioritydate` *(proposed)* | §5.2 |
 | `family.clientId` | guid or null | `sprk_ipfamily.sprk_clientid` → `sprk_organization` *(proposed)* | Per-client record scope (rules engine §14.1); §5.6 |
-| `numbers.applicationNormalised` | string or null | `sprk_ipright` normalised application number *(proposed)* | §11 asset match: office + normalised number + type (§5.3) |
+| `numbers.applicationNormalised` | string or null | `sprk_ipright` normalised application number *(proposed)* | §11; part of the identity number below (§5.3 v0.4.2) |
 | `numbers.publicationNormalised`, `numbers.registrationNormalised`, `numbers.internationalNormalised` | string or null | normalised number columns *(proposed)* | §5.3 |
+| `numbers.identityNumber` | string or null (1.1.0) | `sprk_ipright.sprk_identitynumbernorm` *(proposed)*: the normalised application number, or the normalised international number when there is none; null when the right has neither (no enforced identity) | §5.3 v0.4.2 (Helios review R-01) |
+| `numbers.identityDiscriminator` | string (1.1.0), never null | `sprk_ipright.sprk_identitydiscriminator` *(proposed)*: `BASE`, or parts in order: `UP` (filing type), `C` + two-digit class or `D` + design number (per-class or per-design member), `R` + n (repeat designation), e.g. `C09R2` | §5.3 v0.4.2. The asset match is office + IP type + identity number + discriminator; a match that differs only by discriminator is ambiguous |
 
 Only the normalised numbers are exposed, produced by the one shared normaliser (FR-10, task 020).
+
+**Filing plan (1.1.0; design §8 v0.4.2, Helios review R-04).** Set while the right is Planned and kept afterwards. Ids only; no names (§6).
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `planning.approvedByKind` | code or null: `USER` · `CONTACT` | which of the two approver lookups is set *(proposed: `sprk_approvedbyuserid`, `sprk_approvedbycontactid`)* | §8 filing-plan facts |
+| `planning.approvedById` | guid or null | the set approver lookup | §8 |
+| `planning.approvedOn` | date or null | `sprk_ipright.sprk_approvedtofileon` *(proposed)*; stamped when the stage moves to Approved to file | §8 |
+| `planning.filingBatchId` | string or null | `sprk_ipright.sprk_filingbatchid` *(proposed)*: the wizard run id; null for rights created outside a wizard or `CreateFamilyMembers` run | §8 run key |
+| `planning.targetFilingDate` | date or null | `sprk_ipright.sprk_targetfilingdate` *(proposed)* | §8 |
 
 ### 1.13 Example (structure only)
 
 ```json
 {
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.1.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
   "ipType": "PATENT",
   "filingType": { "id": "…", "code": "US-PAT-NS", "routeCode": "PCT_NATIONAL_PHASE", "filingKindCode": "ORIGINAL", "subtypeCode": "UTILITY" },
   "office": { "id": "…", "st3Code": "US", "kind": "NATIONAL", "treaties": ["PCT", "PARIS"], "oneClassPerApplication": false, "maxClassesPerApplication": null, "oneDesignPerApplication": false },
-  "status": { "lifecycle": "PENDING", "stageCode": "FILED", "closedReasonCode": null, "st27State": "ACTIVE" },
+  "status": { "lifecycle": "PENDING", "stageCode": "FILED", "closedReasonCode": null, "closedReasonContinued": null, "st27State": "ACTIVE" },
   "dates": { "filing": "2026-11-30", "earliestPriority": "2025-05-30", "publication": null, "grant": null, "registration": null, "designation": null, "expiry": null, "nextRenewal": null },
   "entitySize": "SMALL", "markForm": null, "kindOfMark": null, "language": "en", "claimsCount": 20,
   "classes": [], "designItems": [],
@@ -221,13 +234,15 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
   "parties": { "currentOwnership": [ { "ownershipId": "…", "role": "APPLICANT", "partyKind": "ORGANIZATION", "partyId": "…", "share": 1.0, "fromDate": "2025-05-30", "recordedAtOfficeDate": null, "inherited": true } ],
                "annuityProviderId": null },
   "family": { "id": "…", "firstFilingRightId": "…", "earliestPriorityDate": "2025-05-30", "clientId": "…" },
-  "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345" }
+  "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345",
+               "identityNumber": "18123456", "identityDiscriminator": "BASE" },
+  "planning": { "approvedByKind": "USER", "approvedById": "…", "approvedOn": "2026-11-02", "filingBatchId": "…", "targetFilingDate": "2026-11-30" }
 }
 ```
 
 ### 1.14 Read rules
 
-- **Planned rights** are readable. Their required facts may be null (FR-08), and the engine decides whether it evaluates them.
+- **Planned rights** are readable. Their required facts may be null (FR-08), and the engine decides whether it evaluates them. Their filing-plan facts (`planning.*`, 1.1.0) say who approved filing, when, in which batch, and the target date. A Planned right that is not filed closes with `NOT_FILED`.
 - **Closed rights** are readable. Rules engine §14.1 says closed records are never evaluated; that filter is the engine's.
 - **Access**: the read runs under the BFF's normal authorization. What identity the engine reads as is OQ-2.
 - **Batch reads** for the docket build and impact preview (rules engine §8.4, §13.4) use the same document shape for many rights. The batch operation itself is part of OQ-1.
@@ -251,7 +266,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.0.0` |
+| `contractVersion` | string | `1.1.0` |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -339,7 +354,7 @@ Proposed error codes: `ip.contract.versionUnsupported`, `ip.right.notFound`, `ip
 
 ## 4. Records `CreateFamilyMembers` asks the BFF to create
 
-Unchanged from design §8, §11 and §11.1 and recorded here for completeness. The member template names the filing type per office. The member key is (parent, purpose, office) or (parent, purpose, office + class) at single-class offices. The BFF refuses a member whose filing type is not valid at its office, and the preview shows "cannot create". The BFF creates the rights, links, inventor links and ownership rows, copies fields by purpose key, writes the Decision Record entry, then raises each member's creating Action (§2). The engine never creates IP rows itself.
+From design §8, §11 and §11.1 (v0.4.2) and recorded here for completeness. The member template names the filing type per office. Each `CreateFamilyMembers` execution supplies a **run id** and reuses it on retry; a member's **run key** is run id + parent + purpose + office [+ class or design] [+ ordinal], so a retry creates only missing members (1.1.0; the v1.0.0 key (parent, purpose, office) is withdrawn because it refused a second divisional or continuation). The BFF's **duplicate check** (same parent, office and filing type, and class or design, within the run and against open rights) refuses a second member on the PCT national phase, PCT regional phase, validation and unitary routes (`ip_member_duplicate_open`) and warns on the others (`ip_member_possible_duplicate`); how an engine-created warned member is confirmed follows the creating rule's closure (rules engine §8.6, the engine's to define). The run id is stored as the member's `planning.filingBatchId`. The BFF refuses a member whose filing type is not valid at its office, and the preview shows "cannot create". The BFF creates the rights, links, inventor links and ownership rows, copies fields by purpose key, writes the Decision Record entry, then raises each member's creating Action (§2). The engine never creates IP rows itself.
 
 ## 5. Read surfaces this contract does not include
 
@@ -360,8 +375,9 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | Version | Date | Change | Agreed |
 |---|---|---|---|
 | 1.0.0 | 2026-12-07 | First version, from IP design v0.4.1 §11 / §11.1 and rules engine v0.5.2 (§8.8, D-DK-27 revised: next period only, completion Action, asset-date anchor) | ☐ rules engine session (open) |
+| 1.1.0 | 2026-12-07 | IP design v0.4.2 (Helios record review R-01 to R-04, owner-adopted 2026-12-07). MINOR, optional facts only: `numbers.identityNumber` and `numbers.identityDiscriminator` (§1.12; identity = office + IP type + identity number + discriminator); `status.closedReasonContinued`, and `st27State` from the closed-reason row when Closed (§1.4); stage code `NATIONAL_PHASE` and closed-reason codes `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION`, `NO_EXAM_REQUEST` (reference release, listed in §1.4); filing-plan facts `planning.*` (§1.12); `CreateFamilyMembers` run key and duplicate check (§4) | ☐ rules engine session (open) |
 
-**Candidates for 1.1** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
+**Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 
 ## 8. Open questions (decisions design §11 / §11.1 does not make)
 

@@ -1,4 +1,4 @@
-# Spaarke IP Module R1 — Design (v0.4.1, owner review folded in)
+# Spaarke IP Module R1 — Design (v0.4.2, Helios record review R-01 to R-04 folded in)
 
 > **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-14). Next: `/design-to-spec`.
 > **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12). · v0.3 (2026-12-07, owner decisions):
@@ -15,6 +15,11 @@
 >   - **Single-class trademark offices**: one right per class, joined by a "filed together" link (§5.5.6, D-IP-14).
 >   - **Reference numbering**: a firm pattern for families, family + office + sequence + suffix for rights, numbers never change automatically, and imports keep legacy numbers (§5.7, D-IP-13).
 > · v0.4.1 (2026-12-07, rules engine v0.5.2, D-DK-27 revised): the engine creates **only the next renewal period**; later periods are projected and created when the current one is recorded, through the renewal task's completion Action, anchored on the asset date (§9.3, §11, D-IP-04).
+> · v0.4.2 (2026-12-07, the rules engine session's review of the Helios record model, `spaarke-rules-engine-r1` `notes/review-helios-records-for-ip-module-2026-12.md`, findings R-01 to R-04, all adopted by the owner the same day; `notes/decisions.md`):
+>   - **Identity** gains an **identity discriminator**, and its number is the application number or, when there is none, the international number (R-01, §5.3).
+>   - **Wizard idempotency** is keyed on the **wizard run**, and a separate **duplicate check** refuses or warns on the same parent, office and filing type (R-02, §8).
+>   - **Route-completed closed reasons** (National phase filed, PCT filed, Non-provisional filed, Validations filed), Not filed, Stop prosecution and No request for examination, and a Pending stage **National phase** (R-03, §5.5.5).
+>   - **Planned rights carry filing-plan facts**: approver, approval date, filing batch, target filing date; "Not filed" is their closing outcome. No filing-plan table in R1 (R-04, §5.2, §8).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -164,7 +169,7 @@ The type-specific row includes each table's primary key and a US-firm reference 
 | Table | One row per | Key points |
 |---|---|---|
 | **`sprk_ipfamily`** (new) | A group of rights managed together: a patent family, the same mark across countries, the same design across countries | **Every right belongs to exactly one family** (D-IP-03, decided). **The family is the core record for access** (D-IP-05, decided; §10.2); a single right gets a one-member family created with it, so family logic never has a special case. User-owned, not derived from office data: office family ids (DOCDB, INPADOC) are stored on rights for matching only `[Research §2.3]`. Holds title or mark, type, first filing (lookup to its right: the owner's "parent" application), earliest priority date, owner, optional matter, business unit. Called "Family" for patents and "Mark" / "Design" in the trademark and design areas |
-| **`sprk_ipright`** (new) | One filing, registration or designation **at one office** | Classified by **type, office and filing type** (§5.5). The user picks one filing type, such as "Continuation" or "Madrid designation"; its row carries the hidden route, filing kind and subtype codes. Type-specific attributes (mark form, kind of mark, entity size) are shown only where relevant. Family. **Parent right** (the one hierarchical self-relationship, procedural parent only). Office / jurisdiction. Numbers (§5.3). Key dates (filing, priority, publication, grant or registration, expiry, next renewal). **Status** as lifecycle (Planned, Pending, In force, Closed; also the rules engine's volume bucket) + stage + closed reason + office status, mapped to the ST.27 shape (§5.5.5). Organisation lookups for agent, annuity provider and billing party, each with a reference (§5.6). Optional matter. Covers application through grant in one record |
+| **`sprk_ipright`** (new) | One filing, registration or designation **at one office** | Classified by **type, office and filing type** (§5.5). The user picks one filing type, such as "Continuation" or "Madrid designation"; its row carries the hidden route, filing kind and subtype codes. Type-specific attributes (mark form, kind of mark, entity size) are shown only where relevant. Family. **Parent right** (the one hierarchical self-relationship, procedural parent only). Office / jurisdiction. Numbers (§5.3). Key dates (filing, priority, publication, grant or registration, expiry, next renewal). **Status** as lifecycle (Planned, Pending, In force, Closed; also the rules engine's volume bucket) + stage + closed reason + office status, mapped to the ST.27 shape (§5.5.5). Organisation lookups for agent, annuity provider and billing party, each with a reference (§5.6). Optional matter. **Identity number and identity discriminator** (§5.3), written by the BFF. **Filing-plan facts**, used while Planned: approved to file by (a user or a contact), approved on, filing batch (the wizard run id), target filing date, and the wizard member key (§8). Covers application through grant in one record |
 | **`sprk_iprightlink`** (new) | One relationship from a right to another right **or to a filing outside the system** | From right; to right (nullable); link type; outside target's office, number and date; claimed or not. This is also the **priority-claim table**. Cross-type by construction |
 | **`sprk_iplinktype_ref`** (new, reference) | A relationship type | Seeded from the catalogue (§6). Flags the rules engine reads: **affects term**, **affects filing deadline**, **inherits dates from parent**, **renewal handled at parent**, applicable right types |
 | **`sprk_iptrademarkclass`** (new) | One Nice class on one trademark right | Class number, goods and services text, Nice edition, status, **filing basis** (US: 1(a), 1(b), 44(d), 44(e), 66(a)) and use dates where the country needs them. A trademark right is per office, not per class, except at single-class offices, where each class is its own right with exactly one class row (§5.5.6) |
@@ -192,7 +197,25 @@ The type-specific row includes each table's primary key and a US-firm reference 
 
 - Each right stores its numbers **as printed** and **normalised** (application, publication, registration or patent number, with kind code, and the international number for PCT / Madrid / Hague) `[Research §2.4]`.
 - Alternate keys use the **normalised** columns only. Values containing `/` break retrieve and upsert by key in the Web API, and nulls are not unique-enforced, so the printed form cannot be the key `[Research §6.6]`.
-- The **office + normalised application number + type** is the identity used by intake (the Communication engine's identifier lookup), by office feeds, by the import project and by duplicate detection. It follows WIPO ST.13 / ST.27 `[Research §2]`.
+- The **identity** is **office + IP type + identity number + identity discriminator**, held by one alternate key (v0.4.2, Helios review R-01, owner 2026-12-07). Intake (the Communication engine's identifier lookup), office feeds, the import project and duplicate detection all use it. It follows WIPO ST.13 / ST.27 `[Research §2]`.
+- Office + type + application number alone is **not unique** `[Helios]` `[Counsel]`:
+  - a Unitary Patent shares office EP and the application number with its European application;
+  - per-class Madrid designations at a single-class office (§5.5.6) share the international registration number and may have no national number;
+  - a repeat designation of the same office under one IR (after a refusal, or for more goods) shares the same IR number.
+- The **identity number** is the normalised application number. When the right has none, it is the normalised international number, as for a Madrid or Hague designation before the office gives a national number. The BFF writes it on every save from the number columns, and nobody types it.
+- The **identity discriminator** separates rights that share office, type and number. The BFF writes it on create from the parts below, in this order, and it never changes automatically (like the reference number, §5.7). With no part it is `BASE`.
+
+  | Part | Value | Set from | Case it separates |
+  |---|---|---|---|
+  | Filing type | `UP` | The filing-type row's discriminator (§5.5.2); only `EP-PAT-UP` has one in R1 | Unitary Patent vs its EP application |
+  | Class or design | `C` + the Nice class in two digits (`C09`); `D` + the design number (`D3`) | The wizard member at a single-class or one-design office (§5.5.6) | Per-class designations sharing an IR number; per-design Hague designations at a one-design office |
+  | Repeat | `R` + n, for n ≥ 2 | The BFF on create, for Madrid and Hague designations only: n = 1 + the number of earlier rights with the same parent, office, filing type and class or design part, in any lifecycle | A second designation of the same office under one IR |
+
+  Examples: `BASE`, `UP`, `C09`, `C09R2`, `R2`.
+- **The discriminator is never null.** The spike wrote two rows whose key column was null and Dataverse did not refuse the second (`notes/phase0-spike.md`, FR-01(b)), so a null discriminator would switch the key off for almost every right.
+- **No number, no enforced identity.** A right with neither an application nor an international number (usually Planned) has a null identity number, and the key does not apply. Two Planned rights at the same office with no number are both allowed (spike FR-01(b)). The wizard's duplicate check (§8) catches duplicates among them instead. The key applies from the save that enters a number.
+- Outside the wizard, the class or design part is not set. So a second per-class right that shares a number with its sibling is refused as a duplicate; per-class and per-design siblings are created through the wizard (§5.5.6).
+- **Matching.** When office, type and number match several rights that differ only by discriminator (an EP application and its Unitary Patent), the match is ambiguous and is not auto-associated (FR-18).
 
 ### 5.4 Offices and jurisdictions
 
@@ -240,6 +263,7 @@ Each **filing type** is one row in `sprk_ipfilingtype_ref`. The row is what v0.2
 | **Child rows** | Trademark classes, design items | Form behaviour |
 | **Form sections** | Which sections the form and the Console show | Form behaviour |
 | **Number suffix** | The letter added to the right's reference number, e.g. P (provisional), C (continuation), D (divisional); firm-editable (§5.7) | In the number |
+| **Identity discriminator** | The fixed first part of the right's identity discriminator (§5.3): `UP` on `EP-PAT-UP`, empty on every other R1 filing type. Spaarke-maintained, not firm-editable | No |
 
 Rules for the model:
 1. **One field says what a record is.** Reports, imports, the rules engine and integrations read the filing-type code. Nobody re-derives it.
@@ -350,18 +374,50 @@ Status follows the WIPO model of **state + stage + detailed event** (ST.27 for p
 |---|---|---|
 | **Lifecycle** (also the rules engine's volume bucket) | Planned · Pending · In force · Closed | Derived from stage |
 | **Stage** | See below | Users, Confirm-gated rule outcomes (rules engine §14.1), office feeds |
-| **Closed reason** | Abandoned · Withdrawn · Refused / rejected · Lapsed (fee not paid) · Expired · Revoked / cancelled / invalidated · Surrendered · Not validated / not entered · Converted, transformed or replaced · Merged · Transferred out (no longer managed) | With the closing stage; a non-routine close is a Decision (rules engine §8.7) |
-| **ST.27 state and stage** | State: Active · Not active · Terminated · Unspecified. Stage: Filing · Examination · Pre-grant challenge · Grant · Post-grant challenge · Termination · Unspecified | Derived from stage, for office data exchange |
+| **Closed reason** | Abandoned · Withdrawn · Refused / rejected · Lapsed (fee not paid) · Expired · Revoked / cancelled / invalidated · Surrendered · Not validated / not entered · Converted, transformed or replaced · Merged · Transferred out (no longer managed) · National phase filed · PCT filed · Non-provisional filed · Validations filed · Not filed · Stop prosecution · No request for examination (the last seven: v0.4.2, below) | With the closing stage; a non-routine close is a Decision (rules engine §8.7) |
+| **ST.27 state and stage** | State: Active · Not active · Terminated · Unspecified. Stage: Filing · Examination · Pre-grant challenge · Grant · Post-grant challenge · Termination · Unspecified | Derived from stage, for office data exchange. For a Closed right the **state** comes from the closed-reason row (v0.4.2), because one Closed stage cannot tell a restorable right from a terminated one |
 | **Office status** | The office's own code and text (e.g. a USPTO application status, an EPO legal-status event) with its date | Office feeds and imports; mapped to a stage by a per-office table |
 
 | Lifecycle | Stages (patents) | Stages (trademarks) | Stages (designs) |
 |---|---|---|---|
 | Planned | Draft · Approved to file | Draft · Search · Approved to file | Draft · Approved to file |
-| Pending | Filed · Published · Search · Examination · Allowed · Grant fee due | Filed · Examination · Published for opposition · Under opposition · Accepted, awaiting registration · Awaiting statement of use (US 1(b)) | Filed · Examination · Deferred publication · Allowed |
+| Pending | Filed · Published · Search · Examination · Allowed · Grant fee due · National phase (PCT applications, v0.4.2) | Filed · Examination · Published for opposition · Under opposition · Accepted, awaiting registration · Awaiting statement of use (US 1(b)) | Filed · Examination · Deferred publication · Allowed |
 | In force | Granted · Under opposition or review · In grace period | Registered · Under cancellation · In grace period | Registered · Under invalidity · In grace period |
 | Closed | Closed (reason as above) | Closed | Closed |
 
 "In grace period" is set when a renewal's due date passes unpaid (§9); the right stays In force until the office confirms the lapse. Stages are reference data, so an office-specific stage can be added without a schema change.
+
+**National phase stage and route-completed closed reasons (v0.4.2, Helios review R-03, owner 2026-12-07).**
+
+Helios closed a record "because its children took over" with four concluded reasons, and held "National Phase" as an active status `[Helios]`. Without them:
+- a PCT application whose national phases were entered, a provisional whose benefit was claimed and an EP right after validation have to close with a wrong reason ("Expired", "Converted…");
+- portfolio reports then count every successful PCT as a loss.
+
+So:
+- **National phase** is a Pending stage for PCT applications (`WO-PAT-PCT`): the international phase has ended, or is ending, and national and regional entries are being made. Its ST.27 values are Active · Filing `[Counsel]`.
+- **Seven closed reasons are added.** Each closed-reason row carries:
+  - its ST.27 state;
+  - the non-routine flag;
+  - a **continued in later filings** flag, which reports use to tell a completed route from a loss.
+
+| Closed reason (code) | Typical right | Lifecycle | ST.27 state `[Counsel]` | Non-routine | Continued in later filings |
+|---|---|---|---|---|---|
+| National phase filed (`NATIONAL_PHASE_FILED`) | `WO-PAT-PCT` once its national and regional phases are entered | Closed | Terminated | No | Yes |
+| PCT filed (`PCT_FILED`) | A first filing (provisional or national) continued by the PCT that claims it | Closed | Terminated | No | Yes |
+| Non-provisional filed (`NON_PROVISIONAL_FILED`) | `US-PAT-PROV` whose benefit a later filing claims | Closed | Terminated | No | Yes |
+| Validations filed (`VALIDATIONS_FILED`) | `EP-PAT-APP` or `EP-PAT-EPCT`, when the firm closes it after grant and validation | Closed | Terminated | No | Yes |
+| Not filed (`NOT_FILED`) | A Planned right the client decided not to file (§8) | Closed | Unspecified | No | No |
+| Stop prosecution (`STOP_PROSECUTION`) | A pending right the client instructs the firm to let go | Closed | Not active | **Yes** (an abandonment) | No |
+| No request for examination (`NO_EXAM_REQUEST`) | A pending right deemed withdrawn because no examination request was filed | Closed | Not active | No | No |
+
+ST.27 state rule for every closed reason `[Counsel]`:
+- **Not active** where the office may still restore the right;
+- **Terminated** where it cannot;
+- **Unspecified** where the right never reached an office.
+
+The existing closed reasons get their state on the same basis when seeded. Every closed reason's ST.27 stage is Termination, except Not filed (Unspecified).
+
+"Not validated / not entered" stays, for a validation or national-phase entry that was started but did not take effect. A Planned right that is never filed closes as **Not filed**.
 
 #### 5.5.6 Single-class offices: one right per class (D-IP-14, decided)
 
@@ -369,7 +425,7 @@ Some trademark offices accept **one class per application**. A filing in classes
 
 - **The office row carries the limit**: "one class per application" or a maximum number of classes (§5.4).
 - **Each class is its own `sprk_ipright`**, with exactly one class row and its own numbers and reference number. The filing type is unchanged (`XX-TM-APP`, or `XX-TM-MD` for a Madrid designation that the office splits per class). The BFF refuses a second class row on a right at such an office.
-- **The family wizard creates one right per class** there (§8). Its member key is office + class, so a retry never creates a second application for the same class.
+- **The family wizard creates one right per class** there (§8). The class is part of the member's run key and of its duplicate check (§8), so a retry never creates a second application for the same class. It is also the class part of the right's identity discriminator (`C09`, §5.3), so per-class rights that share an IR number keep distinct identities.
 - **A "filed together" link** (a link type, §6) joins the per-class rights of one filing. Lists can show them as one filing, and the docket can group them. Renewals, decisions and status stay per right.
 - **Designs work the same way**: at an office that allows one design per application (e.g. JP), a multi-design instruction becomes one right per design, each with one design item, joined by the same link.
 
@@ -470,12 +526,34 @@ One guided process creates a set of country applications, and the rules engine c
 2. **Pick the basis right and what to do**: Paris filings from a first filing; PCT national or regional phase; EP validations and unitary effect; Madrid or Hague designations; divisional or continuation. The choice and each office set the new rights' **filing types** (§5.5), so the user never picks a filing type here.
 3. **Pick the countries / offices**, proposed from the jurisdiction treaty flags (§5.4) and the family's history. Only offices where the resulting filing type is valid are offered.
 4. **Confirm each member**: agent (default from the office), inventors, applicants and owners (inherited from the family, §5.6), language, entity size, claims or classes or designs.
-5. **Preview**: N rights × links × inventor and ownership rows × copied fields × the tasks the rules engine will create, including members it cannot evaluate yet (a missing fact for one office).
+5. **Preview**: N rights × links × inventor and ownership rows × copied fields × the tasks the rules engine will create, including members it cannot evaluate yet (a missing fact for one office), and each member's duplicate-check result (Rules, below).
 6. **Commit** as one change set: the BFF creates the rights (parent right and links set), copies fields through the Field Mapping Framework purpose key, records a Decision Record entry, then raises each right's creating Action so the rules engine creates its tasks (rules engine `CreateFamilyMembers`, §8.6). The wizard only previews; the BFF writes (ADR-002).
 
 **Rules**
-- **Idempotent per (parent, purpose, office).** A retry never creates a second application in the same country.
+- **A retry of the same wizard run never creates a second member** (v0.4.2, Helios review R-02, owner 2026-12-07):
+  - Each run has a **run id**. The first preview issues it, and every commit and retry of that run sends it back.
+  - Each member's **run key** is run id + parent + purpose + office [+ class or design] [+ an ordinal, when the run holds more than one member for the same office and filing type].
+  - The right stores the run id (its **filing batch**, below) and its **member key** (the rest of the run key), and an alternate key sits on the pair. So a retry, even a concurrent one, returns the members already created and creates only the missing ones.
+  - Rights created outside the wizard have no run id, and the key does not apply to them.
+- **Duplicate check, within the run and against existing rights.** In the preview, and again inside the commit, the BFF looks for:
+  - another member of the run with the same **parent, office and filing type** (and class or design);
+  - an existing **open** right (lifecycle not Closed) with the same values.
+
+  What it does depends on the filing type's route (§5.5.2):
+  - **Refused**, shown as "cannot create" with error code `ip_member_duplicate_open`, for routes that allow one right per parent and office: PCT national phase, regional phase of a PCT, validation and unitary. A PCT has one national phase per office, and an EP patent one validation per state `[Counsel]`.
+  - **Warned** (`ip_member_possible_duplicate`) for every other route: divisionals, continuations, CIPs, Paris filings and designations. Two divisionals or two continuations from one parent at one office are normal. The user confirms each warned member in the preview, and an unconfirmed one is not committed.
+  - A confirmed second designation of the same office gets the repeat part of the identity discriminator (§5.3).
+
+  This replaces v0.4's "idempotent per (parent, purpose, office)", which refused a legitimate second divisional or continuation and could not tell a retry from a second filing. Helios had neither check for patents and trademarks: per-class and per-design children were created with no duplicate check `[Helios]`.
 - **Planned before filed.** Members can be created in **Planned** status during filing preparation and move to Pending when the filing facts are confirmed (a `confirm` close in the rules engine). This replaces Helios' separate filing-plan tables.
+- **Filing-plan facts on Planned rights** (v0.4.2, Helios review R-04, owner 2026-12-07). Helios approved each country by a named client contact or user, with a date, on a filing-project row `[Helios]`. A stage alone cannot answer "who approved filing in Japan, and when", so the right carries:
+  - **approved to file by**: a user or a contact (two lookups; at most one is set);
+  - **approved on**;
+  - **filing batch**: the wizard run id; the run's Decision Record entry carries the same id;
+  - **target filing date**.
+
+  Moving a right to the stage "Approved to file" stamps approved on (today) and approved by (the acting user) when the caller gives neither. A Planned right the client decides not to file closes with the closed reason **Not filed** (§5.5.5).
+- **No filing-plan table in R1.** In Helios, a row per country on a filing project was a 149-attribute mirror of the right, kept in step by entity maps (25 fields one way, 34 back) and workflows `[Helios]`. Here a Planned right is that row, so the plan's facts sit on the rights and the batch groups them.
 - **Copied fields declare ownership**: inherited (follows the family or parent unless locally overridden) or local. A later change to the family (new applicant name, recorded assignment) reaches members through the rules engine's `UpdateRecordFamily`, never overwriting a local value silently.
 
 ---
@@ -518,7 +596,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 ### 10.1 Regarding, documents and email
 
 - IP right and IP family become **regarding targets** for events, documents and communications under ADR-024: a typed lookup on each child table, a `sprk_RecordType_Ref` row and the communication-resolver wiring in the BFF. `docs/data-model/sprk_servicerequest.md` §4 is the worked example `[Code]`.
-- **Inbound office mail** is matched to a right by office and normalised application number (§5.3) through the Communication engine's identifier lookup, which is the rules engine's main intake channel.
+- **Inbound office mail** is matched to a right by office and normalised application number (§5.3) through the Communication engine's identifier lookup, which is the rules engine's main intake channel. Rights that differ only by identity discriminator make the match ambiguous, and the email is not auto-associated (§5.3).
 
 ### 10.2 Core record and security
 
@@ -560,15 +638,15 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 | Records to create in `CreateFamilyMembers` | `sprk_ipright` rows with filing type, parent right, links, inventor links and ownership rows; purpose-keyed field-mapping profiles (§8) |
 | `CycleSchedule` output | `sprk_iprenewal` rows + their tasks + the right's next renewal date (§9.3); the engine is the only source of renewal schedules |
 | Lifecycle split for volume (Active / In force / Closed) | The right's lifecycle column (§5.2) |
-| Asset match for intake | Office + normalised number identity (§5.3) |
+| Asset match for intake | Identity: office + IP type + identity number + identity discriminator (§5.3) |
 | Task blocks and closures | Tasks regard the right (and family); renewal decisions and child-application creation are `decision` closures |
 | Administrator record scope | Per-client, per-type, per-right "engine-managed" settings live with the right and family (rules engine §14.1) |
 
 **Ownership rule:** this module owns record shape, relationships and integrity (the BFF write path for rights, families, links, renewals). The rules engine owns dates and the decision to create records. Neither writes the other's invariants (ADR-002, one owner per invariant).
 
-### 11.1 What v0.3 and v0.4 change for the rules engine
+### 11.1 What v0.3, v0.4 and v0.4.2 change for the rules engine
 
-The rules engine design (v0.4, §5.3 and §8.6) was written against this design's v0.1 / v0.2. These v0.3 and v0.4 decisions change what it reads or writes. Its session updates its own document:
+The rules engine design (v0.4, §5.3 and §8.6) was written against this design's v0.1 / v0.2. These v0.3, v0.4 and v0.4.2 decisions change what it reads or writes. Its session updates its own document:
 
 | Change | Effect on the rules engine |
 |---|---|
@@ -579,10 +657,14 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 | **Subsequent Madrid designations** are a Madrid designation with a later designation date | Refusal-period and renewal rules anchor on the **designation date** asset fact, not on a separate filing kind |
 | **Parties** (§5.6): inventors and ownership are link rows; agents and annuity providers are organisation lookups | Applicant and owner facts come from the current ownership rows. The annuity provider lookup is what administrator record scope (rules engine §14.1) uses for "provider-managed" renewals |
 | **Renewals** (v0.4, §9.1) | The engine is the **only** source of renewal schedules; this module stores no renewal rules. `CycleSchedule` writes the renewal rows, their tasks and the right's next renewal date |
-| **Single-class offices** (v0.4, §5.5.6) | At an office with "one class per application", the `CreateFamilyMembers` member key is **office + class**, and each member gets one class row. Members of one filing are joined by the **filed together** link type, which affects no deadline |
+| **Single-class offices** (v0.4, §5.5.6) | At an office with "one class per application", the `CreateFamilyMembers` member key includes the **class**, and each member gets one class row. Members of one filing are joined by the **filed together** link type, which affects no deadline |
 | **The family is the access anchor** (§10.2) | Tasks and renewals the engine creates regard the right, and the BFF stamps the family. No engine change beyond writing through the BFF |
+| **Identity** (v0.4.2, §5.3) | The asset match is office + IP type + identity number (the application number, or the international number when there is none) + identity discriminator. A match that differs only by discriminator is ambiguous. Fact contract 1.1.0 exposes the identity number and the discriminator |
+| **Run key and duplicate check** (v0.4.2, §8) | `CreateFamilyMembers` uses the wizard's run key (run id + parent + purpose + office [+ class or design] [+ ordinal]): the engine supplies one run id per execution and reuses it on retry. The BFF's duplicate check refuses a second open member on one-per-office routes and warns on the others, for engine-created members as for the wizard's |
+| **Stages and closed reasons** (v0.4.2, §5.5.5) | New stage code `NATIONAL_PHASE` and seven closed-reason codes in the reference release, checked by static analysis (fact contract OQ-9). Closed-reason rows carry an ST.27 state and a **continued in later filings** flag |
+| **Filing-plan facts** (v0.4.2, §8) | Planned rights expose approved by, approved on, filing batch and target filing date (fact contract 1.1.0). A Planned right not filed closes as `NOT_FILED` |
 
-**Unchanged:** the office + normalised number identity (§5.3), the link-type flags, trademark class and design item rows, `sprk_iprenewal` for the next period only (later periods are projected and created when the current one is recorded, rules engine §8.8), and the ownership rule above.
+**Unchanged:** the link-type flags, trademark class and design item rows, `sprk_iprenewal` for the next period only (later periods are projected and created when the current one is recorded, rules engine §8.8), and the ownership rule above.
 
 ---
 
@@ -684,7 +766,7 @@ All decided by the owner on 2026-12-07. Nothing blocks `/design-to-spec`.
 | Users still mis-classify | One choice, filtered by type and office, mostly set by wizards (§5.5.2); the BFF refuses invalid filing types, parents and missing facts |
 | Relationship catalogue content is wrong | Treated as `[Counsel]`; link types are reference data, correctable without schema change |
 | Customers need per-type table isolation late | Ask design partners in Phase 0; the business-unit / team model covers most firms |
-| Duplicate rights from intake, import and feeds | Identity on office + normalised number + type (§5.3); alternate keys; import validation |
+| Duplicate rights from intake, import and feeds | Identity on office + type + identity number + discriminator (§5.3); alternate keys; the wizard's duplicate check (§8); import validation |
 | Reference numbers collide (an imported legacy number, a manual number, a race) | Alternate key on the normalised number; the BFF retries only a race; a colliding import row goes to the validation report (§5.7) |
 | Duplicate inventors across families | Match on employer and name in the wizard and in import (§5.6) |
 | Platform wiring is missed for a new core type | The resolver pin test, ADR-024 checklist and the servicerequest worked example |

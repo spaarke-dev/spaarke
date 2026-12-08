@@ -22,7 +22,7 @@
   <goal>The wizard previews and commits Madrid, Hague and EU multi-design instructions from the worked examples; the 100-designation Hague and 50-design EU fixtures complete without timeout; preview and commit times are recorded.</goal>
 
   <context>
-    <background>spec.md FR-19 (Madrid or Hague designations among the actions), FR-12, NFR-02 (20-member preview ≤ 3 s, commit ≤ 5 s; 100-designation Hague and 50-design EU fixtures complete without timeout); design.md §5.5.4 (filing types), §8, §11.1 (a subsequent Madrid designation is a Madrid designation with a later designation date, no separate filing kind). Designations are child rights whose procedural parent is the IR. Fixtures: tests/fixtures/ip-module/trademark-madrid.json, design-hague-eu.json, hague-100-designations.json, eu-50-designs.json (task 002).</background>
+    <background>spec.md FR-19 (Madrid or Hague designations among the actions), FR-12, NFR-02 (20-member preview ≤ 3 s, commit ≤ 5 s; 100-designation Hague and 50-design EU fixtures complete without timeout); design.md §5.5.4 (filing types), §8, §11.1 (a subsequent Madrid designation is a Madrid designation with a later designation date, no separate filing kind). Designations are child rights whose procedural parent is the IR. A second designation of an office under one IR (for more goods, or after a refusal) gets the repeat part R + n of the identity discriminator (design §5.3 v0.4.2, Helios review R-01). Fixtures: tests/fixtures/ip-module/trademark-madrid.json, design-hague-eu.json, hague-100-designations.json, eu-50-designs.json (task 002).</background>
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardActionMap.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
@@ -38,7 +38,7 @@
 
   <constraints>
     <constraint source="ADR-002">Scope: the wizard. The BFF writes; every member passes the classification and class/design rules.</constraint>
-    <constraint source="project">Scope: idempotency. Member key (parent, purpose, office) plus class or design where task 052 applies; a retry of a partly failed 100-member commit creates only the missing members.</constraint>
+    <constraint source="project">Scope: idempotency. Run key run id + parent + purpose + office, plus class or design where task 052 applies; a retry of a partly failed 100-member commit creates only the missing members. Duplicate check: a second open designation of the same office under the IR is warned (ip_member_possible_duplicate), not refused (design §8 v0.4.2).</constraint>
     <constraint source="ADR-015">Scope: logs. Counts, timings and outcome codes only; no mark text or goods descriptions.</constraint>
     <constraint source="ADR-038">Scope: tests at the paths above.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
@@ -62,7 +62,7 @@
 
   <steps mode="directional">
     <step order="1">Add the Madrid, subsequent Madrid, Hague and EU multi-design actions to IpWizardActionMap.</step>
-    <step order="2">Extend the service for designations (designation date, IR as parent) and multi-design members; batch writes for bulk sizes.</step>
+    <step order="2">Extend the service for designations (designation date, IR as parent, repeat part of the identity discriminator) and multi-design members; batch writes for bulk sizes.</step>
     <step order="3">Unit tests; integration tests on the four fixtures with timings; build; publish size.</step>
     <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
     <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
@@ -78,7 +78,7 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">The Madrid worked example creates the IR and its designations as child rights with filing type XX-TM-MD and a designation date; a subsequent designation is the same filing type with a later date.</criterion>
+    <criterion testable="true">The Madrid worked example creates the IR and its designations as child rights with filing type XX-TM-MD and a designation date; a subsequent designation is the same filing type with a later date. A second designation of an office already designated under the IR is warned in the preview, created once confirmed, and gets identity discriminator R2.</criterion>
     <criterion testable="true">The Hague example creates designations under the IR; the EU multi-design example creates one right with N design items.</criterion>
     <criterion testable="true">The 100-designation Hague and 50-design EU fixtures commit without timeout; 20-member preview ≤ 3 s and commit ≤ 5 s are recorded.</criterion>
     <criterion testable="true">Negative: a designation at an office that is not a Madrid (Hague) member is shown as cannot create; a retry creates only missing members.</criterion>

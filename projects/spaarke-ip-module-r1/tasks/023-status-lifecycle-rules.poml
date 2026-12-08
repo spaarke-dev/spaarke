@@ -17,12 +17,12 @@
     <estimated-effort>3 hours</estimated-effort>
   </metadata>
 
-  <prompt>Fill IpStatusRules: the BFF derives lifecycle and the ST.27 state and stage from the right's stage, refuses a direct lifecycle write, refuses a closing stage without a closed reason, and records a non-routine close (abandon, withdraw, surrender) as a Decision Record entry.</prompt>
+  <prompt>Fill IpStatusRules: the BFF derives lifecycle and the ST.27 state and stage from the right's stage, refuses a direct lifecycle write, refuses a closing stage without a closed reason, and records a non-routine close (abandon, withdraw, surrender, stop prosecution) as a Decision Record entry. For a Closed right the ST.27 state comes from the closed-reason row, and moving a right to Approved to file stamps approved on and approved by (the acting user) when the caller gives neither (design §5.5.5, §8, v0.4.2).</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and the Decision Record.</role>
   <goal>IpStatusRules sets lifecycle and ST.27 columns from the stage row on every stage change; refusals use ip_ errorCodes; a close with a non-routine closed reason writes a Decision Record entry through DecisionRecordWriter in the same operation.</goal>
 
   <context>
-    <background>spec.md FR-06 (lifecycle derived from stage, never written directly), FR-14 (users and Confirm-gated rule outcomes set the stage; closing needs a closed reason; non-routine close is a Decision), spec Unresolved Questions (office status mapping content is out of scope; manual stage entry works without it); design.md §5.5.5. Stage rows (task 017) carry lifecycle and ST.27 values; closed-reason rows carry the non-routine flag.</background>
+    <background>spec.md FR-06 (lifecycle derived from stage, never written directly), FR-14 (users and Confirm-gated rule outcomes set the stage; closing needs a closed reason; non-routine close is a Decision), spec Unresolved Questions (office status mapping content is out of scope; manual stage entry works without it); design.md §5.5.5. Stage rows (task 017) carry lifecycle and ST.27 values; closed-reason rows carry the non-routine flag, the ST.27 state and the continued-in-later-filings flag (design §5.5.5 v0.4.2, Helios review R-03); the filing-plan columns come from task 012 (Helios review R-04).</background>
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</file>
       <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpStatusRulesTests.cs</file>
@@ -81,7 +81,9 @@
     <criterion testable="true">Setting stage Filed on a patent right sets lifecycle Pending and its ST.27 state and stage from the stage row.</criterion>
     <criterion testable="true">Negative: a payload that writes lifecycle directly, or lifecycle inconsistent with stage, is refused with ip_lifecycle_written_directly.</criterion>
     <criterion testable="true">Negative: moving to a Closed stage without a closed reason is refused with ip_close_without_reason.</criterion>
-    <criterion testable="true">Closing with reason Abandoned writes one Decision Record entry; closing with Expired writes none.</criterion>
+    <criterion testable="true">Closing with reason Abandoned or Stop prosecution writes one Decision Record entry; closing with Expired or Not filed writes none.</criterion>
+    <criterion testable="true">Closing a Planned right with Not filed sets lifecycle Closed and ST.27 state Unspecified; closing a WO-PAT-PCT right with National phase filed sets ST.27 state Terminated (state from the closed-reason row); setting stage National phase on a WO-PAT-PCT right sets lifecycle Pending.</criterion>
+    <criterion testable="true">Moving a right to Approved to file with no approver stamps the acting user and today; an approver contact and date given by the caller are kept.</criterion>
     <criterion testable="true">Negative: if the stage row cannot be read, the write is refused (fail closed).</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives above; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>

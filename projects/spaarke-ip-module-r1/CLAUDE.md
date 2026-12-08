@@ -28,7 +28,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - Every right belongs to exactly one family. A right created without a family gets a one-member family in the same change set (FR-09).
 - A right has one filing type. It must be valid at the right's office and match its IP type, and the filing type's parent rule, required links and required facts are enforced (unless the right is Planned) (FR-08).
 - At an office flagged one class (or one design) per application, a right has at most one class row (design item) (FR-12).
-- Identity = office + normalised application number + IP type, held by alternate keys. Normalisation is ONE shared function (FR-10).
+- Identity = office + IP type + identity number (normalised application number, else the international number) + identity discriminator (`BASE`, `UP`, class/design `C09`/`D3`, repeat designation `R2`; never null), held by an alternate key; a right with no number is not keyed. Normalisation is ONE shared function (FR-10; Helios review R-01, owner 2026-12-07).
 - Lifecycle is derived from stage and never written directly. A close needs a closed reason; a non-routine close is a Decision (FR-14, FR-06).
 - Numbers:
   - they are assigned in the create write and never change automatically;

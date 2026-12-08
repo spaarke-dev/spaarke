@@ -1,21 +1,9 @@
 {
   "fixture": "patent-family",
-  "serves": [
-    "FR-01(e)",
-    "FR-08",
-    "FR-11",
-    "FR-13",
-    "FR-16"
-  ],
+  "serves": ["FR-01(e)", "FR-08", "FR-11", "FR-13", "FR-16"],
   "description": "Design 5.5.4 patent worked example: US provisional, PCT, US national stage, US continuation, Euro-PCT, Unitary Patent, GB validation, CN national phase, CN divisional.",
   "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
-  "offices": [
-    "US",
-    "WO",
-    "EP",
-    "GB",
-    "CN"
-  ],
+  "offices": ["US", "WO", "EP", "GB", "CN"],
   "families": [
     {
       "key": "fam-pat",
@@ -41,6 +29,7 @@
       "filingDate": "2024-01-15",
       "priorityDate": "2024-01-15",
       "stage": "Closed",
+      "closedReason": "NON_PROVISIONAL_FILED",
       "expectedLifecycle": "Closed",
       "facts": {},
       "title": "Fixture patent 1"

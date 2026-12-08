@@ -17,3 +17,5 @@
 | 2026-12-07 | D-IP-14 | Single-class offices: one right per class + "filed together" | design §5.5.6 |
 | 2026-12-07 | Spec Q1–Q6 | Ethical walls yes; purpose key as recommended; stub engine; no per-type isolation; no counsel gate; office-status research | spec "Owner Clarifications" |
 | 2026-12-07 | Pipeline | Merge master; push + register under Epic #535; stop after task creation | owner answers to project-pipeline |
+| 2026-12-07 | FR-01(c) | Accept the family stamp in one hop as covered by tasks 015 (family column on sprk_event) + 030 (resolver entries, end-to-end proof); no second spike; family stays the access anchor | notes/phase0-spike.md Escalation, owner |
+| 2026-12-07 | Helios R-01..R-04 | Adopt all four: identity discriminator (FR-10), wizard idempotency on the wizard run + duplicate check (FR-19), route-completed closed reasons + National phase stage, Planned-right approval facts (no filing-plan table) | rules engine notes/review-helios-records-for-ip-module-2026-12.md, owner |

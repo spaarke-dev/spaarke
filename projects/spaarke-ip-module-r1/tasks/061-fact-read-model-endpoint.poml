@@ -17,7 +17,7 @@
     <estimated-effort>3-4 hours</estimated-effort>
   </metadata>
 
-  <prompt>Add GET /api/ip/rights/{id}/facts returning the IP fact read model of the fact contract v1 for one right: filing-type code plus route, kind and subtype codes read from the filing-type row; office code and treaty flags; lifecycle, stage and closed reason; all dates including designation date; classes with per-class basis; design items; parent right; links with flags; current applicants and owners.</prompt>
+  <prompt>Add GET /api/ip/rights/{id}/facts returning the IP fact read model of the fact contract v1 (version 1.1.0) for one right: filing-type code plus route, kind and subtype codes read from the filing-type row; office code and treaty flags; lifecycle, stage and closed reason; all dates including designation date; classes with per-class basis; design items; parent right; links with flags; current applicants and owners; identity number and discriminator; the closed-reason continued flag; the filing-plan facts.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF endpoints and Dataverse reads.</role>
   <goal>The endpoint returns the contract-v1 shape for the three worked examples, versioned with the contract version, behind auth and a resource authorization filter.</goal>
 
@@ -87,7 +87,7 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">For the patent, Madrid and Hague/EU worked examples the response matches the contract-v1 shape, including route, kind and subtype codes, per-class basis, designation date and current owners.</criterion>
+    <criterion testable="true">For the patent, Madrid and Hague/EU worked examples the response matches the contract-v1 shape, including route, kind and subtype codes, per-class basis, designation date, current owners, identity number and discriminator, the closed-reason continued flag and the filing-plan facts (contract 1.1.0).</criterion>
     <criterion testable="true">The response carries the contract version.</criterion>
     <criterion testable="true">Negative: an unauthenticated call gets 401; a user without access to the family gets 403; an unknown id gets 404 ProblemDetails.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>

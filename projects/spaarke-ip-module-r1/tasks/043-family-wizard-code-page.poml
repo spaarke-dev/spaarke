@@ -124,7 +124,8 @@
   <acceptance-criteria>
     <criterion testable="true">Starting from a family, a right, or a task (right id passed) opens the wizard at the right step.</criterion>
     <criterion testable="true">Office choices are only those valid for the resulting filing type.</criterion>
-    <criterion testable="true">The preview shows each member's filing type, parent, links, parties, copied fields and status (creatable, cannot create, cannot evaluate yet).</criterion>
+    <criterion testable="true">The preview shows each member's filing type, parent, links, parties, copied fields and status (creatable, possible duplicate needing confirmation, cannot create, cannot evaluate yet).</criterion>
+    <criterion testable="true">A possible-duplicate member is committed only when the user confirms it in the preview; a retried commit sends the same run id (design §8 v0.4.2).</criterion>
     <criterion testable="true">Commit calls the BFF once and shows created and refused members; Cancel left; keyboard-operable; scales from 1280×720 to 2560×1440.</criterion>
     <criterion testable="true">Negative: no Xrm.WebApi write in the code; a BFF error is shown and the wizard stays on the step.</criterion>
     <criterion testable="true">Builds with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>

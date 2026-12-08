@@ -22,7 +22,7 @@
   <goal>sprk_ipfilingtype_ref holds 47 rows in dev; scripts/seed-data/reference/sprk_ipfilingtype_ref.json holds them with primary keys kept; Export-ReferenceData.ps1 lists the table; every worked-example row in tests/fixtures/ip-module/ maps to exactly one seeded code.</goal>
 
   <context>
-    <background>spec.md FR-04, NFR-08 (no counsel gate; source note per row: research note, Helios seed or office publication); design.md §5.5.2 (columns, rules 1-7), §5.5.4 (the three code tables: code, name, offices, route and kind, parent rule, notes), §5.5.6 (single-class offices use the same filing types); project CLAUDE.md §6 (seed authored in dev, exported by Export-ReferenceData.ps1, primary keys kept). Number suffixes from design §5.7 (P provisional, C continuation, D divisional, and so on); where design gives none, leave blank and list it in task notes. Required link-type codes (e.g. basic-mark link on WO-TM-IR) use the codes task 017 seeds; agree the code strings with task 017's list in notes/ before writing them.</background>
+    <background>spec.md FR-04, NFR-08 (no counsel gate; source note per row: research note, Helios seed or office publication); design.md §5.5.2 (columns, rules 1-7), §5.5.4 (the three code tables: code, name, offices, route and kind, parent rule, notes), §5.5.6 (single-class offices use the same filing types); project CLAUDE.md §6 (seed authored in dev, exported by Export-ReferenceData.ps1, primary keys kept). Number suffixes from design §5.7 (P provisional, C continuation, D divisional, and so on); where design gives none, leave blank and list it in task notes. Identity discriminator part (design §5.3 v0.4.2, Helios review R-01): UP on EP-PAT-UP; empty on every other row. Required link-type codes (e.g. basic-mark link on WO-TM-IR) use the codes task 017 seeds; agree the code strings with task 017's list in notes/ before writing them.</background>
     <relevant-files>
       <file role="new">scripts/seed-data/reference/sprk_ipfilingtype_ref.json</file>
       <file role="modify">scripts/seed-data/reference/Export-ReferenceData.ps1 (add the table entry)</file>
@@ -83,6 +83,7 @@
     <criterion testable="true">Every row has code, name, IP type, offices list or treaty group, route, kind, subtype, parent rule, content version and source note.</criterion>
     <criterion testable="true">Every worked-example row maps to exactly one code.</criterion>
     <criterion testable="true">A second export with no dev change is byte-identical.</criterion>
+    <criterion testable="true">EP-PAT-UP carries identity discriminator part UP, and every other row leaves it empty.</criterion>
     <criterion testable="true">Negative: no row has an empty source note; no firm override column is populated by the seed.</criterion>
   </acceptance-criteria>
 

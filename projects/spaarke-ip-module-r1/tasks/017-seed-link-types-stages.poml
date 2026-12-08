@@ -22,7 +22,7 @@
   <goal>Three seed files exist (sprk_iplinktype_ref.json, sprk_ipstage_ref.json, sprk_ipclosedreason_ref.json) under scripts/seed-data/reference/, matching dev rows; Export-ReferenceData.ps1 lists the three tables.</goal>
 
   <context>
-    <background>spec.md FR-05 (flags affects term, affects filing deadline, inherits dates from parent, renewal handled at parent, applicable right types; filed together has no deadline flags), FR-06 (each stage maps to a lifecycle and an ST.27 state and stage), NFR-08; design.md §5.5.5 (stage table per lifecycle and type, closed reasons list), §6.3; notes/research-ip-record-architecture-2026-12.md §3 (the catalogue). Link-type codes must match the required link-type codes task 016 wrote on filing types. The office status to stage mapping is NOT in scope (spec Unresolved Questions; Fable research pending).</background>
+    <background>spec.md FR-05 (flags affects term, affects filing deadline, inherits dates from parent, renewal handled at parent, applicable right types; filed together has no deadline flags), FR-06 (each stage maps to a lifecycle and an ST.27 state and stage; each closed reason carries an ST.27 state, a non-routine flag and a continued-in-later-filings flag), NFR-08; design.md §5.5.5 (stage table per lifecycle and type, including the patent Pending stage National phase; the closed-reasons list; the v0.4.2 table of seven new closed reasons with lifecycle, ST.27 state, non-routine and continued flags; and the ST.27 state rule Not active / Terminated / Unspecified for the existing reasons, marked Counsel in each source note; Helios review R-03), §6.3; notes/research-ip-record-architecture-2026-12.md §3 (the catalogue). Link-type codes must match the required link-type codes task 016 wrote on filing types. The office status to stage mapping is NOT in scope (spec Unresolved Questions; Fable research pending).</background>
     <relevant-files>
       <file role="new">scripts/seed-data/reference/sprk_iplinktype_ref.json</file>
       <file role="new">scripts/seed-data/reference/sprk_ipstage_ref.json</file>
@@ -81,8 +81,9 @@
 
   <acceptance-criteria>
     <criterion testable="true">Link types include the catalogue's patent, trademark and design types plus filed together, which has every deadline flag off.</criterion>
-    <criterion testable="true">Every stage of design §5.5.5 exists per IP type with a lifecycle and an ST.27 state and stage.</criterion>
-    <criterion testable="true">Every closed reason of design §5.5.5 exists; abandoned, withdrawn and surrendered are flagged non-routine.</criterion>
+    <criterion testable="true">Every stage of design §5.5.5 exists per IP type with a lifecycle and an ST.27 state and stage, including the patent stage National phase (code NATIONAL_PHASE, lifecycle Pending).</criterion>
+    <criterion testable="true">Every closed reason of design §5.5.5 exists, each with an ST.27 state; abandoned, withdrawn, surrendered and stop prosecution are flagged non-routine.</criterion>
+    <criterion testable="true">National phase filed, PCT filed, Non-provisional filed and Validations filed are flagged continued in later filings, with ST.27 state Terminated; Not filed has ST.27 state Unspecified; no other closed reason is flagged continued.</criterion>
     <criterion testable="true">Every required link-type code used in the filing-type seed has a link-type row.</criterion>
     <criterion testable="true">Negative: no row has an empty source note; no office status mapping row is seeded.</criterion>
   </acceptance-criteria>

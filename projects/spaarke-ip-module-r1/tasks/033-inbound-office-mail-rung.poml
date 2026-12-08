@@ -87,7 +87,7 @@
   <acceptance-criteria>
     <criterion testable="true">An email naming US 17/123,456 associates with the US right whose normalised number is 17123456.</criterion>
     <criterion testable="true">A registration number and an international (WO or Madrid) number each associate with their right.</criterion>
-    <criterion testable="true">Negative: when two rights match (e.g. same number, office ambiguous), the email is not auto-associated and an ambiguous outcome code is recorded.</criterion>
+    <criterion testable="true">Negative: when two rights match (e.g. same number, office ambiguous), the email is not auto-associated and an ambiguous outcome code is recorded. This includes rights that differ only by identity discriminator (an EP-PAT-APP right and its EP-PAT-UP with the same number; design §5.3 v0.4.2).</criterion>
     <criterion testable="true">Negative: an email with no office number falls through to the next rung unchanged; existing rung tests pass.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>

@@ -1,10 +1,7 @@
 {
   "fixture": "pct-national-phase-20",
-  "serves": [
-    "FR-19",
-    "NFR-02"
-  ],
-  "description": "One PCT application and 20 national or regional phase members at 20 distinct offices (the wizard timing fixture). expectedMembers is the idempotency key set: (parent, purpose, office).",
+  "serves": ["FR-19", "NFR-02"],
+  "description": "One PCT application and 20 national or regional phase members at 20 distinct offices (the wizard timing fixture). expectedMembers lists the members of one wizard run as (parent, purpose, office); the test supplies the run id that completes each member's retry key (design 8, v0.4.2).",
   "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
   "offices": [
     "WO",

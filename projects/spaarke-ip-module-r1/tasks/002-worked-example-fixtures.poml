@@ -88,7 +88,7 @@
     <criterion testable="true">Negative: no fixture contains real application titles, claims or abstracts.</criterion>
   </acceptance-criteria>
 
-  <notes>Fixture keys are referenced by tasks 022, 025, 026, 036, 037, 051, 053, 061, 065. The negative errorCode values are placeholders until task 021 fixes the error-code list; task 021 updates them.</notes>
+  <notes>Fixture keys are referenced by tasks 022, 025, 026, 036, 037, 051, 053, 061, 065. The negative errorCode values are placeholders until task 021 fixes the error-code list; task 021 updates them. 2026-12-07 (design v0.4.2, Helios review R-01 to R-04): README and pct-national-phase-20.json no longer call (parent, purpose, office) the idempotency key (expectedMembers are the members of one wizard run; the test supplies the run id), and pat-us-prov in patent-family.json carries closedReason NON_PROVISIONAL_FILED. No fixture breaks the new identity rule.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -23,3 +23,11 @@ From `spaarke-ip-module-r1`, task 003. **Operator: relay this to the `spaarke-ru
 - OQ-9 Your spec FR-08 checks filing-type, route, kind, subtype and link-type codes. Should stage and closed-reason codes (used by `FieldDerivation`) be checked too?
 
 Reply through the shared side-session notes folder, or ask the operator to relay.
+
+## Update 2026-12-07: contract v1.1.0 (Helios review R-01..R-04 adopted)
+
+- Identity key: office + IP type + identity number + identity discriminator (`BASE`, `UP`, `C09`/`D3`, `R2`; never null). Numberless (Planned) rights are not keyed.
+- New stage National phase; seven route-completed closed reasons (National Phase Filed, PCT Filed, Non-Provisional Filed, Validations Filed, Not Filed, Stop Prosecution, No Request for Exam).
+- Planned-right facts: approver, approval date, batch, target date, not-filed outcome.
+- Wizard retries keyed on the run (run id + parent + purpose + office [+ class/design] [+ ordinal]); duplicate check refuses PCT/regional phase, validation and unitary duplicates and warns on the rest.
+
