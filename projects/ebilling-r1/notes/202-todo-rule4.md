@@ -45,6 +45,22 @@ Should Rule 4 complete the other approvers' open Rule 4 to-dos once the invoice 
 - write state only;
 - run as system work through the same owned-child path.
 
+## Build and review (2026-12-08, C:\wt202, branch fix/ebilling-todo-rule4)
+
+- Publish-size delta against fresh master at the same base (b7d4725341), zipped Release publish: +3,210 bytes, 186 files on both sides.
+- One adversarial review (Opus). No runtime defect. Fixed in scope:
+  - **F2:** the same-name test passed on the old title dedup. The to-do fake now holds the rows the run created, filtered by the query's conditions.
+  - **F2:** the approver fakes ignored the query conditions. They now answer only a Pending-status query with the invoice in its In list, and an intersect query with the portion in its In list. A new test covers the second batch (101 invoices).
+  - **K3, hardened:** the approver reads were paged with an order on the intersect columns, which no other reader of this N:N does. If paging hit the cap, approvers would be lost and those invoices would fall back to the default person. Both reads are now single unpaged reads in the resolver's shape. A cut-off result throws, so the batch fails closed.
+  - **K:** the fallback test now asserts that no assignee is supplied.
+- Known limits, recorded and not changed:
+  - **Fallback dedup is broader than the condition's wording.** With no stored approver, any Rule 4 to-do on the invoice counts as existing. Example: an invoice whose approvers already have to-dos, and whose set is later emptied, gets no extra default-person to-do. This is deliberate. The PR asks uac-r2 to confirm it.
+  - **After deploy, older to-dos stay open.** An In Review invoice that already holds a title-dedup to-do for the default person keeps it beside the new approver to-dos. Item 4 (completing them) waits on the owner.
+  - **Several Pending portions are merged.** This is not a real path in R1: `EligibleApproverResolver` reads at most two portions and refuses when the count is not one, and multi-portion approval is out of R1.
+  - **One dedup query per (invoice, assignee).** A per-batch read would conflict with uac-r2's condition that dedup is a `TodoExistsAsync` overload. R1 volumes are small.
+  - **The batched approver read is a second reader of the stored N:N** (the resolver's `ReadStoredAsync` is private and per approval). There is no CAPABILITY-INDEX row.
+  - **`failed` counts mixed units.** A failed approver read counts invoices; a failed create counts to-dos.
+
 ## Section 11: the TodoExistsAsync overload
 
 - **Existing:** `TodoExistsAsync(string title)` in the same service, the job's only dedup.

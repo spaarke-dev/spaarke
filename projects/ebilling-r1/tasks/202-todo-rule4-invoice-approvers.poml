@@ -3,7 +3,7 @@
   <metadata>
     <title>To Do Generation Rule 4 ("Invoice Pending"): eBilling switch, eligible approvers as assignees, dedup per invoice and approver</title>
     <phase>3 R1 fix (owner 2026-12-08 "Keep and fix", EB-D-278, ISS-068 #3935)</phase>
-    <status>not-started</status>
+    <status>in-review</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs in Sprk.Bff.Api (TodoGenerationService, owned by uac-r2 task 152); record ownership and assignment of generated rows.</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -12,26 +12,21 @@
 ## Now — read first
 
 - **ACTIVE: TASK 202 (EB-D-278, ISS-068 #3935; FULL, sonnet/high, directional).** It fixes To Do Generation Rule 4. The owner chose "Keep and fix" on 2026-12-08. uac-r2 agreed the same day, with conditions, recorded in `notes/202-todo-rule4.md`; we build it and uac-r2's gate reviews the PR.
-  - **Worktree C:\wt202**, branch `fix/ebilling-todo-rule4` from origin/master b7d4725341. Local and uncommitted.
+  - **PR #3942 is OPEN** (https://github.com/spaarke-dev/spaarke/pull/3942). Branch `fix/ebilling-todo-rule4`, head e5d7db0736, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
   - **Done:**
-    - `TodoGenerationService.cs`:
-      - Rule 4 reads the eBilling switch first, before any query.
-      - Invoice query uses `InvoiceStatusCodes` In Review.
-      - Batched approver read: Pending portions, then the stored N:N; a read fault counts the batch as failed and creates nothing.
-      - One `CreateTodoAsync` per approver with `assignedToContactId`; an empty set uses the default assignee once per invoice.
-      - New `TodoExistsAsync(Guid invoiceId, Guid? assignee)` overload: regarding invoice + title BeginsWith "Invoice Pending: " + assignee, with no status condition.
-      - Class doc updated. BFF build is clean.
-    - `TodoGenerationAssignedToTests.cs`:
-      - `CreateService(eventSourced, ebilling = true)` registers `IOptions<EbillingOptions>`.
-      - The constructor returns empty approval and N:N reads by default.
-      - Added 7 Rule 4 cases (same name, two approvers, existing in any status, fallback dedup shape, switch off, secure owner, approver read fault).
+    - Code and tests: 127/127 filtered; ArchTests 124/124.
+    - Publish delta: +3,210 bytes, file counts the same.
+    - One Opus adversarial review: no runtime defect. Its 2 test findings are fixed, and the approver reads now fail closed instead of paging.
+    - Known limits are in `notes/202-todo-rule4.md`.
+    - uac-r2 has the PR number and was asked to OK the fallback dedup and the old to-dos left after deploy.
   - **NEXT:**
-    1. Build the tests project and run them filtered: `--filter "FullyQualifiedName~TodoGeneration" -- xUnit.MaxParallelThreads=4`.
-    2. Then the ArchTests, filtered: RecordOwnerAssignmentCensus, InvoiceFamilyCoreLookupWriterGuard, ChildRowOwnershipBuilderGuard, WorkloadPlacementGuard.
-    3. Publish-size delta against a fresh master build at a short path.
-    4. One adversarial review (sonnet or opus; the brief forbids checkout or stash in the worktrees).
-    5. Commit, push, open the PR to master (the PR body carries the §11 answer for the TodoExistsAsync overload and the placement), and send uac-r2 the PR number.
-    6. The master merge needs the owner's go; dev comes with uac-r2's next candidate.
+    1. uac-r2 gate review. Fix any finding on the branch; no auto-merge is set yet.
+    2. The master merge needs the owner's go (`gh pr merge 3942 --merge --auto`).
+    3. After the merge:
+       - TASK-INDEX 202 ✅ with the SHA, POML completed, portfolio sync;
+       - close #3935 and set ISS-068 Done;
+       - remove C:\wt202 and C:\wt202m via Remove-WorktreeSafe (PowerShell);
+       - dev arrives with uac-r2's next BFF candidate.
   - **Item 4 is OPEN with the owner:** should an approver's Rule 4 to-do be closed once the invoice leaves In Review? It was asked in the last wrap-up. uac-r2 supports it, scoped: only Rule 4-generated open to-dos, state only, system work through the owned-child path. If the owner says yes, add it to 202, or as 202b if the PR is already open.
 - **PR #3915 (task 200):** auto-merge set at tip 2cd0c4f4a9 on the owner's renewed go. Do NOT push to it.
   - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.
