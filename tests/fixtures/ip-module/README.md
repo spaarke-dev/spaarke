@@ -33,6 +33,6 @@ Office validity per filing type is the design 5.5.4 "Offices" column. The fixtur
 | `pct-national-phase-20.json` | One PCT right and 20 members at 20 distinct offices (US national stage, EP Euro-PCT, 18 others national phase). | FR-19, NFR-02 |
 | `hague-100-designations.json` | One Hague IR and 100 designation rights at 100 synthetic Hague offices. | FR-19, NFR-02 |
 | `eu-50-designs.json` | One EU design right with 50 design items. | FR-12 |
-| `negative-cases.json` | 14 refusals plus 2 positive controls: FR-08 (office, IP type, parent missing, parent wrong type x2, required link, required fact), FR-10 duplicate identity, FR-11 second parent, FR-12 second class and second design, FR-05 link type not applicable x2, FR-09 no family. `expectedErrorCode` values are `TBD-` placeholders; task 021 replaces them. | FR-05, FR-08-FR-12 |
+| `negative-cases.json` | 14 refusals plus 2 positive controls: FR-08 (office, IP type, parent missing, parent wrong type x2, required link, required fact), FR-10 duplicate identity, FR-11 second parent, FR-12 second class and second design, FR-05 link type not applicable x2, FR-09 no family; task 026 adds 5 party refusals (FR-13: target x2, inventor order, share, dates) and 1 positive control, which use `input.row` / `input.links` with `via` `party-core-check` or `party-set-check` instead of `input.rights`. `expectedErrorCode` values are `TBD-` placeholders; task 021 replaces them. | FR-05, FR-08-FR-13 |
 
 Consumers: tasks 022, 025, 026, 036, 037, 051, 053, 061, 065.

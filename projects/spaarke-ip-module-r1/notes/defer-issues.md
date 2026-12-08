@@ -75,3 +75,25 @@
 **Failure scenario if dropped**: the branch cannot merge (the ArchTests are a required check), or the guard gets an exemption and a seed file could name a table or column that ships to no customer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster entity folders for the IP tables), before the branch merges with task 030.
+
+## DEF-5 — Party rows: a duplicate inventor order is not caught on a single create, and generic updates skip the party rules (found by task 026)
+
+**Found**: 2026-12-08, task 026. **GitHub Issue**: none (the owner asked for no issues in wave 5; main session to file).
+
+**What is missing**:
+1. **Order on a single row.** `IpPartyRules.CheckInventorOrders` decides inventor-order uniqueness over a list of links. A one-row create cannot run it: the seam's reader (`RecordLookup`) reads one record by id, not a query, so the row cannot see its siblings. A caller that creates a link through the child-records route with an order another link of the same right already holds is therefore admitted.
+2. **Updates.** The create path is the only caller of `IpPartyRules.Rule`. A generic update of an existing party row (`sprk_sortorder`, `sprk_todate`, `sprk_fromdate`, `sprk_sharepercent`, `sprk_familyid`, `sprk_rightid`) has no per-table hook (task 021, E1), and none of those columns is fixed after create, so a to-date before the from-date, a second target, or a duplicate order can be written by an update.
+
+**Failure scenario if dropped**: two inventors with the same order on one right (the filing prints them in an ambiguous order), an ownership period that ends before it starts (the "current owners" read then misreads it), or a row moved onto both a right and a family (a right then reads the row twice).
+
+**Options (owner)**: (a) a sibling reader on the seam (`IpRuleRow.Check` or `PreWriteRow`) so the create runs the set rule on the right's stored links plus the new row; (b) fix `sprk_familyid` and `sprk_rightid` after create on the three party tables and add a typed party change operation like `IpKeyFieldChange`, which runs `IpPartyRules.CheckAsync` and `CheckInventorOrders` on the row as it will be; (c) both. The wizard, import and propagation callers (tasks 035, 036, onboarding) already call the set rule on their own lists. Recommended: (b) in task 035 or 030, (a) with it.
+
+## DEF-6 — Ownership shares that add up to more than 100 are not refused (found by task 026)
+
+**Found**: 2026-12-08, task 026. **GitHub Issue**: none (see DEF-5).
+
+`IpErrorCodes.ShareOutOfRange` says "or shares that exceed 100 together". Task 026 enforces 0 to 100 per row only. A sum rule needs a period model first: which rows count together (same right or family and role, current rows only, or rows whose periods overlap), and how a scheduled transfer (from-date in the future next to a current row) is treated. The fact contract defines current as "to-date empty or on/after as-of" and does not look at the from-date.
+
+**Failure scenario if dropped**: two current owners at 70% each are accepted; nothing downstream reads the sum today (the fact read returns each row's share), so the effect is a wrong displayed total.
+
+**Owner of the next step**: the owner, on the sum's period semantics; then task 035's propagation or a typed party change.

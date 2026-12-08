@@ -4,7 +4,7 @@
     <title>Inventor and ownership write rules with inheritance flags (FR-13)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 and 014 complete</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -85,4 +85,7 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Task 026, 2026-12-08, branch ip-r1/task-026. Acceptance criteria 1-6 met (see notes/task-026-notes.md); criterion 7 (column-security proof with a non-admin test user) is PENDING the owner's OK for the dev role/team write: run `pwsh scripts/Test-IpInventorColumnMasking.ps1` (dry run) then `-Apply`. Set this status to completed and tick TASK-INDEX once criterion 7 has passed or the owner waives it. Deferred: DEF-5 (single-create order check and update bypass), DEF-6 (share sum). rework: fix-round-1 task 026
+  </notes>
 </task>
