@@ -286,6 +286,19 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): every guest is placed in the customer's business unit (H10), never the root.
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
             ],
+            [HandlerIds.H11b] =
+            [
+                // The stamp's own directory (a Model 1 stamp's tenantId) — refused as a customer directory; also the tenant
+                // the Worker signs in to for Graph and Dataverse.
+                Tenant,
+                // The customer directories (T255, validated at POST /api/runs; H4b writes them as the BFF's
+                // WorkforceIdentity__CustomerTenantIds__N) — a guest whose home directory is listed is never flagged.
+                RunInput.Intake(IntakeParameterCatalog.CustomerWorkforceTenantIds),
+                // The environment H5 adopted, where H11 made each guest a systemuser.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // H11's own guest list — every one must have a systemuser, never only the #EXT# rows found.
+                RunInput.Output(nameof(InterStepState.ProvisionedUsers)),
+            ],
             [HandlerIds.H12a] =
             [
                 Tenant,

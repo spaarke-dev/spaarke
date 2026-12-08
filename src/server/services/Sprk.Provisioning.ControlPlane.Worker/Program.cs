@@ -56,6 +56,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.DataverseEnvCreation;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Handlers.EntraAppReg;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
+using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Sprk.Provisioning.ControlPlane.Handlers.IntegrationWiring;
 using Sprk.Provisioning.ControlPlane.Handlers.KvSecretsPopulation;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
@@ -848,6 +849,8 @@ builder.Services.AddHttpClient<IEnvironmentSecurityGroupClient, GraphRestEnviron
 builder.Services.AddHttpClient<IDataverseGuestUserWriter, DataverseWebApiGuestUserWriter>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
 builder.Services.AddScoped<H11UserProvisioningHandler>();
+// P2 B: H11b — the Model 1 guest external flag (after H11; same identity; H11's timeouts).
+builder.Services.AddH11bGuestExternalFlagHandler();
 
 // Task 072 (Batch 3F): H12c runtime references handler + ONE collaborator
 // seam (IModelDeploymentReferenceWriter = DataverseWebApiModelDeployment

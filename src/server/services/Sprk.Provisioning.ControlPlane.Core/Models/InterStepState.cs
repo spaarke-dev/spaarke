@@ -495,6 +495,20 @@ public sealed class InterStepState
     public IList<ProvisionedUserRecord>? ProvisionedUsers { get; set; }
 
     /// <summary>
+    /// P2 B (H11b, the Model 1 guest external flag): <c>true</c> only when H11b completed a Model 1 pass with no
+    /// unresolved guest left for review, no H11 guest without a systemuser and no refusal — every guest whose home
+    /// directory is not a customer directory then holds <c>sprk_isexternal = true</c>, read back. <c>false</c> on a
+    /// Model 2 skip and on every H11b stop (gate or failure), so a stale <c>true</c> never survives a later stop. Null
+    /// until H11b first runs. Consumers read it through <c>GuestExternalFlagCleanPass.IsClean(run)</c>, which also
+    /// requires H11b in <see cref="ProvisioningRun.CompletedPhases"/>.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagCleanPass")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public bool? ExternalFlagCleanPass { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.
