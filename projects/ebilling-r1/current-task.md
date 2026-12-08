@@ -12,7 +12,7 @@
 ## Now — read first
 
 - **ACTIVE: TASK 202 (EB-D-278, ISS-068 #3935; FULL, sonnet/high, directional).** It fixes To Do Generation Rule 4. The owner chose "Keep and fix" on 2026-12-08. uac-r2 agreed the same day, with conditions, recorded in `notes/202-todo-rule4.md`; we build it and uac-r2's gate reviews the PR.
-  - **PR #3942 is OPEN** (https://github.com/spaarke-dev/spaarke/pull/3942). Branch `fix/ebilling-todo-rule4`, head e5d7db0736, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
+  - **PR #3942 is OPEN** (https://github.com/spaarke-dev/spaarke/pull/3942). Branch `fix/ebilling-todo-rule4`, head bd43ddd1e9 (uac-r2's requested move of the approver read into EligibleApproverResolver is done; its full verdict comes after its 191j close-out), base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
   - **Done:**
     - Code and tests: 127/127 filtered; ArchTests 124/124.
     - Publish delta: +3,210 bytes, file counts the same.
@@ -38,6 +38,10 @@
   - ISS-068 #3935: task 202.
 - **Peers:**
   - data-onboarding-r1 sends its master PR number when it opens (it waits on their owner). We review the stored-file and census parts.
+  - **Don't Monitor (D-ON-23), answered 2026-12-08:**
+    - No flag on sprk_billingevent, and no filter in BillingFactLoader: Duplicate priors are history, not monitored subjects.
+    - No objection to the column on sprk_invoice, provided no lifecycle, review, spend or priors path reads it and it stays out of the external projection.
+    - Flagged to them and the owner: imported invoices with no submission row are not Duplicate priors at all.
   - rules-engine-r1 sends 302/303/304 PRs touching Services/Finance/Files, scripts/ebilling or the bicep module. Our review asked for purposes 100000005/6, two parent lookups registered in the contracts and the reconciler, the container on dev first, and the procedure-schema verify accepting 100000004.
   - #3925 provisioning-r1 merge needs the owner's OK.
 - **Later:**

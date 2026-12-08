@@ -58,7 +58,7 @@ Should Rule 4 complete the other approvers' open Rule 4 to-dos once the invoice 
   - **After deploy, older to-dos stay open.** An In Review invoice that already holds a title-dedup to-do for the default person keeps it beside the new approver to-dos. Item 4 (completing them) waits on the owner.
   - **Several Pending portions are merged.** This is not a real path in R1: `EligibleApproverResolver` reads at most two portions and refuses when the count is not one, and multi-portion approval is out of R1.
   - **One dedup query per (invoice, assignee).** A per-batch read would conflict with uac-r2's condition that dedup is a `TodoExistsAsync` overload. R1 volumes are small.
-  - **The batched approver read is a second reader of the stored N:N** (the resolver's `ReadStoredAsync` is private and per approval). There is no CAPABILITY-INDEX row.
+  - ~~The batched approver read is a second reader of the stored N:N.~~ **Resolved (uac-r2 review, bd43ddd1e9):** the read moved into `EligibleApproverResolver.ReadStoredForPendingPortionsAsync`. It is static, app-only and fail-closed, and a cut-off case test was added. uac-r2 OK'd the fallback dedup and the old to-dos as known limits.
   - **`failed` counts mixed units.** A failed approver read counts invoices; a failed create counts to-dos.
 
 ## Section 11: the TodoExistsAsync overload
