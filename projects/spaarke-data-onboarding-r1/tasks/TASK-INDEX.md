@@ -22,7 +22,7 @@
 | 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔄 [wip] | 017 | Group B | sonnet / high | STANDARD | modules and customer.bicep wiring done offline; what-ifs need owner OK (notes/018) |
 | 019 | `IStagingStore` and Blob implementation | 1 | ✅ [done] | 017 | Group B | sonnet / high | FULL | code, 180 tests on Azurite + in-memory, workflow Azurite step; first CI run pending (notes/019) |
 | 020 | SQL staging store and Azure SQL Bicep module | 1 | 🔲 [open] | 018, 019 | Group C | sonnet / high | FULL | owner approves Azure SQL resource type (D-ON-06) |
-| 021 | Migration identity, application user and role scripts | 1 | 🔄 [wip] | 011, 012 | Group C | opus / high | FULL | BLOCKED on escalations 1+2 (AppendTo on reference tables; business unit and depth): tasks/021-BLOCKED.md, Q-021-1..7 |
+| 021 | Migration identity, application user and role scripts | 1 | 🔄 [wip] | 011, 012 | Group C | opus / high | FULL | Built + tested under uac-r2 rulings; pending owner OK: live role/user apply (task 022), notes/021-migration-identity-notes.md |
 | 022 | Deploy Phase 1 to DEV | 1 | 🔲 [open] | 012, 016, 018, 021 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |
 | 030 | Registries and table descriptors | 2 | 🔲 [open] | 017 | Group C | opus / high | FULL | startable after 017 |
 | 031 | Source adapters and canonical import format | 2 | 🔲 [open] | 030 | Group D | sonnet / high | FULL | startable after 030 |

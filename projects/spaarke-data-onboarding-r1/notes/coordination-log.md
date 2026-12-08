@@ -292,3 +292,17 @@ Who does what: we edit on our branch; ontology-r1 reviews the map, and uac-r2 re
   - Binding rule for 015: refuse any row whose owner is outside the subtree, and any row whose parent is unreadable. Added as a 015 constraint.
   - Full text in `tasks/021-BLOCKED.md` "RESOLVED".
 - **ontology-r1:** Option B acknowledged. It adds one test: the Signal readers still read the shared map.
+
+## 2026-12-08 — uac-r2 verdict on 014 (dbca49b552): CHANGES REQUESTED
+
+The send logic is sound. uac-r2 and an independent opus review found no path that turns an Update into a Create, writes ownerid on Update, skips the rowversion check, or sends before the registry.
+
+Fixes (agent `fix014r2`):
+1. Reject business-unit columns (`owningbusinessunit`, `owningteam`, `owninguser`, `sprk_securitybu`).
+2. Hold the owner as an immutable value; a fresh reference is bound at each build.
+3. Widen the send guard: every send kind, members without an access modifier, every `new Entity` shape, at least 3 sends; ideally a compiler-enforced token.
+4. Contact and account owner tests.
+5. Pin the full census refusal shape.
+6. Census KNOWN LIMITS lines.
+
+Accepted: the Seam entry, the computed-table rule, the scanner fix, and the baseline, on condition of a GitHub issue for ebilling cited in the reason (number requested from ebilling-r1). uac-r2 re-checks the fix diff, scoped, with CI green.

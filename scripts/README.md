@@ -101,6 +101,19 @@ pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
 ```
 
+### `onboarding/Deploy-OnboardingMigrationRole.ps1`, `onboarding/Set-OnboardingMigrationUser.ps1` (module `OnboardingMigrationRole.psm1`)
+**Purpose:** The data-migration identity's Dataverse security role and application user (spaarke-data-onboarding-r1 task 021).
+- The role has least-privilege depths: Deep on the R1 tables; Read + AppendTo Global on the reference tables; no Share, no Delete, no bypass.
+- The user goes in the customer's main business unit. Its object id must match the managed identity's.
+- The scripts refuse to run if the customer's default team can't read the R1 tables.
+- Privilege table: `projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md`.
+
+**Usage:** 🟡 Dry run by default. `-Apply` is an owner-OK step, after task 011's schema apply and task 018's identity deploy. `-Remove` removes only the migration role.
+```powershell
+pwsh scripts/onboarding/Deploy-OnboardingMigrationRole.ps1                      # dry run
+pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id>   # dry run
+```
+
 ### `Setup-InsightsEngineSchema.ps1`
 **Purpose:** Idempotent setup for Insights Engine Dataverse schema + lookup-target dispatch rows. Creates `sprk_executoractiontype` (Whole Number) on `sprk_analysisactiontype` if missing, backfills existing rows to 0 (AiAnalysis), and seeds the 7 Insights ActionType lookup rows (60 - Agent Service, 70 - Grounding Verify, 80 - Live Fact Resolver, 90 - Index Retrieve, 100 - Evidence Sufficiency, 110 - Decline to Find, 120 - Return Insight Artifact).
 **Usage:** 🟢 Active - Run on a new Dataverse environment after `git pull` to bring it up to Wave B baseline

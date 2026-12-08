@@ -1,0 +1,116 @@
+<#
+.SYNOPSIS
+    spaarke-data-onboarding-r1, task 021 (FR-29, NFR-08) - creates, verifies or removes the Dataverse application user of the onboarding
+    job's managed identity, holding ONLY the "Spaarke Onboarding Migration" role.
+
+.DESCRIPTION
+    DRY RUN BY DEFAULT: with no mode switch it only reads and prints what -Apply would do.
+      -Apply    creates the application user (or reactivates it) in the customer's main business unit and assigns the migration role's
+                copy in that unit. Reads every change back.
+      -Verify   read-only; exit 0 when the user exists, is enabled, sits in the unit, carries the identity's object id, holds exactly the
+                migration role, is in no team but the unit's default team, and the default-team Read preflight passes; exit 1 naming
+                each gap. Run it AND Deploy-OnboardingMigrationRole.ps1 -Verify: this script trusts the role's fixed id and name and
+                does not re-check the role's privileges.
+      -Remove   removes the migration role from the user and disables it, and prints what it removed. A role this script did not add is
+                never touched; if the user holds one, it is not disabled either (exit 2, owner decision).
+
+    Rules (uac-r2 rulings 2026-12-08; H10's DataverseWebApiAppUserCreator):
+      - The user goes in the customer's MAIN business unit: exactly one unit of -BusinessUnitName, a direct child of the root, never the
+        root and never a reserved unit. On DEV that is "Spaarke Business Unit 1". The reserved units are FIXED in the module (no
+        parameter): 'Secure Record', 'Spaarke Direct Messages', 'External Collaborators'; each must resolve to exactly one unit (none
+        or two refuses) and the target is compared with them by id.
+      - The user is in no team but the target unit's default team (a reserved-unit team or any other team refuses; -Verify: a gap).
+      - The preflight REPORTS (never refuses) Delete or Share on an R1 table held by the default team's roles.
+      - An existing user in another unit is never moved (a move strips every role): exit 2.
+      - auth-v4 section 10.4: the row's azureactivedirectoryobjectid is the identity's OBJECT (principal) id, written in the same POST as
+        applicationid (the CLIENT id). An existing row whose object id differs is refused, never rewritten. Pass both task 018 outputs:
+        customer.bicep onboardingJobIdentityClientId and onboardingJobIdentityObjectId.
+      - An existing user with any other role: exit 2 in every writing or dry run (POML escalation 3); nothing is removed.
+      - Preflight: the unit's default team must hold Read on every R1 table through its roles (a row assigned to it would fail
+        otherwise). A gap refuses -Apply before any write; the load stage refuses the batch on the same rule.
+
+    Environments: DEV needs nothing extra. Any other environment needs a separate owner OK, -Environment <host label> for -Apply and
+    -Remove, and -BusinessUnitName (no default there). Credentials: the operator's own az token; no secret, certificate or Key Vault value
+    is read or stored.
+
+.EXAMPLE
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <onboardingJobIdentityClientId> -ObjectId <onboardingJobIdentityObjectId>
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Apply      # owner OK first (task 022)
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Verify
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Remove     # after the final batch is Released
+
+.NOTES
+    Project: spaarke-data-onboarding-r1, task 021. Logic: OnboardingMigrationRole.psm1 Invoke-OnboardingMigrationUser (Pester-tested
+    through its Dataverse seam). Exit codes: 0 = done / no drift, 1 = error or drift (-Verify), 2 = refusal (nothing further written).
+#>
+
+using module ..\ebilling\EbillingSchema.psm1
+
+[CmdletBinding()]
+param(
+    [string]$EnvironmentUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [string]$Environment,
+    [Parameter(Mandatory)][string]$ClientId,
+    [Parameter(Mandatory)][string]$ObjectId,
+    [string]$BusinessUnitName,
+    [switch]$Apply,
+    [switch]$Verify,
+    [switch]$Remove
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'OnboardingMigrationRole.psm1') -Force
+$C = Get-OnboardingMigrationRoleConstants
+
+try {
+    if (@($Apply, $Verify, $Remove | Where-Object { $_ }).Count -gt 1) { throw (New-OnboardingRefusal 'onboarding.args.modes' '-Apply, -Verify and -Remove are exclusive.') }
+    $EnvironmentUrl = Assert-OnboardingEnvironmentGuard -EnvironmentUrl $EnvironmentUrl -Environment $Environment -Writes:($Apply -or $Remove)
+    if (-not $BusinessUnitName) {
+        if ($EnvironmentUrl -ne $C.DevUrl) { throw (New-OnboardingRefusal 'onboarding.args.business_unit' "-BusinessUnitName (the customer's main unit) is required outside DEV.") }
+        $BusinessUnitName = 'Spaarke Business Unit 1'
+    }
+}
+catch {
+    Write-Host "REFUSED - nothing was read or written: $($_.Exception.Message)" -ForegroundColor Red
+    exit 2
+}
+
+$Mode = if ($Apply) { 'Apply' } elseif ($Verify) { 'Verify' } elseif ($Remove) { 'Remove' } else { 'DryRun' }
+$null = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName 'SpaarkeMaster' -DryRun:($Mode -in 'DryRun', 'Verify')
+# The one seam: every call of the module goes through EbillingSchema's Invoke-Dv (az token, Strong consistency, retries).
+Set-OnboardingDvTransport { param($Method, $Path, $Body) Invoke-Dv -Path $Path -Method $Method -Body $Body }
+
+Write-Host ""
+Write-Host "spaarke-data-onboarding-r1 task 021 - migration application user, role '$($C.RoleName)'" -ForegroundColor Cyan
+Write-Host "Environment: $EnvironmentUrl   Mode: $Mode$(if ($Mode -in 'DryRun', 'Verify') { ' (read-only)' })   Unit: $(if ($Remove) { '(not used)' } else { $BusinessUnitName })"
+Write-Host "Client id: $ClientId   Object id: $ObjectId"
+Write-Host ""
+
+try {
+    $r = Invoke-OnboardingMigrationUser -Mode $Mode -ClientId $ClientId -ObjectId $ObjectId -BusinessUnitName $BusinessUnitName -EnvironmentUrl $EnvironmentUrl
+}
+catch {
+    if (Get-OnboardingRefusalCode $_) {
+        Write-Host "REFUSED - nothing further was written: $($_.Exception.Message)" -ForegroundColor Red
+        exit 2
+    }
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "The script is re-runnable (it reads, compares, then writes only what is missing)." -ForegroundColor Red
+    exit 1
+}
+
+foreach ($l in $r.Lines) { Write-Host "  $l" }
+if ($Remove) {
+    Write-Host ""
+    if ($r.Removed.Count) { Write-Host "REMOVED:" -ForegroundColor Green; foreach ($x in $r.Removed) { Write-Host "  $x" -ForegroundColor Green } }
+    else { Write-Host "REMOVED: nothing" -ForegroundColor Yellow }
+    exit 0
+}
+if ($Verify) {
+    if ($r.Gaps.Count -eq 0) { Write-Host "VERIFY PASS" -ForegroundColor Green; exit 0 }
+    foreach ($g in $r.Gaps) { Write-Host "  GAP  $g" -ForegroundColor Red }
+    Write-Host "VERIFY FAIL: $($r.Gaps.Count) gap(s)." -ForegroundColor Red
+    exit 1
+}
+if ($Mode -eq 'DryRun') { Write-Host ""; Write-Host "DRY RUN: nothing was written. -Apply writes (owner OK first)." -ForegroundColor Cyan }
+exit 0
