@@ -100,6 +100,10 @@ public sealed class EmailDocumentFilingMirrorTests
         public HashSet<Guid> OwnerWritesIgnored { get; } = new();
 
         private readonly List<Guid> _documents = new();
+        private readonly IServiceProvider _scopes;
+
+        /// <summary>The mirror as the host composes it (scoped), for the create-time helper (<c>AtCreate</c>).</summary>
+        public EmailDocumentFilingMirror NewMirror() => _scopes.CreateScope().ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
 
         public Rig()
         {
@@ -158,6 +162,7 @@ public sealed class EmailDocumentFilingMirrorTests
             services.AddScoped(_ => new EmailDocumentFilingMirror(
                 new RecordingResolver(resolver!, this), restamper, children, AppOnly.Object, MirrorLog, Indexing.Object));
             var provider = services.BuildServiceProvider();
+            _scopes = provider;
             resolver = new RecordOwnershipResolver(
                 AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
                 scopes: provider.GetRequiredService<IServiceScopeFactory>());
@@ -167,7 +172,13 @@ public sealed class EmailDocumentFilingMirrorTests
         /// <summary>The email communication, owned like its ordinary matter, with <paramref name="columns"/>.</summary>
         public Rig EmailCommunication(params (string Column, object Value)[] columns)
         {
-            var extra = new Dictionary<string, object> { ["sprk_communicationtype"] = new OptionSetValue(100000000) };
+            // Task 158 ruling 1: only a Resolved filing is confirmed, so the default row is Resolved (a test that needs another
+            // status, or none, passes its own sprk_associationstatus).
+            var extra = new Dictionary<string, object>
+            {
+                ["sprk_communicationtype"] = new OptionSetValue(100000000),
+                ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+            };
             foreach (var (column, value) in columns)
                 extra[column] = value;
             Directory.WithRecord("sprk_communication", Communication, OwnershipDirectory.ChildBu,
@@ -199,7 +210,7 @@ public sealed class EmailDocumentFilingMirrorTests
         {
             EmlArchive(("sprk_matter", MatterRef(OldMatter)));
             Document(Attachment,
-                ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
+                ("sprk_sourcetype", (object)new OptionSetValue(659490004)), ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
                 ("sprk_relatedmatter", MatterRef(OldMatter)));
             Document(SavedAttachment,
                 ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
@@ -599,25 +610,38 @@ public sealed class EmailDocumentFilingMirrorTests
 
     [Theory]
     [MemberData(nameof(RelatedOnlyPrimaries))]
-    public void ArchiveCreate_AnEventOrContactPrimary_LinksThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
+    public async Task ArchiveCreate_AnEventOrContactPrimary_LinksThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
         string regardingColumn, string table, Guid primary, string relatedColumn)
     {
         // Review F4: the archive create reads THE same mapping. D-218 linked the event or contact only, in its related column;
         // the matter is added in its related column, never in sprk_matter. Refreshed at once, as D-218 refreshed it.
+        // Task 158 round 5a: driven through the create-time helper itself (EmailDocumentFilingMirror.CreateFiling.PlanAsync), not
+        // a re-implementation of its staging.
+        var rig = new Rig();
+        rig.Directory.WithRecord(table, primary, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam);
+        var standard = ("sprk_accesspermission", (object)new OptionSetValue(InheritedAccessPermission.Standard));
+        rig.Stamps.Add(table, primary, standard).Add("sprk_matter", NewMatter, standard).Add("sprk_communication", Communication, standard);
         var communication = new Entity("sprk_communication", Communication)
         {
+            ["sprk_communicationtype"] = new OptionSetValue(100000000),
             ["sprk_regardingmatter"] = MatterRef(NewMatter),
             [regardingColumn] = new EntityReference(table, primary),
             ["sprk_regardingrecordid"] = primary.ToString(),
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved), // task 158 ruling 1: only Resolved links
         };
-        var document = new Entity("sprk_document");
+        var document = new Entity("sprk_document", Guid.NewGuid())
+        {
+            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", Communication),
+            ["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment),
+        };
 
-        CommunicationService.StageArchiveRecordLink(document, communication).Should().BeTrue();
+        var plan = await rig.NewMirror().AtCreate.PlanAsync(document, Communication, communication, null, CancellationToken.None);
 
-        Held(document, relatedColumn).Should().Be(primary);
-        Held(document, "sprk_relatedmatter").Should().Be(NewMatter);
+        plan.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, plan.ReasonCode);
+        plan.Columns.Should().ContainKey(relatedColumn).WhoseValue.Should().BeEquivalentTo(new EntityReference(table, primary));
+        plan.Columns["sprk_relatedmatter"].Should().BeEquivalentTo(MatterRef(NewMatter));
         foreach (var direct in EmailDocumentFilingMap.DirectFields)
-            document.Attributes.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
+            plan.Columns.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
     }
 
     private static readonly Guid LateEml = Guid.Parse("15415415-0000-4000-8000-0000000000f2");
@@ -802,10 +826,11 @@ public sealed class EmailDocumentFilingMirrorTests
     }
 
     [Fact]
-    public async Task AChangeThatMovesNoOwnParentLookup_RunsNoMirror_EvenWithItsDocumentsMisaligned()
+    public async Task AChangeThatSetsOnlyANonParentRegardingLookup_RunsTheMirror_AndAlignsItsDocuments()
     {
-        // Owner 2026-12-05, option B: the mirror runs only after a move of the communication's own ownership-parent lookups. An
-        // organization link files nothing (no ownership parent), so the documents wait for task 158's pass.
+        // Owner 2026-12-06, option A (task 158 part 3; supersedes the 2026-12-05 option B this case first pinned): a change that
+        // reaches the resolver and sets only a regarding lookup that is no ownership parent (an organization) runs the same
+        // session as a parent move — the person's rights are asked before the write and the documents that follow C are aligned.
         var rig = new Rig().StandardDocuments();
 
         var answer = await rig.RefileAsync(new RecordReparent
@@ -823,10 +848,11 @@ public sealed class EmailDocumentFilingMirrorTests
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         Held(rig.CommunicationRow, "sprk_regardingorganization").Should().Be(Organization, "the change itself was written");
-        rig.DocumentListings.Should().BeEmpty("no mirror ran: its documents were not even listed");
-        rig.DocumentWrites.Should().BeEmpty();
-        rig.RightsAsked.Should().BeEmpty();
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        rig.DocumentListings.Should().NotBeEmpty("the mirror ran: its documents were listed");
+        rig.RightsAsked.Should().NotBeEmpty("the person's rights were asked before the write");
         Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+        Held(rig.Row(Eml), "sprk_relatedorganization").Should().Be(Organization, "the .eml follows C");
     }
 
     [Fact]

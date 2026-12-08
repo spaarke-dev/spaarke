@@ -61,7 +61,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
             .WithRecord("sprk_matter", OtherUnitMatter, OwnershipDirectory.CustomerChildBu, isSecure: false,
                 owningTeam: OwnershipDirectory.CustomerChildTeam);
         world.Stamps.Add("sprk_matter", RestrictedMatter, ("sprk_accesspermission", new OptionSetValue(Restricted)));
-        world.Document(OnItsOwn, LinkedToC, ("sprk_matter", MatterRef(ownRecord)));
+        world.Document(OnItsOwn, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(ownRecord)));
         return world;
     }
 
@@ -229,7 +229,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
         // sprk_matter. All follow.
         var world = new EmailFilingMirrorWorld();
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_relatedmatter", MatterRef(OldMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_relatedmatter", MatterRef(OldMatter)));
 
         var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
 
@@ -270,7 +270,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
         world.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(OldMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
-        world.Document(Unfiled, LinkedToC);
+        world.Document(Unfiled, EmailAttachmentSource, LinkedToC);
 
         var answer = await ConfirmAsync(world, NewMatter, world.Caller(ReadAndAppendTo));
 
@@ -284,7 +284,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
     {
         // C was filed (confirmed) to the old matter before the move, so a document filed to nothing was unfiled on its own.
         var world = new EmailFilingMirrorWorld().StandardDocuments();
-        world.Document(Unfiled, LinkedToC);
+        world.Document(Unfiled, EmailAttachmentSource, LinkedToC);
         var version = world.Directory.Version("sprk_document", Unfiled);
 
         var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
@@ -347,7 +347,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
         var world = new EmailFilingMirrorWorld();
         world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)overflow));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_matter", MatterRef(NewMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(NewMatter)));
         var version = world.Directory.Version("sprk_communication", CommunicationId);
 
         var answer = await world.RefileAsync(RefileOf(world.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
@@ -376,7 +376,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
         world.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerOf([OldMatter], [Eml, Attachment])));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_matter", MatterRef(RestrictedMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(RestrictedMatter)));
         world.Document(SavedAttachment,
             ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), ("sprk_matter", MatterRef(OldMatter)));
         var attachmentVersion = world.Directory.Version("sprk_document", Attachment);
@@ -564,7 +564,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
             ("sprk_regardingmatter", MatterRef(OldMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
         world.EmlArchive(("sprk_relatedmatter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_relatedmatter", MatterRef(OldMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_relatedmatter", MatterRef(OldMatter)));
 
         var answer = await ConfirmAsync(world, matter: null, world.Caller(ReadAndAppendTo));
 

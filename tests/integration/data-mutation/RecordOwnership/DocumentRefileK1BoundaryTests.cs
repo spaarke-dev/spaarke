@@ -402,6 +402,9 @@ public sealed class DocumentRefileK1BoundaryTests
         var asTheMirrorReadsIt = new Entity("sprk_communication", Communication);
         foreach (var (column, value) in columns)
             asTheMirrorReadsIt[column] = value;
+        // Task 158 ruling 1: only a Resolved filing is confirmed, so only it has targets.
+        asTheMirrorReadsIt["sprk_associationstatus"] = new OptionSetValue(
+            Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved);
 
         var targets = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.TargetsOf(asTheMirrorReadsIt)!;
         var governing = EmailDocumentFilingMap.GoverningOf(

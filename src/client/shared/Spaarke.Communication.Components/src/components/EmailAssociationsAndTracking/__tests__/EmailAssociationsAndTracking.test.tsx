@@ -19,6 +19,7 @@ import * as path from 'path';
 import * as React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import { ChildRecordWriteError } from '@spaarke/ui-components';
 import { EmailConnectionsReview } from '../EmailConnectionsReview';
 import { EmailTrackingPanel } from '../EmailTrackingPanel';
 import {
@@ -126,8 +127,10 @@ function makeWriteContext(): IResolverWriteContext {
     hostEntity: 'sprk_communication',
     hostRecordId: HOST_ID,
     // UAC-r2 task 147 r1: every regarding write (confirm, new record, undo) is a re-file through the BFF's communications
-    // filing route; webApi.updateRecord carries only the plain status / override-reason columns.
+    // filing route; webApi.updateRecord carries only the override-reason column.
     refileThroughBff: jest.fn().mockResolvedValue(undefined),
+    // Task 158 part 3c (owner ruling 2): the Confirm and Undo status changes go through the same BFF route, alone.
+    associationStatusThroughBff: jest.fn().mockResolvedValue({ documentsLeftBehind: 0 }),
   };
 }
 
@@ -309,6 +312,46 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
 
     await waitFor(() => expect(ctx.refileThroughBff).toHaveBeenCalled());
     expect(recordAffinity).not.toHaveBeenCalled();
+  });
+
+  // Task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished on the Confirm's FILING write is no refusal — the filing
+  // was saved and some of the email's documents are still being filed. The Confirm goes on (the status is advanced), the
+  // panel shows the warning and the host re-reads the row. A real refusal stays an error and confirms nothing.
+  it('fix round 3 item 4: a Confirm whose filing the BFF saved with documents still being filed (409 refile_unfinished) is confirmed, with the warning', async () => {
+    const recordAffinity = jest.fn();
+    const ctx = makeWriteContext();
+    (ctx.refileThroughBff as jest.Mock).mockRejectedValue(
+      new ChildRecordWriteError('saved, documents not filed yet', 409, 'refile_unfinished')
+    );
+    const onAssociationsChanged = jest.fn();
+    const props = baseProps({ writeContext: { ...ctx, recordAffinity }, onAssociationsChanged });
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    const warning = await screen.findByTestId('association-still-filing-warning');
+    expect(warning).toHaveTextContent('Confirmed. Some documents from this email are still being filed.');
+    expect(ctx.associationStatusThroughBff).toHaveBeenCalledWith('sprk_communication', HOST_ID, STATUS_RESOLVED);
+    expect(screen.queryByText(/saved, documents not filed yet/)).not.toBeInTheDocument();
+    expect(recordAffinity).toHaveBeenCalledWith('sprk_matter', MTR1);
+    expect(onAssociationsChanged).toHaveBeenCalled();
+  });
+
+  it('fix round 3 item 4: a real refusal of the Confirm filing (409 other than refile_unfinished) stays an error and confirms nothing', async () => {
+    const ctx = makeWriteContext();
+    (ctx.refileThroughBff as jest.Mock).mockRejectedValue(
+      new ChildRecordWriteError('the owner is not settled', 409, 'record_owner.unsettled')
+    );
+    const props = baseProps({ writeContext: ctx });
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText('the owner is not settled')).toBeInTheDocument();
+    expect(ctx.associationStatusThroughBff).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('association-still-filing-warning')).not.toBeInTheDocument();
   });
 
   // ── Task 064 (E1b): "New record" launcher → confirmable candidate ──────────
@@ -576,6 +619,230 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
 
     fireEvent.click(screen.getByTestId('candidate-undo'));
     await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
+  });
+
+  // ── Task 158 part 3c (owner ruling 2; uac-r2 conditions b, d, e): Confirm and Undo change the status through the BFF ──
+  describe('task 158 part 3c: the status goes through the BFF filing route', () => {
+    const STATUS_SUGGESTED = 100000003;
+
+    it('the Confirm sends the status ALONE through the BFF (Resolved), never through webApi.updateRecord', async () => {
+      const props = baseProps();
+      await renderReady(<EmailConnectionsReview {...props} />);
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(props.writeContext.associationStatusThroughBff).toHaveBeenCalledTimes(1));
+      expect(props.writeContext.associationStatusThroughBff).toHaveBeenCalledWith(
+        'sprk_communication',
+        HOST_ID,
+        STATUS_RESOLVED
+      );
+      expect(props.writeContext.webApi.updateRecord).not.toHaveBeenCalled();
+    });
+
+    it('a refused Confirm shows the server words as an error and leaves the panel unconfirmed', async () => {
+      const recordAffinity = jest.fn();
+      const ctx = makeWriteContext();
+      (ctx.associationStatusThroughBff as jest.Mock).mockRejectedValue(
+        new Error('The caller may not read or link every record the documents would be filed to.')
+      );
+      const props = baseProps({ writeContext: { ...ctx, recordAffinity } });
+      await renderReady(<EmailConnectionsReview {...props} />);
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      expect(
+        await screen.findByText(/could not be confirmed: The caller may not read or link every record/)
+      ).toBeInTheDocument();
+      // Unconfirmed: no learning signal, no success note, and the selected card still offers its Confirm.
+      expect(recordAffinity).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('association-confirm-notice')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+      expect(props.writeContext.webApi.updateRecord).not.toHaveBeenCalled();
+    });
+
+    it('the success message says how many documents stayed where they were', async () => {
+      const ctx = makeWriteContext();
+      (ctx.associationStatusThroughBff as jest.Mock).mockResolvedValue({ documentsLeftBehind: 2 });
+      await renderReady(<EmailConnectionsReview {...baseProps({ writeContext: ctx })} />);
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      const notice = await screen.findByTestId('association-confirm-notice');
+      expect(notice).toHaveTextContent('2 documents from this email stayed where they were');
+    });
+
+    it('no note when every document followed (or the answer gave no count): nothing is claimed either way', async () => {
+      const ctx = makeWriteContext();
+      (ctx.associationStatusThroughBff as jest.Mock).mockResolvedValue({ documentsLeftBehind: null });
+      const recordAffinity = jest.fn();
+      await renderReady(<EmailConnectionsReview {...baseProps({ writeContext: { ...ctx, recordAffinity } })} />);
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(recordAffinity).toHaveBeenCalled());
+      expect(screen.queryByTestId('association-confirm-notice')).not.toBeInTheDocument();
+    });
+
+    it('the Undo after a Confirm here restores the status the panel saw before it (Suggested), not null', async () => {
+      const ctx = makeWriteContext();
+      const filedProps = (status: number) =>
+        baseProps({
+          variant: 'reconcile',
+          writeContext: ctx,
+          associationStatus: status,
+          associationProvenanceJson: provenance([
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
+            cand('sprk_regardingorganization', 'sprk_organization', ORG1, 'Acme Corp', 0.8, { number: 'ORG-1' }),
+          ]),
+          filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
+        });
+      const view = await renderReady(<EmailConnectionsReview {...filedProps(STATUS_SUGGESTED)} />);
+
+      // Suggested (auto-matched): confirm the green primary card.
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+      await waitFor(() =>
+        expect(ctx.associationStatusThroughBff).toHaveBeenCalledWith('sprk_communication', HOST_ID, STATUS_RESOLVED)
+      );
+
+      // The host re-reads the row: now Resolved. Undo restores Suggested.
+      view.rerender(
+        <FluentProvider theme={webLightTheme}>
+          <EmailConnectionsReview {...filedProps(STATUS_RESOLVED)} />
+        </FluentProvider>
+      );
+      fireEvent.click(await screen.findByTestId('candidate-undo'));
+
+      await waitFor(() => expect(ctx.associationStatusThroughBff).toHaveBeenCalledTimes(2));
+      expect((ctx.associationStatusThroughBff as jest.Mock).mock.calls[1]).toEqual([
+        'sprk_communication',
+        HOST_ID,
+        STATUS_SUGGESTED,
+      ]);
+      expect(ctx.webApi.updateRecord).not.toHaveBeenCalled();
+    });
+
+    it('an Undo of a primary confirmed elsewhere sends null (the panel never saw its prior status)', async () => {
+      const props = baseProps({
+        variant: 'reconcile',
+        associationStatus: STATUS_RESOLVED,
+        associationProvenanceJson: provenance([
+          cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
+        ]),
+        filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
+      });
+      await renderReady(<EmailConnectionsReview {...props} />);
+
+      fireEvent.click(screen.getByTestId('candidate-undo'));
+
+      await waitFor(() =>
+        expect(props.writeContext.associationStatusThroughBff).toHaveBeenCalledWith('sprk_communication', HOST_ID, null)
+      );
+      expect(props.writeContext.webApi.updateRecord).not.toHaveBeenCalled();
+    });
+
+    // ── Task 158 fix round 1 ──
+    const filedReconcileProps = (ctx: IResolverWriteContext, status: number) =>
+      baseProps({
+        variant: 'reconcile',
+        writeContext: ctx,
+        associationStatus: status,
+        associationProvenanceJson: provenance([
+          cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
+          cand('sprk_regardingorganization', 'sprk_organization', ORG1, 'Acme Corp', 0.8, { number: 'ORG-1' }),
+        ]),
+        filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
+      });
+
+    it('finding 2: a Confirm the BFF saved with documents still being filed (409 refile_unfinished) shows confirmed with a warning, and a later Undo sends the prior status', async () => {
+      const ctx = makeWriteContext();
+      const recordAffinity = jest.fn();
+      const withAffinity = { ...ctx, recordAffinity };
+      // The handler's BFF status function answers the 409 refile_unfinished as saved-with-documents-still-filing.
+      (ctx.associationStatusThroughBff as jest.Mock).mockResolvedValueOnce({
+        documentsLeftBehind: null,
+        documentsStillFiling: true,
+      });
+      const onAssociationsChanged = jest.fn();
+      const view = await renderReady(
+        <EmailConnectionsReview
+          {...filedReconcileProps(withAffinity, STATUS_SUGGESTED)}
+          onAssociationsChanged={onAssociationsChanged}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      const warning = await screen.findByTestId('association-still-filing-warning');
+      expect(warning).toHaveTextContent('Confirmed. Some documents from this email are still being filed.');
+      // Confirmed, not refused: no error, the learning signal fires and the host re-reads the row.
+      expect(screen.queryByText(/could not be confirmed/)).not.toBeInTheDocument();
+      expect(recordAffinity).toHaveBeenCalled();
+      expect(onAssociationsChanged).toHaveBeenCalled();
+
+      view.rerender(
+        <FluentProvider theme={webLightTheme}>
+          <EmailConnectionsReview {...filedReconcileProps(withAffinity, STATUS_RESOLVED)} />
+        </FluentProvider>
+      );
+      fireEvent.click(await screen.findByTestId('candidate-undo'));
+
+      await waitFor(() => expect(ctx.associationStatusThroughBff).toHaveBeenCalledTimes(2));
+      expect((ctx.associationStatusThroughBff as jest.Mock).mock.calls[1]).toEqual([
+        'sprk_communication',
+        HOST_ID,
+        STATUS_SUGGESTED,
+      ]);
+    });
+
+    it('finding 4(e): the Undo says how many documents its clear of the filing left behind', async () => {
+      const ctx = makeWriteContext();
+      (ctx.refileThroughBff as jest.Mock).mockResolvedValue({ documentsLeftBehind: 1 });
+      await renderReady(<EmailConnectionsReview {...filedReconcileProps(ctx, STATUS_RESOLVED)} />);
+
+      fireEvent.click(screen.getByTestId('candidate-undo'));
+
+      const notice = await screen.findByTestId('association-confirm-notice');
+      expect(notice).toHaveTextContent(
+        'Undone. 1 document from this email stayed where it was, because you cannot change it.'
+      );
+    });
+
+    it('finding 4(c): an Undo whose status reset fails after the clear is an error with a Retry, never a success', async () => {
+      const ctx = makeWriteContext();
+      (ctx.associationStatusThroughBff as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+      const onAssociationsChanged = jest.fn();
+      await renderReady(
+        <EmailConnectionsReview
+          {...filedReconcileProps(ctx, STATUS_RESOLVED)}
+          onAssociationsChanged={onAssociationsChanged}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('candidate-undo'));
+
+      expect(
+        await screen.findByText(/The filing was cleared, but the review status was not reset: denied/)
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('association-confirm-notice')).not.toBeInTheDocument();
+      const retry = screen.getByTestId('association-status-reset-retry');
+
+      fireEvent.click(retry);
+
+      await waitFor(() => expect(ctx.associationStatusThroughBff).toHaveBeenCalledTimes(2));
+      expect((ctx.associationStatusThroughBff as jest.Mock).mock.calls[1]).toEqual([
+        'sprk_communication',
+        HOST_ID,
+        null,
+      ]);
+      expect(ctx.refileThroughBff).toHaveBeenCalledTimes(1); // the retry resets the status only
+      await waitFor(() => expect(screen.queryByTestId('association-status-reset-retry')).not.toBeInTheDocument());
+      expect(screen.queryByText(/was not reset/)).not.toBeInTheDocument();
+    });
   });
 
   it('the default variant does NOT render the filed banner (email-form layout unchanged)', async () => {

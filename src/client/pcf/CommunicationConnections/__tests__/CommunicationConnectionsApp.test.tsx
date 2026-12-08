@@ -57,6 +57,15 @@ jest.mock('@spaarke/ui-components', () => {
       catalog.find(c => c.entityType === entityType),
     nullRecordNumberWhenTargetHasNone: jest.fn(),
     updateChildRecordViaBff: jest.fn().mockResolvedValue(undefined),
+    // Task 158 fix round 1 (finding 3): the status change the Confirm goes through, and the real 409 refile_unfinished
+    // test and error type (from TS source).
+    changeCommunicationStatusViaBff: jest.fn().mockResolvedValue({ documentsLeftBehind: 0 }),
+    isRefileUnfinished: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter'
+    ).isRefileUnfinished,
+    ChildRecordWriteError: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter'
+    ).ChildRecordWriteError,
     // spaarke-modal-system P7 task 090 (FR-11/FR-18): CommunicationConnectionsApp.tsx
     // imports OOB_MODAL_SIZES from `@spaarke/ui-components` for its
     // navigateTo calls (handleCreateType / handleRecordNumberClick). Mirror
@@ -78,7 +87,13 @@ jest.mock('@spaarke/ui-components', () => {
   };
 });
 
-import { applyResolverFields } from '@spaarke/ui-components';
+import {
+  applyResolverFields,
+  changeCommunicationStatusViaBff,
+  ChildRecordWriteError,
+  discoverNavProps,
+  updateChildRecordViaBff,
+} from '@spaarke/ui-components';
 import { CommunicationConnectionsApp } from '../CommunicationConnections/CommunicationConnectionsApp';
 
 // -----------------------------------------------------------------------------
@@ -735,5 +750,183 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       entityId: MATTER_ID,
     });
     expect(navOptions).toMatchObject({ target: 2 });
+  });
+
+  // ---------------------------------------------------------------------------
+  // spaarkeai-word-add-in-r1 task 158 fix round 1 (finding 3): the Confirm's status change, as the review panel has it.
+  // ---------------------------------------------------------------------------
+  describe("the Confirm's status change (task 158 fix round 1, finding 3)", () => {
+    const statusChange = changeCommunicationStatusViaBff as unknown as jest.Mock;
+
+    async function confirmTheSuggestedMatter(matterId: string): Promise<void> {
+      const { context } = buildContext({ provenance: suggestedMatterProvenance(matterId), readable: {} });
+      renderApp(context);
+      fireEvent.click(await screen.findByTestId('cc-lookup'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await waitFor(() => expect(statusChange).toHaveBeenCalledTimes(1));
+    }
+
+    beforeEach(() => {
+      statusChange.mockReset();
+    });
+
+    it("shows the documents the Confirm left behind, in the review panel's words", async () => {
+      statusChange.mockResolvedValue({ documentsLeftBehind: 2 });
+
+      await confirmTheSuggestedMatter('dddddddd-dddd-4ddd-8ddd-ddddddddddd1');
+
+      expect(await screen.findByTestId('cc-left-behind-notice')).toHaveTextContent(
+        'Confirmed. 2 documents from this email stayed where they were, because you cannot change them.'
+      );
+      expect(statusChange.mock.calls[0][3]).toBe(100000000);
+    });
+
+    it('a 409 refile_unfinished is no refusal: the slot stands confirmed, with the still-filing warning', async () => {
+      statusChange.mockResolvedValue({ documentsLeftBehind: null, documentsStillFiling: true });
+
+      await confirmTheSuggestedMatter('dddddddd-dddd-4ddd-8ddd-ddddddddddd2');
+
+      expect(await screen.findByTestId('cc-still-filing-warning')).toHaveTextContent(
+        'Confirmed. Some documents from this email are still being filed.'
+      );
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+    });
+
+    it.each([
+      [403, 'child_record.denied', 'dddddddd-dddd-4ddd-8ddd-ddddddddd403'],
+      [409, 'record_owner.unsettled', 'dddddddd-dddd-4ddd-8ddd-ddddddddd409'],
+    ])('a refusal (%i %s) shows the error and rolls the slot back to unconfirmed', async (status, reasonCode, id) => {
+      statusChange.mockRejectedValue(new ChildRecordWriteError('The status was refused.', status, reasonCode));
+
+      await confirmTheSuggestedMatter(id);
+
+      expect(await screen.findByText('The status was refused.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+      expect(screen.queryByTestId('cc-still-filing-warning')).toBeNull();
+    });
+
+    // Task 158 fix round 3 (item 3): the filing written before the refused status stands, so the form and the panel re-read
+    // it — as the review panel's onAssociationsChanged does on the same path.
+    it('a refused status still refreshes the form and re-reads the record (the filing written before it stands)', async () => {
+      statusChange.mockRejectedValue(new ChildRecordWriteError('The status was refused.', 403, 'child_record.denied'));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pageData = (window as any).Xrm.Page.data;
+      const formRefresh = jest.fn().mockResolvedValue(undefined);
+      pageData.refresh = formRefresh;
+      try {
+        const { context, retrieveRecord } = buildContext({
+          provenance: suggestedMatterProvenance('dddddddd-dddd-4ddd-8ddd-ddddddddd3a1'),
+          readable: {},
+        });
+        const hostReads = () => retrieveRecord.mock.calls.filter(c => c[0] === 'sprk_communication').length;
+        renderApp(context);
+        fireEvent.click(await screen.findByTestId('cc-lookup'));
+        const confirm = await screen.findByRole('button', { name: 'Confirm' });
+        await waitFor(() => expect(hostReads()).toBeGreaterThan(0));
+        const readsBefore = hostReads();
+        fireEvent.click(confirm);
+
+        expect(await screen.findByText('The status was refused.')).toBeTruthy();
+        await waitFor(() => expect(formRefresh).toHaveBeenCalledWith(true));
+        await waitFor(() => expect(hostReads()).toBeGreaterThan(readsBefore));
+        // Still refused: the slot stays unconfirmed.
+        expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+      } finally {
+        delete pageData.refresh;
+      }
+    });
+  });
+  // ---------------------------------------------------------------------------
+  // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished on a FILING write (the
+  // Confirm's filing, an Unlink) is no refusal — the change was saved and some of the email's documents are still being
+  // filed. The slot stands confirmed (or unlinked), with the warning; a real refusal stays an error.
+  // ---------------------------------------------------------------------------
+  describe('a filing write the BFF saved with documents still being filed (task 158 fix round 3, item 4)', () => {
+    const refile = updateChildRecordViaBff as unknown as jest.Mock;
+    const statusChange = changeCommunicationStatusViaBff as unknown as jest.Mock;
+    const navProps = discoverNavProps as unknown as jest.Mock;
+    const unfinished = () => new ChildRecordWriteError('saved, documents not filed yet', 409, 'refile_unfinished');
+
+    beforeEach(() => {
+      refile.mockReset();
+      statusChange.mockReset();
+      statusChange.mockResolvedValue({ documentsLeftBehind: 0 });
+    });
+
+    afterEach(() => {
+      refile.mockReset();
+      refile.mockResolvedValue(undefined);
+      navProps.mockReset();
+      navProps.mockResolvedValue([]);
+    });
+
+    it("the Confirm's filing answered 409 refile_unfinished: the status is advanced and the slot stands confirmed, with the warning", async () => {
+      refile.mockRejectedValue(unfinished());
+      const { context } = buildContext({
+        provenance: suggestedMatterProvenance('dddddddd-dddd-4ddd-8ddd-ddddddddd4a1'),
+        readable: {},
+      });
+      renderApp(context);
+      fireEvent.click(await screen.findByTestId('cc-lookup'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      expect(await screen.findByTestId('cc-still-filing-warning')).toHaveTextContent(
+        'Confirmed. Some documents from this email are still being filed.'
+      );
+      await waitFor(() => expect(statusChange).toHaveBeenCalledTimes(1));
+      expect(statusChange.mock.calls[0][3]).toBe(100000000);
+      expect(screen.queryByText('saved, documents not filed yet')).toBeNull();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+    });
+
+    it("a real refusal of the Confirm's filing (409 record_owner.unsettled) stays an error: no status change, no warning", async () => {
+      refile.mockRejectedValue(new ChildRecordWriteError('The filing was refused.', 409, 'record_owner.unsettled'));
+      const { context } = buildContext({
+        provenance: suggestedMatterProvenance('dddddddd-dddd-4ddd-8ddd-ddddddddd4a2'),
+        readable: {},
+      });
+      renderApp(context);
+      fireEvent.click(await screen.findByTestId('cc-lookup'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      expect(await screen.findByText('The filing was refused.')).toBeTruthy();
+      expect(statusChange).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('cc-still-filing-warning')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+    });
+
+    it('an Unlink answered 409 refile_unfinished is saved, with the warning', async () => {
+      refile.mockRejectedValue(unfinished());
+      navProps.mockResolvedValue([
+        { navPropName: 'sprk_RegardingPerson', columnName: 'sprk_regardingperson', referencedEntity: 'contact' },
+      ]);
+      const MATTER_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddd4a3';
+      const CONTACT_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddd4a4';
+      const { context } = buildContext({
+        denorm: { number: null, name: 'Acme v. Beta', url: null, pairId: MATTER_ID },
+        filed: [
+          {
+            field: 'sprk_regardingmatter',
+            entityLogicalName: 'sprk_matter',
+            id: MATTER_ID,
+            formattedName: 'Acme v. Beta',
+          },
+          { field: 'sprk_regardingperson', entityLogicalName: 'contact', id: CONTACT_ID, formattedName: 'Pat Doe' },
+        ],
+        readable: {},
+      });
+      renderApp(context);
+      fireEvent.click(await screen.findByTestId('cc-lookup'));
+      await screen.findByRole('dialog');
+      fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
+
+      expect(await screen.findByTestId('cc-still-filing-warning')).toHaveTextContent(
+        'Unlinked. Some documents from this email are still being filed.'
+      );
+      expect(refile).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'sprk_communication', HOST_ID, {
+        'sprk_RegardingPerson@odata.bind': null,
+      });
+      expect(screen.queryByText('saved, documents not filed yet')).toBeNull();
+    });
   });
 });

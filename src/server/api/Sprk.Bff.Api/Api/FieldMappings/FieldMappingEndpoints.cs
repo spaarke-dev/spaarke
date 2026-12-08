@@ -1937,7 +1937,61 @@ public static class FieldMappingEndpoints
                     {
                         if (!mayRefile)
                         {
-                            await Write(ct);
+                            // Task 158 part 3e (owner 2026-12-06, option A): a push that changes a communication's filing without a
+                            // re-file — a regarding lookup that is no ownership parent, the regarding pair, or the association status —
+                            // runs the email-document mirror's session around its write, as the person it acts as. A host without
+                            // the mirror writes alone, as every plain writer does.
+                            var regardingLinks = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn(targetEntity, updatePayload);
+                            var status = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusSetIn(targetEntity, updatePayload);
+                            var pair = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(targetEntity, updatePayload);
+                            using var mirrorScope = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(targetEntity)
+                                                    && (regardingLinks.Count > 0 || status is not null || pair.SetsEither)
+                                ? scopes?.CreateScope()
+                                : null;
+                            if (mirrorScope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is { } mirror)
+                            {
+                                var plain = await mirror.AroundPlainWriteAsync(
+                                    new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+                                    {
+                                        EntityLogicalName = targetEntity,
+                                        RecordId = childRecordId,
+                                        ParentChanges = parentChanges,
+                                        RegardingLinksSet = regardingLinks,
+                                        AssociationStatusSet = status,
+                                        RegardingPairWritten = pair,
+                                        SecureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
+                                            callerSystemUserId,
+                                            mirrorScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>()),
+                                    },
+                                    current: null,
+                                    async token =>
+                                    {
+                                        await Write(token);
+                                        return true;
+                                    },
+                                    ct);
+                                if (plain.IsRefused)
+                                {
+                                    // As the re-file below answers the mirror's refusal: the code only, nothing written.
+                                    LogRefileRefusal(logger, "email-document filing", targetEntity, childRecordId, plain);
+                                    failed++;
+                                    errors.Add(new PushFieldMappingsError
+                                    {
+                                        RecordId = childRecordId,
+                                        Error = plain.MirrorTargetUnavailable
+                                            ? $"Not written: the {Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(personWording: false, refersToOtherRecord: true)}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                                            : RefileRefusedMessage(plain.RefusalCode),
+                                    });
+                                    continue;
+                                }
+
+                                // Not a re-file (no step after one runs); an unfinished alignment is reported below as a re-file's is.
+                                refiledBy = plain;
+                            }
+                            else
+                            {
+                                await Write(ct);
+                            }
                         }
                         else if (children is null || ownership is null)
                         {
@@ -1970,6 +2024,17 @@ public static class FieldMappingEndpoints
                                     RegardingLinksSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn(
                                         targetEntity, updatePayload),
                                     UnfileRuleColumnsWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.UnfileRuleColumnsWrittenIn(
+                                        targetEntity, updatePayload),
+                                    // Task 158 part 3d: the regarding pair the push writes (a switch of the primary runs the mirror).
+                                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(
+                                        targetEntity, updatePayload),
+                                    // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing
+                                    // PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                                    // Task 158 (review): the status the push SETS is carried too, so the mirror judges the row with
+                                    // the status it is saved with.
+                                    AssociationStatusSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusSetIn(
+                                        targetEntity, updatePayload),
+                                    AssociationStatusCleared = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusClearedIn(
                                         targetEntity, updatePayload),
                                     // A move out of a secure root (owner round 10 item 7) is asked of the person this push acts as.
                                     SecureExitCaller = secureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
