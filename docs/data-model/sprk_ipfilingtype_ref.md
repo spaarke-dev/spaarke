@@ -75,3 +75,7 @@ None in this task. `sprk_ipright` (task 012) holds a lookup to this table. List 
 - [`sprk_ipstage_ref.md`](sprk_ipstage_ref.md): stages and closed reasons
 - Design: `projects/spaarke-ip-module-r1/design.md` sections 5.5.2 and 5.5.4 (the 47 first filing types)
 - Seed task: 016. Export: `scripts/seed-data/reference/Export-ReferenceData.ps1`
+
+## How office validity is read (task 016, 2026-12-08)
+
+An office is valid for a filing type when it is in **Offices where valid** or it matches the **Treaty group**. A treaty group other than None matches an office whose flag is Yes **and whose kind is National**: regional rows (EP, EA, AP, OA, EM, BX) carry flags too, so a rule that means them names them in the office list (for example EM, BX and OA on the Madrid and Hague designation types). Treaty group None with an empty list means any National office; with a list, only those offices. Sets with no office flag (divisionals, utility models, series marks, re-registration) are explicit office lists. A parent filing type is allowed only when listed in **Allowed parent filing types**. Seed content and decisions: `projects/spaarke-ip-module-r1/notes/task-016-notes.md`.

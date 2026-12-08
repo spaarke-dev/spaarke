@@ -4,7 +4,7 @@
     <title>Seed the 47 filing types as reference data (FR-04, NFR-08)</title>
     <phase>1 Patents end to end (reference content)</phase>
     <gate>010 and 011 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Reference content authored in dev and exported to a new seed file; ADR and NFR-08 constraints.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -93,4 +93,8 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    2026-12-08: 47 filing types seeded in dev (24 patent, utility model and SPC; 13 trademark; 10 design) and exported to scripts/seed-data/reference/sprk_ipfilingtype_ref.json; Export-ReferenceData.ps1 lists the table (firm columns excluded); second export byte-identical. No schema change (no new treaty-group value, no EPC extension or validation flags). Details, decisions and open issues: projects/spaarke-ip-module-r1/notes/task-016-notes.md. Review gates skipped: data seed plus one export-script config entry, no tests touched.
+    rework: none task 016
+  </notes>
 </task>

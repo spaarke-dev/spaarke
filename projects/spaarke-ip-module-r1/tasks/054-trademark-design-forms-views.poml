@@ -104,6 +104,7 @@
     <criterion testable="true">Class and design item subgrids are shown; designations appear under the IR.</criterion>
     <criterion testable="true">Negative: no patent section on a trademark or design form; no Xrm.WebApi write in the script or subgrid commands.</criterion>
     <criterion testable="true">ui-tests pass, including dark mode.</criterion>
+    <criterion testable="true">Form sections (task 016 notes, 2026-12-08): the form-section names drafted on the filing-type rows (notes/task-016-notes.md) are the vocabulary of the forms; a section name the forms need that is not on a filing-type row is added to both, never only to the form.</criterion>
   </acceptance-criteria>
 
   <execution>

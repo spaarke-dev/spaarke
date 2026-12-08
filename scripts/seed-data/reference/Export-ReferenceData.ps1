@@ -4,8 +4,8 @@
     source-controlled seed files that keep every row's primary key.
 
 .DESCRIPTION
-    Spaarke product code depends on rows in three reference tables (event types, agreement types,
-    triage categories). Some of it hard-codes their row ids. A new customer stamp must therefore
+    Spaarke product code depends on rows in its reference tables (event types, agreement types,
+    triage categories, reporting views, and the IP offices and filing types; see $tables below). Some of it hard-codes their row ids. A new customer stamp must therefore
     receive the SAME rows with the SAME primary keys. This script is the one-way bridge from the
     authoring environment (spaarkedev1) into git:
 
@@ -122,7 +122,10 @@ $tables = @(
     @{
         LogicalName = 'sprk_countryregion_ref'; Exclude = @()
         KeyLookups = @(@{ Column = 'sprk_regionaloffice'; TargetKeyColumn = 'sprk_st3code' })
-    }
+    },
+    # spaarke-ip-module-r1 task 016 (FR-04, NFR-08): the 47 first IP filing types. The three firm-editable columns (rename, hide, suffix
+    # override) are excluded: they belong to the customer, a seed never carries them, and a reference-data release never overwrites them.
+    @{ LogicalName = 'sprk_ipfilingtype_ref'; Exclude = @('sprk_firmnameoverride', 'sprk_ishidden', 'sprk_firmsuffixoverride') }
 )
 if ($OnlyTable.Count -gt 0) {
     $tables = @($tables | Where-Object { $_.LogicalName -in $OnlyTable })

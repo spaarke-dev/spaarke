@@ -71,6 +71,7 @@
     <criterion testable="true">Pay and abandon produce Decision Record entries; abandon plus office confirmation lapses the right (FR-22).</criterion>
     <criterion testable="true">Negative: a user edit of a renewal date is refused; an engine write of a later period while one is open is refused.</criterion>
     <criterion testable="true">The schema review lists no renewal or annuity rule column or table and no future-period column.</criterion>
+    <criterion testable="true">Offices (task 016 notes, 2026-12-08): the 12 offices of tests/fixtures/ip-module/pct-national-phase-20.json not in the 17-office seed (BR, MX, IL, SG, ZA, NZ, TR, ID, VN, SA, UA, EG) are created as test offices by the test setup, never added to the product seed by this task.</criterion>
   </acceptance-criteria>
 
   <execution>
