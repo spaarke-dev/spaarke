@@ -48,6 +48,7 @@
     <constraint source="project">Scope: MCP outcomes (mcp-r2 condition 2). A denied caller gets today's unknown-run outcome (the #3178 sentence) and never learns the run exists; the starter's MCP answers stay byte-identical. RouteAuthorizationGuardTests.Mcp*.cs does not change without telling mcp-r2 first.</constraint>
     <constraint source="project">Scope: budget (mcp-r2 condition 3). The extra document or matter check fits the 30 s tool budget: one access check per read (the first document id and the regarding record, or a capped list), never a loop over all of sprk_inputcontextjson.</constraint>
     <constraint source="project">Scope: notice. Send mcp-r2 the PR number when it opens.</constraint>
+    <constraint source="project">Scope: review-run reads (specialist-legal-agents-contracts-r2, 2026-12-08). GetOwnedReviewRunAsync, FindOwnedReviewRunsByRouteCodeAsync and FindOwnedReviewRunsInConversationAsync (branch work/specialist-legal-agents-contracts-r2) stay starter-only: they resolve review refs (spk-rv-…) and route codes (SPK-C-XXXX). Do not widen them, and keep them off any shared access helper this task adds.</constraint>
   </constraints>
 
   <knowledge>
@@ -109,6 +110,7 @@
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
     <criterion testable="true">For each of spaarke_get_playbook_run, spaarke_get_playbook_run_results and the playbook-run widget: the starter's answer is unchanged; a denied caller gets the unknown-run answer; a reader of the document of a System run gets its status.</criterion>
     <criterion testable="true">A System run is readable or unknown identically over REST and MCP for the same caller.</criterion>
+    <criterion testable="true">Negative: an admin or a document reader cannot resolve another user's review ref or route code through the review-run reads, if those reads are on master when this task runs.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-15, "ADR Tensions" ADR-008. The "on behalf of" column is task 062.</notes>
