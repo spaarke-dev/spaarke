@@ -130,6 +130,7 @@
     <criterion testable="true">Negative: type, office, filing type, parent, family, reference number, office numbers and lifecycle are read-only on the forms; the form script makes no Xrm.WebApi write call.</criterion>
     <criterion testable="true">The ui-tests pass with no console errors.</criterion>
     <criterion testable="true">Form sections (task 016 notes, 2026-12-08): the form-section names drafted on the filing-type rows (notes/task-016-notes.md) are the vocabulary of the forms; a section name the forms need that is not on a filing-type row is added to both, never only to the form.</criterion>
+    <criterion testable="true">Contract 1.4.0: the right form shows Allowance Date, and National Phase Entry Date on PCT national-phase and regional-phase rights only.</criterion>
   </acceptance-criteria>
 
   <execution>

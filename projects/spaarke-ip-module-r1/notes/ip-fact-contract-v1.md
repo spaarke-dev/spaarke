@@ -1,6 +1,6 @@
 # IP fact contract — v1.3.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.3.0` · **Status**: agreed by both sessions (2026-12-08) · **Date**: 2026-12-08
+> **Contract version**: `1.4.0` · **Status**: agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts) · **Date**: 2026-12-08
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.3.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.4.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -85,6 +85,8 @@ The value lists above are illustrative. The authoritative lists are the referenc
 | `dates.earliestPriority` | date or null | computed: the earliest `date` over the claimed priority and benefit links (§1.10). **Null when there is no claim**; there is no fallback to the filing date, so rules choose their own anchor | §11 "priority (earliest …)" |
 | `dates.publication` | date or null | `sprk_ipright.sprk_publicationdate` *(proposed)* | §11 |
 | `dates.grant` | date or null | `sprk_ipright.sprk_grantdate` *(proposed)* | §11 |
+| `dates.allowance` | date or null | `sprk_ipright.sprk_allowancedate` *(1.4.0; column added by task 050)*: the date of the office's allowance decision (USPTO: the Notice of Allowance mailing date) | rules engine MG-04, 110 drafts |
+| `dates.nationalPhaseEntry` | date or null | `sprk_ipright.sprk_nationalphaseentrydate` *(1.4.0; column added by task 050)*: the date the right entered the national **or regional** phase from a PCT application (US 371(c), EP regional phase entry). Null on every other route; never a fallback to `dates.filing` | rules engine MG-04, 44 drafts |
 | `dates.registration` | date or null | `sprk_ipright.sprk_registrationdate` *(proposed)* | §11 |
 | `dates.designation` | date or null | `sprk_ipright.sprk_designationdate` *(proposed)*, set on Madrid and Hague designations; a subsequent designation carries its later date | §11.1 change 5: refusal-period and renewal anchor |
 | `dates.expiry` | date or null | `sprk_ipright.sprk_expirydate` *(proposed)*: the current-term expiry, the asset date that the next renewal anchors on | §5.2 key dates; §9.3 anchor. Who writes it: OQ-3 |
@@ -238,7 +240,7 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 
 ```json
 {
-  "contractVersion": "1.3.0",
+  "contractVersion": "1.4.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -290,7 +292,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.3.0` |
+| `contractVersion` | string | `1.4.0` |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -429,6 +431,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 
 | 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task. New raise `IpRenewalCompletion` (§2.4): every terminal renewal outcome raises the period's completion or lapse-instructed Action; settles OQ-5 | ☑ rules engine session (agreed 2026-12-08, its 2347620685: design §12.2, spec FR-07, U-16 closed) |
 | 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☑ agreed by rules engine session 2026-12-08, commit 8d14e254ad |
+| 1.4.0 | 2026-12-08 | MINOR: `dates.allowance` and `dates.nationalPhaseEntry` (rules engine task 203, MG-04; regional-phase entry included). Clarifications without a version change: linkDate reads `claimed` only on priority and benefit links; "no parent" is `parentChain` empty; a priority basis is relational; route, kind and subtype codes are stable | ☑ requested and agreed by rules engine session 2026-12-08 |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 
