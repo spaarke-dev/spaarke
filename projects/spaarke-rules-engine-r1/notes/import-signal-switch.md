@@ -1,0 +1,27 @@
+# Import batches, Signals and the docket build
+
+> 2026-12-08. Answer sent to the data-onboarding session (Customer data onboarding project), which relayed this owner directive: "With re: Signals and Decision records we need to ensure we can turn these off for new customer imports where historical signals do not create large batches of worklist items." Sources: `design.md` §8.4, `notes/volume-model.md` §1. These are our proposals; the owner chooses the shape and onboarding sends it back.
+
+## What an initial docket build creates
+
+| Output | Amount |
+|---|---|
+| Open Tasks (current deadline families, next renewal or annuity period, open watch periods) | about 5 per Active asset, 1.5 per In-force asset, 0 per Closed asset. Mid profile (138,000 assets): about 221,000 (base) to 442,000 (stress) |
+| To Dos | none (to-do rules are out of R1) |
+| Signals | none |
+| Email, notifications, calendar entries | none (outbound suppressed; reminders start at cutover) |
+| TaskMissed Actions, red alerts | none (past-due-at-cutover items go on a "verify" list) |
+| Decision Records | one, for the approval of the build's change set; none per item |
+
+The build never writes live: it stages, reconciles against the legacy docket (match / engine-only / legacy-only / date differs), is reviewed, and is applied as one change set that can be rolled back. Idempotency key: (asset, release, cutover date).
+
+## Proposed switches
+
+1. **Docket build = scope options, not Off/On.** nothing (history only) / open future deadlines only (default) / plus cutover date, per-firm cut-off and auto-accept per IP type (design R8). "Everything" (history recreated as live work) is advised against.
+2. **Kept separate from `sprk_importbatch`.** That setting (Off / Baseline / On) governs what live paths do with rows the batch loaded: Signals, Decision Records, the Communication engine, live evaluation jobs. The engine's live path already ignores migrated batch rows (§8.4 step 1) and will honour the flag too. The docket build is its own run; it references the batch id and never flips it.
+3. **Off covers batch rows only.** New activity on an imported right after cutover must fire normally, or the firm silently loses deadlines.
+4. **Guard fit (contract row 16, principal kind plus batch or run id).** Migrated rows carry the batch id. Docket-build rows carry `source = docket-build`, the run id and the release; per-item Signals and Decision Records are suppressed for them whatever the batch setting. Engine writes are app-only (BFF managed identity) with "Rules engine" as an actor code (OQ-2 conditions), so the guard keys on that actor code plus run id, not on a person.
+
+## To fold once the owner decides
+
+Docket-build tasks and the live evaluation job tasks (the batch-flag check on the live path). Not folded yet.

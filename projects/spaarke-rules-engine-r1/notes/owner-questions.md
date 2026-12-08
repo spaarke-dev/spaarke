@@ -34,6 +34,8 @@
 
 ## C. Content and legal questions (needed before the relevant pack, not now)
 
+- **IMP-1** (from the onboarding owner directive on Signals and Decision Records for imports): docket build as scope options (default open future deadlines only), kept separate from the `sprk_importbatch` Off / Baseline / On setting, which our live path also honours; Off covers batch rows only. Owner picks the shape through the onboarding session (`notes/import-signal-switch.md`).
+
 - **Q-204-1** EPO: CA/D 2/26 (OJ EPO 2026 A27) reportedly deletes Rules 126–128 from 2027-04-01. Should `EPO.R126` stop applying then, and what replaces it? (task 205)
 - **Q-204-3** WIPO 2027–28 lists only Easter days (annual list not yet published), so a roll there can land on an unlisted closure. Keep provisional days, or end WIPO coverage at 2026 so rolls return OutsideCalendarCoverage? Same for EPO 2028 discretionary days.
 - **Q-204-4/5** `recordedAt` conventions (USPTO notice signature date; PCT Newsletter month end); the case-013 `recordedAt` change.
