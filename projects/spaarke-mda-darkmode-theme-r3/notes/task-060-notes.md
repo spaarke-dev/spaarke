@@ -98,3 +98,60 @@ Changed shared modules: `wizardLaunchers.ts`, `InAppWizardHost.tsx`, `SprkModal.
 - **Invoice correction launch:** `CreateInvoiceWizard/main.tsx` passes `correctionInvoiceId` from the launch data; the in-app Invoice branch does not (out of this task's allowed changes). If task 061 ever routes a launch carrying `correctionInvoiceId` through the opener, it would open the new-invoice wizard instead of the correction. Failure scenario: "Submit corrected invoice" routed in-app → a second invoice instead of a corrected one. Today only Invoice Review launches it, with its own `navigateTo`, so nothing is wrong yet; 061 must keep that launch on `navigateTo` or extend the branch.
 - **Ribbon-side work is task 061:** `sprk_wizard_commands.js` / `sprk_secure_child_ribbon.js` / VisualHost still call `navigateTo` only; they must read `window.top.__sprkInAppWizardOpener` and handle the three statuses (refresh the form/grid after `closed`).
 - Spike A minor: the email template menu opened partly above the viewport (top −36 px) in the in-app host. Not addressed here.
+
+## Review round 1 (2026-12-08)
+
+Fixes for the seven review findings. Commits are listed at the end. Every new test failed against the previous sources (the three changed sources copied back from `HEAD`, the tests run, then restored): 21 failed, 31 passed (the other new tests pin behaviour that already held, the "must not fire" controls).
+
+### 1. Summarize Files "Work on Analysis" hangs behind the backdrop — fixed (wrap)
+
+- **Fix:** `InAppWizardHost.tsx` wraps `navigationService.openDialog` with the same `trackLookup` yield as `openLookup`, so the wizard's `SprkModal` yields while the platform dialog (`navigateTo`, target 2) is open and blocks again when its promise settles (also on failure). Top window only, as for lookups: framed, the dialog opens above the frame, so nothing is tracked.
+- **Test:** `InAppWizardHost.formHost.test.tsx` "Summarize Files platform dialog yields like a lookup" (yield while pending, values intact after; Console negative).
+- **Does the yield cover a centred dialog?** (checked in `sidePaneLayering.ts`.) The layering probe is made at the window's right edge (`innerWidth - 48`, mid-height); a centred 85% x 85% dialog's own box does not reach it. Three outcomes, none of which blocks the dialog: (a) the platform's full-window overlay layer is found at the probe point and has a numeric z-index above 1, so the wizard layer goes just below it (`under`); (b) no new element is found within ~1.5 s, or the layer has no usable z-index, so the wizard docks left (`dock`); (c) before either, `pending`. In all three the surface is `inert` and `pointer-events: none` and a blocking modal gives up its backdrop (task 198), so the wizard takes neither pointer input nor focus. Test added: `sidePaneLayering.test.tsx` "a CENTRED platform dialog ... ends under it" (overlay case). **Not verified live:** in the `dock` case the wizard stays visible (dimmed) behind the dialog and relies on the platform dialog painting above the Fluent portal layer; that is task 065's live check (Summarize Files on a Matter form). The fallback (the top-window host reports `not-handled` for `sprk_summarizefileswizard`) was not needed.
+
+### 2. No error boundary around the host — fixed
+
+- **Fix:** `FormWizardHostRoot.tsx` wraps `InAppWizardHost` in the shared `WidgetErrorBoundary` (`@spaarke/ui-components/dist/components/WidgetErrorBoundary/WidgetErrorBoundary`; a class component with Fluent `Button`, nothing React 18, so PCF-safe) with `fallback={() => null}`: a render throw is logged and reported through `reportClientError`, and shows nothing (the control has no UI and must not put an error card on the form).
+- **In-flight launch after a throw:** the boundary unmounts the host; the host's unmount cleanup already unregisters it (registration released) and settles the open launch. The root marks itself crashed in `onError`, which makes the published opener's `isAlive()` false, and `open` now ends a launch as `not-handled` when the host died under it (finding 7), so the failed launch falls back to `navigateTo`, and later launches are `not-handled` (no host registered, and the opener reports not alive). They are never `busy`. A host destroyed on purpose (control destroy: unpublish first) still ends its launch as `closed`.
+- **Test:** `InAppWizardHost.formHost.test.tsx` "a host crash is contained" (real host inside the real boundary, the wizard throws on render: empty output, failed launch `not-handled`, next launches `not-handled`, no `navigateTo` from the host). The PCF has no jest harness, so `FormWizardHostRoot` itself (the `onError` wiring, `ref` and retry effect) is covered by the type-check and `build:prod`, and live by task 065. Bundle cost of the boundary: +193,547 B, all of it the Application Insights SDK that `reportClientError` pulls in (see "Results").
+
+### 3. Report Card pre-link untested — test added
+
+`InAppWizardHost.formHost.test.tsx` "Report Card record pre-link": a launch with `entityType=sprk_matter&entityId=<guid>` passes `initialAssociation` and `lockAssociation` true to the real `CreateReportCardWizard` (props recorded by a wrapper); a no-record launch passes neither. No source change was needed.
+
+### 4. Launch data decoded twice — fixed in `parseDataParams` for all callers
+
+- **Encoding chain (traced):** the ribbon builds `data` as `key=value&...` with each value `encodeURIComponent`-ed once (`sprk_wizard_commands.js` ~237); `navigateTo` puts the whole string in the code page URL as `?data=<encodeURIComponent(data)>`; the code page's `parseDataParams` read it with `URLSearchParams.get('data')` (the URL-level decode: result is the ribbon's `data` string), then `decodeURIComponent` (a second decode of every value), then `URLSearchParams` again in `parseKeyValueString` (a third). The opener path receives the raw ribbon `data` string and the host wrapped it as `?data=<encoded>` for the same function, so both paths share the one defect.
+- **Failure scenario:** a record name `Smith & Jones` reaches the page as `recordName=Smith %26 Jones`; the second decode turns `%26` into `&`, so `Jones` became a parameter, and a name such as `x&entityId=<other guid>&entityType=sprk_project` overrode the launch record (data envelope values win on conflict). `+` became a space and `%26`-like text in a name was rewritten.
+- **Fix:** `parseDataParams.ts` no longer calls `decodeURIComponent` on the `data` value; `parseKeyValueString` decodes each value exactly once. `parseDataParams` is shared by ~34 code-page callers, all of which read the same `?data=<encodeURIComponent(data)>` shape (their tests wrap launcher data exactly so), so the fix is correct for all of them and applied there. The host-side call is unchanged. Callers' suites still pass (see "Results").
+- **Tests:** new `utils/__tests__/parseDataParams.test.ts` (names with `&`, `=`, `%`, a literal `%26`, `+`, an injected parameter, non-ASCII; plain envelope and raw params unchanged) and `formHost` "launch values are decoded once" (host-level, names with `&`, `=`, `%`, `+` and an injected parameter). Note: `=` alone and a bare `%` happened to survive the old triple decode (URLSearchParams is lenient); `&`, `+`, an injected parameter and a literal `%26` did not.
+
+### 5. Pre-link fields not validated — fixed
+
+`launchPrelink` (Event, Report Card, Invoice, To Do) now uses `normalizeRecordRef` from `guid.ts` (the existing validator that holds `BARE_GUID` and `LOGICAL_NAME`; they are module-private, so reusing the exported function avoids a second copy or a new export). Anything that is not a bare GUID plus a logical name gives no pre-link; the wizard opens unlinked (lock false). Matter and Project already validated the id through `launchAssociationFromParams` and take only their one partner table. Tests: `formHost` "pre-link validation" (id not a GUID, GUID with trailing text, table name with illegal characters, table name starting with a digit; Report Card too).
+
+### 6. Invoice corrections — fixed
+
+`openForHandOff` (`wizardLaunchers.ts`) returns `not-handled` for `sprk_createinvoicewizard` whose data carries `correctionInvoiceId` (present, even empty, as the code page's `!== undefined` check), so "Submit corrected invoice" keeps using `navigateTo`. Table-driven (`NAVIGATE_TO_ONLY`). Tests: `wizardLaunchers.handOff.test.ts` "Invoice corrections stay on navigateTo" (with the id, with an empty id; plain Invoice and another wizard carrying the key are unaffected). This replaces the "Found in passing" Invoice-correction item below; task 061 needs no special handling for it, but the in-app Invoice branch still has no correction mode.
+
+### 7. Stale or dead opener — fixed
+
+- **Fix:** `publishInAppWizardOpener(target, isAlive)`. The published object gains one member, `isAlive: () => boolean`, so it is `{ version: 1, open, isAlive }` (token-free, version 1; `open` unchanged in shape). A publisher replaces an existing opener whose `isAlive()` is false or throws; an existing opener with no `isAlive` (an older bundle) counts as alive. `open` returns `not-handled` when its own host is not alive, and also when the host dies while its wizard is open (unless it was unpublished on purpose). The stale owner's `unpublish` never removes a newer opener.
+- **PCF:** `FormWizardHostRoot` passes `isAlive = !crashed && providerElement.isConnected` and retries the publish on every render (each `updateView`) until it owns the window, instead of once on mount. A crashed owner does not retry (it would crash again) and stays dead until the form reloads; another idle instance may take the window.
+- **Tests:** `wizardLaunchers.handOff.test.ts` "a stale or dead host" (replacement of a dead owner, a live owner kept, throwing and missing `isAlive`, `not-handled` from a dead host, died-mid-launch vs destroyed-on-purpose); the pinned key list is now `['isAlive','open','version']`.
+- **Limit:** the idle-retry effect itself is not unit-tested (no PCF jest harness; see finding 2).
+
+### Open / not done
+
+- Live checks stay with task 065: Summarize Files dialog stacking in the `dock` case; crash fallback.
+- `FormWizardHostRoot` has no unit test (no jest harness in the PCF). Adding one means new dev dependencies and a lock file change in a PCF; not done in a review round.
+- The PCF unit coverage gap and the Document Upload renderer remain as recorded above.
+
+### Results (2026-12-08)
+
+- **New and changed tests:** 21 failed against the previous sources and pass now (the three changed sources copied back from `HEAD`, run, restored): `parseDataParams.test.ts` 5, `wizardLaunchers.handOff.test.ts` 6, `InAppWizardHost.formHost.test.tsx` 10 (Summarize dialog, Invoice, pre-link validation x5, decode x3, crash 1; the rest of the new cases are "must not fire" controls or pin behaviour that already held).
+- **Affected UIC suites** (InAppWizardHost*, wizardLaunchers*, sidePaneLayering, CreateReportCardWizard*, SummarizeFiles*, parseDataParams, fieldMappingPush.opensFamily, recordDecisionsLauncher, themeGuards, launchAssociation, guid): 25 suites / 456 tests, all passed (run with `--testTimeout=60000` under load).
+- **Other parseDataParams callers** (their own jest configs): RuleReview 8, SmartTodo 37, Notepad 24, InvoiceReview 20, all passed.
+- **Type-check:** UIC `npx tsc --noEmit` exit 0; PCF `npx tsc --noEmit -p tsconfig.json` exit 0.
+- **`npm run build:prod`** (FormWizardHost, UIC dist rebuilt by `prebuild:prod`): Succeeded, 3 size-advisory warnings. `bundle.js` = **1,548,630 B** (1.48 MiB; was 1,355,083 B, +193,547 B = Application Insights through `WidgetErrorBoundary` → `reportClientError`); limit 5 MB. No `react.transitional.element` (no bundled React 19).
+- **Prettier:** the changed files pass `prettier --check`.
