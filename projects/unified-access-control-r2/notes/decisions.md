@@ -851,3 +851,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **#3942 (ebilling task 202, Rule 4):** OK on the fallback dedup and on leaving old to-dos. Change requested: move the eligible-approver N:N read into `EligibleApproverResolver`. Full review pending.
 - **Owner confirmed D-ON-23 in data-onboarding** (the Don't Monitor route and the rollback operation as I recommended). Their tasks 1 to 4 come to my gate.
 - **intake-pipeline-r1:** #3857 rides in candidate 67. Send them a LIVE/GATE notice with the UTC time; they re-seed two Action rows after it.
+- **#3939 MERGED 2026-12-08 (owner: "Yes, merge on green")** as 616e73475f (squash, head eddf986713; Router and Client lint green, the pending checks were advisory). Task 191 (191, 191b–191j) is closed. Open follow-ups: #3836, #3861, #3943, #3940 (provisioning L2 port of the marker field security).
