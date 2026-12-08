@@ -11,7 +11,7 @@
 | Signals | none |
 | Email, notifications, calendar entries | none (outbound suppressed; reminders start at cutover) |
 | TaskMissed Actions, red alerts | none (past-due-at-cutover items go on a "verify" list) |
-| Decision Records | one, for the approval of the build's change set; none per item |
+| Decision Records | one per access partition (all non-secure items; each secure family), for the approval; none per item (uac-r2 ruling, `ip-contract-alignment.md` §14.1) |
 
 The build never writes live: it stages, reconciles against the legacy docket (match / engine-only / legacy-only / date differs), is reviewed, and is applied as one change set that can be rolled back. Idempotency key: (asset, release, cutover date).
 

@@ -149,3 +149,7 @@ Design points this changes, sent to ip-module-r1 / uac-r2 for the gate:
 - 413 change sets and 416 docket-build apply: items per right; the one approval Decision Record names and counts no rights.
 - 414 impact preview: the stored shared `sprk_reportfile` is replaced by per-right rows rendered per reader; any file is generated per requester.
 - 513 KPIs and 419 reports: computed per caller at read time.
+
+### 14.1 uac-r2 answer: one Decision Record per access partition (2026-12-08)
+
+A change set is split into access partitions: one for all non-secure items (Decision Record owned by the approver team, no-core rule) and one per secure family (owned through RecordOwnershipResolver, the family's Secure Record team). One change set and one approval Decision Record per partition, naming and counting no rights. At apply: per-right Write check as the approver at apply time; revoked rights refused and reported; app-only apply only after the check (G5). Four-eyes and creator person as onboarding D-ON-18 / D-ON-20. A partition with no eligible approver waits and is reported; never falls back to the general team. Why: an approval covers only what the approver can see; a single record leaks walled items through timing and gaps. Folded into 413, 416, 608.

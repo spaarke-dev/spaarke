@@ -4,7 +4,7 @@
     <title>`CycleSchedule` evaluator over the 14 Helios parameters</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after 107</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>opus</model-tier>
