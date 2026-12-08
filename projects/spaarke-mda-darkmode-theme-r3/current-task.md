@@ -20,7 +20,6 @@
 ## Open tasks
 - 045 🔄: every batch on dev; waits on owner decisions for held items (rebuild-list section 10: office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs).
 - 046: live check on dev, both themes (needs 045). Must confirm: comma `flags` separator, `/main.aspx` top path; diff live sitemap against `notes/custom-page-list.md`.
-- 051: in progress.
 - Phase 6: 061, 062 (ADR-006 revision 2.4, form host), 063 (owner decision), 065. Opus for 060–062.
 - 090 wrap-up (test-diet gate).
 
