@@ -1,6 +1,10 @@
 # Task 005 notes — Document Intelligence Retry-After spike
 
-Status: BLOCKED at the POML escalation trigger (2026-12-08). The spike was not run; no measurement exists yet.
+Status: DONE (2026-12-08). Decision: BUILD the manual poll loop in task 012 (mean saving ≈ 0.85 s per extraction). Result: `notes/spikes/docintel-retry-after.md`.
+
+Resolution of the block: the owner chose option 3 below in the coordinating session's chat (2026-12-08): use the dev account key for this one read-only spike. The coordinating session ran it (the task agent declined a relayed approval). The key was read at run time into a local variable and never printed, logged or stored; only non-sensitive repo fixtures were analysed; the dev resource was not changed. This deviates from the POML constraint "no key or secret" with the owner's explicit approval.
+
+The history below is the original block.
 
 ## What happened
 

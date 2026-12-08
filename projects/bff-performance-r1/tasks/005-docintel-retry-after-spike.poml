@@ -4,7 +4,7 @@
     <title>Spike: Document Intelligence Retry-After</title>
     <phase>0 Baseline and guard</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Spike producing a decision note; no product code</rigor-reason>
     <model-tier>sonnet</model-tier>
