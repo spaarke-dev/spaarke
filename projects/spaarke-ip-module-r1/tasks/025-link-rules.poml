@@ -77,6 +77,7 @@
     <criterion testable="true">Negative: a payload that sets a second parent on a right with a parent, other than an explicit parent change, is refused with ip_second_parent.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Classification after create (task 022 DEF-8, decided 2026-12-08 following the owner's E1 pattern: lock on generic update, change through a typed operation; no generic update hook): deleting or retyping a link that a non-Planned right's filing type requires (required links, task 022) is refused with the classification code; test it.</criterion>
   </acceptance-criteria>
 
   <execution>

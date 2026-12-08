@@ -98,6 +98,7 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Ownership split (notes/ownership-split-rules-engine-2026-12.md §1, agreed 2026-12-08): the same commit operation serves the family wizard, the rules engine's Decide-lane wizard and CreateFamilyMembers (engine-supplied member template and run id through the in-process seam); one duplicate check and one field copy for all three. Negative: no caller creates IP rights through RecordCreationService directly.</criterion>
     <criterion testable="true">Writes (uac-r2 condition §1, notes/engine-identity-uac-r2-conditions-2026-12.md): the commit checks the user's access on every right and family it writes, writes app-only as the BFF managed identity and records the user as RequestedBy (no OBO to Dataverse, ADR-028); the commit path has a PersonBearingWriters census entry.</criterion>
+    <criterion testable="true">Classification after create (task 022 DEF-8, decided 2026-12-08 following the owner's E1 pattern: lock on generic update, change through a typed operation; no generic update hook): the wizard commit moves a member out of Planned only through task 023's typed stage change (never a direct stage write), so a member whose filing type needs a link is linked before the move; test that a member missing its required link stays Planned and the commit reports it.</criterion>
   </acceptance-criteria>
 
   <execution>
