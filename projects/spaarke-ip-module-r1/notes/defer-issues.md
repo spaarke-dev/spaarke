@@ -8,6 +8,8 @@
 | DEF-2 | Regarding lookups for IP family and right on `sprk_document` (and `sprk_todo`): convention and scope decision needed (task 015) | none: decided and done the same day | Resolved 2026-12-08 (owner decision; BFF part in task 032) |
 | DEF-3 | IP User and IP Administrator roles not created; inventor profile has no members (task 014) | none: decided and done the same day | Resolved 2026-12-08 (owner decision, `notes/decisions.md`); roles, team and members created in dev |
 | DEF-4 | ArchTest `ReferenceSeedColumnsExistTests` (ISS-039) fails on the branch: the IP reference seed has no SpaarkeMaster entity folder until task 046 (found by task 021) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046, before the branch merges |
+| DEF-7 | `sprk_purposekey` must reach every environment before or with the BFF build that reads it; nothing enforces the order (task 034) | to file | OPEN: task 046 (column into SpaarkeMaster source), before the branch merges |
+| DEF-8 | Two `RecordTableRulesTests` fail on the branch: their pinned table lists predate the IP tables task 021 added (found by task 034) | to file | OPEN: main session to assign (one test file, two expected lists) |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
 
@@ -75,3 +77,29 @@
 **Failure scenario if dropped**: the branch cannot merge (the ArchTests are a required check), or the guard gets an exemption and a seed file could name a table or column that ships to no customer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster entity folders for the IP tables), before the branch merges with task 030.
+
+## DEF-7 — the purpose-key column has no enforced deploy order (found by task 034's review)
+
+**Found**: 2026-12-08, task 034 (adversarial review, F2). **GitHub Issue**: to be filed by the main session. The id is DEF-7 because task 026 took DEF-6 on the work branch.
+
+**What is true**: task 034's pair reads filter `sprk_purposekey eq null`, and the purpose read selects the column. The owner chose deployment option (a): the column ships to each environment before or with the BFF build that reads it, with no fallback code. The column exists only in dev (`scripts/Set-FieldMappingPurposeSchema.ps1 -Apply`). It reaches SpaarkeMaster source, and so provisioning and `Import-SpaarkeMasterPackage.ps1`, only in task 046.
+
+**Failure scenario if dropped**: this BFF build reaches an environment without the column (master deployed to the ACME demo or a new customer before task 046's sync ships, or a deploy that skips the solution import). Every profile read there returns 400, so every create in that environment, non-IP included, maps nothing and shows the "configuration could not be read" warning.
+
+**What holds it today**: the branch cannot merge before task 046 (DEF-4 fails the ArchTests until then).
+
+**Owner of the next step**: task 046 adds `sprk_purposekey` to `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_FieldMappingProfile/Entity.xml` (and may then move the key into `FieldMappingColumns.ProfileSelect`, so `FieldMappingSelectColumnsTests` pins it). The release that first carries this BFF imports SpaarkeMaster first, or runs `Set-FieldMappingPurposeSchema.ps1 -Verify` per environment.
+
+## DEF-8 — `RecordTableRulesTests` pin table lists without the IP tables (found by task 034)
+
+**Found**: 2026-12-08, task 034 (touched-area test run). **GitHub Issue**: to be filed by the main session.
+
+**What fails** (`tests/unit/domain/Dataverse/RecordCreation/RecordTableRulesTests.cs`), on `cabb367b11` and so on the work branch; task 034 changes no table rule:
+- `MappingProtectedColumns_AreDeclaredOnlyOnTheTablesThatNeedThem` (line 223) expects 12 tables; `RecordTableRules.All` now also declares `sprk_ipfamily` and `sprk_ipright`.
+- `FixedAfterCreateColumns_NoOtherTable_DeclaresAny` (line 755) expects only `sprk_signal` and `sprk_decisionrecord`; the IP family, right and four IP reference tables now declare some too.
+
+Task 021 (`33f6d7fb81`) added those declarations to `RecordTableRules.cs` and left these two tests unchanged.
+
+**Why task 034 did not fix it**: the file is outside the task's surface, and tasks 026 and 030 change the same table rules in parallel. The expected lists should be updated once, after they merge, with each new entry checked against its task's intent (a pinned list is a guard, so it should not simply be widened to match).
+
+**Failure scenario if dropped**: the BFF unit tests stay red on the branch and it cannot merge. Widening the list without review lets a table gain a protected or fixed-after-create column unnoticed.

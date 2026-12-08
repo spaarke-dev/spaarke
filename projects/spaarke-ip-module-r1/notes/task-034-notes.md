@@ -52,6 +52,20 @@ The pair reads used by create, Repair, `/push`, send-time mapping and `GET /prof
 - **Cost of doing nothing:** national entry, divisional and designation copies cannot differ for the same right → right pair, so the wizard would copy the wrong fields (FR-20).
 - **AI facade, background work, CVE:** none touched or added. No package change.
 
+## Publish size (bff-extensions.md, method of task 020)
+
+`dotnet publish -c Release` of `Sprk.Bff.Api`, zipped with `Compress-Archive -CompressionLevel Optimal`. Fresh build of the merge base with master (`e2be1b02a9`, a throwaway worktree removed with `Remove-WorktreeSafe.ps1`): **42.090 MB**, 186 files. This branch: **42.117 MB**, 186 files. Delta **+0.027 MB**, including the earlier IP-branch tasks. No package change.
+
+## Deploy order
+
+The column must reach an environment before or with this BFF build (owner option (a)). Nothing enforces that yet: tracked as DEF-7 in `notes/defer-issues.md` (task 046 puts the column in SpaarkeMaster source).
+
+## Tests
+
+- `tests/unit/domain/Dataverse/FieldMapping/FieldMappingPurposeKeyTests.cs`: the selection rule, the list and the normaliser.
+- `tests/integration/seam/RecordCreation/RecordCreationServiceMappingSeamTests.PurposeKey.cs`: the service and the route.
+- `tests/integration/seam/RecordCreation/FieldMappingProfilePurposeReadSeamTests.cs` (review fix): the real `DataverseWebApiService` over a Web API double that filters on the key as Dataverse does. The pair reads return the blank profile and never a purpose profile listed first; the purpose read returns the named purpose's and the blank profiles; a key that is not a lower-case code never reaches Dataverse.
+
 ## Dev write
 
 `pwsh scripts/Set-FieldMappingPurposeSchema.ps1 -Apply` created the column on spaarkedev1 (2026-12-08, owner wave-5 approval):
@@ -62,4 +76,6 @@ The pair reads used by create, Repair, `/push`, send-time mapping and `GET /prof
 
 - K2/K4: two active profiles with the same pair and purpose: the first row Dataverse returns, as before for one pair. The admin guide says keep one.
 - K4: `GET /field-mappings/profiles` (the list) and its DTO do not show the purpose key. Admin authoring uses the native form; the list's only consumer is the E2E count.
+- K3: the column is free text (agreed shape). A profile whose stored key is not a code on the list (a typo such as `national`, or a key with leading spaces) is read by neither the pair read nor any purpose read, so it is never applied. A choice column or a save-time check would catch it; neither is in scope. The admin guide points to the list and says any other value is never used.
+- K4: the ribbon enable rule in `sprk_fieldmapping_push.js` shows "Push" when any active profile has the form's table as its source, a purpose profile included. Push applies the blank profile only, so a source with purpose profiles and no blank one shows a button that maps nothing. The seed set has a blank `sprk_ipright` → `sprk_ipright` profile.
 - K4: Repair and `/push` read only the blank profile. Repair maps from the filing parent (the family), whose profile is blank. Purpose-aware push is task 035.

@@ -13,7 +13,7 @@
       sprk_purposekey   Text 100, optional   Blank = the general profile for the pair (every profile before task 034).
                                              A value = a profile used only when the creating flow names that purpose.
                                              Values are lowercase kebab codes from the closed list in the BFF
-                                             (FieldMappingPurposes in CreateTimeFieldMapping.cs).
+                                             (KnownPurposes in CreateTimeFieldMapping.cs).
 
     The Dataverse plumbing is the shared scripts/ebilling/EbillingSchema.psm1; this script only declares the column.
     The unpacked SpaarkeMaster source sync, the admin form field and the solution version bump are task 046.
