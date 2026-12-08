@@ -944,3 +944,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Owner go in this session; swap ~22:02Z; GATE PASS ~22:11Z with 0 5xx and known failures only.
   - The swap-window logger error now also shows as an InvalidProgramException ("error writing to logger(s)"), next to the BadImageFormatExceptions. It is the same window and family, so it is not a new failure.
   - #3958 goes in candidate 69.
+- **word-add-in 155, M6 (2026-12-08): option 1, no change to `CoreAncestorResolver`.**
+  - A filed communication does not record its own narrowing. Only `sprk_document` does (D7). The stamp path and the reconciler keep a filed communication's value equal to its roots, so "the most restrictive of C's stored and inherited value" is the roots' value.
+  - `ExternalDocumentNarrowing` covers the window before the reconciler resets a hand-set value.
+  - Condition: every document 155 creates carries the link to C that the narrowing follows, set in the same create. Must-fire and must-not-fire tests.
