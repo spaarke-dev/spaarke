@@ -1,0 +1,746 @@
+{
+  "fixture": "negative-cases",
+  "serves": [
+    "FR-08",
+    "FR-10",
+    "FR-11",
+    "FR-12",
+    "FR-05"
+  ],
+  "description": "Each case is a refusal the BFF must return. expectedErrorCode values are PLACEHOLDER-until-task-021 and are replaced by task 021. A case with expect \"accepted\" is the positive control for its rule. input.rights lists the right under test plus any context rights; \"uses\" names a rights file whose rows are context (key must exist there).",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "errorCodeStatus": "PLACEHOLDER-until-task-021",
+  "cases": [
+    {
+      "key": "neg-office-invalid",
+      "rule": "office",
+      "fr": "FR-08",
+      "description": "US filing type used at the EP office",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "EP",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,001",
+              "normalised": "18900001"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-FILINGTYPE-OFFICE-INVALID"
+    },
+    {
+      "key": "neg-iptype-mismatch",
+      "rule": "ipType",
+      "fr": "FR-08",
+      "description": "Trademark filing type on a patent right",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,002",
+              "normalised": "18900002"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-FILINGTYPE-IPTYPE-MISMATCH"
+    },
+    {
+      "key": "neg-parent-missing",
+      "rule": "parentMissing",
+      "fr": "FR-08",
+      "description": "Continuation with no parent",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-CON",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,003",
+              "normalised": "18900003"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-PARENT-REQUIRED"
+    },
+    {
+      "key": "neg-parent-wrong-filing-type",
+      "rule": "parentWrongType",
+      "fr": "FR-08",
+      "description": "US continuation whose parent is a US provisional (filing type not allowed as parent)",
+      "input": {
+        "rights": [
+          {
+            "key": "p",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-PROV",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "63/900,004",
+              "normalised": "63900004"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-CON",
+            "parent": "p",
+            "applicationNumber": {
+              "printed": "18/900,004",
+              "normalised": "18900004"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ],
+        "under": "x"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-PARENT-TYPE-NOT-ALLOWED"
+    },
+    {
+      "key": "neg-parent-wrong-iptype",
+      "rule": "parentWrongType",
+      "fr": "FR-08",
+      "description": "US continuation whose parent is a trademark right",
+      "input": {
+        "rights": [
+          {
+            "key": "p",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "US",
+            "filingType": "US-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "97/900,005",
+              "normalised": "97900005"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-CON",
+            "parent": "p",
+            "applicationNumber": {
+              "printed": "18/900,005",
+              "normalised": "18900005"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ],
+        "under": "x"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-PARENT-TYPE-NOT-ALLOWED"
+    },
+    {
+      "key": "neg-required-link-missing",
+      "rule": "requiredLink",
+      "fr": "FR-08",
+      "description": "Madrid IR with no MADRID-BASIC link",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "WO",
+            "filingType": "WO-TM-IR",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "1700900",
+              "normalised": "1700900"
+            },
+            "internationalNumber": {
+              "printed": "1700900",
+              "normalised": "1700900"
+            },
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ],
+        "links": []
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-REQUIRED-LINK-MISSING"
+    },
+    {
+      "key": "neg-required-fact-missing",
+      "rule": "requiredFact",
+      "fr": "FR-08",
+      "description": "US utility application at stage Filed without entity size",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,007",
+              "normalised": "18900007"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-REQUIRED-FACT-MISSING"
+    },
+    {
+      "key": "pos-required-fact-planned",
+      "rule": "requiredFact",
+      "fr": "FR-08",
+      "description": "Positive control: the same right at stage Draft (Planned) is accepted without entity size",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,007",
+              "normalised": "18900007"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Draft",
+            "expectedLifecycle": "Planned",
+            "facts": {},
+            "title": null
+          }
+        ]
+      },
+      "expect": "accepted",
+      "expectedErrorCode": null
+    },
+    {
+      "key": "neg-duplicate-identity",
+      "rule": "duplicateIdentity",
+      "fr": "FR-10",
+      "description": "Second US patent right whose normalised application number equals an existing one (\"17/123,456\" and \"17123456\")",
+      "input": {
+        "rights": [
+          {
+            "key": "a",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "17/123,456",
+              "normalised": "17123456"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "17123456",
+              "normalised": "17123456"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ],
+        "under": "x"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-DUPLICATE-IDENTITY"
+    },
+    {
+      "key": "pos-same-number-other-type",
+      "rule": "duplicateIdentity",
+      "fr": "FR-10",
+      "description": "Positive control: same office and number but a different IP type is a different identity",
+      "input": {
+        "rights": [
+          {
+            "key": "a",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "17/123,456",
+              "normalised": "17123456"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "US",
+            "filingType": "US-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "17/123,456",
+              "normalised": "17123456"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ]
+      },
+      "expect": "accepted",
+      "expectedErrorCode": null
+    },
+    {
+      "key": "neg-second-parent",
+      "rule": "secondParent",
+      "fr": "FR-11",
+      "description": "A right with two procedural parents",
+      "input": {
+        "rights": [
+          {
+            "key": "p1",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "WO",
+            "filingType": "WO-PAT-PCT",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "PCT/US2026/000901",
+              "normalised": "PCTUS2026000901"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "p2",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "WO",
+            "filingType": "WO-PAT-PCT",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "PCT/US2026/000902",
+              "normalised": "PCTUS2026000902"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "CN",
+            "filingType": "XX-PAT-NP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "2026800009001.1",
+              "normalised": "20268000090011"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null,
+            "parents": [
+              "p1",
+              "p2"
+            ]
+          }
+        ],
+        "under": "x"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-SECOND-PARENT"
+    },
+    {
+      "key": "neg-second-class-single-class-office",
+      "rule": "singleClassOffice",
+      "fr": "FR-12",
+      "description": "Two class rows on one right at a one-class-per-application office",
+      "input": {
+        "uses": "single-class-office.json",
+        "testOffices": [
+          "XT"
+        ],
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "XT",
+            "filingType": "XX-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "XT-2026-0900",
+              "normalised": "XT20260900"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ],
+        "classes": [
+          {
+            "key": "c1",
+            "right": "x",
+            "niceClass": 9
+          },
+          {
+            "key": "c2",
+            "right": "x",
+            "niceClass": 42
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-SINGLE-CLASS-OFFICE"
+    },
+    {
+      "key": "neg-second-design-single-design-office",
+      "rule": "singleDesignOffice",
+      "fr": "FR-12",
+      "description": "Two design items on one right at a one-design-per-application office",
+      "input": {
+        "uses": "single-class-office.json",
+        "testOffices": [
+          "XU"
+        ],
+        "rights": [
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "design",
+            "office": "XU",
+            "filingType": "XX-DES-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "XU-D-2026-0900",
+              "normalised": "XUD20260900"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ],
+        "designItems": [
+          {
+            "key": "d1",
+            "right": "x",
+            "designNumber": 1
+          },
+          {
+            "key": "d2",
+            "right": "x",
+            "designNumber": 2
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-SINGLE-CLASS-OFFICE"
+    },
+    {
+      "key": "neg-link-type-not-applicable-tm",
+      "rule": "linkTypeNotApplicable",
+      "fr": "FR-05",
+      "description": "TERMINAL-DISCLAIMER link (patent only) on a trademark right",
+      "input": {
+        "rights": [
+          {
+            "key": "a",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "US",
+            "filingType": "US-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "97/900,010",
+              "normalised": "97900010"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "b",
+            "family": "fam-neg",
+            "ipType": "trademark",
+            "office": "US",
+            "filingType": "US-TM-APP",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "97/900,011",
+              "normalised": "97900011"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ],
+        "links": [
+          {
+            "key": "l1",
+            "type": "TERMINAL-DISCLAIMER",
+            "from": "a",
+            "to": "b",
+            "outside": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-LINK-TYPE-NOT-APPLICABLE"
+    },
+    {
+      "key": "neg-link-type-not-applicable-patent",
+      "rule": "linkTypeNotApplicable",
+      "fr": "FR-05",
+      "description": "MADRID-BASIC link (trademark only) on a patent right",
+      "input": {
+        "rights": [
+          {
+            "key": "a",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,012",
+              "normalised": "18900012"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          },
+          {
+            "key": "b",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,013",
+              "normalised": "18900013"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ],
+        "links": [
+          {
+            "key": "l1",
+            "type": "MADRID-BASIC",
+            "from": "a",
+            "to": "b",
+            "outside": null
+          }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-LINK-TYPE-NOT-APPLICABLE"
+    },
+    {
+      "key": "neg-no-family",
+      "rule": "noFamily",
+      "fr": "FR-09",
+      "description": "Right with no family given and creation path that forbids implicit creation (direct table write)",
+      "input": {
+        "rights": [
+          {
+            "key": "x",
+            "family": null,
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "US-PAT-UTIL",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "18/900,014",
+              "normalised": "18900014"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {
+              "entitySize": "small"
+            },
+            "title": null
+          }
+        ],
+        "via": "direct-write"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "TBD-FAMILY-REQUIRED"
+    }
+  ]
+}

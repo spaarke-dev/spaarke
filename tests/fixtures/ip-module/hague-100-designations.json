@@ -1,0 +1,4573 @@
+{
+  "fixture": "hague-100-designations",
+  "serves": [
+    "FR-19",
+    "NFR-02"
+  ],
+  "description": "One Hague IR with 100 designations. The 100 offices are synthetic Hague members (H00-H99) because the real Hague membership is smaller than 100; each is flagged hague:true so XX-DES-HD is valid at it.",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "WO",
+    "H00",
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H06",
+    "H07",
+    "H08",
+    "H09",
+    "H10",
+    "H11",
+    "H12",
+    "H13",
+    "H14",
+    "H15",
+    "H16",
+    "H17",
+    "H18",
+    "H19",
+    "H20",
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H26",
+    "H27",
+    "H28",
+    "H29",
+    "H30",
+    "H31",
+    "H32",
+    "H33",
+    "H34",
+    "H35",
+    "H36",
+    "H37",
+    "H38",
+    "H39",
+    "H40",
+    "H41",
+    "H42",
+    "H43",
+    "H44",
+    "H45",
+    "H46",
+    "H47",
+    "H48",
+    "H49",
+    "H50",
+    "H51",
+    "H52",
+    "H53",
+    "H54",
+    "H55",
+    "H56",
+    "H57",
+    "H58",
+    "H59",
+    "H60",
+    "H61",
+    "H62",
+    "H63",
+    "H64",
+    "H65",
+    "H66",
+    "H67",
+    "H68",
+    "H69",
+    "H70",
+    "H71",
+    "H72",
+    "H73",
+    "H74",
+    "H75",
+    "H76",
+    "H77",
+    "H78",
+    "H79",
+    "H80",
+    "H81",
+    "H82",
+    "H83",
+    "H84",
+    "H85",
+    "H86",
+    "H87",
+    "H88",
+    "H89",
+    "H90",
+    "H91",
+    "H92",
+    "H93",
+    "H94",
+    "H95",
+    "H96",
+    "H97",
+    "H98",
+    "H99"
+  ],
+  "testOffices": [
+    {
+      "code": "H00",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H01",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H02",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H03",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H04",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H05",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H06",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H07",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H08",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H09",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H10",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H11",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H12",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H13",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H14",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H15",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H16",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H17",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H18",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H19",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H20",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H21",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H22",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H23",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H24",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H25",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H26",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H27",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H28",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H29",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H30",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H31",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H32",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H33",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H34",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H35",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H36",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H37",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H38",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H39",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H40",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H41",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H42",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H43",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H44",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H45",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H46",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H47",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H48",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H49",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H50",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H51",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H52",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H53",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H54",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H55",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H56",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H57",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H58",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H59",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H60",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H61",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H62",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H63",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H64",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H65",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H66",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H67",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H68",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H69",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H70",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H71",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H72",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H73",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H74",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H75",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H76",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H77",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H78",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H79",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H80",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H81",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H82",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H83",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H84",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H85",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H86",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H87",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H88",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H89",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H90",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H91",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H92",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H93",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H94",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H95",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H96",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H97",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H98",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    },
+    {
+      "code": "H99",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "hague": true
+    }
+  ],
+  "families": [
+    {
+      "key": "fam-h100",
+      "type": "design",
+      "title": "Fixture design 100",
+      "firstFiling": "h100-ir",
+      "earliestPriorityDate": null
+    }
+  ],
+  "rights": [
+    {
+      "key": "h100-ir",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "WO",
+      "filingType": "WO-DES-IR",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h00",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H00",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h01",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H01",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h02",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H02",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h03",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H03",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h04",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H04",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h05",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H05",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h06",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H06",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h07",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H07",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h08",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H08",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h09",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H09",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h10",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H10",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h11",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H11",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h12",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H12",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h13",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H13",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h14",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H14",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h15",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H15",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h16",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H16",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h17",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H17",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h18",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H18",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h19",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H19",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h20",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H20",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h21",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H21",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h22",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H22",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h23",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H23",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h24",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H24",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h25",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H25",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h26",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H26",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h27",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H27",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h28",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H28",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h29",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H29",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h30",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H30",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h31",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H31",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h32",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H32",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h33",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H33",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h34",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H34",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h35",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H35",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h36",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H36",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h37",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H37",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h38",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H38",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h39",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H39",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h40",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H40",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h41",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H41",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h42",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H42",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h43",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H43",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h44",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H44",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h45",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H45",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h46",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H46",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h47",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H47",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h48",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H48",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h49",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H49",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h50",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H50",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h51",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H51",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h52",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H52",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h53",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H53",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h54",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H54",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h55",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H55",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h56",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H56",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h57",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H57",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h58",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H58",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h59",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H59",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h60",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H60",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h61",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H61",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h62",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H62",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h63",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H63",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h64",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H64",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h65",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H65",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h66",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H66",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h67",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H67",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h68",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H68",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h69",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H69",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h70",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H70",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h71",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H71",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h72",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H72",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h73",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H73",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h74",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H74",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h75",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H75",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h76",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H76",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h77",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H77",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h78",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H78",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h79",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H79",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h80",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H80",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h81",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H81",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h82",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H82",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h83",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H83",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h84",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H84",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h85",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H85",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h86",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H86",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h87",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H87",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h88",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H88",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h89",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H89",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h90",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H90",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h91",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H91",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h92",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H92",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h93",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H93",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h94",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H94",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h95",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H95",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h96",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H96",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h97",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H97",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h98",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H98",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    },
+    {
+      "key": "h100-h99",
+      "family": "fam-h100",
+      "ipType": "design",
+      "office": "H99",
+      "filingType": "XX-DES-HD",
+      "parent": "h100-ir",
+      "applicationNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "internationalNumber": {
+        "printed": "DM/230100",
+        "normalised": "DM230100"
+      },
+      "filingDate": "2026-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 100"
+    }
+  ],
+  "designItems": [
+    {
+      "key": "h100-di-1",
+      "right": "h100-ir",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-1"
+    },
+    {
+      "key": "h100-di-2",
+      "right": "h100-ir",
+      "designNumber": 2,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product B",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-2"
+    },
+    {
+      "key": "h100-di-h00-1",
+      "right": "h100-h00",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h00-1"
+    },
+    {
+      "key": "h100-di-h01-1",
+      "right": "h100-h01",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h01-1"
+    },
+    {
+      "key": "h100-di-h02-1",
+      "right": "h100-h02",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h02-1"
+    },
+    {
+      "key": "h100-di-h03-1",
+      "right": "h100-h03",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h03-1"
+    },
+    {
+      "key": "h100-di-h04-1",
+      "right": "h100-h04",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h04-1"
+    },
+    {
+      "key": "h100-di-h05-1",
+      "right": "h100-h05",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h05-1"
+    },
+    {
+      "key": "h100-di-h06-1",
+      "right": "h100-h06",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h06-1"
+    },
+    {
+      "key": "h100-di-h07-1",
+      "right": "h100-h07",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h07-1"
+    },
+    {
+      "key": "h100-di-h08-1",
+      "right": "h100-h08",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h08-1"
+    },
+    {
+      "key": "h100-di-h09-1",
+      "right": "h100-h09",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h09-1"
+    },
+    {
+      "key": "h100-di-h10-1",
+      "right": "h100-h10",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h10-1"
+    },
+    {
+      "key": "h100-di-h11-1",
+      "right": "h100-h11",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h11-1"
+    },
+    {
+      "key": "h100-di-h12-1",
+      "right": "h100-h12",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h12-1"
+    },
+    {
+      "key": "h100-di-h13-1",
+      "right": "h100-h13",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h13-1"
+    },
+    {
+      "key": "h100-di-h14-1",
+      "right": "h100-h14",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h14-1"
+    },
+    {
+      "key": "h100-di-h15-1",
+      "right": "h100-h15",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h15-1"
+    },
+    {
+      "key": "h100-di-h16-1",
+      "right": "h100-h16",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h16-1"
+    },
+    {
+      "key": "h100-di-h17-1",
+      "right": "h100-h17",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h17-1"
+    },
+    {
+      "key": "h100-di-h18-1",
+      "right": "h100-h18",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h18-1"
+    },
+    {
+      "key": "h100-di-h19-1",
+      "right": "h100-h19",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h19-1"
+    },
+    {
+      "key": "h100-di-h20-1",
+      "right": "h100-h20",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h20-1"
+    },
+    {
+      "key": "h100-di-h21-1",
+      "right": "h100-h21",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h21-1"
+    },
+    {
+      "key": "h100-di-h22-1",
+      "right": "h100-h22",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h22-1"
+    },
+    {
+      "key": "h100-di-h23-1",
+      "right": "h100-h23",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h23-1"
+    },
+    {
+      "key": "h100-di-h24-1",
+      "right": "h100-h24",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h24-1"
+    },
+    {
+      "key": "h100-di-h25-1",
+      "right": "h100-h25",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h25-1"
+    },
+    {
+      "key": "h100-di-h26-1",
+      "right": "h100-h26",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h26-1"
+    },
+    {
+      "key": "h100-di-h27-1",
+      "right": "h100-h27",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h27-1"
+    },
+    {
+      "key": "h100-di-h28-1",
+      "right": "h100-h28",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h28-1"
+    },
+    {
+      "key": "h100-di-h29-1",
+      "right": "h100-h29",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h29-1"
+    },
+    {
+      "key": "h100-di-h30-1",
+      "right": "h100-h30",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h30-1"
+    },
+    {
+      "key": "h100-di-h31-1",
+      "right": "h100-h31",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h31-1"
+    },
+    {
+      "key": "h100-di-h32-1",
+      "right": "h100-h32",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h32-1"
+    },
+    {
+      "key": "h100-di-h33-1",
+      "right": "h100-h33",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h33-1"
+    },
+    {
+      "key": "h100-di-h34-1",
+      "right": "h100-h34",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h34-1"
+    },
+    {
+      "key": "h100-di-h35-1",
+      "right": "h100-h35",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h35-1"
+    },
+    {
+      "key": "h100-di-h36-1",
+      "right": "h100-h36",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h36-1"
+    },
+    {
+      "key": "h100-di-h37-1",
+      "right": "h100-h37",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h37-1"
+    },
+    {
+      "key": "h100-di-h38-1",
+      "right": "h100-h38",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h38-1"
+    },
+    {
+      "key": "h100-di-h39-1",
+      "right": "h100-h39",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h39-1"
+    },
+    {
+      "key": "h100-di-h40-1",
+      "right": "h100-h40",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h40-1"
+    },
+    {
+      "key": "h100-di-h41-1",
+      "right": "h100-h41",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h41-1"
+    },
+    {
+      "key": "h100-di-h42-1",
+      "right": "h100-h42",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h42-1"
+    },
+    {
+      "key": "h100-di-h43-1",
+      "right": "h100-h43",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h43-1"
+    },
+    {
+      "key": "h100-di-h44-1",
+      "right": "h100-h44",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h44-1"
+    },
+    {
+      "key": "h100-di-h45-1",
+      "right": "h100-h45",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h45-1"
+    },
+    {
+      "key": "h100-di-h46-1",
+      "right": "h100-h46",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h46-1"
+    },
+    {
+      "key": "h100-di-h47-1",
+      "right": "h100-h47",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h47-1"
+    },
+    {
+      "key": "h100-di-h48-1",
+      "right": "h100-h48",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h48-1"
+    },
+    {
+      "key": "h100-di-h49-1",
+      "right": "h100-h49",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h49-1"
+    },
+    {
+      "key": "h100-di-h50-1",
+      "right": "h100-h50",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h50-1"
+    },
+    {
+      "key": "h100-di-h51-1",
+      "right": "h100-h51",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h51-1"
+    },
+    {
+      "key": "h100-di-h52-1",
+      "right": "h100-h52",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h52-1"
+    },
+    {
+      "key": "h100-di-h53-1",
+      "right": "h100-h53",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h53-1"
+    },
+    {
+      "key": "h100-di-h54-1",
+      "right": "h100-h54",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h54-1"
+    },
+    {
+      "key": "h100-di-h55-1",
+      "right": "h100-h55",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h55-1"
+    },
+    {
+      "key": "h100-di-h56-1",
+      "right": "h100-h56",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h56-1"
+    },
+    {
+      "key": "h100-di-h57-1",
+      "right": "h100-h57",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h57-1"
+    },
+    {
+      "key": "h100-di-h58-1",
+      "right": "h100-h58",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h58-1"
+    },
+    {
+      "key": "h100-di-h59-1",
+      "right": "h100-h59",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h59-1"
+    },
+    {
+      "key": "h100-di-h60-1",
+      "right": "h100-h60",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h60-1"
+    },
+    {
+      "key": "h100-di-h61-1",
+      "right": "h100-h61",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h61-1"
+    },
+    {
+      "key": "h100-di-h62-1",
+      "right": "h100-h62",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h62-1"
+    },
+    {
+      "key": "h100-di-h63-1",
+      "right": "h100-h63",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h63-1"
+    },
+    {
+      "key": "h100-di-h64-1",
+      "right": "h100-h64",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h64-1"
+    },
+    {
+      "key": "h100-di-h65-1",
+      "right": "h100-h65",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h65-1"
+    },
+    {
+      "key": "h100-di-h66-1",
+      "right": "h100-h66",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h66-1"
+    },
+    {
+      "key": "h100-di-h67-1",
+      "right": "h100-h67",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h67-1"
+    },
+    {
+      "key": "h100-di-h68-1",
+      "right": "h100-h68",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h68-1"
+    },
+    {
+      "key": "h100-di-h69-1",
+      "right": "h100-h69",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h69-1"
+    },
+    {
+      "key": "h100-di-h70-1",
+      "right": "h100-h70",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h70-1"
+    },
+    {
+      "key": "h100-di-h71-1",
+      "right": "h100-h71",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h71-1"
+    },
+    {
+      "key": "h100-di-h72-1",
+      "right": "h100-h72",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h72-1"
+    },
+    {
+      "key": "h100-di-h73-1",
+      "right": "h100-h73",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h73-1"
+    },
+    {
+      "key": "h100-di-h74-1",
+      "right": "h100-h74",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h74-1"
+    },
+    {
+      "key": "h100-di-h75-1",
+      "right": "h100-h75",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h75-1"
+    },
+    {
+      "key": "h100-di-h76-1",
+      "right": "h100-h76",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h76-1"
+    },
+    {
+      "key": "h100-di-h77-1",
+      "right": "h100-h77",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h77-1"
+    },
+    {
+      "key": "h100-di-h78-1",
+      "right": "h100-h78",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h78-1"
+    },
+    {
+      "key": "h100-di-h79-1",
+      "right": "h100-h79",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h79-1"
+    },
+    {
+      "key": "h100-di-h80-1",
+      "right": "h100-h80",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h80-1"
+    },
+    {
+      "key": "h100-di-h81-1",
+      "right": "h100-h81",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h81-1"
+    },
+    {
+      "key": "h100-di-h82-1",
+      "right": "h100-h82",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h82-1"
+    },
+    {
+      "key": "h100-di-h83-1",
+      "right": "h100-h83",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h83-1"
+    },
+    {
+      "key": "h100-di-h84-1",
+      "right": "h100-h84",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h84-1"
+    },
+    {
+      "key": "h100-di-h85-1",
+      "right": "h100-h85",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h85-1"
+    },
+    {
+      "key": "h100-di-h86-1",
+      "right": "h100-h86",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h86-1"
+    },
+    {
+      "key": "h100-di-h87-1",
+      "right": "h100-h87",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h87-1"
+    },
+    {
+      "key": "h100-di-h88-1",
+      "right": "h100-h88",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h88-1"
+    },
+    {
+      "key": "h100-di-h89-1",
+      "right": "h100-h89",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h89-1"
+    },
+    {
+      "key": "h100-di-h90-1",
+      "right": "h100-h90",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h90-1"
+    },
+    {
+      "key": "h100-di-h91-1",
+      "right": "h100-h91",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h91-1"
+    },
+    {
+      "key": "h100-di-h92-1",
+      "right": "h100-h92",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h92-1"
+    },
+    {
+      "key": "h100-di-h93-1",
+      "right": "h100-h93",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h93-1"
+    },
+    {
+      "key": "h100-di-h94-1",
+      "right": "h100-h94",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h94-1"
+    },
+    {
+      "key": "h100-di-h95-1",
+      "right": "h100-h95",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h95-1"
+    },
+    {
+      "key": "h100-di-h96-1",
+      "right": "h100-h96",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h96-1"
+    },
+    {
+      "key": "h100-di-h97-1",
+      "right": "h100-h97",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h97-1"
+    },
+    {
+      "key": "h100-di-h98-1",
+      "right": "h100-h98",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h98-1"
+    },
+    {
+      "key": "h100-di-h99-1",
+      "right": "h100-h99",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-h100-di-h99-1"
+    }
+  ],
+  "links": [],
+  "expectedMembers": [
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H00",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h00"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H01",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h01"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H02",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h02"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H03",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h03"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H04",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h04"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H05",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h05"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H06",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h06"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H07",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h07"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H08",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h08"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H09",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h09"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H10",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h10"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H11",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h11"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H12",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h12"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H13",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h13"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H14",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h14"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H15",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h15"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H16",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h16"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H17",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h17"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H18",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h18"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H19",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h19"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H20",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h20"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H21",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h21"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H22",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h22"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H23",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h23"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H24",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h24"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H25",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h25"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H26",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h26"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H27",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h27"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H28",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h28"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H29",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h29"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H30",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h30"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H31",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h31"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H32",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h32"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H33",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h33"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H34",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h34"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H35",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h35"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H36",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h36"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H37",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h37"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H38",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h38"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H39",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h39"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H40",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h40"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H41",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h41"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H42",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h42"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H43",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h43"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H44",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h44"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H45",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h45"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H46",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h46"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H47",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h47"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H48",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h48"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H49",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h49"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H50",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h50"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H51",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h51"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H52",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h52"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H53",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h53"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H54",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h54"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H55",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h55"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H56",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h56"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H57",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h57"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H58",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h58"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H59",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h59"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H60",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h60"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H61",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h61"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H62",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h62"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H63",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h63"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H64",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h64"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H65",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h65"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H66",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h66"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H67",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h67"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H68",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h68"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H69",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h69"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H70",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h70"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H71",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h71"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H72",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h72"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H73",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h73"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H74",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h74"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H75",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h75"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H76",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h76"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H77",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h77"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H78",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h78"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H79",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h79"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H80",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h80"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H81",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h81"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H82",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h82"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H83",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h83"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H84",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h84"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H85",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h85"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H86",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h86"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H87",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h87"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H88",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h88"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H89",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h89"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H90",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h90"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H91",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h91"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H92",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h92"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H93",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h93"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H94",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h94"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H95",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h95"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H96",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h96"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H97",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h97"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H98",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h98"
+    },
+    {
+      "parent": "h100-ir",
+      "purpose": "hague-designation",
+      "office": "H99",
+      "filingType": "XX-DES-HD",
+      "right": "h100-h99"
+    }
+  ],
+  "inventors": [],
+  "inventorLinks": [],
+  "ownership": []
+}

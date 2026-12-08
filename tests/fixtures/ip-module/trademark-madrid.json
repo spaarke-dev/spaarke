@@ -1,0 +1,277 @@
+{
+  "fixture": "trademark-madrid",
+  "serves": [
+    "FR-01(e)",
+    "FR-08",
+    "FR-11",
+    "FR-12"
+  ],
+  "description": "Design 5.5.4 trademark worked example: US application (per-class basis 1(a) and 1(b)), Madrid IR with basic-mark link, EM, CN and JP designations, US transformation.",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "US",
+    "WO",
+    "EM",
+    "CN",
+    "JP"
+  ],
+  "families": [
+    {
+      "key": "fam-tm",
+      "type": "trademark",
+      "title": "FIXTUREMARK",
+      "firstFiling": "tm-us-app",
+      "earliestPriorityDate": null
+    }
+  ],
+  "rights": [
+    {
+      "key": "tm-us-app",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "US",
+      "filingType": "US-TM-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "97/500,001",
+        "normalised": "97500001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2025-03-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {
+        "markForm": "word",
+        "kindOfMark": "individual",
+        "register": "principal"
+      },
+      "title": "FIXTUREMARK"
+    },
+    {
+      "key": "tm-wo-ir",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "WO",
+      "filingType": "WO-TM-IR",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "internationalNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "filingDate": "2025-08-15",
+      "priorityDate": "2025-03-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {
+        "markForm": "word"
+      },
+      "title": "FIXTUREMARK"
+    },
+    {
+      "key": "tm-em-md",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "EM",
+      "filingType": "XX-TM-MD",
+      "parent": "tm-wo-ir",
+      "applicationNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "internationalNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "filingDate": "2025-08-15",
+      "priorityDate": "2025-03-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "FIXTUREMARK"
+    },
+    {
+      "key": "tm-cn-md",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "CN",
+      "filingType": "XX-TM-MD",
+      "parent": "tm-wo-ir",
+      "applicationNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "internationalNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "filingDate": "2025-08-15",
+      "priorityDate": "2025-03-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "FIXTUREMARK"
+    },
+    {
+      "key": "tm-jp-md",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "JP",
+      "filingType": "XX-TM-MD",
+      "parent": "tm-wo-ir",
+      "applicationNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "internationalNumber": {
+        "printed": "1700001",
+        "normalised": "1700001"
+      },
+      "filingDate": "2025-08-15",
+      "priorityDate": "2025-03-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "FIXTUREMARK"
+    },
+    {
+      "key": "tm-us-trans",
+      "family": "fam-tm",
+      "ipType": "trademark",
+      "office": "US",
+      "filingType": "XX-TM-TRANS",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "98/600,001",
+        "normalised": "98600001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2025-08-15",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {
+        "markForm": "word"
+      },
+      "title": "FIXTUREMARK"
+    }
+  ],
+  "classes": [
+    {
+      "key": "cls-us-9",
+      "right": "tm-us-app",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": "1(a)",
+      "firstUseDate": "2024-06-01",
+      "firstUseInCommerceDate": "2024-07-01"
+    },
+    {
+      "key": "cls-us-42",
+      "right": "tm-us-app",
+      "niceClass": 42,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture services text B",
+      "filingBasis": "1(b)",
+      "firstUseDate": null,
+      "firstUseInCommerceDate": null
+    },
+    {
+      "key": "cls-ir-9",
+      "right": "tm-wo-ir",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-ir-42",
+      "right": "tm-wo-ir",
+      "niceClass": 42,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture services text B",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-em-9",
+      "right": "tm-em-md",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-cn-9",
+      "right": "tm-cn-md",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-jp-42",
+      "right": "tm-jp-md",
+      "niceClass": 42,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture services text B",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-trans-9",
+      "right": "tm-us-trans",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": "1(a)",
+      "firstUseDate": "2024-06-01",
+      "firstUseInCommerceDate": "2024-07-01"
+    }
+  ],
+  "links": [
+    {
+      "key": "lnk-ir-basic-us",
+      "type": "MADRID-BASIC",
+      "from": "tm-wo-ir",
+      "to": "tm-us-app",
+      "outside": null,
+      "claimed": true
+    },
+    {
+      "key": "lnk-ir-prio-us",
+      "type": "PRIORITY",
+      "from": "tm-wo-ir",
+      "to": "tm-us-app",
+      "outside": null,
+      "claimed": true
+    },
+    {
+      "key": "lnk-trans-source-ir",
+      "type": "TM-TRANSFORM-SOURCE",
+      "from": "tm-us-trans",
+      "to": "tm-wo-ir",
+      "outside": null,
+      "claimed": true,
+      "note": "Design says link to the cancelled designation; the worked example has no US designation, so the source is the cancelled IR (see notes/task-002-deviations.md)."
+    }
+  ],
+  "inventors": [],
+  "inventorLinks": [],
+  "ownership": [
+    {
+      "key": "own-tm-1",
+      "scope": "family",
+      "target": "fam-tm",
+      "party": "Fixture Org A",
+      "role": "owner",
+      "share": 100,
+      "from": "2025-03-01",
+      "to": null,
+      "inherited": false
+    }
+  ]
+}

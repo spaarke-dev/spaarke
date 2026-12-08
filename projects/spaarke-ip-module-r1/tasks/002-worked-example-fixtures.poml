@@ -4,7 +4,7 @@
     <title>Worked-example fixtures for patents, trademarks and designs</title>
     <phase>0 Prove</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new fixture files consumed by tests in later tasks; no product code.</rigor-reason>
     <model-tier>sonnet</model-tier>

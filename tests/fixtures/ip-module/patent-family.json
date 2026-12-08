@@ -1,0 +1,321 @@
+{
+  "fixture": "patent-family",
+  "serves": [
+    "FR-01(e)",
+    "FR-08",
+    "FR-11",
+    "FR-13",
+    "FR-16"
+  ],
+  "description": "Design 5.5.4 patent worked example: US provisional, PCT, US national stage, US continuation, Euro-PCT, Unitary Patent, GB validation, CN national phase, CN divisional.",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "US",
+    "WO",
+    "EP",
+    "GB",
+    "CN"
+  ],
+  "families": [
+    {
+      "key": "fam-pat",
+      "type": "patent",
+      "title": "Fixture patent family 1",
+      "firstFiling": "pat-us-prov",
+      "earliestPriorityDate": "2024-01-15"
+    }
+  ],
+  "rights": [
+    {
+      "key": "pat-us-prov",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "US",
+      "filingType": "US-PAT-PROV",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "63/100,001",
+        "normalised": "63100001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2024-01-15",
+      "priorityDate": "2024-01-15",
+      "stage": "Closed",
+      "expectedLifecycle": "Closed",
+      "facts": {},
+      "title": "Fixture patent 1"
+    },
+    {
+      "key": "pat-wo-pct",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "WO",
+      "filingType": "WO-PAT-PCT",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "PCT/US2025/000100",
+        "normalised": "PCTUS2025000100"
+      },
+      "internationalNumber": {
+        "printed": "PCT/US2025/000100",
+        "normalised": "PCTUS2025000100"
+      },
+      "filingDate": "2025-01-10",
+      "priorityDate": "2024-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture patent 1"
+    },
+    {
+      "key": "pat-us-ns",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "US",
+      "filingType": "US-PAT-NS",
+      "parent": "pat-wo-pct",
+      "applicationNumber": {
+        "printed": "18/200,001",
+        "normalised": "18200001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-07-15",
+      "priorityDate": "2024-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {
+        "entitySize": "small"
+      },
+      "title": "Fixture patent 1"
+    },
+    {
+      "key": "pat-us-con",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "US",
+      "filingType": "US-PAT-CON",
+      "parent": "pat-us-ns",
+      "applicationNumber": {
+        "printed": "18/300,002",
+        "normalised": "18300002"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-11-01",
+      "priorityDate": "2024-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {
+        "entitySize": "small"
+      },
+      "title": "Fixture patent 1 continuation"
+    },
+    {
+      "key": "pat-ep-epct",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "EP",
+      "filingType": "EP-PAT-EPCT",
+      "parent": "pat-wo-pct",
+      "applicationNumber": {
+        "printed": "EP25000100.7",
+        "normalised": "EP250001007"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-07-10",
+      "priorityDate": "2024-01-15",
+      "stage": "Granted",
+      "expectedLifecycle": "In force",
+      "facts": {},
+      "title": "Fixture patent 1"
+    },
+    {
+      "key": "pat-ep-up",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "EP",
+      "filingType": "EP-PAT-UP",
+      "parent": "pat-ep-epct",
+      "applicationNumber": null,
+      "internationalNumber": null,
+      "filingDate": "2026-07-10",
+      "priorityDate": "2024-01-15",
+      "stage": "Granted",
+      "expectedLifecycle": "In force",
+      "facts": {},
+      "title": "Fixture patent 1 unitary effect"
+    },
+    {
+      "key": "pat-gb-val",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "GB",
+      "filingType": "XX-PAT-VAL",
+      "parent": "pat-ep-epct",
+      "applicationNumber": {
+        "printed": "EP25000100.7",
+        "normalised": "EP250001007"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-07-10",
+      "priorityDate": "2024-01-15",
+      "stage": "Granted",
+      "expectedLifecycle": "In force",
+      "facts": {},
+      "title": "Fixture patent 1 validation"
+    },
+    {
+      "key": "pat-cn-np",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "CN",
+      "filingType": "XX-PAT-NP",
+      "parent": "pat-wo-pct",
+      "applicationNumber": {
+        "printed": "2025800001234.5",
+        "normalised": "20258000012345"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-07-20",
+      "priorityDate": "2024-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture patent 1"
+    },
+    {
+      "key": "pat-cn-div",
+      "family": "fam-pat",
+      "ipType": "patent",
+      "office": "CN",
+      "filingType": "XX-PAT-DIV",
+      "parent": "pat-cn-np",
+      "applicationNumber": {
+        "printed": "2026800005678.9",
+        "normalised": "20268000056789"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-11-20",
+      "priorityDate": "2024-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture patent 1 divisional"
+    }
+  ],
+  "links": [
+    {
+      "key": "lnk-pct-prio-prov",
+      "type": "PRIORITY",
+      "from": "pat-wo-pct",
+      "to": "pat-us-prov",
+      "outside": null,
+      "claimed": true
+    },
+    {
+      "key": "lnk-pct-prio-outside",
+      "type": "PRIORITY",
+      "from": "pat-wo-pct",
+      "to": null,
+      "outside": {
+        "office": "GB",
+        "number": {
+          "printed": "GB2400001.1",
+          "normalised": "GB24000011"
+        },
+        "date": "2023-12-20"
+      }
+    },
+    {
+      "key": "lnk-ns-benefit-prov",
+      "type": "PROV-BENEFIT",
+      "from": "pat-us-ns",
+      "to": "pat-us-prov",
+      "outside": null,
+      "claimed": true
+    },
+    {
+      "key": "lnk-con-td-ns",
+      "type": "TERMINAL-DISCLAIMER",
+      "from": "pat-us-con",
+      "to": "pat-us-ns",
+      "outside": null,
+      "claimed": true
+    },
+    {
+      "key": "lnk-cn-np-prio",
+      "type": "PRIORITY",
+      "from": "pat-cn-np",
+      "to": "pat-us-prov",
+      "outside": null,
+      "claimed": true
+    }
+  ],
+  "inventors": [
+    {
+      "key": "inv-1",
+      "name": "Fixture Inventor One",
+      "nationality": "US",
+      "employer": "Fixture Org A"
+    },
+    {
+      "key": "inv-2",
+      "name": "Fixture Inventor Two",
+      "nationality": "DE",
+      "employer": "Fixture Org A"
+    },
+    {
+      "key": "inv-3",
+      "name": "Fixture Inventor Three",
+      "nationality": "US",
+      "employer": "Fixture Org A"
+    }
+  ],
+  "inventorLinks": [
+    {
+      "key": "il-fam-1",
+      "scope": "family",
+      "target": "fam-pat",
+      "inventor": "inv-1",
+      "order": 1,
+      "inherited": false
+    },
+    {
+      "key": "il-fam-2",
+      "scope": "family",
+      "target": "fam-pat",
+      "inventor": "inv-2",
+      "order": 2,
+      "inherited": false
+    },
+    {
+      "key": "il-fam-3",
+      "scope": "family",
+      "target": "fam-pat",
+      "inventor": "inv-3",
+      "order": 3,
+      "inherited": false
+    },
+    {
+      "key": "il-cn-div-1",
+      "scope": "right",
+      "target": "pat-cn-div",
+      "inventor": "inv-1",
+      "order": 1,
+      "inherited": false,
+      "note": "Divisional with fewer inventors: local list kept when the family changes (FR-13)"
+    }
+  ],
+  "ownership": [
+    {
+      "key": "own-fam-1",
+      "scope": "family",
+      "target": "fam-pat",
+      "party": "Fixture Org A",
+      "role": "applicant",
+      "share": 100,
+      "from": "2024-01-15",
+      "to": null,
+      "inherited": false
+    }
+  ]
+}

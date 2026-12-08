@@ -1,0 +1,185 @@
+{
+  "fixture": "single-class-office",
+  "serves": [
+    "FR-12",
+    "FR-19",
+    "FR-08"
+  ],
+  "description": "Single-class offices (design 5.5.6): a filing in classes 9 and 42 at an office flagged one class per application is two rights joined by a filed-together link. Same for a two-design instruction at a one-design office. XT and XU are test-only offices because which real offices are limited is Counsel reference data.",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "XT",
+    "XU"
+  ],
+  "testOffices": [
+    {
+      "code": "XT",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "madrid": false,
+      "classLimit": 1,
+      "designLimit": null
+    },
+    {
+      "code": "XU",
+      "kind": "national",
+      "note": "Test-only office. Not a real ST.3 office.",
+      "madrid": false,
+      "classLimit": null,
+      "designLimit": 1
+    }
+  ],
+  "families": [
+    {
+      "key": "fam-sc",
+      "type": "trademark",
+      "title": "FIXTUREMARK2"
+    },
+    {
+      "key": "fam-sc-dsg",
+      "type": "design",
+      "title": "Fixture design 2"
+    }
+  ],
+  "rights": [
+    {
+      "key": "tm-xt-c09",
+      "family": "fam-sc",
+      "ipType": "trademark",
+      "office": "XT",
+      "filingType": "XX-TM-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "XT-2026-0001",
+        "normalised": "XT20260001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-09-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "FIXTUREMARK2",
+      "memberKey": "XT|9"
+    },
+    {
+      "key": "tm-xt-c42",
+      "family": "fam-sc",
+      "ipType": "trademark",
+      "office": "XT",
+      "filingType": "XX-TM-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "XT-2026-0002",
+        "normalised": "XT20260002"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-09-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "FIXTUREMARK2",
+      "memberKey": "XT|42"
+    },
+    {
+      "key": "dsg-xu-d1",
+      "family": "fam-sc-dsg",
+      "ipType": "design",
+      "office": "XU",
+      "filingType": "XX-DES-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "XU-D-2026-0001",
+        "normalised": "XUD20260001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-09-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 2",
+      "memberKey": "XU|1"
+    },
+    {
+      "key": "dsg-xu-d2",
+      "family": "fam-sc-dsg",
+      "ipType": "design",
+      "office": "XU",
+      "filingType": "XX-DES-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "XU-D-2026-0002",
+        "normalised": "XUD20260002"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-09-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 2",
+      "memberKey": "XU|2"
+    }
+  ],
+  "classes": [
+    {
+      "key": "cls-xt-9",
+      "right": "tm-xt-c09",
+      "niceClass": 9,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture goods text A",
+      "filingBasis": null
+    },
+    {
+      "key": "cls-xt-42",
+      "right": "tm-xt-c42",
+      "niceClass": 42,
+      "niceEdition": "12-2026",
+      "goodsServices": "Fixture services text B",
+      "filingBasis": null
+    }
+  ],
+  "designItems": [
+    {
+      "key": "di-xu-1",
+      "right": "dsg-xu-d1",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-xu-1"
+    },
+    {
+      "key": "di-xu-2",
+      "right": "dsg-xu-d2",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product B",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-xu-2"
+    }
+  ],
+  "links": [
+    {
+      "key": "lnk-xt-together",
+      "type": "FILED-TOGETHER",
+      "from": "tm-xt-c42",
+      "to": "tm-xt-c09",
+      "outside": null,
+      "claimed": false
+    },
+    {
+      "key": "lnk-xu-together",
+      "type": "FILED-TOGETHER",
+      "from": "dsg-xu-d2",
+      "to": "dsg-xu-d1",
+      "outside": null,
+      "claimed": false
+    }
+  ],
+  "inventors": [],
+  "inventorLinks": [],
+  "ownership": []
+}

@@ -1,0 +1,264 @@
+{
+  "fixture": "design-hague-eu",
+  "serves": [
+    "FR-01(e)",
+    "FR-08",
+    "FR-11",
+    "FR-12"
+  ],
+  "description": "Design 5.5.4 design worked example: EU design with several design items, Hague IR, US and JP designations. Also holds a utility model in its own family as the target of a cross-type priority link.",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "EM",
+    "WO",
+    "US",
+    "JP",
+    "DE"
+  ],
+  "families": [
+    {
+      "key": "fam-dsg",
+      "type": "design",
+      "title": "Fixture design 1",
+      "firstFiling": "dsg-eu",
+      "earliestPriorityDate": "2025-02-01"
+    },
+    {
+      "key": "fam-um",
+      "type": "utilityModel",
+      "title": "Fixture utility model 1",
+      "firstFiling": "dsg-de-um",
+      "earliestPriorityDate": null
+    }
+  ],
+  "rights": [
+    {
+      "key": "dsg-de-um",
+      "family": "fam-um",
+      "ipType": "utilityModel",
+      "office": "DE",
+      "filingType": "XX-UM-APP",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "20 2024 000 001.1",
+        "normalised": "2020240000011"
+      },
+      "internationalNumber": null,
+      "filingDate": "2024-08-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture utility model 1"
+    },
+    {
+      "key": "dsg-eu",
+      "family": "fam-dsg",
+      "ipType": "design",
+      "office": "EM",
+      "filingType": "EM-DES-RCD",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "009000001-0001",
+        "normalised": "0090000010001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2025-02-01",
+      "priorityDate": "2024-08-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 1"
+    },
+    {
+      "key": "dsg-wo-ir",
+      "family": "fam-dsg",
+      "ipType": "design",
+      "office": "WO",
+      "filingType": "WO-DES-IR",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "internationalNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "filingDate": "2025-07-20",
+      "priorityDate": "2025-02-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 1"
+    },
+    {
+      "key": "dsg-us-hd",
+      "family": "fam-dsg",
+      "ipType": "design",
+      "office": "US",
+      "filingType": "XX-DES-HD",
+      "parent": "dsg-wo-ir",
+      "applicationNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "internationalNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "filingDate": "2025-07-20",
+      "priorityDate": "2025-02-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 1"
+    },
+    {
+      "key": "dsg-jp-hd",
+      "family": "fam-dsg",
+      "ipType": "design",
+      "office": "JP",
+      "filingType": "XX-DES-HD",
+      "parent": "dsg-wo-ir",
+      "applicationNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "internationalNumber": {
+        "printed": "DM/230001",
+        "normalised": "DM230001"
+      },
+      "filingDate": "2025-07-20",
+      "priorityDate": "2025-02-01",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 1"
+    }
+  ],
+  "designItems": [
+    {
+      "key": "di-eu-1",
+      "right": "dsg-eu",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-eu-1"
+    },
+    {
+      "key": "di-eu-2",
+      "right": "dsg-eu",
+      "designNumber": 2,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product B",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-eu-2"
+    },
+    {
+      "key": "di-eu-3",
+      "right": "dsg-eu",
+      "designNumber": 3,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product C",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-eu-3"
+    },
+    {
+      "key": "di-ir-1",
+      "right": "dsg-wo-ir",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-ir-1"
+    },
+    {
+      "key": "di-ir-2",
+      "right": "dsg-wo-ir",
+      "designNumber": 2,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product B",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-ir-2"
+    },
+    {
+      "key": "di-us-1",
+      "right": "dsg-us-hd",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-us-1"
+    },
+    {
+      "key": "di-us-2",
+      "right": "dsg-us-hd",
+      "designNumber": 2,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product B",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-us-2"
+    },
+    {
+      "key": "di-jp-1",
+      "right": "dsg-jp-hd",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product A",
+      "status": "Filed",
+      "representation": "doc-placeholder-di-jp-1"
+    }
+  ],
+  "links": [
+    {
+      "key": "lnk-eu-prio-um",
+      "type": "PRIORITY",
+      "from": "dsg-eu",
+      "to": "dsg-de-um",
+      "outside": null,
+      "claimed": true,
+      "note": "Cross-type link: design right claims priority from a utility model (design 6.2)"
+    },
+    {
+      "key": "lnk-ir-prio-eu",
+      "type": "PRIORITY",
+      "from": "dsg-wo-ir",
+      "to": "dsg-eu",
+      "outside": null,
+      "claimed": true
+    }
+  ],
+  "inventors": [
+    {
+      "key": "inv-d1",
+      "name": "Fixture Designer One",
+      "nationality": "DE",
+      "employer": "Fixture Org A"
+    }
+  ],
+  "inventorLinks": [
+    {
+      "key": "il-dsg-1",
+      "scope": "family",
+      "target": "fam-dsg",
+      "inventor": "inv-d1",
+      "order": 1,
+      "inherited": false
+    }
+  ],
+  "ownership": [
+    {
+      "key": "own-dsg-1",
+      "scope": "family",
+      "target": "fam-dsg",
+      "party": "Fixture Org A",
+      "role": "owner",
+      "share": 100,
+      "from": "2025-02-01",
+      "to": null,
+      "inherited": false
+    }
+  ]
+}

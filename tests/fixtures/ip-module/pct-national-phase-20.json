@@ -1,0 +1,621 @@
+{
+  "fixture": "pct-national-phase-20",
+  "serves": [
+    "FR-19",
+    "NFR-02"
+  ],
+  "description": "One PCT application and 20 national or regional phase members at 20 distinct offices (the wizard timing fixture). expectedMembers is the idempotency key set: (parent, purpose, office).",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "WO",
+    "US",
+    "EP",
+    "CN",
+    "JP",
+    "KR",
+    "CA",
+    "AU",
+    "IN",
+    "BR",
+    "MX",
+    "IL",
+    "SG",
+    "ZA",
+    "NZ",
+    "TR",
+    "ID",
+    "VN",
+    "SA",
+    "UA",
+    "EG"
+  ],
+  "families": [
+    {
+      "key": "fam-pct20",
+      "type": "patent",
+      "title": "Fixture patent 20",
+      "firstFiling": "pct20-wo",
+      "earliestPriorityDate": "2025-01-15"
+    }
+  ],
+  "rights": [
+    {
+      "key": "pct20-wo",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "WO",
+      "filingType": "WO-PAT-PCT",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "PCT/US2026/000200",
+        "normalised": "PCTUS2026000200"
+      },
+      "internationalNumber": {
+        "printed": "PCT/US2026/000200",
+        "normalised": "PCTUS2026000200"
+      },
+      "filingDate": "2026-01-10",
+      "priorityDate": "2025-01-15",
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-us",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "US",
+      "filingType": "US-PAT-NS",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "US-NP-2026-001",
+        "normalised": "USNP2026001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {
+        "entitySize": "large"
+      },
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-ep",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "EP",
+      "filingType": "EP-PAT-EPCT",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "EP-NP-2026-002",
+        "normalised": "EPNP2026002"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-cn",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "CN",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "CN-NP-2026-003",
+        "normalised": "CNNP2026003"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-jp",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "JP",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "JP-NP-2026-004",
+        "normalised": "JPNP2026004"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-kr",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "KR",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "KR-NP-2026-005",
+        "normalised": "KRNP2026005"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-ca",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "CA",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "CA-NP-2026-006",
+        "normalised": "CANP2026006"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-au",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "AU",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "AU-NP-2026-007",
+        "normalised": "AUNP2026007"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-in",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "IN",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "IN-NP-2026-008",
+        "normalised": "INNP2026008"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-br",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "BR",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "BR-NP-2026-009",
+        "normalised": "BRNP2026009"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-mx",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "MX",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "MX-NP-2026-010",
+        "normalised": "MXNP2026010"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-il",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "IL",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "IL-NP-2026-011",
+        "normalised": "ILNP2026011"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-sg",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "SG",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "SG-NP-2026-012",
+        "normalised": "SGNP2026012"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-za",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "ZA",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "ZA-NP-2026-013",
+        "normalised": "ZANP2026013"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-nz",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "NZ",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "NZ-NP-2026-014",
+        "normalised": "NZNP2026014"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-tr",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "TR",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "TR-NP-2026-015",
+        "normalised": "TRNP2026015"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-id",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "ID",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "ID-NP-2026-016",
+        "normalised": "IDNP2026016"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-vn",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "VN",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "VN-NP-2026-017",
+        "normalised": "VNNP2026017"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-sa",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "SA",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "SA-NP-2026-018",
+        "normalised": "SANP2026018"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-ua",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "UA",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "UA-NP-2026-019",
+        "normalised": "UANP2026019"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    },
+    {
+      "key": "pct20-eg",
+      "family": "fam-pct20",
+      "ipType": "patent",
+      "office": "EG",
+      "filingType": "XX-PAT-NP",
+      "parent": "pct20-wo",
+      "applicationNumber": {
+        "printed": "EG-NP-2026-020",
+        "normalised": "EGNP2026020"
+      },
+      "internationalNumber": null,
+      "filingDate": "2027-07-15",
+      "priorityDate": "2025-01-15",
+      "stage": "Draft",
+      "expectedLifecycle": "Planned",
+      "facts": {},
+      "title": "Fixture patent 20"
+    }
+  ],
+  "links": [],
+  "expectedMembers": [
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "US",
+      "filingType": "US-PAT-NS",
+      "right": "pct20-us"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "EP",
+      "filingType": "EP-PAT-EPCT",
+      "right": "pct20-ep"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "CN",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-cn"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "JP",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-jp"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "KR",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-kr"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "CA",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-ca"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "AU",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-au"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "IN",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-in"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "BR",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-br"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "MX",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-mx"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "IL",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-il"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "SG",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-sg"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "ZA",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-za"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "NZ",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-nz"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "TR",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-tr"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "ID",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-id"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "VN",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-vn"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "SA",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-sa"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "UA",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-ua"
+    },
+    {
+      "parent": "pct20-wo",
+      "purpose": "pct-national-phase",
+      "office": "EG",
+      "filingType": "XX-PAT-NP",
+      "right": "pct20-eg"
+    }
+  ],
+  "inventors": [
+    {
+      "key": "inv-p1",
+      "name": "Fixture Inventor Four",
+      "nationality": "US",
+      "employer": "Fixture Org A"
+    }
+  ],
+  "inventorLinks": [
+    {
+      "key": "il-p20",
+      "scope": "family",
+      "target": "fam-pct20",
+      "inventor": "inv-p1",
+      "order": 1,
+      "inherited": false
+    }
+  ],
+  "ownership": [
+    {
+      "key": "own-p20",
+      "scope": "family",
+      "target": "fam-pct20",
+      "party": "Fixture Org A",
+      "role": "applicant",
+      "share": 100,
+      "from": "2025-01-15",
+      "to": null,
+      "inherited": false
+    }
+  ]
+}

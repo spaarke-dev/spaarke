@@ -1,0 +1,387 @@
+# IP fact contract — v1.0.0 (IP module ↔ rules engine)
+
+> **Contract version**: `1.0.0` · **Status**: draft for agreement · **Date**: 2026-12-07
+> **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
+> **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
+> **Sources**: IP design v0.4.1 §5, §8, §9.3, §11, §11.1; spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
+> **Agreed by rules engine session**: ☐ _open — name, date and rules-engine commit to be filled in by that session_
+> **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
+
+---
+
+## 0. How to read this contract
+
+- **What it fixes**: the shape and meaning of (A) the facts the BFF exposes for one right, (B) the creating-Action raise, and (C) the writes the engine may make through the BFF.
+- **What it does not fix**: transport, caller identity and the Action type codes. Those are open questions (§8, OQ-1, OQ-2, OQ-4). The shapes here are transport-neutral and work in-process (an interface inside the BFF), as a job message or over HTTP.
+- **Column names** marked *(proposed)* are this contract's working names. The schema tasks (010–017, 050, 060) fix the final logical names. A rename there is a PATCH change to this contract (§7), as long as meaning and type stay the same.
+- **Ownership rule** (design §11): this module owns record shape, relationships and integrity. The engine owns dates and the decision to create records. Neither writes the other's invariants (ADR-002).
+
+### 0.1 Conventions (binding for every payload)
+
+| Item | Rule |
+|---|---|
+| Identifiers | Every GUID is **bare and lowercase** (`3f2a…`, never `{3F2A…}`) (ADR-044). Producers emit that form. The BFF also canonicalizes every GUID it receives from the engine, at its own boundary |
+| Codes | Stable upper-case codes (`US-PAT-CON`, `PENDING`, `US-1B`). **Labels and names never appear** (rules engine D-DK-28: identity by code). Code lists are versioned reference data, not part of the contract version |
+| Dates | Legal dates are **office-local calendar dates**, `yyyy-MM-dd`, with no time and no zone (rules engine §6.4). Timestamps (`asOf`, `occurredAt`) are UTC ISO-8601 |
+| Nulls | A fact that is unknown or does not apply is `null` (or an empty array). A rule's `is-null` test reads this. No placeholder dates are allowed |
+| Versioning | Every payload carries `contractVersion`. Readers ignore unknown fields (tolerant reader). See §7 |
+| Content | **ADR-015**: identifiers, codes, dates, counts and flags only. Excluded content is listed in §6 |
+
+---
+
+## 1. Fact read model — `IpRightFacts`
+
+One document per right, read **as of** a timestamp. The engine's fact resolver (rules engine §5.3) reads it. The BFF builds it from the IP tables and the joined reference rows (design §11, with every §11.1 change). Every fact below is listed in design §11 or §11.1 unless the *Basis* column says otherwise.
+
+### 1.1 Envelope
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `contractVersion` | string (semver) | constant `1.0.0` | §7 |
+| `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
+| `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
+| `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
+| `ipType` | code: `PATENT` · `UTILITY_MODEL` · `DESIGN` · `TRADEMARK` · `SPC` | `sprk_ipright.sprk_iptype` *(proposed)* | §11 "IP type"; §5.5.2 |
+
+### 1.2 Classification (§11.1 change 1: one filing type plus its hidden codes)
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `filingType.id` | guid | `sprk_ipright.sprk_filingtypeid` → `sprk_ipfilingtype_ref` *(proposed)* | §11.1 |
+| `filingType.code` | code (e.g. `US-PAT-CON`, `XX-TM-MD`) | `sprk_ipfilingtype_ref.sprk_code` *(proposed)* | §11.1: rules match on it |
+| `filingType.routeCode` | code (`NATIONAL`, `PCT_INTL`, `PCT_NATIONAL_PHASE`, `REGIONAL`, `REGIONAL_PCT_PHASE`, `UNITARY`, `VALIDATION`, `MADRID_IR`, `MADRID_DESIGNATION`, `HAGUE_IR`, `HAGUE_DESIGNATION`, `EU_WIDE`) | `sprk_ipfilingtype_ref.sprk_routecode` *(proposed)*, hidden | §11.1: broad rules; §5.5.2 |
+| `filingType.filingKindCode` | code (`ORIGINAL`, `PROVISIONAL`, `CONTINUATION`, `CIP`, `DIVISIONAL`, `REISSUE`, `TRANSFORMATION`, `CONVERSION`, `RE_REGISTRATION`, `BRANCH_OFF`) | `sprk_ipfilingtype_ref.sprk_filingkindcode` *(proposed)*, hidden | §11.1 |
+| `filingType.subtypeCode` | code (`UTILITY`, `PLANT`, `DESIGN_PATENT`, `UTILITY_MODEL`, `SPC`, …) or null | `sprk_ipfilingtype_ref.sprk_subtypecode` *(proposed)*, hidden | §11.1 |
+
+The value lists above are illustrative. The authoritative lists are the reference rows of `referenceRelease` (tasks 010 and 016).
+
+### 1.3 Office (ST.3 code, treaty flags, filing limits)
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `office.id` | guid | `sprk_ipright.sprk_officeid` → `sprk_countryregion_ref` (extended, D-IP-07) *(proposed)* | §11 |
+| `office.st3Code` | code (WIPO ST.3, e.g. `US`, `EP`, `WO`, `EM`) | `sprk_countryregion_ref.sprk_st3code` *(proposed)* | §11 "office (ST.3 code …)" |
+| `office.kind` | code: `NATIONAL` · `REGIONAL` · `INTERNATIONAL` | `sprk_countryregion_ref.sprk_officekind` *(proposed)* | §5.4 |
+| `office.treaties` | code[]: subset of `PCT`, `EPC`, `UP`, `MADRID`, `HAGUE`, `PARIS`, `EU`, `EPC_EXTENSION`, `EPC_VALIDATION` | treaty flag columns on `sprk_countryregion_ref` *(proposed)* | §11 "treaty flags"; §5.4. An array, so a new treaty is a reference change, not a contract change |
+| `office.oneClassPerApplication` | bool | `sprk_countryregion_ref.sprk_oneclassperapplication` *(proposed)* | §11.1 single-class offices (`CreateFamilyMembers` member key office + class) |
+| `office.maxClassesPerApplication` | int or null | `sprk_countryregion_ref.sprk_maxclasses` *(proposed)* | §5.4, §5.5.6 |
+| `office.oneDesignPerApplication` | bool | `sprk_countryregion_ref.sprk_onedesignperapplication` *(proposed)* | §5.5.6 |
+
+### 1.4 Status (§11.1 change 4: lifecycle, stage and closed reason)
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `status.lifecycle` | code: `PLANNED` · `PENDING` · `IN_FORCE` · `CLOSED` | `sprk_ipright.sprk_lifecycle` *(proposed)*, derived from the stage by the BFF, never written directly (FR-14) | §11; also the engine's volume bucket |
+| `status.stageCode` | code (e.g. `FILED`, `EXAMINATION`, `GRANTED`, `IN_GRACE_PERIOD`) | `sprk_ipright.sprk_stageid` → stage reference row code *(proposed)* | §11.1: `FieldDerivation` writes the stage |
+| `status.closedReasonCode` | code or null (`ABANDONED`, `WITHDRAWN`, `REFUSED`, `LAPSED`, `EXPIRED`, `REVOKED`, `SURRENDERED`, `NOT_VALIDATED`, `CONVERTED`, `MERGED`, `TRANSFERRED_OUT`) | `sprk_ipright.sprk_closedreasonid` → reference code *(proposed)* | §11; §5.5.5 |
+| `status.st27State` | code or null (`ACTIVE`, `NOT_ACTIVE`, `TERMINATED`, `UNSPECIFIED`) | derived from the stage row | §5.5.5 (office data exchange); for convenience, not required by rules |
+
+### 1.5 Dates
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `dates.filing` | date | `sprk_ipright.sprk_filingdate` *(proposed)* | §11 |
+| `dates.earliestPriority` | date or null | computed: the earliest `date` over the claimed priority and benefit links (§1.10). **Null when there is no claim**; there is no fallback to the filing date, so rules choose their own anchor | §11 "priority (earliest …)" |
+| `dates.publication` | date or null | `sprk_ipright.sprk_publicationdate` *(proposed)* | §11 |
+| `dates.grant` | date or null | `sprk_ipright.sprk_grantdate` *(proposed)* | §11 |
+| `dates.registration` | date or null | `sprk_ipright.sprk_registrationdate` *(proposed)* | §11 |
+| `dates.designation` | date or null | `sprk_ipright.sprk_designationdate` *(proposed)*, set on Madrid and Hague designations; a subsequent designation carries its later date | §11.1 change 5: refusal-period and renewal anchor |
+| `dates.expiry` | date or null | `sprk_ipright.sprk_expirydate` *(proposed)*: the current-term expiry, the asset date that the next renewal anchors on | §5.2 key dates; §9.3 anchor. Who writes it: OQ-3 |
+| `dates.nextRenewal` | date or null | `sprk_ipright.sprk_nextrenewaldate` *(proposed)*, written only by engine output (§3.3) | §11 `CycleSchedule` output, read back |
+
+Per-claim priority dates are on the links (§1.10).
+
+### 1.6 Type-specific facts
+
+| Fact | Type | Applies to | Source | Basis |
+|---|---|---|---|---|
+| `entitySize` | code or null: `LARGE` · `SMALL` · `MICRO` | Patents (US) | `sprk_ipright.sprk_entitysize` *(proposed)* | §11 |
+| `markForm` | code or null: `WORD`, `FIGURATIVE`, `COMBINED`, `SHAPE_3D`, `COLOUR`, `SOUND`, `MOTION`, `MULTIMEDIA`, `HOLOGRAM`, `POSITION`, `PATTERN` | Trademarks | `sprk_ipright.sprk_markform` *(proposed)* | §11 |
+| `kindOfMark` | code or null: `INDIVIDUAL` · `COLLECTIVE` · `CERTIFICATION` | Trademarks | `sprk_ipright.sprk_kindofmark` *(proposed)* | §11 |
+| `language` | code or null (ISO 639-1 filing / proceedings language) | All | `sprk_ipright.sprk_languagecode` *(proposed)* | §11 |
+| `claimsCount` | int or null | Patents, utility models | `sprk_ipright.sprk_claimscount` *(proposed)* | §11. A **number only**; claim text is excluded (§6) |
+
+### 1.7 Trademark classes (`sprk_iptrademarkclass`, per-class filing basis)
+
+`classes`: array (empty for non-trademarks). One element per class row:
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `classId` | guid | `sprk_iptrademarkclass.sprk_iptrademarkclassid` | §11 |
+| `niceClass` | int (1–45) | `sprk_iptrademarkclass.sprk_niceclass` *(proposed)* | §11 |
+| `niceEdition` | code or null | `sprk_iptrademarkclass.sprk_niceedition` *(proposed)* | §5.2 |
+| `filingBasisCode` | code or null: `US-1A`, `US-1B`, `US-44D`, `US-44E`, `US-66A` | `sprk_iptrademarkclass.sprk_filingbasis` *(proposed)* | §11.1 "filing basis per class" |
+| `statusCode` | code | `sprk_iptrademarkclass.sprk_status` *(proposed)* | §5.2 |
+| `firstUseDate`, `firstUseInCommerceDate` | date or null | class row use-date columns *(proposed)* | §5.2 "use dates where the country needs them" |
+
+The goods and services text is excluded (§6). At a single-class office the array has exactly one element (FR-12).
+
+### 1.8 Design items (`sprk_ipdesignitem`)
+
+`designItems`: array (empty for non-designs). One element per item:
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `designItemId` | guid | `sprk_ipdesignitem.sprk_ipdesignitemid` | §11 |
+| `itemNumber` | int | `sprk_ipdesignitem.sprk_itemnumber` *(proposed)* | §5.2 |
+| `locarnoClass` | code (e.g. `14-03`) | `sprk_ipdesignitem.sprk_locarnoclass` *(proposed)* | §5.2 |
+| `statusCode` | code | `sprk_ipdesignitem.sprk_status` *(proposed)* | §5.2; renewal and surrender are per design |
+
+The product indication text and the representation document are excluded (§6).
+
+### 1.9 Parent and designations (the procedural hierarchy)
+
+`parent`: object or null (the one hierarchical parent, `sprk_ipright.sprk_parentrightid` *(proposed)*):
+
+| Fact | Type | Source |
+|---|---|---|
+| `parent.rightId` | guid | parent row id |
+| `parent.filingTypeCode`, `parent.routeCode` | code | parent's filing-type row |
+| `parent.officeSt3Code` | code | parent's office |
+| `parent.lifecycle`, `parent.stageCode` | code | parent's status (e.g. "parent must be pending" for `US-PAT-CON`) |
+| `parent.dates` | object: `filing`, `earliestPriority`, `publication`, `grant`, `registration` | parent's dates (§1.5 types) |
+
+Basis: §11 "parent right with its filing type and dates".
+
+`designations`: array, the child rights of an international registration (rights whose parent is this right and whose route is `MADRID_DESIGNATION` or `HAGUE_DESIGNATION`). Elements: `rightId`, `officeSt3Code`, `filingTypeCode`, `designationDate`, `lifecycle`. Basis: §11 "designations (child rights of an IR)". The array is empty for rights that are not international registrations.
+
+### 1.10 Links (`sprk_iprightlink` + `sprk_iplinktype_ref` flags)
+
+`links`: array; one element per link row in **both** directions:
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `linkId` | guid | `sprk_iprightlink.sprk_iprightlinkid` | §11 |
+| `direction` | code: `OUTGOING` (this right → target) · `INCOMING` (another right → this right) | which end this right is | Contract shape: a provisional needs to see the incoming benefit claims |
+| `linkTypeCode` | code (e.g. `PRIORITY`, `US_PROVISIONAL_BENEFIT`, `SENIORITY`, `TERMINAL_DISCLAIMER`, `FILED_TOGETHER`) | `sprk_iplinktype_ref.sprk_code` *(proposed)* | §11 "link types" |
+| `flags.affectsTerm` | bool | link-type row | §11 "with their flags"; §5.2 |
+| `flags.affectsFilingDeadline` | bool | link-type row | same |
+| `flags.inheritsDatesFromParent` | bool | link-type row | same |
+| `flags.renewalHandledAtParent` | bool | link-type row | same |
+| `otherRightId` | guid or null | the right at the other end, when it is in the portfolio | §6.2 |
+| `otherFilingTypeCode` | code or null | its filing type, when in the portfolio | |
+| `outside.officeSt3Code`, `outside.applicationNumberNormalised`, `outside.date` | code / string / date, or null | outside-target columns on the link row *(proposed)* | §6.2 "outside targets are first-class" |
+| `date` | date or null | the claimed date: the other right's filing date, or `outside.date` | per-claim priority dates (§11) |
+| `claimed` | bool | `sprk_iprightlink.sprk_claimed` *(proposed)*: whether the priority or benefit is asserted (a flag, not claim text) | §5.2 |
+
+`FILED_TOGETHER` carries no deadline flags (§11.1, single-class offices).
+
+### 1.11 Parties (§11.1 change 6)
+
+`parties.currentOwnership`: array of current `sprk_ipownership` rows (`toDate` is null or on/after `asOf`) that apply to this right. A row on the right overrides an inherited family row:
+
+| Fact | Type | Source |
+|---|---|---|
+| `ownershipId` | guid | `sprk_ipownership.sprk_ipownershipid` |
+| `role` | code: `APPLICANT` · `OWNER` | `sprk_ipownership.sprk_role` *(proposed)* |
+| `partyKind` | code: `ORGANIZATION` · `CONTACT` | which lookup is set |
+| `partyId` | guid | `sprk_organization` or `contact` id |
+| `share` | decimal or null | `sprk_ipownership.sprk_share` *(proposed)* |
+| `fromDate`, `recordedAtOfficeDate` | date or null | ownership row dates *(proposed)* |
+| `inherited` | bool | true when the row comes from the family |
+
+`parties.annuityProviderId`: guid or null, from `sprk_ipright.sprk_annuityproviderid` → `sprk_organization` *(proposed)*. Basis: §11.1, the provider-managed scope (rules engine §14.1).
+
+Names, addresses and every inventor fact are excluded (§6). Inventors are not facts in v1.
+
+### 1.12 Family and identity
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `family.id` | guid | `sprk_ipright.sprk_familyid` → `sprk_ipfamily` *(proposed)* | §11 (every right has one family, FR-09) |
+| `family.firstFilingRightId` | guid or null | `sprk_ipfamily.sprk_firstfilingrightid` *(proposed)* | §5.2 |
+| `family.earliestPriorityDate` | date or null | `sprk_ipfamily.sprk_earliestprioritydate` *(proposed)* | §5.2 |
+| `family.clientId` | guid or null | `sprk_ipfamily.sprk_clientid` → `sprk_organization` *(proposed)* | Per-client record scope (rules engine §14.1); §5.6 |
+| `numbers.applicationNormalised` | string or null | `sprk_ipright` normalised application number *(proposed)* | §11 asset match: office + normalised number + type (§5.3) |
+| `numbers.publicationNormalised`, `numbers.registrationNormalised`, `numbers.internationalNormalised` | string or null | normalised number columns *(proposed)* | §5.3 |
+
+Only the normalised numbers are exposed, produced by the one shared normaliser (FR-10, task 020).
+
+### 1.13 Example (structure only)
+
+```json
+{
+  "contractVersion": "1.0.0",
+  "asOf": "2027-03-01T09:00:00Z",
+  "referenceRelease": "ip-ref-2027.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
+  "ipType": "PATENT",
+  "filingType": { "id": "…", "code": "US-PAT-NS", "routeCode": "PCT_NATIONAL_PHASE", "filingKindCode": "ORIGINAL", "subtypeCode": "UTILITY" },
+  "office": { "id": "…", "st3Code": "US", "kind": "NATIONAL", "treaties": ["PCT", "PARIS"], "oneClassPerApplication": false, "maxClassesPerApplication": null, "oneDesignPerApplication": false },
+  "status": { "lifecycle": "PENDING", "stageCode": "FILED", "closedReasonCode": null, "st27State": "ACTIVE" },
+  "dates": { "filing": "2026-11-30", "earliestPriority": "2025-05-30", "publication": null, "grant": null, "registration": null, "designation": null, "expiry": null, "nextRenewal": null },
+  "entitySize": "SMALL", "markForm": null, "kindOfMark": null, "language": "en", "claimsCount": 20,
+  "classes": [], "designItems": [],
+  "parent": { "rightId": "…", "filingTypeCode": "WO-PAT-PCT", "routeCode": "PCT_INTL", "officeSt3Code": "WO", "lifecycle": "PENDING", "stageCode": "PUBLISHED",
+              "dates": { "filing": "2025-11-28", "earliestPriority": "2025-05-30", "publication": "2026-06-04", "grant": null, "registration": null } },
+  "designations": [],
+  "links": [ { "linkId": "…", "direction": "OUTGOING", "linkTypeCode": "PRIORITY",
+               "flags": { "affectsTerm": false, "affectsFilingDeadline": true, "inheritsDatesFromParent": false, "renewalHandledAtParent": false },
+               "otherRightId": "…", "otherFilingTypeCode": "US-PAT-PROV", "outside": null, "date": "2025-05-30", "claimed": true } ],
+  "parties": { "currentOwnership": [ { "ownershipId": "…", "role": "APPLICANT", "partyKind": "ORGANIZATION", "partyId": "…", "share": 1.0, "fromDate": "2025-05-30", "recordedAtOfficeDate": null, "inherited": true } ],
+               "annuityProviderId": null },
+  "family": { "id": "…", "firstFilingRightId": "…", "earliestPriorityDate": "2025-05-30", "clientId": "…" },
+  "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345" }
+}
+```
+
+### 1.14 Read rules
+
+- **Planned rights** are readable. Their required facts may be null (FR-08), and the engine decides whether it evaluates them.
+- **Closed rights** are readable. Rules engine §14.1 says closed records are never evaluated; that filter is the engine's.
+- **Access**: the read runs under the BFF's normal authorization. What identity the engine reads as is OQ-2.
+- **Batch reads** for the docket build and impact preview (rules engine §8.4, §13.4) use the same document shape for many rights. The batch operation itself is part of OQ-1.
+
+---
+
+## 2. Creating-Action raise
+
+### 2.1 When the BFF raises it
+
+| Trigger | Raised? |
+|---|---|
+| A right is **created** through the BFF write path (direct create, Console create wizard, family wizard commit, `CreateFamilyMembers`), in any lifecycle including Planned | **Yes**, `trigger = CREATED` |
+| A right moves **Planned → Pending** (filing facts confirmed, design §8 "Planned before filed") | **Yes**, `trigger = CONFIRMED` |
+| Any other update (fields, stage changes, links, parties) | No. Later facts reach the engine as Actions from intake, as completion Actions or by re-evaluation; those are not this raise |
+| A right written by a **bulk import** (onboarding project, `source = migration`) | **No.** Import does not trigger (rules engine §8.4 step 1). How the BFF recognises an import write: OQ-7 |
+
+The raise happens **after the right's change set commits**, never inside it, so the right exists whatever happens to the raise.
+
+### 2.2 Payload — `IpRightCreatingAction`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `contractVersion` | string | `1.0.0` |
+| `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
+| `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
+| `rightId` | guid | The new or confirmed right |
+| `familyId` | guid | Its family |
+| `filingTypeCode` | code | e.g. `XX-PAT-NP` |
+| `purpose` | code | The creating flow's purpose key: the Field Mapping purpose (`pct-national-entry`, `divisional`, `madrid-designation`, `ep-validation`, …, shared with D-DK-23) when a wizard or `CreateFamilyMembers` created the right; `direct` for a direct create; `confirm` for `CONFIRMED` |
+| `parentRightId` | guid or null | The procedural parent, when there is one |
+| `baseDate` | date or null | `dates.filing` when known; otherwise null (a Planned right) |
+| `decisionRecordId` | guid or null | The Decision Record entry of the family-wizard commit or `CreateFamilyMembers`, when one exists |
+| `occurredAt` | UTC timestamp | Commit time |
+| `idempotencyKey` | string | `{rightId}:{trigger}`. A repeated raise for the same right and trigger is a no-op at the engine (rules engine §8.2 per-intent key includes the source Action) |
+
+Facts are **not** copied into the raise. The engine reads them through §1, so the raise carries identifiers and codes only (ADR-015, ADR-004).
+
+### 2.3 No-engine behaviour (FR-23)
+
+- When no engine is registered (the R1 default until the rules engine is live), the seam's default implementation **does nothing**. Nothing is raised externally, nothing is queued, no error is returned and no warning is logged per create. One startup log line says "rules engine seam: none".
+- The right is created normally, and no tasks appear.
+- When an engine is registered but the raise fails, the create **still succeeds**. The failure is logged with identifiers and an outcome code only. Whether the BFF retries, and with what delivery guarantee, is OQ-1.
+
+---
+
+## 3. Engine writes (only through the BFF IP write path)
+
+**Rule (ADR-002, FR-23):** every engine write is a call into the BFF write path for the table concerned. The engine never writes IP tables or `sprk_event` directly in Dataverse, never through `Xrm.WebApi`, and never through a separate host that bypasses the BFF's invariants. The operations below are **logical**; their binding (in-process interface or HTTP route) and the caller identity are OQ-1 and OQ-2.
+
+Every engine write carries the **stamps** of rules engine §7.3: `ruleKey`, `ruleVersion`, `release`, `contentHash`, `engineVersion`, `calendarVersion`, `sourceActionId`, `runId`, plus an `idempotencyKey` (rules engine §8.2). A refusal is a ProblemDetails with a stable `errorCode` (ADR-019). The codes in §3.5 are proposed; task 021 fixes the final names.
+
+### 3.1 W1 — Create tasks regarding the right
+
+| | |
+|---|---|
+| Operation | `CreateEvent` (Task) through the BFF events capability (`IEventsCapability`, rules engine §8.1). This contract adds only the IP regarding target |
+| Payload (IP part) | `regarding.kind = IP_RIGHT` (or `IP_FAMILY`), `regarding.id` (guid); `taskTypeCode`; `baseDate`, `dueDate`, `finalDueDate` (dates); block id, member key, closure group (rules engine §6.2); stamps |
+| BFF does | Sets the typed regarding lookup for the right and the 5 resolver fields (ADR-024, FR-17), and **stamps the family** (`sprk_regardingipfamily`, FR-16). The engine never sets the family stamp |
+| Refuses | A regarding right that does not exist, or that the caller cannot write to |
+
+### 3.2 W2 — Confirm-gated stage change
+
+| | |
+|---|---|
+| Operation | `ApplyIpStageChange` *(logical name)*: the `FieldDerivation` outcome for a right's status (§11.1 change 4) |
+| Payload | `rightId`; `stageCode` (target); `closedReasonCode` (required when the target stage is in the Closed lifecycle); `effectiveDate` (date); `gate` (`AUTO` · `CONFIRM`); `decisionRecordId` (required when `gate = CONFIRM`, or for a non-routine close); stamps |
+| Default gate | **Confirm** (rules engine §14.1, D-DK-08). The executor runs the Confirm gate; the BFF checks that the confirmation exists |
+| BFF does | Validates that the stage is valid for the right's IP type, derives the lifecycle (never written by the engine, FR-14), requires the closed reason on close, and requires a Decision Record entry for a non-routine close (abandon, withdraw, surrender) |
+| Manual values win | A stage a person set more recently than the engine's `sourceAction` is not overwritten without Confirm (rules engine D-DK-12, §14.1) |
+| Typical use | `IN_GRACE_PERIOD` when a renewal due date passes unpaid (from the system `TaskMissed` Action); `GRANTED` / `REGISTERED` from a confirmed office Action; `CLOSED` + `LAPSED` after the office confirms a lapse |
+
+### 3.3 W3 — `CycleSchedule` renewal output (next period only)
+
+**Only the next renewal period exists as a row** (D-IP-04, FR-21, rules engine §8.8 / D-DK-27 revised). Later periods are **projected**: computed on read by the engine, with no row and no task.
+
+| | |
+|---|---|
+| Operation | `WriteIpRenewalPeriod` *(logical name)*: the single BFF endpoint for engine renewal output, used both at first creation and for every later period |
+| Payload | `rightId`; `designItemId` (guid or null, for per-design renewals); `classIds` (guid[], trademark classes renewed; empty = all); `periodNumber` (int: annuity year or renewal term number); `periodKind` (code: `ANNUITY` · `RENEWAL_TERM` · `MAINTENANCE`); `basisDate` (date) + `basisDateKind` (code: `FILING` · `GRANT` · `REGISTRATION` · `IR_DATE` · `EXPIRY`); `dueDate`, `graceEndDate`, `instructionDeadline` (dates); `rightNextRenewalDate` (date); `tasks`: the instruction-deadline task and the due-date task as W1 payloads; stamps |
+| BFF does, in one operation | Writes the `sprk_iprenewal` row (design §9.2 "what" and "when" groups), its two `sprk_event` tasks regarding the right (W1 rules), and `sprk_ipright.sprk_nextrenewaldate`, as one change set (WP-4). The family stamp is set as in W1 |
+| Invariant | At most **one open (not yet recorded) period** per (right, design item). A write for period N+1 while period N is still open is refused (`ip.renewal.openPeriodExists`). A re-send of the same period with the same idempotency key is a no-op. A recalculated date for the open period updates that row (see OQ-8 for supersede vs update) |
+| Engine-only fields | Period, basis date, due date, grace end, instruction deadline and the right's next renewal date. **Users** edit decision, payer, money and pipeline only (FR-21); the BFF refuses a user write to an engine-only field |
+| Scope | The right's annuity provider and the record scope can switch renewal creation off or to "monitor only" (rules engine §14.1, FR-22). The engine applies scope **before** it writes; what "monitor only" writes, if anything, is OQ-6 |
+| No rules here | The IP module validates shape and integrity only. It holds no renewal rules and does not compute any date (FR-21, D-IP-04) |
+
+### 3.4 W4 — The completion Action starts the next period
+
+The chain that turns a recorded renewal into the next period. Every step is either an engine step or a W2/W3 call; the IP module adds no process of its own (§9.1).
+
+1. The current period's renewal task is closed with an outcome (`quick`, `confirm` or `decision` close, rules engine §8.7).
+2. The Task type declares a **completion Action** per outcome (rules engine §6.7), e.g. `TM.RENEWAL` completed → `TM.RENEWAL.FILED`; abandoned → `TM.RENEWAL.LAPSE.INSTRUCTED`. The engine records it. A task closed by its closure group or as not applicable records none, and starts nothing.
+3. On `…FILED`, a `FieldDerivation` advances the right's **current-term expiry** (`dates.expiry`), the asset date. Whether this is an engine write to the right, and through which operation: OQ-3.
+4. The next-period `CycleSchedule` rule fires on that Action type code and computes period N+1 **anchored on the asset date (term expiry), not on the completion date**.
+5. The engine writes period N+1 through **the same W3 operation**. The BFF now accepts it, because period N is recorded (step 1 closed it; what "recorded" means on the renewal row is OQ-5).
+6. **Undo**: reopening the completed task retracts its completion Action, and the engine cancels the period N+1 row and tasks through its normal recalculation path (rules engine §8.8). The IP side of that cancel (state, not delete): OQ-8.
+7. On `…LAPSE.INSTRUCTED` no next period is written. The right moves to `IN_GRACE_PERIOD` or Closed + `LAPSED` through W2, when the office confirms (FR-22).
+
+### 3.5 Writes the engine never makes
+
+- The filing type, IP type, office, family, parent right, links, classes, design items, inventors, ownership or reference numbers. Those belong to this module (the `CreateFamilyMembers` member template names the filing type, but the BFF creates the rows, rules engine §8.6).
+- The lifecycle (derived from the stage).
+- A renewal's decision, payer, money or pipeline fields (user and decision-closure owned).
+- Any delete of an IP row.
+
+Proposed error codes: `ip.contract.versionUnsupported`, `ip.right.notFound`, `ip.stage.invalidForType`, `ip.stage.closedReasonRequired`, `ip.stage.decisionRequired`, `ip.stage.manualValueNewer`, `ip.renewal.openPeriodExists`, `ip.renewal.fieldNotEngineWritable`, `ip.renewal.designItemMismatch`.
+
+---
+
+## 4. Records `CreateFamilyMembers` asks the BFF to create
+
+Unchanged from design §8, §11 and §11.1 and recorded here for completeness. The member template names the filing type per office. The member key is (parent, purpose, office) or (parent, purpose, office + class) at single-class offices. The BFF refuses a member whose filing type is not valid at its office, and the preview shows "cannot create". The BFF creates the rights, links, inventor links and ownership rows, copies fields by purpose key, writes the Decision Record entry, then raises each member's creating Action (§2). The engine never creates IP rows itself.
+
+## 5. Read surfaces this contract does not include
+
+- **Projected later renewal periods** (rules engine §8.8 category 2) are engine output, computed on read. R1 has no IP read surface for them (TASK-INDEX spec gaps). A Console or form view of the projected timeline is a later contract item.
+- **Office status** (the office's own code and text) is not a v1 fact. The office-status → stage mapping is out of R1 scope; rules read `stageCode`.
+
+## 6. Excluded content (ADR-015)
+
+The contract carries **no** title, short title, mark text or name, goods and services text, claim text, abstract, description, product indication, design representation, document content, party names or addresses, and **no inventor facts at all** (inventor personal data is column-secured, NFR-04). `claimsCount` is a number and `claimed` is a boolean on a link; neither carries claim text. Normalised office numbers and the ids above are identifiers. Logs about these payloads carry identifiers, sizes, timings and outcome codes only.
+
+## 7. Versioning and change log
+
+- **Semver.** **MAJOR**: a fact or field is removed, renamed in the payload, retyped or changes meaning; an engine write gains a required field. **MINOR**: an optional fact or field is added, or a new write operation is added. **PATCH**: wording, examples, or a final Dataverse column name that replaces a *(proposed)* one with the same meaning.
+- **Reference data is not the contract.** New filing types, stages, closed reasons, link types or treaty codes ship as a reference release (`referenceRelease`). The engine's static analysis (rules engine §13.3) checks rules against that release.
+- The BFF accepts engine writes for the current MAJOR only and refuses other MAJORs with `ip.contract.versionUnsupported`.
+- Both projects keep this file in their notes. The IP project is the editor. A change is agreed by both sessions before it merges.
+
+| Version | Date | Change | Agreed |
+|---|---|---|---|
+| 1.0.0 | 2026-12-07 | First version, from IP design v0.4.1 §11 / §11.1 and rules engine v0.5.2 (§8.8, D-DK-27 revised: next period only, completion Action, asset-date anchor) | ☐ rules engine session (open) |
+
+**Candidates for 1.1** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
+
+## 8. Open questions (decisions design §11 / §11.1 does not make)
+
+Listed for the owner and the rules engine session. Nothing here is decided by this contract.
+
+| ID | Question | Why it matters | Recommendation (not a decision) | Blocks |
+|---|---|---|---|---|
+| **OQ-1** | **How is the engine called?** Transport for the creating-Action raise, the fact read (single and batch) and the engine writes: an in-process interface in the BFF, ADR-004 jobs, or HTTP endpoints. And the delivery guarantee of the raise (at-most-once or at-least-once, retry or outbox) | Both designs place the engine in the BFF (rules engine §4.3, §16.3), but IP spec FR-21 says "a BFF endpoint". It decides the seam's shape in tasks 062 and 063 | An in-process interface (`IIpFactReader`, `IRulesEngineSeam`), with the raise sent through the existing outbox (ADR-047) after commit, so it is at-least-once with the idempotency key | 061, 062, 063 |
+| **OQ-2** | **Engine caller identity and authorization** for engine writes (W1–W3) and fact reads, in the request path and in background jobs | A security decision (root CLAUDE.md §6). Already an escalation trigger in task 063 | Owner decides; agree with unified-access-control-r2 | 063 |
+| **OQ-3** | **Who writes the right's current-term expiry (`dates.expiry`)** when `…RENEWAL.FILED` is recorded? Rules engine §8.8 has a `FieldDerivation` advance it; IP §11.1 names only the **stage** as an engine-written field. Also: which gate (Auto or Confirm) | W4 step 3 needs a write operation for an asset date on the right; without it the next period has no anchor | Allow-list `dates.expiry` (and `dates.nextRenewal`, already in §11) as engine-writable through a W2-like operation, gate Auto for an office-confirmed renewal, Confirm otherwise | 063 |
+| **OQ-4** | **Action type codes for the creating Action**: one generic code (e.g. `IP.RIGHT.CREATED` / `IP.RIGHT.CONFIRMED`) with `purpose` and `filingTypeCode` as facts, or a code per purpose (e.g. "national phase entered"), and who maps it | The catalog is engine content (rules engine §6.7). Rule matching depends on it | Generic codes plus purpose and filing type, so the IP module needs no catalog knowledge | 062 |
+| **OQ-5** | **What "the current period is recorded" means**, and which task's completion starts the next period. Rules engine design §5.3 says the **pay/abandon decision on the instruction task** does; its §8.8 and its spec FR-07 (commit 18e22f51e4) use the **renewal task** completed (`TM.RENEWAL` quick close → `TM.RENEWAL.FILED`). Also: how the renewal row's pipeline (paid, receipt received, closed) relates to those task closes, and who closes the row | Decides when W3 accepts period N+1 (the one-open-period invariant) and the FR-21 stub test ("a second only after the first is recorded") | The due-date task's *Completed* outcome records `…FILED`; the pay decision only sets the renewal's decision field. The BFF treats the row as recorded when its due-date task is completed | 063, 064 |
+| **OQ-6** | **Provider-managed scope** ("off" / "monitor only", rules engine §14.1, FR-22): where the per-client, per-type and per-right "engine-managed" settings live (design §11 says "with the right and family" but names no columns), and what "monitor only" writes (a row with no tasks, tasks only, or nothing) | Schema for tasks 060 and 064, and the W3 scope check | Settings on the family and right as option columns; "monitor only" writes the row and the due-date task, with no instruction task | 060, 064 |
+| **OQ-7** | **Onboarding (`spaarke-data-onboarding-r1`)**: it proposes an `IRecordInvariant<T>` registry in `Spaarke.Dataverse` and `sprk_importbatch` (plus `source = migration`) on migrated tables. Open: (a) do `sprk_ipright` and `sprk_iprenewal` carry `sprk_importbatch` / source, and should the fact read model expose `importBatchId` / `source` so the docket build can select a batch; (b) how the BFF recognises an import write so it suppresses the creating-Action raise (§2.1); (c) whether the IP invariants behind W2 and W3 (stage validity, one open renewal period) register in that registry, so the docket build's bulk write path (D-DK-22) enforces them too | The docket build writes the next renewal periods and tasks for imported in-force rights in bulk; those must hit the same invariants as W3 | Not designed here (coordinator instruction). Raise it with the onboarding and rules engine sessions | 021, 061–063 |
+| **OQ-8** | **Renewal row on recalculation and undo**: update the open row's dates in place, or supersede it with a new row (rules engine §7.1 "supersede rather than delete")? Which state a cancelled period N+1 row takes after an undo (W4 step 6)? Do the stamp columns of rules engine §7.3 sit on `sprk_iprenewal`? Design §9.2 lists none | Schema task 060 needs the stamp columns and a cancelled or superseded state; the one-open-period invariant must ignore superseded rows | Stamp columns on `sprk_iprenewal`, update in place for date recalculation (with audit), and a `Cancelled` pipeline state for undo | 060, 063 |
+| **OQ-9** | **Stage and closed-reason codes in the engine's static analysis**: rules name stage codes in `FieldDerivation` outcomes. Design §11.1 makes filing types versioned reference data that static analysis checks. The rules engine spec FR-08 (18e22f51e4) checks filing-type, route, kind, subtype and **link-type** codes against the IP reference release, but not **stage** or **closed-reason** codes | A renamed or missing stage code would pass publish | Add stage and closed-reason codes to the same `referenceRelease` check | Engine FR-08 |
+
+## 9. Deviations from the task (003) and notes
+
+- The POML step 7 ("document deviations in `notes/`") is satisfied **here** rather than in a separate notes file: the coordinator limited this run to the POML outputs, the shared pointer note and one TASK-INDEX cell.
+- The task's `<status>` in the POML and `current-task.md` were not updated in this run, for the same reason. The main session updates them on commit.
+- Transport, caller identity and Action type codes are not decided (escalation trigger in the POML). They are OQ-1, OQ-2 and OQ-4 above.
+- No file in `C:\code_files\spaarke-wt-spaarke-rules-engine-r1` was modified by this task, which only read it. At the start its `git status` showed ` M projects/spaarke-rules-engine-r1/current-task.md` (that session's own change). During the task that session committed `18e22f51e4` (its spec.md), and its status is now clean. Its spec FR-07 and FR-08 were read and are reflected in OQ-5 and OQ-9.

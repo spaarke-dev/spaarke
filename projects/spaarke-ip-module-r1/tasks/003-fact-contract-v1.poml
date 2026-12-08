@@ -4,7 +4,7 @@
     <title>Draft IP fact contract v1 for the rules engine (FR-23)</title>
     <phase>0 Prove</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation deliverable with explicit cross-project constraints; creates a new versioned contract file.</rigor-reason>
     <model-tier>opus</model-tier>
