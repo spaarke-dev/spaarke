@@ -84,3 +84,14 @@ These rules change in the Cowork skill text. The `agreement-edit-plan` Action pr
 - The plugin is renamed from `spaarke-nda-mvp` to `spaarke-nda`, giving the new app id `622bf89e-afd3-5a07-bc95-c3dbb235a77c`.
 - The package build marks the plugin NOT UPLOADABLE until the register has a row for it. UAT uses skill folders, so no tenant upload happens now. Any plugin upload gets an R4 row first.
 - `check-copilot-packages.py` runs on every build. Release-candidate and release builds run in product mode.
+
+## Notice 2 (2026-12-08): step 4 and the edit-plan side enum
+
+Both need the owner's go. Each is its own PR, in this order.
+
+**A. Step 4: delete `positions/Spaarke NDA – Mutual v1.2.md`.** #3857 merged (07807aec, 2026-12-08); the key and the BFF pin both name v1.3.
+- In the PR: the file deletion; `StandardKeyFormTests.PATH` in `core/engines/tests/test_playbook_model_language.py` → v1.3; drop the v1.2 entries from the expected dictionaries in `test_release_gates.py:559` and `test_playbook_model_language.py:338`; `practices/nda/sources.md` names v1.3.
+- Not touched: v1.2 strings that do not read the file: the synthetic fixtures in `tests/Spaarke.ArchTests/D7SharedNdaStandardGuardTests.cs` (consolidation), the `sprk_sourcestandard` stamps in `tests/unit/domain/Dataverse/*` (intake), and parser tests using an "Acme NDA – Mutual v1.2" sample.
+- Nothing outside `src/accelerators` reads the file (the BFF reads its own pinned copy).
+
+**B. Widen `edit-plan.schema.json` `review_basis.side`** from the three NDA sides to the ten in `legal-playbook.schema.json` `meta.side` (adds customer, supplier, provider, licensor, licensee, controller, processor), plus a release-gate test that the two enums stay equal. Raised by specialist-legal-agents-contracts-r2 (task 010). It is additive; no consumer outside `src/accelerators`; intake's engine image picks it up at its next build. Until it lands, specialist omits `side` for MSA/DPA/licence/services plans.
