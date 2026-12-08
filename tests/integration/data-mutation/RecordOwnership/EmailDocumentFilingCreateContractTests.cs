@@ -27,14 +27,25 @@ public sealed class EmailDocumentFilingCreateContractTests
 
     private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
 
-    private static EmailFilingMirrorWorld World(int status = AssociationStatusCodes.Resolved)
+    private static EmailFilingMirrorWorld World(int status = AssociationStatusCodes.Resolved, bool filed = true)
     {
         var world = new EmailFilingMirrorWorld();
-        world.EmailCommunication(
-            ("sprk_regardingmatter", MatterRef(OldMatter)),
-            ("sprk_regardingproject", ProjectRef(Project)),
-            ("sprk_regardingrecordid", OldMatter.ToString()),
-            ("sprk_associationstatus", new OptionSetValue(status)));
+
+        // A communication filed to nothing is a TOP of its own filing: the document's decision reads ITS stored Access Permission.
+        // A filed one is decided by its roots, so a value set by hand on it is not read there.
+        if (filed)
+        {
+            world.EmailCommunication(
+                ("sprk_regardingmatter", MatterRef(OldMatter)),
+                ("sprk_regardingproject", ProjectRef(Project)),
+                ("sprk_regardingrecordid", OldMatter.ToString()),
+                ("sprk_associationstatus", new OptionSetValue(status)));
+        }
+        else
+        {
+            world.EmailCommunication(("sprk_associationstatus", new OptionSetValue(status)));
+        }
+
         world.Stamps
             .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
             .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
@@ -59,8 +70,9 @@ public sealed class EmailDocumentFilingCreateContractTests
     [Fact]
     public async Task AccessOnly_AHandRestrictedC_MakesTheStagedDocumentRestricted_WithItsInheritanceRecord_EvenWhenCIsOnlySuggested()
     {
-        var world = World(AssociationStatusCodes.Suggested);
+        var world = World(AssociationStatusCodes.Suggested, filed: false);
         world.Stamps.Set("sprk_communication", CommunicationId, "sprk_accesspermission", new OptionSetValue(Restricted));
+        world.Directory.Update("sprk_communication", CommunicationId, new Dictionary<string, object> { ["sprk_accesspermission"] = new OptionSetValue(Restricted) });
         var staged = UnfiledRow();
         staged["sprk_matter"] = MatterRef(NewMatter); // the user's pick (D3: kept), a Standard record
 

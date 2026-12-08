@@ -334,6 +334,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // field-mapping-server-write-path-r1 task 030b (FR-18): the association, in this one write, never a follow-up update.
         StageDocumentAssociation(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155a: the rest of an email's filing (its sprk_related{type} records), in this same write.
+        StageDocumentRelatedFiling(document, request);
+
         // field-mapping-server-write-path-r1 task 034: an attachment's parent link, in this same write.
         StageDocumentParent(document, request);
 
@@ -431,6 +434,49 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         document[association.Field.LogicalName] =
             new EntityReference(association.Field.TargetEntityLogicalName, association.RecordId);
+    }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedFiling"/> onto the document <see cref="CreateDocumentAsync"/> creates, each as
+    /// <c>[column] = EntityReference(target table, id)</c>, so an email document takes its communication's whole filing in the ONE
+    /// create write (spaarkeai-word-add-in-r1 task 155a). No related filing writes nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentAssociation"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A bind with an empty record id, on a column that is not one of
+    /// <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified target, named twice, or already held by
+    /// <see cref="CreateDocumentRequest.Association"/> (refused before any write).</exception>
+    internal static void StageDocumentRelatedFiling(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedFiling is not { Count: > 0 } binds)
+            return;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Association is { } association)
+            seen.Add(association.Field.LogicalName);
+
+        foreach (var bind in binds)
+        {
+            if (bind.RecordId == Guid.Empty)
+                throw new InvalidOperationException("A document's related filing is created with the id of each record it is filed to (task 155a).");
+
+            if (!EmailDocumentFilingMap.IsRelatedField(bind.Field))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' -> '{bind.Field.TargetEntityLogicalName}' is not a related filing column; "
+                    + "a create's related filing is set through EmailDocumentFilingMap.TryApply (task 155a).");
+            }
+
+            if (!seen.Add(bind.Field.LogicalName))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' is named twice in a document's create (its association or its related filing; task 155a).");
+            }
+
+            document[bind.Field.LogicalName] = new EntityReference(bind.Field.TargetEntityLogicalName, bind.RecordId);
+        }
     }
 
     /// <summary>

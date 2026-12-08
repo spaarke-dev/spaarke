@@ -265,6 +265,23 @@ public sealed partial class EmailDocumentFilingMirror
                 Apply(document, plan);
 
             var documentId = await _appOnly.CreateAsync(document, ct).ConfigureAwait(false);
+            return await AfterCreateAsync(documentId, communicationId, current, plan).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Task 155a: the steps <see cref="CreateAsync"/> runs AFTER its create, as ONE internal method, for a caller that created the
+        /// document itself (the Office save's typed create, which writes <paramref name="plan"/>'s columns in its own one create
+        /// call): the re-filed-meanwhile check / retry entry and the secure sharee mirror for a document created filed; the look at
+        /// C after a create planned while C was not yet confirmed; the "unfiled at create" entry and its Error for a document created
+        /// unfiled. <paramref name="current"/> is C as the plan was decided on (<see cref="PlanAsync"/>'s input) and is required for
+        /// a filed plan. Never throws for any of it: every step logs its own failure.
+        /// </summary>
+        internal async Task<CreateFilingResult> AfterCreateAsync(Guid documentId, Guid communicationId, Entity? current, Plan plan)
+        {
+            ArgumentNullException.ThrowIfNull(plan);
+            if (plan.Outcome == CreateFilingOutcome.Filed)
+                ArgumentNullException.ThrowIfNull(current);
+
             if (plan.Outcome == CreateFilingOutcome.LeftAsBuilt)
             {
                 _logger.LogInformation(
@@ -419,32 +436,57 @@ public sealed partial class EmailDocumentFilingMirror
                 return Plan.Undecided(OwnerRefused);
             }
 
+            var access = await DecideAccessOnlyAsync(staged, communicationId, ct).ConfigureAwait(false);
+            if (!access.IsDecided)
+                return Plan.Undecided(access.ReasonCode!);
+            if (access.Permission is { } level)
+                columns[InheritedAccessPermission.Column] = new OptionSetValue(level);
+            if (access.Record is { } record)
+                columns[AccessInheritance.Column] = record;
+
+            return new Plan(CreateFilingOutcome.Filed, null, columns, owner);
+        }
+
+        /// <summary>The Access Permission of a new document as <see cref="DecideAccessOnlyAsync"/> decided it. Not decided
+        /// (<see cref="IsDecided"/> false, with its <see cref="ReasonCode"/>): nothing may be written, fail closed.</summary>
+        /// <param name="IsDecided">The parents were read and decided; false when they could not be.</param>
+        /// <param name="Permission">The <c>sprk_accesspermission</c> option value the create writes, or <see langword="null"/>
+        /// when it writes none (the row keeps its default, or this environment has no such column).</param>
+        /// <param name="Record">The own-narrowing record (<c>sprk_accessinheritance</c>) written with it, or <see langword="null"/>.</param>
+        /// <param name="ReasonCode"><see cref="AccessUndecided"/> or <see cref="AccessUnreadable"/> when not decided.</param>
+        internal sealed record AccessDecision(bool IsDecided, int? Permission, string? Record, string? ReasonCode);
+
+        /// <summary>
+        /// THE new-document Access Permission decision of <see cref="PlanAsync"/> (condition 4), asked on its own — task 155a, for a
+        /// document whose C is NOT a Resolved email, where the plan carries no columns (<see cref="Plan.NotYetConfirmed"/>) but the
+        /// document's Access Permission is still the most restrictive of what its parents give (owner rule M6: C's stored and
+        /// inherited value, and the record the user picked). Runs <c>CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync</c>
+        /// over <paramref name="staged"/> exactly as the plan does; <paramref name="staged"/> is not changed. Never throws
+        /// (cancellation aside): a fault is not decided (<see cref="AccessUnreadable"/>).
+        /// </summary>
+        internal async Task<AccessDecision> DecideAccessOnlyAsync(Entity staged, Guid communicationId, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(staged);
             try
             {
                 var probed = await _probeColumns(DocumentTable, ct).ConfigureAwait(false);
-                if (probed.Contains(InheritedAccessPermission.Column))
-                {
-                    var own = staged.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-                    var fields = staged.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
-                    var decided = await _decideAccess(DocumentTable, fields!, own, ct)
-                        .ConfigureAwait(false);
-                    if (decided.Target is null)
-                        return Plan.Undecided(AccessUndecided);
-                    if (decided.Write is { } level)
-                        columns[InheritedAccessPermission.Column] = new OptionSetValue(level);
-                    if (decided.Record is { } record)
-                        columns[AccessInheritance.Column] = record;
-                }
+                if (!probed.Contains(InheritedAccessPermission.Column))
+                    return new AccessDecision(true, null, null, null);
+
+                var own = staged.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                var fields = staged.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
+                var decided = await _decideAccess(DocumentTable, fields!, own, ct).ConfigureAwait(false);
+                return decided.Target is null
+                    ? new AccessDecision(false, null, null, AccessUndecided)
+                    : new AccessDecision(true, decided.Write, decided.Record, null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex,
                     "Email-document create: the Access Permission of a document of communication {CommunicationId} could not be "
                     + "decided.", communicationId);
-                return Plan.Undecided(AccessUnreadable);
+                return new AccessDecision(false, null, null, AccessUnreadable);
             }
-
-            return new Plan(CreateFilingOutcome.Filed, null, columns, owner);
         }
 
         /// <summary>
@@ -634,7 +676,7 @@ public sealed partial class EmailDocumentFilingMirror
         }
 
         /// <summary>How <see cref="AddCreateEntryAsync"/> ended.</summary>
-        private enum CreateEntryOutcome
+        internal enum CreateEntryOutcome
         {
             /// <summary>The entry is in C's marker.</summary>
             Marked,
@@ -678,8 +720,10 @@ public sealed partial class EmailDocumentFilingMirror
         /// un-confirm writes none. A marker this mirror cannot read is never overwritten. Never throws: a failure is CRITICAL
         /// (nothing else would name the document) — for <paramref name="raceCheck"/> (the not-confirmed create's one look after the
         /// create, item 1) a fault before the entry was found due is a Warning, as that create owes no entry otherwise.
+        /// Internal since task 155a: the linkers (<c>CrossPathLink</c>, the sweep job) put an UNFILED archive of a Resolved C in the
+        /// retry's hands through this one writer, never a second one.
         /// </summary>
-        private async Task<CreateEntryOutcome> AddCreateEntryAsync(Guid communicationId, Guid documentId, bool raceCheck)
+        internal async Task<CreateEntryOutcome> AddCreateEntryAsync(Guid communicationId, Guid documentId, bool raceCheck)
         {
             Entity? document = null;
             var due = false;
