@@ -24,7 +24,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 002 | Date edge-case golden corpus (38 + extensions) | 0 | ✅ [done] | none | W01a | true | opus / high | STANDARD | testing, unit-test | FR-02, FR-40 | startable |
 | 003 | Migration spike steps 0–3: freeze, normalise, classify, vocabulary | 0 | ✅ [done] | none | W01a | true | sonnet / xhigh | FULL | migration, backend | FR-11, FR-40 | startable |
 | 004 | Migration spike steps 4–7: US blocks, cycles, US signal map, EP/PCT slice | 0 | ✅ [done] | 001, 003 | W02b | true | opus / high | FULL | migration, backend | FR-11, FR-05, FR-29, FR-40 | startable after deps |
-| 005 | Migration spike steps 8–10: gap decisions, coverage, regression, note | 0 | 🔲 [open] | 002, 004 | W03c | true | opus / high | STANDARD | migration | FR-11, FR-40 | owner accepts schema gap decisions (schema v1 gate) |
+| 005 | Migration spike steps 8–10: gap decisions, coverage, regression, note | 0 | ✅ | 002, 004 | W03c | true | opus / high | STANDARD | migration | FR-11, FR-40 | owner accepts schema gap decisions (schema v1 gate) |
 | 006 | Migration spike step 11: Excel report reconciliation | 0 | 🔲 [open] | 003 | blocked | true | sonnet / high | STANDARD | migration | FR-11 | **blocked**: owner supplies Excel report (U-10) |
 | 007 | NodaTime on .NET 10 check | 0 | ✅ [done] | none | W01a | true | sonnet / high | STANDARD | backend, config | FR-02, NFR-11 | startable |
 | 008 | Todo-rules schema fit check | 0 | ✅ [done] | 001 | W02b | true | sonnet / high | MINIMAL | backend | FR-40 | startable after 001 |
@@ -46,10 +46,10 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 105 | Validator | 1 | ✅ [done] | 101, 102 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-01 | startable after deps |
 | 106 | Plan model and derivation trace | 1 | ✅ [done] | 101 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-03, FR-09 | startable after 101 |
 | 107 | Evaluator core, `DeadlineFamily` and task blocks | 1 | ✅ [done] | 011, 104, 105, 106 | W04a | true | opus / high | FULL | backend, unit-test | FR-03–05 | startable after deps |
-| 108 | `Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | U-15 facts on fixtures |
+| 108 | `Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions | 1 | ✅ | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | U-15 facts on fixtures |
 | 109 | `CycleSchedule` | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | startable after 107 |
 | 110 | Static analysis I: structural, code and reference checks | 1 | ✅ [done] | 102, 105 | W04a | true | sonnet / xhigh | FULL | backend, unit-test | FR-06, FR-08 | startable after deps |
-| 111 | Static analysis II: overlap, gap, cycles, field-write conflicts | 1 | 🔲 [open] | 105, 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-08 | startable after deps |
+| 111 | Static analysis II: overlap, gap, cycles, field-write conflicts | 1 | ✅ | 105, 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-08 | startable after deps |
 | 112 | Explanation renderer | 1 | ✅ [done] | 101, 106 | W04a | true | sonnet / high | FULL | backend, unit-test | FR-09 | startable after deps |
 | 113 | Property, metamorphic and mutation test suites | 1 | 🔲 [open] | 107, 109 | W06a | true | opus / high | FULL | testing, unit-test | FR-03, NFR-10 | startable after deps |
 | 114 | Projected timeline and possible next steps (pure) | 1 | 🔲 [open] | 108, 109 | W06a | true | sonnet / xhigh | FULL | backend, unit-test | FR-20, FR-37 | startable after deps |

@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 005">Scope: golden cases and static checks from the migration spike. Add golden cases for G9, G10 instalments, the G11 null case and R4 if 108, 109 and 111 did not; add the notIn-over-null must-fire pair; add a static check that every asset-date anchor has a milestone Action type.</constraint>
     <constraint source="project">Scope: the mutation suite. Mutation is in-memory only and never writes to `content/`.</constraint>
     <constraint source="ADR-029">Scope: `Directory.Packages.props` and the test project. Use FsCheck or CsCheck only if one is already in `Directory.Packages.props`; otherwise STOP and escalate (do not add a test library on your own).</constraint>
     <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
