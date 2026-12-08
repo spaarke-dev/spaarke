@@ -864,7 +864,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             if (RowSupply.IsSupplied(value))
             {
-                row.Attributes[column] = value;
+                row.Attributes[column] = CopyValue(value); // own copy: a registry keeping the reference cannot change a later build (uac-r2 round 2 nit)
             }
         }
     }

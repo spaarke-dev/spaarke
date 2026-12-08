@@ -40,21 +40,30 @@ $script:DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 
 # Task 012's eight landing tables (Setup-OnboardingLandingSchema.ps1 $Targets, design section 6.2 order). A Pester test keeps them equal.
 $script:R1Tables = @('sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_externalidentifier', 'sprk_event', 'sprk_communication', 'sprk_document')
-# Task 011's batch bookkeeping. The job creates these rows itself and sets no owner, so they are owned by the application user: no Assign.
+# Task 011's batch bookkeeping. sprk_importbatch rows are the job's own (no Assign). sprk_processingjob stage runs are owned by the batch
+# approver team (uac-r2 round 2, 2026-12-08), so that table alone also holds Assign at Deep.
 $script:BatchTables = @('sprk_importbatch', 'sprk_processingjob')
+$script:ProcessingJobTable = 'sprk_processingjob'
 # The reference tables R1 rows bind (Q-021-1, uac-r2 ruling). sprk_recordtype_ref is OUT until task 015 derives the regarding pair.
 $script:ReferenceTables = @('sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_ref', 'sprk_organizationtype_ref', 'sprk_contacttype_ref', 'sprk_projecttype_ref')
 $script:IdentityTables = @('systemuser', 'team', 'businessunit')
 $script:OverridePrivilege = 'prvOverrideCreatedOnCreatedBy'
 
-# The reserved business units (NFR-05): the migration user is never placed in one, nor a member of any of their teams. FIXED here, never
-# a parameter (review round 1, F1). The repo knows these units by NAME only, never by a fixed id (each environment creates its own):
-#   - 'Secure Record': the BFF's SecureRecordOwnerTeam.DefaultBusinessUnitName (setting SecureRecord:BusinessUnitName, default this name);
-#   - 'Spaarke Direct Messages': scripts/Set-CustomerOwnerTeams.ps1's -DirectMessageBusinessUnitName default (the BFF setting
-#     DirectMessage:BusinessUnitName has no default and is unset on every environment today);
-#   - 'External Collaborators': the BFF's ExternalCollaboratorPlacement.BusinessUnitName constant.
-# Each must resolve to exactly one unit; none, or two, refuses (fail closed). Known limit: an environment that renamed one is not seen.
-$script:ReservedBusinessUnitNames = @('Secure Record', 'Spaarke Direct Messages', 'External Collaborators')
+# The reserved business units (NFR-05): the migration user is never placed in one, nor a member of any of their teams. Never an operator
+# parameter. Read by Get-OnboardingReservedUnits from the SAME sources provisioning and the BFF use (review round 2, uac-r2):
+#   - Secure Record: config/secure-record-owner-role.json businessUnitName (provisioning's SecureRecordOwnerRoleSet.Embedded; the BFF's
+#     SecureRecord:BusinessUnitName defaults to the same name and no stamp template sets it);
+#   - External Collaborators: config/external-collaborator-role.json businessUnit.name (= the BFF's ExternalCollaboratorPlacement constant);
+#   - Direct Messages: provisioning's CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName (the BFF's DirectMessageOwnerTeam has
+#     NO fallback: unset DirectMessage:BusinessUnitName means "not configured"); no config file carries the name;
+#   - Spaarke Ontology Writer: provisioning's SecureRecordSetupProcedure.OntologyWriterBusinessUnitName (CustomerBusinessUnitIntake also
+#     reserves it). Not required: provisioning creates it only where task 267 runs, and DEV has none.
+# Pester pins the two constants to their C# sources. A renamed reserved unit must be renamed in config too, or the script refuses.
+$script:DirectMessageBusinessUnitName = 'Spaarke Direct Messages'
+$script:OntologyWriterBusinessUnitName = 'Spaarke Ontology Writer'
+# Rows read per reserved-name lookup (provisioning's DataverseWebApiAppUserCreator.ReservedLookupCap); reaching it refuses.
+$script:ReservedLookupCap = 50
+$script:ConfigRoot = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'config'
 
 # Privileges Dataverse puts on every new role (the same list scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 tolerates). The plan
 # never asks for them; a role holding them is not out of plan.
@@ -70,6 +79,7 @@ function Get-OnboardingMigrationRoleRules {
     foreach ($t in $script:BatchTables) {
         $rules[$t] = [ordered]@{ Create = 'Deep'; Read = 'Deep'; Write = 'Deep'; Append = 'Deep'; AppendTo = 'Deep' }
     }
+    $rules[$script:ProcessingJobTable]['Assign'] = 'Deep'
     foreach ($t in $script:ReferenceTables) { $rules[$t] = [ordered]@{ Read = 'Global'; AppendTo = 'Global' } }
     $rules['systemuser'] = [ordered]@{ Read = 'Deep' }
     $rules['team'] = [ordered]@{ Read = 'Global' }
@@ -87,7 +97,9 @@ function Get-OnboardingMigrationRoleConstants {
         ReferenceTables  = $script:ReferenceTables
         IdentityTables   = $script:IdentityTables
         PlatformDefaults = $script:PlatformDefaults
-        ReservedBusinessUnitNames = $script:ReservedBusinessUnitNames
+        DirectMessageBusinessUnitName = $script:DirectMessageBusinessUnitName
+        OntologyWriterBusinessUnitName = $script:OntologyWriterBusinessUnitName
+        ReservedLookupCap = $script:ReservedLookupCap
     }
 }
 
@@ -161,6 +173,7 @@ function Get-PrivilegeReason([string]$Table, [string]$Verb) {
             'Read' { return 'the job reads its batch and stage runs' }
             'Write' { return 'the job writes its stage statuses, counts, hashes and run metrics (task 011 writer split)' }
             'Append' { return 'the row sets its lookups (stage run -> batch)' }
+            'Assign' { return 'a stage run is owned by the batch approver team (uac-r2 round 2), not by the application user' }
             'AppendTo' { return 'R1 rows and stage runs point at the batch (sprk_importbatch lookup)' }
         }
     }
@@ -314,9 +327,11 @@ function Get-DefaultTeamReadGaps {
 }
 
 <#
-    Review round 1 (K): a row assigned to the default team can be deleted or shared by every member of it at the depth its roles hold.
-    REPORTED, never refused (a question for uac-r2). $SuffixByTable: R1 table -> its privilege-name suffix (SchemaName). $Held: objects
-    { Name; Depth; Role } for every privilege any role of the default team holds. Returns one line per Delete or Share on an R1 table.
+    Review round 2 (uac-r2): the Delete or Share the default team's roles pass to EVERY member of the unit. A team role reaches its members
+    only when its member privilege inheritance (role.isinherited) is 1, "Direct User (Basic) access level and Team privileges"; 0, "Team
+    privileges only", does not. Anything else (unset, unreadable) counts as inheriting (fail closed). Every depth counts. REFUSED by the
+    caller. $SuffixByTable: table -> privilege-name suffix (the R1 tables and sprk_processingjob). $Held: objects { Name; Depth; Role;
+    IsInherited } for every privilege any role of the default team holds. Returns one line per inherited Delete or Share.
 #>
 function Get-DefaultTeamInheritedRights {
     param(
@@ -327,7 +342,9 @@ function Get-DefaultTeamInheritedRights {
     foreach ($t in $SuffixByTable.Keys) {
         foreach ($verb in 'Delete', 'Share') {
             $want = "prv$verb$($SuffixByTable[$t])"
-            foreach ($h in @($Held | Where-Object { [string]$_.Name -ceq $want })) { $found += "$verb on $t ($want, $($h.Depth), role '$($h.Role)')" }
+            foreach ($h in @($Held | Where-Object { [string]$_.Name -ceq $want -and [string]$_.IsInherited -ne '0' })) {
+                $found += "$verb on $t ($want, $($h.Depth)) through role '$($h.Role)' (member inheritance $(if ([string]$h.IsInherited -eq '1') { 'on' } else { "unreadable '$($h.IsInherited)', counted as on" }))"
+            }
         }
     }
     return $found
@@ -394,36 +411,64 @@ function Get-ODataLiteral([string]$Value) { return [Uri]::EscapeDataString($Valu
 # ---------------------------------------------------------------------------------------------------------------
 
 <#
-    The customer's business unit (H10's rule): exactly one unit of that name, a direct child of the root, not the root, and none of the
-    reserved units ($script:ReservedBusinessUnitNames, fixed; compared by id, never by name: Dataverse's name eq ignores case and accents).
-    Each reserved unit must resolve to exactly one unit first: none or two refuses (onboarding.user.reserved_unit_missing / _ambiguous),
-    so a missing or duplicated reserved unit can never let the target through.
+    Review round 2 (uac-r2): the reserved units, from the same sources provisioning and the BFF use (see the constants). Returns objects
+    { Name; Required; Source }. A config file that is missing, unreadable or carries a blank name refuses (onboarding.user.reserved_config).
+    -ConfigRoot exists for the tests; the scripts never pass it (it is not an operator input).
+#>
+function Get-OnboardingReservedUnits {
+    param([string]$ConfigRoot = $script:ConfigRoot)
+    $read = {
+        param($file, $pick)
+        $path = Join-Path $ConfigRoot $file
+        try { $json = Get-Content -Raw -LiteralPath $path -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw (New-OnboardingRefusal 'onboarding.user.reserved_config' "$path cannot be read ($($_.Exception.Message)): the reserved units cannot be named. Nothing was read or written.") }
+        $name = [string](& $pick $json)
+        if ([string]::IsNullOrWhiteSpace($name)) { throw (New-OnboardingRefusal 'onboarding.user.reserved_config' "$path names no business unit. Nothing was read or written.") }
+        return $name.Trim()
+    }
+    return @(
+        [pscustomobject]@{ Name = (& $read 'secure-record-owner-role.json' { param($j) $j.businessUnitName }); Required = $true; Source = 'config/secure-record-owner-role.json businessUnitName' }
+        [pscustomobject]@{ Name = $script:DirectMessageBusinessUnitName; Required = $true; Source = 'CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName' }
+        [pscustomobject]@{ Name = (& $read 'external-collaborator-role.json' { param($j) $j.businessUnit.name }); Required = $true; Source = 'config/external-collaborator-role.json businessUnit.name' }
+        [pscustomobject]@{ Name = $script:OntologyWriterBusinessUnitName; Required = $false; Source = 'SecureRecordSetupProcedure.OntologyWriterBusinessUnitName' }
+    )
+}
+
+<#
+    The customer's business unit, as provisioning decides it (DataverseWebApiAppUserCreator.EnsureCustomerBusinessUnitAsync): exactly one
+    unit of that name, a direct child of the root, not the root, and not a reserved unit. The reserved NAMES are resolved in Dataverse and
+    the IDS compared, never names in code: Dataverse's name eq ignores case and accents, so EVERY unit answering a reserved name is
+    reserved (several can, in exactly the collision case). Each reserved read is capped; reaching the cap refuses. A required reserved
+    name that answers nothing refuses as missing: a renamed reserved unit must be renamed in config too, or the script refuses.
 #>
 function Resolve-OnboardingBusinessUnit {
-    param([Parameter(Mandatory)][string]$Name)
+    param([Parameter(Mandatory)][string]$Name, [object[]]$ReservedUnits = (Get-OnboardingReservedUnits))
     $roots = Get-DvValues 'businessunits?$filter=_parentbusinessunitid_value eq null&$select=businessunitid&$top=2'
     if ($roots.Count -ne 1) { throw (New-OnboardingRefusal 'onboarding.user.business_unit' "The environment reports $($roots.Count) root business units (expected one).") }
     $rootId = ConvertTo-Lower $roots[0].businessunitid
-    $reserved = [ordered]@{}
-    foreach ($rn in $script:ReservedBusinessUnitNames) {
-        $rows = Get-DvValues "businessunits?`$filter=name eq '$(Get-ODataLiteral $rn)'&`$select=businessunitid,name&`$top=2"
-        if ($rows.Count -eq 0) {
-            throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_missing' "No business unit is named '$rn' (a reserved unit, NFR-05): the target cannot be proven not to be it. Nothing was written.")
-        }
-        if ($rows.Count -gt 1) {
-            throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_ambiguous' "$($rows.Count) business units answer the reserved name '$rn' (expected exactly one): the reserved unit cannot be told apart. Nothing was written.")
-        }
-        $rid = ConvertTo-Lower $rows[0].businessunitid
-        if (-not $rid) { throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_missing' "The business unit named '$rn' has no id. Nothing was written.") }
-        $reserved[$rn] = $rid
-    }
     $named = Get-DvValues "businessunits?`$filter=name eq '$(Get-ODataLiteral $Name)'&`$select=businessunitid,name,_parentbusinessunitid_value&`$top=2"
     if ($named.Count -ne 1) { throw (New-OnboardingRefusal 'onboarding.user.business_unit' "$($named.Count) business units answer the name '$Name' (expected exactly one).") }
     $id = ConvertTo-Lower $named[0].businessunitid
-    foreach ($rn in $reserved.Keys) {
-        if ($reserved[$rn] -eq $id) {
-            throw (New-OnboardingRefusal 'onboarding.user.business_unit_reserved' "'$Name' ($id) is the reserved unit '$rn'; the migration user is never placed there (NFR-05).")
+    $reservedIds = [System.Collections.Generic.List[string]]::new()
+    $absent = @()
+    foreach ($ru in $ReservedUnits) {
+        $rows = Get-DvValues "businessunits?`$filter=name eq '$(Get-ODataLiteral $ru.Name)'&`$select=businessunitid&`$top=$($script:ReservedLookupCap)"
+        if ($rows.Count -ge $script:ReservedLookupCap) {
+            throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_cap' "$($rows.Count) or more business units answer the reserved name '$($ru.Name)': the target cannot be decided. Nothing was written.")
         }
+        if ($rows.Count -eq 0) {
+            if ($ru.Required) {
+                throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_missing' "No business unit answers the reserved name '$($ru.Name)' ($($ru.Source)). A renamed reserved unit must be renamed in config too, or the script refuses. Nothing was written.")
+            }
+            $absent += $ru.Name
+            continue
+        }
+        $ids = @($rows | ForEach-Object { ConvertTo-Lower $_.businessunitid })
+        if (@($ids | Where-Object { -not $_ }).Count) { throw (New-OnboardingRefusal 'onboarding.user.reserved_unit_missing' "A business unit answering '$($ru.Name)' has no id. Nothing was written.") }
+        if ($ids -contains $id) {
+            throw (New-OnboardingRefusal 'onboarding.user.business_unit_reserved' "'$Name' ($id) answers the reserved name '$($ru.Name)'; the migration user is never placed there (NFR-05).")
+        }
+        foreach ($x in $ids) { $reservedIds.Add($x) }
     }
     if ($id -eq $rootId) {
         throw (New-OnboardingRefusal 'onboarding.user.business_unit_root' "'$Name' ($id) is the root business unit; the application user goes in the customer's main unit (H10).")
@@ -431,7 +476,7 @@ function Resolve-OnboardingBusinessUnit {
     if ((ConvertTo-Lower $named[0]._parentbusinessunitid_value) -ne $rootId) {
         throw (New-OnboardingRefusal 'onboarding.user.business_unit' "'$Name' ($id) is not a direct child of the root; the application user goes in the customer's main unit (H10).")
     }
-    return [pscustomobject]@{ Id = $id; Name = [string]$named[0].name; RootId = $rootId; ReservedIds = @($reserved.Values) }
+    return [pscustomobject]@{ Id = $id; Name = [string]$named[0].name; RootId = $rootId; ReservedIds = @($reservedIds); AbsentOptional = $absent }
 }
 
 function Get-OnboardingAppUser([Parameter(Mandatory)][string]$ClientId) {
@@ -466,9 +511,32 @@ function Get-OnboardingUserRoles([Parameter(Mandatory)][string]$UserId) {
     return $m
 }
 
+# The privilege-name suffix of a table read from the environment, or $null when the table is not there.
+function Get-OnboardingTableSuffix([Parameter(Mandatory)][string]$Table) {
+    $e = Get-DvValues "EntityDefinitions?`$filter=LogicalName eq '$Table'&`$select=LogicalName,SchemaName"
+    if ($e.Count -ne 1) { return $null }
+    return Get-PrivilegeSuffix $Table ([string]$e[0].SchemaName)
+}
+
+# Every privilege the team's roles hold: objects { Name; Depth; Role; IsInherited }.
+function Get-OnboardingTeamPrivileges([Parameter(Mandatory)][string]$TeamId) {
+    $out = [System.Collections.Generic.List[object]]::new()
+    $roles = @()
+    foreach ($r in (Get-DvValues "teams($TeamId)/teamroles_association?`$select=roleid,name,isinherited")) {
+        $roles += [string]$r.name
+        $rp = Invoke-OnboardingDv -Path "RetrieveRolePrivilegesRole(RoleId=$($r.roleid))"
+        foreach ($p in @($rp.RolePrivileges)) {
+            $out.Add([pscustomobject]@{ Name = [string]$p.PrivilegeName; Depth = [string]$p.Depth; Role = [string]$r.name; IsInherited = $r.isinherited })
+        }
+    }
+    return [pscustomobject]@{ Roles = $roles; Privileges = $out.ToArray() }
+}
+
 <#
-    The default-team Read preflight, live: the unit's default team, its roles, each role's privileges; then Get-DefaultTeamReadGaps.
-    Returns the R1 tables whose Read no role of the default team holds. A table missing from the environment is a gap (fail closed).
+    The default-team preflight, live: the unit's default team, its roles, each role's privileges. Gaps: the R1 tables whose Read no role
+    of the default team holds (a table missing from the environment is a gap: fail closed). InheritedRights (round 2): the Delete or Share
+    on an R1 table or sprk_processingjob that a role with member inheritance passes to every member (Get-DefaultTeamInheritedRights);
+    sprk_processingjob missing from the environment is a finding too (cannot be checked).
 #>
 function Test-OnboardingDefaultTeamRead {
     param([Parameter(Mandatory)][string]$BusinessUnitId, [string[]]$R1Tables = $script:R1Tables)
@@ -476,27 +544,51 @@ function Test-OnboardingDefaultTeamRead {
     $suffixes = [ordered]@{}
     $missing = @()
     foreach ($t in $R1Tables) {
-        $e = Get-DvValues "EntityDefinitions?`$filter=LogicalName eq '$t'&`$select=LogicalName,SchemaName"
-        if ($e.Count -ne 1) { $missing += $t; continue }
-        $suffixes[$t] = Get-PrivilegeSuffix $t ([string]$e[0].SchemaName)
-        $names[$t] = "prvRead$($suffixes[$t])"
+        $sfx = Get-OnboardingTableSuffix $t
+        if (-not $sfx) { $missing += $t; continue }
+        $suffixes[$t] = $sfx
+        $names[$t] = "prvRead$sfx"
     }
+    $inheritedMissing = @()
+    $pj = Get-OnboardingTableSuffix $script:ProcessingJobTable
+    if ($pj) { $suffixes[$script:ProcessingJobTable] = $pj } else { $inheritedMissing += "$($script:ProcessingJobTable) is not in the environment, so its Delete and Share cannot be checked" }
     $teams = Get-DvValues "teams?`$filter=isdefault eq true and _businessunitid_value eq $BusinessUnitId&`$select=teamid,name"
     if ($teams.Count -ne 1) { throw (New-OnboardingRefusal 'onboarding.user.default_team' "Business unit $BusinessUnitId has $($teams.Count) default teams (expected one).") }
-    $held = [System.Collections.Generic.List[string]]::new()
-    $detail = [System.Collections.Generic.List[object]]::new()
-    $roleNames = @()
-    foreach ($r in (Get-DvValues "teams($($teams[0].teamid))/teamroles_association?`$select=roleid,name")) {
-        $roleNames += [string]$r.name
-        $rp = Invoke-OnboardingDv -Path "RetrieveRolePrivilegesRole(RoleId=$($r.roleid))"
-        foreach ($p in @($rp.RolePrivileges)) {
-            $held.Add([string]$p.PrivilegeName)
-            $detail.Add([pscustomobject]@{ Name = [string]$p.PrivilegeName; Depth = [string]$p.Depth; Role = [string]$r.name })
-        }
+    $tp = Get-OnboardingTeamPrivileges (ConvertTo-Lower $teams[0].teamid)
+    $gaps = @(Get-DefaultTeamReadGaps -ReadPrivilegeNames $names -HeldPrivilegeNames @($tp.Privileges | ForEach-Object { $_.Name })) + $missing
+    $inherited = @(Get-DefaultTeamInheritedRights -SuffixByTable $suffixes -Held @($tp.Privileges)) + $inheritedMissing
+    return [pscustomobject]@{ Team = [string]$teams[0].name; TeamId = ConvertTo-Lower $teams[0].teamid; Roles = $tp.Roles; Gaps = $gaps; InheritedRights = $inherited }
+}
+
+<#
+    Review round 2 (uac-r2): the batch approver team owns the stage runs (sprk_processingjob), and Dataverse requires an assignee to hold
+    Read on the table. The team is found as the BFF finds it (ConfiguredOwnerTeam, settings OnboardingAdmin:BatchApproverTeamId, or
+    BatchApproverTeamName + BatchApproverBusinessUnitId): an Owner team (teamtype 0), never a default team, by id (plus the name and unit
+    when given) or by name inside the unit; top 2, none or two refuse. Then any of its roles must hold prvRead on sprk_processingjob (any
+    depth; a team's own privileges, so member inheritance does not matter). Throws a coded refusal; returns { TeamId; Name; Roles }.
+#>
+function Test-OnboardingApproverTeamRead {
+    param([string]$TeamId, [string]$TeamName, [string]$BusinessUnitId)
+    $set = 'OnboardingAdmin:BatchApproverTeamId, or OnboardingAdmin:BatchApproverTeamName with OnboardingAdmin:BatchApproverBusinessUnitId'
+    if (-not $TeamId -and -not ($TeamName -and $BusinessUnitId)) {
+        throw (New-OnboardingRefusal 'onboarding.user.approver_team_unset' "The batch approver team is not named: pass the BFF's $set. Stage runs are assigned to it.")
     }
-    $gaps = @(Get-DefaultTeamReadGaps -ReadPrivilegeNames $names -HeldPrivilegeNames @($held)) + $missing
-    $inherited = @(Get-DefaultTeamInheritedRights -SuffixByTable $suffixes -Held @($detail))
-    return [pscustomobject]@{ Team = [string]$teams[0].name; TeamId = ConvertTo-Lower $teams[0].teamid; Roles = $roleNames; Gaps = $gaps; InheritedRights = $inherited }
+    $clauses = @('teamtype eq 0', 'isdefault eq false')
+    if ($TeamId) { $clauses += "teamid eq $(Assert-Guid $TeamId 'ApproverTeamId (OnboardingAdmin:BatchApproverTeamId)')" }
+    if ($TeamName) { $clauses += "name eq '$(Get-ODataLiteral $TeamName.Trim())'" }
+    if ($BusinessUnitId) { $clauses += "_businessunitid_value eq $(Assert-Guid $BusinessUnitId 'ApproverBusinessUnitId (OnboardingAdmin:BatchApproverBusinessUnitId)')" }
+    $found = Get-DvValues "teams?`$filter=$($clauses -join ' and ')&`$select=teamid,name,_businessunitid_value&`$top=2"
+    $label = if ($TeamId) { "id $TeamId" } else { "'$TeamName' in unit $BusinessUnitId" }
+    if ($found.Count -eq 0) { throw (New-OnboardingRefusal 'onboarding.user.approver_team_not_found' "No Owner team that is not a default team matches the batch approver team ($label).") }
+    if ($found.Count -gt 1) { throw (New-OnboardingRefusal 'onboarding.user.approver_team_ambiguous' "$($found.Count) teams match the batch approver team ($label); expected exactly one.") }
+    $tid = ConvertTo-Lower $found[0].teamid
+    $sfx = Get-OnboardingTableSuffix $script:ProcessingJobTable
+    if (-not $sfx) { throw (New-OnboardingRefusal 'onboarding.user.approver_team_read' "$($script:ProcessingJobTable) is not in the environment: the approver team's Read on it cannot be checked.") }
+    $tp = Get-OnboardingTeamPrivileges $tid
+    if (@($tp.Privileges | Where-Object { $_.Name -ceq "prvRead$sfx" }).Count -eq 0) {
+        throw (New-OnboardingRefusal 'onboarding.user.approver_team_read' "The batch approver team '$($found[0].name)' ($tid; roles: $($tp.Roles -join ', ')) holds no prvRead${sfx}: Dataverse refuses a stage run assigned to it.")
+    }
+    return [pscustomobject]@{ TeamId = $tid; Name = [string]$found[0].name; Roles = $tp.Roles }
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -513,7 +605,11 @@ function Invoke-OnboardingMigrationUser {
         [Parameter(Mandatory)][string]$ClientId,
         [Parameter(Mandatory)][string]$ObjectId,
         [Parameter(Mandatory)][string]$BusinessUnitName,
-        [string]$EnvironmentUrl = $script:DevUrl
+        [string]$EnvironmentUrl = $script:DevUrl,
+        # The BFF's OnboardingAdmin:BatchApproverTeamId, or BatchApproverTeamName + BatchApproverBusinessUnitId (round 2; not -Remove).
+        [string]$ApproverTeamId,
+        [string]$ApproverTeamName,
+        [string]$ApproverBusinessUnitId
     )
     $clientId = Assert-Guid $ClientId 'ClientId (onboardingJobIdentityClientId)'
     $objectId = Assert-Guid $ObjectId 'ObjectId (onboardingJobIdentityObjectId)'
@@ -559,7 +655,7 @@ function Invoke-OnboardingMigrationUser {
 
     # DryRun / Apply / Verify: the unit, the role copy, the default-team preflight, the user, the role association.
     $bu = Resolve-OnboardingBusinessUnit -Name $BusinessUnitName
-    $lines.Add("business unit '$($bu.Name)' $($bu.Id) (child of the root $($bu.RootId); reserved unit(s) $($bu.ReservedIds -join ', '))")
+    $lines.Add("business unit '$($bu.Name)' $($bu.Id) (child of the root $($bu.RootId); reserved unit(s) $($bu.ReservedIds -join ', ')$(if ($bu.AbsentOptional.Count) { "; not in this environment: $($bu.AbsentOptional -join ', ')" }))")
     $copy = Get-OnboardingRoleCopy $bu.Id
     if (-not $copy) {
         if ($Mode -eq 'DryRun') { $lines.Add("role '$($script:RoleName)' ($($script:RoleId)) does not exist yet: run Deploy-OnboardingMigrationRole.ps1 -Apply first") }
@@ -570,9 +666,25 @@ function Invoke-OnboardingMigrationUser {
     if ($pre.Gaps.Count) {
         & $refuse 'onboarding.user.default_team_read' "the default team '$($pre.Team)' (roles: $($pre.Roles -join ', ')) holds no Read on $($pre.Gaps -join ', '): rows assigned to it would fail, so no batch may load"
     } else { $lines.Add("preflight: the default team '$($pre.Team)' holds Read on every R1 table (roles: $($pre.Roles -join ', '))") }
-    # Reported, never refused or a gap (review round 1, K; question for uac-r2): rights every member of the default team inherits on a
-    # row assigned to it.
-    foreach ($ir in $pre.InheritedRights) { $lines.Add("REPORT (not refused, question for uac-r2): the default team '$($pre.Team)' holds $ir; every member can use it on rows assigned to the team") }
+    # Review round 2 (uac-r2): a Delete or Share on an R1 table or sprk_processingjob that a default-team role passes to every member of
+    # the unit (member inheritance on) is REFUSED at every depth; under -Verify each one is a gap naming the role and the privilege. If
+    # this fires on a real stamp it is an owner escalation, never a reason to weaken the check.
+    if ($pre.InheritedRights.Count) {
+        $why = "every member of the unit could delete or share rows assigned to the team"
+        if ($verify) { foreach ($ir in $pre.InheritedRights) { $gaps.Add("onboarding.user.default_team_inherited_rights: the default team '$($pre.Team)' passes $ir; $why") } }
+        else { & $refuse 'onboarding.user.default_team_inherited_rights' "the default team '$($pre.Team)' passes $($pre.InheritedRights -join '; '); $why. Owner escalation" }
+    } else { $lines.Add("preflight: no default-team role passes Delete or Share on an R1 table or $($script:ProcessingJobTable) to the unit's members") }
+
+    # Review round 2 (uac-r2): the batch approver team owns the stage runs, so it must hold Read on sprk_processingjob.
+    try {
+        $ap = Test-OnboardingApproverTeamRead -TeamId $ApproverTeamId -TeamName $ApproverTeamName -BusinessUnitId $ApproverBusinessUnitId
+        $lines.Add("preflight: the batch approver team '$($ap.Name)' $($ap.TeamId) holds Read on $($script:ProcessingJobTable) (roles: $($ap.Roles -join ', '))")
+    }
+    catch {
+        $code = Get-OnboardingRefusalCode $_
+        if (-not $code) { throw }
+        & $refuse $code ($_.Exception.Message -replace "^$([regex]::Escape($code)): ", '')
+    }
 
     if (-not $user) {
         if ($verify) { $gaps.Add("no application user carries applicationid $clientId") }
@@ -640,6 +752,6 @@ Export-ModuleMember -Function @(
     'Assert-OnboardingEnvironmentGuard', 'New-OnboardingMigrationRolePlan', 'Assert-OnboardingMigrationRolePlan', 'Get-PrivilegeSuffix',
     'Compare-OnboardingRolePrivileges', 'Get-DefaultTeamReadGaps', 'Get-DefaultTeamInheritedRights', 'Get-OnboardingRoleHolderGaps',
     'Set-OnboardingDvTransport', 'Invoke-OnboardingDv',
-    'Resolve-OnboardingBusinessUnit', 'Get-OnboardingAppUser', 'Get-OnboardingRoleCopy', 'Get-OnboardingUserRoles',
+    'Get-OnboardingReservedUnits', 'Test-OnboardingApproverTeamRead', 'Resolve-OnboardingBusinessUnit', 'Get-OnboardingAppUser', 'Get-OnboardingRoleCopy', 'Get-OnboardingUserRoles',
     'Test-OnboardingDefaultTeamRead', 'Invoke-OnboardingMigrationUser'
 )

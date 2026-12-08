@@ -14,7 +14,8 @@
 
     The plan (uac-r2 ruling 2026-12-08; every row and reason in projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md):
       the 8 R1 tables              Create, Read, Write, Append, AppendTo, Assign   Deep
-      sprk_importbatch, sprk_processingjob   Create, Read, Write, Append, AppendTo  Deep (no Assign: the job's own rows)
+      sprk_importbatch             Create, Read, Write, Append, AppendTo          Deep (no Assign: the job's own rows)
+      sprk_processingjob           Create, Read, Write, Append, AppendTo, Assign  Deep (Assign: stage runs owned by the approver team)
       6 _ref tables R1 rows bind   Read, AppendTo                                 Global (sprk_recordtype_ref out until task 015)
       systemuser                   Read                                           Deep (no AppendTo until task 035)
       team, businessunit           Read                                           Global

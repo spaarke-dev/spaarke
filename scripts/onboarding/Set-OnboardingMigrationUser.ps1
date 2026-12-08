@@ -16,11 +16,17 @@
 
     Rules (uac-r2 rulings 2026-12-08; H10's DataverseWebApiAppUserCreator):
       - The user goes in the customer's MAIN business unit: exactly one unit of -BusinessUnitName, a direct child of the root, never the
-        root and never a reserved unit. On DEV that is "Spaarke Business Unit 1". The reserved units are FIXED in the module (no
-        parameter): 'Secure Record', 'Spaarke Direct Messages', 'External Collaborators'; each must resolve to exactly one unit (none
-        or two refuses) and the target is compared with them by id.
+        root and never a reserved unit. On DEV that is "Spaarke Business Unit 1". As provisioning decides it (H10's
+        EnsureCustomerBusinessUnitAsync): the reserved NAMES are resolved in Dataverse and the IDS compared; every unit answering a
+        reserved name is reserved (capped read of 50; reaching it refuses). The names are not parameters: config/
+        secure-record-owner-role.json (Secure Record), config/external-collaborator-role.json (External Collaborators), provisioning's
+        'Spaarke Direct Messages' and 'Spaarke Ontology Writer' (the last may be absent). A required name that answers nothing refuses.
+        LIMIT: a renamed reserved unit must be renamed in config too, or the script refuses.
       - The user is in no team but the target unit's default team (a reserved-unit team or any other team refuses; -Verify: a gap).
-      - The preflight REPORTS (never refuses) Delete or Share on an R1 table held by the default team's roles.
+      - The default team passes no Delete or Share on an R1 table or sprk_processingjob to its members (a role with member inheritance
+        "Direct User (Basic) access level and Team privileges"), at any depth: refused; -Verify: a gap per role and privilege.
+      - The batch approver team (the BFF's OnboardingAdmin:BatchApproverTeamId, or BatchApproverTeamName + BatchApproverBusinessUnitId;
+        pass the same values) is one Owner team, not a default team, and holds Read on sprk_processingjob (it owns the stage runs).
       - An existing user in another unit is never moved (a move strips every role): exit 2.
       - auth-v4 section 10.4: the row's azureactivedirectoryobjectid is the identity's OBJECT (principal) id, written in the same POST as
         applicationid (the CLIENT id). An existing row whose object id differs is refused, never rewritten. Pass both task 018 outputs:
@@ -34,9 +40,9 @@
     is read or stored.
 
 .EXAMPLE
-    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <onboardingJobIdentityClientId> -ObjectId <onboardingJobIdentityObjectId>
-    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Apply      # owner OK first (task 022)
-    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Verify
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <onboardingJobIdentityClientId> -ObjectId <onboardingJobIdentityObjectId> -ApproverTeamId <OnboardingAdmin:BatchApproverTeamId>
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -ApproverTeamId <id> -Apply      # owner OK first (task 022)
+    pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -ApproverTeamId <id> -Verify
     pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id> -Remove     # after the final batch is Released
 
 .NOTES
@@ -53,6 +59,10 @@ param(
     [Parameter(Mandatory)][string]$ClientId,
     [Parameter(Mandatory)][string]$ObjectId,
     [string]$BusinessUnitName,
+    # The BFF settings OnboardingAdmin:BatchApproverTeamId, or BatchApproverTeamName + BatchApproverBusinessUnitId, with the same values.
+    [string]$ApproverTeamId,
+    [string]$ApproverTeamName,
+    [string]$ApproverBusinessUnitId,
     [switch]$Apply,
     [switch]$Verify,
     [switch]$Remove
@@ -87,7 +97,7 @@ Write-Host "Client id: $ClientId   Object id: $ObjectId"
 Write-Host ""
 
 try {
-    $r = Invoke-OnboardingMigrationUser -Mode $Mode -ClientId $ClientId -ObjectId $ObjectId -BusinessUnitName $BusinessUnitName -EnvironmentUrl $EnvironmentUrl
+    $r = Invoke-OnboardingMigrationUser -Mode $Mode -ClientId $ClientId -ObjectId $ObjectId -BusinessUnitName $BusinessUnitName -ApproverTeamId $ApproverTeamId -ApproverTeamName $ApproverTeamName -ApproverBusinessUnitId $ApproverBusinessUnitId -EnvironmentUrl $EnvironmentUrl
 }
 catch {
     if (Get-OnboardingRefusalCode $_) {
