@@ -59,3 +59,11 @@ The task allows only the table to change in ADR-021, so acceptance criterion 6 (
 Found in passing: `UIC/theme/brand.ts` exports `spaarkeLight` and `spaarkeDark` (barrel `theme/index.ts`); no source file imports them (one built Console bundle carries them). Unused under D4. Not removed here (code change; owner's call).
 
 Quality gates: documentation only, so no code-review run (task-execute Step 9.5 skip rule). The ADR-021 edits are table-only, as the task allows; the out-of-table conflict is the escalation above.
+
+## Resolution (owner, 2026-12-08: "Yes, amend ADR-021")
+
+Path B taken. `docs/adr/ADR-021-fluent-ui-design-system.md` revision 1.4: the Code Page packaging sample resolves with `resolveCodePageTheme()`; "Spaarke Theme Definitions" now says the app themes are stock Fluent, the brand ramp in `UIC/theme/brand.ts` is not an app theme, and "Theme Usage" uses `useTheme()`; header and revision history updated (the header-only 1.3 entry kept as a history row). Concise ADR-021 "Last Updated" set. Criterion 6 now met: no OS, navbar or URL resolution input left in the six documents. Task 051 closed.
+
+Still open for the owner (outside the task): the 8 documents listed under "Outside the six", and the unused `spaarkeLight` / `spaarkeDark` exports.
+
+rework: none task 051

@@ -7,13 +7,11 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3` (not pushed; master merged in at 9599d6887d). |
-| **Task** | 051 — One theme rule statement; align patterns, ADR-021 table and docs (`tasks/051-theme-rules-and-docs.poml`) |
-| **Rigor** | STANDARD (docs in `.claude/` and `docs/`; no code). Main session only (`.claude/`). |
-| **Status** | in-progress, started 2026-12-08. Steps 1–6 DONE, committed 07c55a1b71 (all 7 files). Criteria met except #6 for `docs/adr/ADR-021-fluent-ui-design-system.md`. |
-| **Blocked on owner** | Escalation trigger 3 fired: two ADR-021 (full) samples outside the theme table read `prefers-color-scheme` / build brand themes (packaging `index.tsx` sample; "Spaarke Theme Definitions"). Fix = ADR amendment, Path B (proposal in `notes/task-051-notes.md` "Escalation"). Also asked: fix the 8 out-of-scope docs listed there? Unused `spaarkeLight`/`spaarkeDark` in `UIC/theme/brand.ts`: remove? |
-| **Next action** | On the owner's answer: apply the Path B edit (or record their path), then close 051 (POML `completed` + notes rework line, TASK-INDEX ✅, drift check, board Tasks Completed 27). Then next open task: 046 needs 045's held items; Phase 6 060 (Opus) is free to start. |
+| **Task** | none active. 051 ✅ closed 2026-12-08 (ADR-021 rev 1.4, owner Path B). |
+| **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? |
+| **Next action** | Next open task: Phase 6 060 (form-level wizard host, Opus) is free to start; 046 waits on 045 held items; 063 is an owner decision. |
 | **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
-| **Board** | Project #3375, Tasks Completed 26 / Task Count 36 (064 cancelled). |
+| **Board** | Project #3375, Tasks Completed 27 / Task Count 36 (064 cancelled). |
 
 ## Done recently
 - 041 ✅ closed 2026-12-08 (criteria table at the end of `notes/deploy-041-theme-ribbon.md`). RibbonDiff re-export merged as #3920 (94a9f81cb2); Console + dialog resume merged as #3867 (0845921740). provisioning-r1 builds SpaarkeMaster 1.3.8.0 on the owner's go.

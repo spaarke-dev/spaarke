@@ -2,7 +2,7 @@
 
 > **Status**: Accepted (Revised 2026-02-23, Updated 2026-02-23)
 > **Domain**: UI/UX Design System
-> **Last Updated**: 2026-02-23
+> **Last Updated**: 2026-12-08 (theme table: stock Fluent, revision 1.4 of the full ADR)
 
 ---
 
