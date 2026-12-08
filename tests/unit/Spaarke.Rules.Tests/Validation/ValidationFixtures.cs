@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Model;
 using Spaarke.Rules.Validation;
@@ -67,14 +68,14 @@ internal static class JsonEdit
 }
 
 /// <summary>Reference data (catalog, parameters, calendars, field allow-list) generated to fit one rule document.</summary>
-internal sealed record ReferenceData(CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, IReadOnlyCollection<string> Calendars, IReadOnlyCollection<string> Fields)
+internal sealed record ReferenceData(CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, CalendarSet Calendars, IReadOnlyCollection<string> Fields)
 {
     internal RuleValidationContext Context(RuleValidationStage stage = RuleValidationStage.Load) => new()
     {
         Stage = stage,
         Catalog = Catalog,
         Parameters = Parameters,
-        CalendarIds = Calendars,
+        Calendars = Calendars,
         UpdatableFields = Fields,
     };
 }
@@ -184,7 +185,52 @@ internal static class ReferenceFixtures
             throw new InvalidOperationException("The generated test parameters did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
         }
 
-        return new ReferenceData(catalog.Value, [loaded.Value], refs.Calendars.ToList(), refs.Fields.ToList());
+        return new ReferenceData(catalog.Value, [loaded.Value], CalendarsFor(refs), refs.Fields.ToList());
+    }
+
+    /// <summary>One office calendar per calendar the rule names, defining every notification fiction the rule names on it.</summary>
+    private static CalendarSet CalendarsFor(Refs refs)
+    {
+        var sources = new List<CatalogSource>();
+        foreach (var id in refs.Calendars.Order(StringComparer.Ordinal))
+        {
+            var fictions = new JsonArray();
+            foreach (var code in refs.Fictions.Where(f => f.Calendar == id).Select(f => f.Fiction).Distinct().Order(StringComparer.Ordinal))
+            {
+                fictions.Add(new JsonObject
+                {
+                    ["code"] = code,
+                    ["kind"] = "documentDatePlusDays",
+                    ["days"] = 10,
+                    ["effectiveFrom"] = "2000-01-01",
+                    ["sourceRef"] = "TEST-SOURCE",
+                });
+            }
+
+            var calendar = new JsonObject
+            {
+                ["schemaVersion"] = "1.0",
+                ["calendarId"] = id,
+                ["office"] = "EP",
+                ["kind"] = "office",
+                ["timeZone"] = "Europe/Berlin",
+                ["calendarVersion"] = "2027.1",
+                ["assurance"] = "authored-draft",
+                ["coverage"] = new JsonObject { ["from"] = "2027-01-01", ["to"] = "2027-12-31" },
+                ["weekendDays"] = new JsonArray("SATURDAY", "SUNDAY"),
+                ["sources"] = new JsonArray(new JsonObject { ["id"] = "TEST-SOURCE", ["title"] = "Test notice", ["url"] = "https://example.org/notice" }),
+                ["closedDays"] = new JsonArray(),
+            };
+            if (fictions.Count > 0)
+            {
+                calendar["notificationFictions"] = fictions;
+            }
+
+            sources.Add(new CatalogSource("test-calendar-" + id + ".json", calendar.ToJsonString()));
+        }
+
+        var set = CalendarSet.Load(sources);
+        return set.Value ?? throw new InvalidOperationException("The generated test calendars did not load: " + string.Join("; ", set.Diagnostics.Select(d => d.ToString())));
     }
 
     private sealed class Refs
@@ -199,6 +245,8 @@ internal static class ReferenceFixtures
 
         internal HashSet<string> Calendars { get; } = new(StringComparer.Ordinal);
 
+        internal List<(string Calendar, string Fiction)> Fictions { get; } = [];
+
         internal HashSet<string> Fields { get; } = new(StringComparer.Ordinal);
     }
 
@@ -207,6 +255,13 @@ internal static class ReferenceFixtures
         switch (node)
         {
             case JsonObject obj:
+                if (obj["op"]?.GetValue<string>() == "notificationFiction"
+                    && obj["calendar"]?.GetValue<string>() is { } fictionCalendar
+                    && obj["fiction"]?.GetValue<string>() is { } fiction)
+                {
+                    refs.Fictions.Add((fictionCalendar, fiction));
+                }
+
                 foreach (var (name, child) in obj)
                 {
                     Walk(child, name, refs);

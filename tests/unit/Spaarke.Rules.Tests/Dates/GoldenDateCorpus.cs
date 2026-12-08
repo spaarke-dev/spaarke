@@ -1,59 +1,67 @@
 using System.Text.Json;
 using NodaTime;
 using NodaTime.Text;
+using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Dates;
+using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Tests.Dates;
 
 /// <summary>
-/// Loads the task 002 golden date corpus (<c>content/docketing/golden/date-edge-cases/case-*.json</c>) as scenarios, and maps its
-/// flat chain notation onto the date library. The notation is the corpus's test notation (golden-case-v1), not the task 001 rule
-/// grammar: <c>anchor</c> sets the current date, later steps transform it, <c>as</c> saves a value and <c>refs</c>/<c>ref</c>/
+/// Loads the task 002 golden date corpus (<c>content/docketing/golden/date-edge-cases/case-*.json</c>) as scenarios, with its
+/// fixture calendars (<c>calendars/FIX-*.json</c>, the task 001 calendar format, read by <see cref="CalendarLoader"/>), and maps
+/// its flat chain notation onto the date library. The notation is the corpus's test notation (golden-case-v1), not the task 001
+/// rule grammar: <c>anchor</c> sets the current date, later steps transform it, <c>as</c> saves a value and <c>refs</c>/<c>ref</c>/
 /// <c>open</c>/<c>close</c> reuse saved values.
 /// </summary>
 /// <remarks>
-/// A scenario is a case or one of its variants. A variant inherits any of <c>inputs</c> and <c>operatorChain</c> it omits; a
-/// present <c>inputs</c> object REPLACES the case's inputs entirely (it is not merged). Its status is the variant's when it
-/// narrows it, else the case's.
+/// <para>A scenario is a case or one of its variants. A variant inherits any of <c>inputs</c>, <c>operatorChain</c> and
+/// <c>calendarRefs</c> it omits; a present <c>inputs</c> object REPLACES the case's inputs entirely (it is not merged). Its status
+/// is the variant's when it narrows it, else the case's.</para>
+/// <para><b>Mapping.</b> <c>roll</c> rolls on the named fixture calendar as of <c>inputs.calendarKnownAt</c> (every case with a
+/// roll sets it). <c>notificationFiction</c> applies the fixture fiction <c>EPO.R126</c> of the scenario's calendar: the golden
+/// kind names the entry the document date must select (<c>EPO-10-DAY</c> the plus-days entry, <c>EPO-7-DAY-EXCESS</c> the excess
+/// entry), and the runner fails when the calendar selects the other one.</para>
 /// </remarks>
 internal static class GoldenDateCorpus
 {
+    /// <summary>The fiction code the fixture calendar FIX-EPO defines; the golden kinds are two entries of it.</summary>
+    internal const string FixtureFictionCode = "EPO.R126";
+
     private static readonly Lazy<IReadOnlyList<GoldenScenario>> Loaded = new(Load);
+    private static readonly Lazy<CalendarSet> LoadedCalendars = new(LoadCalendars);
+
+    private static readonly IReadOnlyDictionary<string, NotificationFictionKind> GoldenFictionKinds = new Dictionary<string, NotificationFictionKind>(StringComparer.Ordinal)
+    {
+        ["EPO-10-DAY"] = NotificationFictionKind.DocumentDatePlusDays,
+        ["EPO-7-DAY-EXCESS"] = NotificationFictionKind.DocumentDateWithExcessExtension,
+    };
 
     /// <summary>Every scenario of the corpus, ordered by case file name, then variant order.</summary>
     public static IReadOnlyList<GoldenScenario> Scenarios => Loaded.Value;
 
+    /// <summary>The fixture calendars, loaded and cross-checked by <see cref="CalendarSet.Load"/>.</summary>
+    public static CalendarSet Calendars => LoadedCalendars.Value;
+
     public static string CorpusDirectory { get; } = Path.Combine(FindRepoRoot(), "content", "docketing", "golden", "date-edge-cases");
 
     /// <summary>
-    /// Runs <paramref name="scenario"/>'s chain up to (not including) its roll step and returns the computed result. The value just
-    /// before the roll is the golden <c>expected.computed</c>. Roll and notificationFiction are task 104's and are not mapped.
+    /// Runs <paramref name="scenario"/>'s whole chain, roll included, and returns the result: <see cref="DateResult.Computed"/> is
+    /// the value just before the roll (golden <c>expected.computed</c>), <see cref="DateResult.Rolled"/> the value after it
+    /// (<c>expected.rolled</c>). <paramref name="calendarKnownAt"/> overrides the scenario's as-of instant (recalculation checks).
     /// </summary>
-    public static DateResult ComputeBeforeRoll(GoldenScenario scenario)
+    public static DateResult Compute(GoldenScenario scenario, Instant? calendarKnownAt = null)
     {
         var chain = DateChain.Empty;
-        var steps = scenario.Chain.EnumerateArray().ToList();
-        for (var index = 0; index < steps.Count; index++)
+        foreach (var step in scenario.Chain.EnumerateArray())
         {
-            var step = steps[index];
-            var op = step.GetProperty("op").GetString()!;
-            if (op == "roll")
-            {
-                if (index != steps.Count - 1)
-                {
-                    throw new InvalidOperationException(scenario.Id + ": a step follows the roll; 'computed' is then undefined.");
-                }
-
-                break;
-            }
-
-            chain = Apply(chain, step, op, scenario);
+            chain = Apply(chain, step, step.GetProperty("op").GetString()!, scenario, calendarKnownAt ?? scenario.CalendarKnownAt);
         }
 
         return chain.ToResult();
     }
 
-    private static DateChain Apply(DateChain chain, JsonElement step, string op, GoldenScenario scenario)
+    private static DateChain Apply(DateChain chain, JsonElement step, string op, GoldenScenario scenario, Instant? calendarKnownAt)
     {
         var saveAs = OptionalString(step, "as");
         switch (op)
@@ -104,6 +112,12 @@ internal static class GoldenDateCorpus
             case "shiftDays":
                 return chain.ShiftDays(step.GetProperty("days").GetInt32(), saveAs);
 
+            case "notificationFiction":
+                return ApplyFiction(chain, step, scenario);
+
+            case "roll":
+                return ApplyRoll(chain, step, scenario, calendarKnownAt);
+
             case "plusBusinessDays":
                 _ = DateOperators.PlusBusinessDays(chain.Current ?? default, step.GetProperty("days").GetInt32(), step.GetProperty("calendar").GetString()!);
                 return chain;
@@ -113,8 +127,49 @@ internal static class GoldenDateCorpus
                 return chain;
 
             default:
-                throw new NotSupportedException(scenario.Id + ": the date library does not map '" + op + "' (task 104 owns roll and notificationFiction).");
+                throw new NotSupportedException(scenario.Id + ": the date library does not map '" + op + "'.");
         }
+    }
+
+    private static DateChain ApplyRoll(DateChain chain, JsonElement step, GoldenScenario scenario, Instant? calendarKnownAt)
+    {
+        var mode = step.GetProperty("mode").GetString() switch
+        {
+            "forward" => RuleRollMode.Forward,
+            "backward" => RuleRollMode.Backward,
+            "none" => RuleRollMode.None,
+            var other => throw new NotSupportedException(scenario.Id + ": roll mode '" + other + "' is outside the closed set."),
+        };
+        if (mode == RuleRollMode.None)
+        {
+            return chain.Roll(mode, null);
+        }
+
+        var asOf = calendarKnownAt ?? throw new InvalidOperationException(scenario.Id + ": a roll needs inputs.calendarKnownAt (corpus README).");
+        return chain.Roll(mode, Calendars.AsOf(step.GetProperty("calendar").GetString()!, asOf));
+    }
+
+    private static DateChain ApplyFiction(DateChain chain, JsonElement step, GoldenScenario scenario)
+    {
+        var goldenKind = step.GetProperty("kind").GetString()!;
+        var expectedKind = GoldenFictionKinds.TryGetValue(goldenKind, out var kind)
+            ? kind
+            : throw new NotSupportedException(scenario.Id + ": golden fiction kind '" + goldenKind + "' is not mapped.");
+        var calendar = scenario.CalendarRefs
+            .Select(id => Calendars.Find(id)!)
+            .Single(c => c.DefinesNotificationFiction(FixtureFictionCode));
+        var documentDate = Anchor.From(step.GetProperty("documentDate").GetString()!, scenario.Dates);
+        var receivedDate = OptionalString(step, "receivedDate") is { } received ? Anchor.From(received, scenario.Dates) : null;
+
+        var next = chain.NotificationFiction(calendar, FixtureFictionCode, documentDate, receivedDate);
+        var applied = next.ToResult().Trace[^1].Fiction;
+        if (applied is not null && applied.Kind != expectedKind)
+        {
+            throw new InvalidOperationException(
+                scenario.Id + ": the golden step says " + goldenKind + " but the document date selects the " + applied.Kind + " entry of " + FixtureFictionCode + ".");
+        }
+
+        return next;
     }
 
     private static DatePeriod Period(JsonElement step) => DatePeriod.Parse(step.GetProperty("period").GetString()!);
@@ -124,6 +179,13 @@ internal static class GoldenDateCorpus
 
     private static string? OptionalString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static CalendarSet LoadCalendars()
+    {
+        var files = Directory.GetFiles(Path.Combine(CorpusDirectory, "calendars"), "*.json").Order(StringComparer.Ordinal);
+        var result = CalendarSet.Load(files.Select(f => new CatalogSource(Path.GetFileName(f), File.ReadAllText(f))));
+        return result.Value ?? throw new InvalidOperationException("The fixture calendars do not load: " + string.Join("; ", result.Errors));
+    }
 
     private static IReadOnlyList<GoldenScenario> Load()
     {
@@ -138,8 +200,9 @@ internal static class GoldenDateCorpus
             var phase = root.GetProperty("phase").GetInt32();
             var caseInputs = root.GetProperty("inputs").Clone();
             var caseChain = root.GetProperty("operatorChain").Clone();
+            var caseRefs = root.GetProperty("calendarRefs").Clone();
 
-            scenarios.Add(Scenario(caseId, null, caseStatus, phase, caseInputs, caseChain, root.GetProperty("expected")));
+            scenarios.Add(Scenario(caseId, null, caseStatus, phase, caseInputs, caseChain, caseRefs, root.GetProperty("expected")));
 
             if (root.TryGetProperty("variants", out var variants))
             {
@@ -152,6 +215,7 @@ internal static class GoldenDateCorpus
                         phase,
                         variant.TryGetProperty("inputs", out var inputs) ? inputs.Clone() : caseInputs,
                         variant.TryGetProperty("operatorChain", out var chain) ? chain.Clone() : caseChain,
+                        variant.TryGetProperty("calendarRefs", out var refs) ? refs.Clone() : caseRefs,
                         variant.GetProperty("expected")));
                 }
             }
@@ -160,7 +224,8 @@ internal static class GoldenDateCorpus
         return scenarios;
     }
 
-    private static GoldenScenario Scenario(string caseId, string? variantKey, string status, int phase, JsonElement inputs, JsonElement chain, JsonElement expected)
+    private static GoldenScenario Scenario(
+        string caseId, string? variantKey, string status, int phase, JsonElement inputs, JsonElement chain, JsonElement calendarRefs, JsonElement expected)
     {
         var dates = new Dictionary<string, LocalDate?>(StringComparer.Ordinal);
         if (inputs.TryGetProperty("dates", out var dateInputs))
@@ -183,14 +248,21 @@ internal static class GoldenDateCorpus
             status,
             phase,
             chain.Clone(),
+            calendarRefs.EnumerateArray().Select(r => r.GetString()!).ToArray(),
+            OptionalString(inputs, "calendarKnownAt") is { } knownAt ? ParseInstant(knownAt) : null,
             dates,
             OptionalString(expected, "computed") is { } computed ? ParseDate(computed) : null,
+            OptionalString(expected, "rolled") is { } rolled ? ParseDate(rolled) : null,
+            OptionalString(expected, "rollReason"),
             OptionalString(expected, "outcome"),
             missing,
-            trace);
+            trace,
+            expected.Clone());
     }
 
-    private static LocalDate ParseDate(string text) => LocalDatePattern.Iso.Parse(text).GetValueOrThrow();
+    internal static LocalDate ParseDate(string text) => LocalDatePattern.Iso.Parse(text).GetValueOrThrow();
+
+    internal static Instant ParseInstant(string text) => InstantPattern.General.Parse(text).GetValueOrThrow();
 
     private static string FindRepoRoot()
     {
@@ -205,17 +277,22 @@ internal static class GoldenDateCorpus
     }
 }
 
-/// <summary>One golden scenario: a case or a variant, with its effective status, inputs and chain.</summary>
+/// <summary>One golden scenario: a case or a variant, with its effective status, inputs, chain and calendars.</summary>
 internal sealed record GoldenScenario(
     string Id,
     string Status,
     int Phase,
     JsonElement Chain,
+    IReadOnlyList<string> CalendarRefs,
+    Instant? CalendarKnownAt,
     IReadOnlyDictionary<string, LocalDate?> Dates,
     LocalDate? ExpectedComputed,
+    LocalDate? ExpectedRolled,
+    string? ExpectedRollReason,
     string? ExpectedOutcome,
     IReadOnlyList<string> ExpectedMissing,
-    IReadOnlyList<string>? ExpectedTrace)
+    IReadOnlyList<string>? ExpectedTrace,
+    JsonElement Expected)
 {
     /// <summary>The operator names of the chain, in order.</summary>
     public IReadOnlyList<string> Operators => Chain.EnumerateArray().Select(s => s.GetProperty("op").GetString()!).ToArray();
@@ -226,6 +303,9 @@ internal sealed record GoldenScenario(
         : Phase == 3 ? "phase 3"
         : null;
 
-    /// <summary>True when the value before the roll needs notificationFiction, which task 104 implements.</summary>
-    public bool NeedsNotificationFiction => Operators.TakeWhile(op => op != "roll").Contains("notificationFiction", StringComparer.Ordinal);
+    /// <summary>True when the chain applies a notification fiction.</summary>
+    public bool NeedsNotificationFiction => Operators.Contains("notificationFiction", StringComparer.Ordinal);
+
+    /// <summary>True when the chain has a roll step.</summary>
+    public bool HasRoll => Operators.Contains("roll", StringComparer.Ordinal);
 }

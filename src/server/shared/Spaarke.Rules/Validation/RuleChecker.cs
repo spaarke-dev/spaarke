@@ -244,17 +244,42 @@ internal sealed partial class RuleChecker
         }
     }
 
-    /// <summary>A calendar id: pattern, then existence in the supplied calendar ids.</summary>
-    private void CalendarId(string value, string pointer)
+    /// <summary>A calendar id: pattern, then existence in the supplied calendar ids. True when the id is a known calendar.</summary>
+    private bool CalendarId(string value, string pointer)
     {
         if (!Matches(value, ContentPatterns.CalendarId, pointer, "calendar") || !Have("calendar list", _ctx.CalendarIds is not null, pointer))
         {
-            return;
+            return false;
         }
 
         if (!_ctx.CalendarIds!.Contains(value, StringComparer.Ordinal))
         {
             Error(DiagnosticCodes.UnknownCalendar, pointer, "calendar '" + value + "' is not a calendar of the release", value);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// A notificationFiction step's fiction exists in its (known) calendar. Calendar ids alone cannot check it: the calendar data
+    /// is needed, and leaving it out at publish is <see cref="DiagnosticCodes.ReferenceDataMissing"/>.
+    /// </summary>
+    private void NotificationFictionRef(NotificationFictionStep step, string stepPointer)
+    {
+        var pointer = Child(stepPointer, "fiction");
+        if (!Have("calendar set", _ctx.Calendars is not null, pointer))
+        {
+            return;
+        }
+
+        if (_ctx.Calendars!.Find(step.Calendar) is { } calendar && !calendar.DefinesNotificationFiction(step.Fiction))
+        {
+            Error(
+                DiagnosticCodes.UnknownNotificationFiction,
+                pointer,
+                "fiction '" + step.Fiction + "' is not a notification fiction of calendar '" + step.Calendar + "'",
+                step.Fiction);
         }
     }
 

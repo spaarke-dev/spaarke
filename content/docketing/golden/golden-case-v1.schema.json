@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.spaarke.com/docketing/golden/golden-case-v1.schema.json",
   "title": "Docketing golden date case, v1",
-  "description": "One golden date case (content/docketing/golden/date-edge-cases/case-NNN.json). Owned by task 002 of spaarke-rules-engine-r1. The operatorChain is a test notation over the closed operator set of spec FR-01; it is not the rule schema of content/docketing/schema/. $defs/fixtureCalendar describes the fixture calendars under date-edge-cases/calendars/. All content is draft: 'verified' is not an allowed assurance value in R1.",
+  "description": "One golden date case (content/docketing/golden/date-edge-cases/case-NNN.json). Owned by task 002 of spaarke-rules-engine-r1. The operatorChain is a test notation over the closed operator set of spec FR-01; it is not the rule schema of content/docketing/schema/. The fixture calendars under date-edge-cases/calendars/ use the production format, content/docketing/schema/calendar.schema.json (task 001; converted by task 104). All content is draft: 'verified' is not an allowed assurance value in R1.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "title", "category", "origin", "jurisdiction", "assurance", "status", "phase", "operatorChain", "inputs", "calendarRefs", "expected", "source"],
@@ -308,57 +308,6 @@
         "statusReason": { "type": "string", "minLength": 10 }
       },
       "dependentRequired": { "status": ["statusReason"] }
-    },
-    "fixtureCalendar": {
-      "description": "Minimal fixture calendar for the golden corpus. Not the production calendar format (content/docketing/schema/calendar.schema.json, task 001) and not production data (task 201).",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["calendarId", "fixture", "assurance", "office", "timeZone", "weeklyClosedDays", "description", "completeFor", "sources", "entries"],
-      "properties": {
-        "calendarId": { "$ref": "#/$defs/calendarId" },
-        "fixture": { "const": true },
-        "assurance": { "$ref": "#/$defs/assurance" },
-        "office": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]+$" },
-        "timeZone": { "type": "string", "pattern": "^[A-Za-z_]+/[A-Za-z_]+$" },
-        "weeklyClosedDays": {
-          "type": "array", "uniqueItems": true,
-          "items": { "enum": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] }
-        },
-        "unionOf": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/calendarId" } },
-        "description": { "type": "string", "minLength": 10 },
-        "completeFor": {
-          "type": "array",
-          "items": {
-            "type": "object", "additionalProperties": false, "required": ["from", "to", "scope"],
-            "properties": { "from": { "$ref": "#/$defs/date" }, "to": { "$ref": "#/$defs/date" }, "scope": { "type": "string", "minLength": 3 } }
-          }
-        },
-        "sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sourceRef" } },
-        "entries": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["date", "closed", "kind", "reason", "source", "evidence", "recordedAt"],
-            "properties": {
-              "date": { "$ref": "#/$defs/date" },
-              "closed": { "type": "boolean" },
-              "kind": { "enum": ["holiday", "observedHoliday", "adHocClosure", "officeClosure", "outage", "regionalExtension"] },
-              "reason": { "type": "string", "minLength": 3 },
-              "source": { "type": "string", "minLength": 3 },
-              "evidence": { "$ref": "#/$defs/evidence" },
-              "recordedAt": { "$ref": "#/$defs/instant" },
-              "durationHours": { "type": "number", "exclusiveMinimum": 0 },
-              "appliesWhen": {
-                "description": "Reserved in v1: the entry applies only when every listed fact takes one of the listed values (case-018).",
-                "type": "object",
-                "minProperties": 1,
-                "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string" } }
-              }
-            }
-          }
-        }
-      }
     }
   }
 }

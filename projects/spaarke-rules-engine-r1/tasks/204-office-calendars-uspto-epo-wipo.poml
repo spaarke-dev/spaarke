@@ -35,6 +35,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 104">Scope: production calendars. Use exactly the format of content/docketing/golden/date-edge-cases/calendars/FIX-*.json (task 001 calendar.schema.json, loaded by Calendars/CalendarLoader): timeZone required (IANA), bitemporal recorded-at on every closure, union calendars via members, notification fictions stored in the calendar (SV-22), coverage declared (a roll outside coverage returns OutsideCalendarCoverage). Every closure cites a source the corpus validator can resolve; never a placeholder URL (the fixture WIPO source is a placeholder and the EPC R.134 URL is unverified).</constraint>
     <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
     <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>
     <constraint source="project">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports enter the repo. Never open, read, list the contents of, or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files in that folder.</constraint>

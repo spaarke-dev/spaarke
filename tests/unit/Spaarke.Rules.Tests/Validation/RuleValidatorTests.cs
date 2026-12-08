@@ -239,6 +239,30 @@ public class RuleValidatorTests
         Assert.Equal(3, report.Of(DiagnosticCodes.ReferenceDataMissing).Count());
     }
 
+    [Fact(DisplayName = "Task 104: calendar ids come from the calendar set; ids alone cannot check a fiction, which at publish is missing data")]
+    public void NotificationFiction_NeedsTheCalendarSetAtPublish()
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.synthetic-operator-coverage.json");
+        var refs = ReferenceFixtures.For(rule, []);
+        var idsOnly = new RuleValidationContext
+        {
+            Stage = RuleValidationStage.Publish,
+            Catalog = refs.Catalog,
+            Parameters = refs.Parameters,
+            CalendarIds = refs.Calendars.CalendarIds,
+            UpdatableFields = refs.Fields,
+        };
+
+        var withSet = ValidatorTestSupport.Validate(rule, refs.Context(RuleValidationStage.Publish));
+        var withIds = ValidatorTestSupport.Validate(rule, idsOnly);
+
+        Assert.Equal(refs.Calendars.CalendarIds, refs.Context().CalendarIds);
+        Assert.Empty(withSet.Of(DiagnosticCodes.ReferenceDataMissing));
+        var missing = Assert.Single(withIds.Of(DiagnosticCodes.ReferenceDataMissing));
+        Assert.Equal("/members/0/formula/1/fiction", missing.Pointer);
+        Assert.Empty(withIds.Of(DiagnosticCodes.UnknownCalendar));
+    }
+
     [Fact(DisplayName = "The source name goes onto every finding")]
     public void SourceNameIsCarried()
     {

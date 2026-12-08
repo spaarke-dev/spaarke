@@ -1,3 +1,4 @@
+using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Validation;
@@ -27,6 +28,8 @@ public enum RuleValidationStage
 /// </summary>
 public sealed class RuleValidationContext
 {
+    private readonly IReadOnlyCollection<string>? _calendarIds;
+
     /// <summary>A context with no reference data, at the load stage: shape, reserved names, parts and formulas only.</summary>
     public static RuleValidationContext Empty { get; } = new();
 
@@ -39,8 +42,22 @@ public sealed class RuleValidationContext
     /// <summary>The release's parameter sets: period parameters and reminder sets.</summary>
     public IReadOnlyList<ParametersDocument>? Parameters { get; init; }
 
-    /// <summary>The ids of the release's calendars (task 104), for the <c>calendar</c> of a roll step.</summary>
-    public IReadOnlyCollection<string>? CalendarIds { get; init; }
+    /// <summary>
+    /// The release's calendars as the caller loaded them (<see cref="CalendarSet.Load"/>, task 104). When supplied, they give
+    /// <see cref="CalendarIds"/>, and each <c>notificationFiction</c> step is checked against the fictions its calendar defines
+    /// (<see cref="DiagnosticCodes.UnknownNotificationFiction"/>).
+    /// </summary>
+    public CalendarSet? Calendars { get; init; }
+
+    /// <summary>
+    /// The ids of the release's calendars, for the <c>calendar</c> of a roll or notificationFiction step: the ids of
+    /// <see cref="Calendars"/> when it is supplied, else the ids set here. Ids alone cannot check a fiction.
+    /// </summary>
+    public IReadOnlyCollection<string>? CalendarIds
+    {
+        get => Calendars?.CalendarIds ?? _calendarIds;
+        init => _calendarIds = value;
+    }
 
     /// <summary>The allow-list of fields an UpdateField outcome may write (design 8.2; the list itself is open item U-05).</summary>
     public IReadOnlyCollection<string>? UpdatableFields { get; init; }

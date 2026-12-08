@@ -147,6 +147,9 @@ public static class DiagnosticCodes
     /// <summary>At publish, a reference cannot be checked because the reference data was not supplied.</summary>
     public const string ReferenceDataMissing = "RV057";
 
+    /// <summary>A notificationFiction step names a fiction its calendar does not define (task 104).</summary>
+    public const string UnknownNotificationFiction = "RV058";
+
     // ── RV06x: members and closure groups ────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A member key (in an activation, anchor, final-due or citation) names no member of the rule.</summary>
@@ -230,6 +233,7 @@ public static class DiagnosticCodes
         Info(UnknownCalendar, nameof(UnknownCalendar), ContentSeverity.Error, "The calendar id is not a known calendar."),
         Info(FieldNotAllowed, nameof(FieldNotAllowed), ContentSeverity.Error, "The field is not on the UpdateField allow-list."),
         Info(ReferenceDataMissing, nameof(ReferenceDataMissing), ContentSeverity.Error, "At publish, reference data needed for a check was not supplied."),
+        Info(UnknownNotificationFiction, nameof(UnknownNotificationFiction), ContentSeverity.Error, "The notification fiction is not defined by its calendar."),
         Info(UnknownMember, nameof(UnknownMember), ContentSeverity.Error, "A member key names no member of the rule."),
         Info(UnknownClosureGroup, nameof(UnknownClosureGroup), ContentSeverity.Error, "A member names a closure group the rule does not define."),
         Info(ClosureGroupInvalid, nameof(ClosureGroupInvalid), ContentSeverity.Error, "A closure group breaks its own rules."),

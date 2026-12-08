@@ -104,8 +104,12 @@ internal sealed partial class RuleChecker
 
                 case NotificationFictionStep fiction:
                     Repeat(++fictions, "notificationFiction", stepPointer, step.Op);
-                    Matches(fiction.Fiction, ContentPatterns.DottedCode, Child(stepPointer, "fiction"), "fiction");
-                    CalendarId(fiction.Calendar, Child(stepPointer, "calendar"));
+                    var fictionCodeValid = Matches(fiction.Fiction, ContentPatterns.DottedCode, Child(stepPointer, "fiction"), "fiction");
+                    if (CalendarId(fiction.Calendar, Child(stepPointer, "calendar")) && fictionCodeValid)
+                    {
+                        NotificationFictionRef(fiction, stepPointer);
+                    }
+
                     break;
 
                 case RollStep roll:

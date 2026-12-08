@@ -41,6 +41,7 @@ internal static class ValidatorCases
     private const string HeliosCycle = "rule.valid.cycle-schedule-helios.json";
     private const string FieldDerivation = "rule.valid.field-derivation.json";
     private const string Notice = "rule.valid.notice.json";
+    private const string Synthetic = "rule.valid.synthetic-operator-coverage.json";
 
     private const string TriggerAction = "US.PAT.OA.NONFINAL.MAILED";
 
@@ -228,6 +229,9 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.ParameterTypeMismatch, "a period parameter used as a period", Watch, null, CaseRefs.Load, null, ["TEST.INTEGER"]));
         cases.Add(Fire(DiagnosticCodes.UnknownCalendar, "an unknown calendar", DeadlineFamily, Set("/members/0/formula/2/calendar", "NOSUCH"), "/members/0/formula/2/calendar", CaseRefs.Load));
         cases.Add(Quiet(DiagnosticCodes.UnknownCalendar, "a known calendar", DeadlineFamily, null, CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.UnknownNotificationFiction, "a fiction its calendar does not define", Synthetic, Set("/members/0/formula/1/fiction", "EPO.R999"), "/members/0/formula/1/fiction", CaseRefs.Load));
+        cases.Add(Quiet(DiagnosticCodes.UnknownNotificationFiction, "a fiction its calendar defines", Synthetic, null, CaseRefs.Load));
+        cases.Add(Quiet(DiagnosticCodes.UnknownNotificationFiction, "an unknown calendar is reported once, as the calendar", Synthetic, Set("/members/0/formula/1/calendar", "NOSUCH"), CaseRefs.Load));
         cases.Add(Fire(DiagnosticCodes.FieldNotAllowed, "a field off the allow-list", FieldDerivation, Set("/outcomes/0/field", "asset.status.other"), "/outcomes/0/field", CaseRefs.Load));
         cases.Add(Quiet(DiagnosticCodes.FieldNotAllowed, "fields on the allow-list", FieldDerivation, null, CaseRefs.Load));
         cases.Add(Fire(DiagnosticCodes.ReferenceDataMissing, "publish with no reference data", DeadlineFamily, null, "/match/trigger", CaseRefs.PublishBare));

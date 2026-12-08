@@ -3,7 +3,8 @@
 Usage (from the repository root):
     python content/docketing/golden/date-edge-cases/validate_corpus.py
 
-Requires the `jsonschema` package (4.18 or later). Exit code 0 = all checks pass,
+Requires the `jsonschema` package (4.18 or later). The fixture calendars are validated against
+content/docketing/schema/calendar.schema.json (task 001). Exit code 0 = all checks pass,
 1 = at least one failure (each is printed). Task 200's Spaarke.Rules.Cli `golden`
 command supersedes this script once it exists.
 """
@@ -17,6 +18,10 @@ from referencing import Registry, Resource
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PATH = os.path.join(os.path.dirname(HERE), "golden-case-v1.schema.json")
+# The fixture calendars use the production calendar format (task 001), which refers to shared $defs in rule.schema.json.
+CONTENT_SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "schema")
+CALENDAR_SCHEMA_PATH = os.path.join(CONTENT_SCHEMA_DIR, "calendar.schema.json")
+RULE_SCHEMA_PATH = os.path.join(CONTENT_SCHEMA_DIR, "rule.schema.json")
 RESERVED_OPS = {"plusBusinessDays", "nextFixedDate"}
 MIN_CASES = 41
 MUST_KEEP = {"case-017", "case-018", "case-038"}
@@ -47,25 +52,40 @@ def main():
     errors = []
     schema = load(SCHEMA_PATH)
     Draft202012Validator.check_schema(schema)
-    registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
+    calendar_schema = load(CALENDAR_SCHEMA_PATH)
+    rule_schema = load(RULE_SCHEMA_PATH)
+    Draft202012Validator.check_schema(calendar_schema)
+    registry = Registry().with_resources([
+        (schema["$id"], Resource.from_contents(schema)),
+        (calendar_schema["$id"], Resource.from_contents(calendar_schema)),
+        (rule_schema["$id"], Resource.from_contents(rule_schema)),
+    ])
     case_validator = Draft202012Validator(schema, registry=registry)
-    cal_validator = Draft202012Validator({"$ref": schema["$id"] + "#/$defs/fixtureCalendar"}, registry=registry)
+    cal_validator = Draft202012Validator(calendar_schema, registry=registry)
 
     calendars = {}
     for path in sorted(glob.glob(os.path.join(HERE, "calendars", "*.json"))):
+        name = os.path.basename(path)
         cal = load(path)
         for e in cal_validator.iter_errors(cal):
-            errors.append("%s: %s at %s" % (os.path.basename(path), e.message, list(e.absolute_path)))
-        if os.path.basename(path) != cal.get("calendarId", "") + ".json":
-            errors.append("%s: file name must be <calendarId>.json" % os.path.basename(path))
+            errors.append("%s: %s at %s" % (name, e.message, list(e.absolute_path)))
+        if name != cal.get("calendarId", "") + ".json":
+            errors.append("%s: file name must be <calendarId>.json" % name)
         calendars[cal.get("calendarId")] = cal
-        dates = [e.get("date") for e in cal.get("entries", [])]
+        dates = [e.get("date") for e in cal.get("closedDays", [])]
         for d in sorted({d for d in dates if dates.count(d) > 1}):
-            errors.append("%s: more than one entry for %s" % (os.path.basename(path), d))
+            errors.append("%s: more than one closed day for %s" % (name, d))
+        # Loader checks the schema cannot express (task 104 CalendarLoader): every sourceRef names an entry of sources.
+        source_ids = {s.get("id") for s in cal.get("sources", [])}
+        for i, item in enumerate(cal.get("closedDays", []) + cal.get("notificationFictions", [])):
+            if item.get("sourceRef") not in source_ids:
+                errors.append("%s: sourceRef %s (item %d) is not an id in sources" % (name, item.get("sourceRef"), i))
     for cid, cal in calendars.items():
-        for member in cal.get("unionOf", []):
+        for member in cal.get("members", []):
             if member not in calendars:
-                errors.append("%s: unionOf member %s does not exist" % (cid, member))
+                errors.append("%s: union member %s does not exist" % (cid, member))
+            elif calendars[member].get("kind") != "office":
+                errors.append("%s: union member %s must be an office calendar" % (cid, member))
 
     case_paths = sorted(glob.glob(os.path.join(HERE, "case-*.json")))
     ids = set()

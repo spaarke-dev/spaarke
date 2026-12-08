@@ -4,7 +4,7 @@
     <title>Calendars, roll and notification fictions</title>
     <phase>0 Spikes and sizing (core scaffold)</phase>
     <gate>startable after 103</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (bitemporal calendars, roll, union) on the date-correctness critical path; modifies code files.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -102,7 +102,9 @@
     <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11: cost of doing nothing: no rolled dates (FR-02).</notes>
+  <notes>Section 11: cost of doing nothing: no rolled dates (FR-02).
+Completed 2026-12-08: Calendars/ (OfficeCalendar, CalendarLoader, CalendarSet, CalendarView, RollReason), DateChain roll and notificationFiction, DateResult Rolled/RollReason/OutsideCalendarCoverage; fixtures converted to calendar.schema.json; 105 hand-off RV058 + RuleValidationContext.Calendars. Golden runner: 119 active scenarios pass on computed and rolled (10 with a fiction); 20 skipped (6 reserved, 14 unconfirmed). Rules tests 1496/1496, RulesPurity 13/13, build 0 warnings. Open: OQ-104-1 excess-fiction position vs RV033. Details: notes/task-104-calendars.md.
+rework: fix-round-1 task 104 (19 own new tests failed first run: 1-char test calendar ids, LENGTH vs PATTERN, anchor trace expectation)</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

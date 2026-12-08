@@ -14,9 +14,9 @@ Sources: `projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-1
 
 | Path | What |
 |---|---|
-| `../golden-case-v1.schema.json` | JSON Schema (draft 2020-12) for a case; `$defs/fixtureCalendar` for the calendars |
+| `../golden-case-v1.schema.json` | JSON Schema (draft 2020-12) for a case |
 | `case-NNN.json` | One case per file, 51 files |
-| `calendars/FIX-*.json` | Minimal fixture calendars |
+| `calendars/FIX-*.json` | Minimal fixture calendars, in task 001's `../../schema/calendar.schema.json` format (converted by task 104) |
 | `validate_corpus.py` | Schema validation plus the cross-file acceptance checks |
 
 ## How a case reads
@@ -27,6 +27,7 @@ Sources: `projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-1
 - **`notificationFiction`**:
   - `EPO-10-DAY` goes after the anchor and adds 10 days. It applies to documents dated before 2023-11-01.
   - `EPO-7-DAY-EXCESS` goes after the period and adds the receipt delay beyond 7 days to the **end** of the period, before the roll (case-020 variant `excess-added-to-end` separates the two readings).
+  - Both are the one `FIX-EPO` calendar fiction `EPO.R126` (task 001 format: `documentDatePlusDays` up to 2023-10-31, `documentDateWithExcessExtension` from 2023-11-01). The document date selects the entry; the golden fiction name is a check on which entry that is.
 - **`inputs.calendarKnownAt`** is the bitemporal as-of for calendar entries: an entry whose `recordedAt` is later is invisible. Every case with a roll sets it, by default `2026-12-08T00:00:00Z`.
 - **Variants** are sub-scenarios. A variant inherits any of `inputs`, `operatorChain` and `calendarRefs` it omits. A present `inputs` object **replaces** the case's inputs entirely; it is not merged. A variant may narrow its status to `reserved` or `unconfirmed`.
 - **Extra expectations** for later tasks:
@@ -49,11 +50,11 @@ Skip, and print the count of, every case or variant whose effective status is `r
 |---|---|
 | `FIX-USPTO` | Weekends, plus the regular Federal holidays 2016-2037 generated from 5 U.S.C. 6103. This includes the observed Friday and Monday days and Inauguration Days on weekdays. It also holds the 24 and 26 Dec 2025 ad hoc closures, recorded on 2025-12-29 (case-013). Other ad hoc closures, such as national days of mourning or earlier Christmas Eve orders, are **not** modelled. |
 | `FIX-EPO-MUNICH`, `FIX-EPO-THEHAGUE`, `FIX-EPO-BERLIN` | 2027 closing days from OJ EPO 2026 A30, as cited by research §3.2 [V]. Which office each single-office day belongs to is **inferred**. Other years: weekends only. |
-| `FIX-EPO` | The union of the three offices (`unionOf`, EPC R.134(1)). |
+| `FIX-EPO` | The union of the three offices (`kind: union`, `members`, EPC R.134(1)), with the `EPO.R126` notification fictions. |
 | `FIX-WIPO` | Weekends only. |
-| `FIX-EUIPO` | Weekends, two synthetic outages (case-017) and the EX-26-17 regional extension with `appliesWhen` (case-018, a reserved construct). |
+| `FIX-EUIPO` | Weekends and the synthetic 7-hour outage of 2027-03-17 (case-017). Left out by the conversion (its description says why): the 5-hour outage of 2027-03-10, which is not a closed day, and the EX-26-17 regional extension, which needs the reserved `appliesWhen` (case-018 stays reserved). |
 
-The case dates were chosen to avoid days these fixtures do not model. Only case-012 lands on an observed Federal holiday; the oracle run below checks this. The fixtures are test data, not the production calendars of task 201, and their format is this task's `$defs/fixtureCalendar`, not task 001's `calendar.schema.json`.
+The case dates were chosen to avoid days these fixtures do not model. Only case-012 lands on an observed Federal holiday; the oracle run below checks this. The fixtures are test data, not the production calendars of task 204. Since task 104 they use task 001's `calendar.schema.json`, the one calendar format with the one reader (`Spaarke.Rules.Calendars.CalendarLoader`); the former `$defs/fixtureCalendar` is gone. Each `coverage` states the range the corpus relies on; a roll that leaves it has no rolled date.
 
 ## Validation
 
@@ -64,12 +65,14 @@ python content/docketing/golden/date-edge-cases/validate_corpus.py
 ```
 
 The script checks:
-- every case against the schema, and every calendar against `$defs/fixtureCalendar`;
+- every case against the schema, and every calendar against `../../schema/calendar.schema.json`;
 - file name = id;
 - at least 41 cases, with research cases 1-38 and cases 017, 018 and 038 present;
 - a non-empty `source`;
 - `computed` and `rolled` present unless the case is `reserved`;
-- that every calendar referenced (by `calendarRefs`, roll steps, rule-version chains and `unionOf`) exists, and that every calendar a step uses is listed in `calendarRefs`;
+- that every calendar referenced (by `calendarRefs`, roll steps and rule-version chains) exists, and that every calendar a step uses is listed in `calendarRefs`;
+- that every union `members` entry exists and is an office calendar;
+- that every `sourceRef` of a closed day or notification fiction is an id in the calendar's `sources`;
 - that reserved constructs appear only in `reserved` scenarios;
 - that every active date scenario, variants included, has both dates;
 - that every `ref`/`refs` name is saved earlier with `as`;
@@ -80,6 +83,8 @@ Result on 2026-12-08:
 - `cases=51 variants=88 active=40 reserved=6 unconfirmed=5 phase3=4 calendars=7 errors=0`, exit code 0.
 - All 14 must-fire controls, planted on a scratch copy, failed as they should: empty source, missing calendar, step calendar missing from `calendarRefs`, deleted case-017, null `rolled` on an active case, null dates on an active variant, assurance `verified`, a reserved operator in an active case, an unknown property, a missing chain, a dangling `cap` ref, a duplicate calendar date, `computed != rolled` without a roll, and an unknown operator.
 - An independent reference evaluator, kept outside the repo, recomputed all 136 date scenarios plus the sweep, submission and recalculation expectations: 0 mismatches.
+
+Result after the task 104 calendar conversion (2026-12-08): the same counts, `errors=0`. Must-fire controls on a scratch copy each failed with one error: missing `timeZone`, dangling closed-day `sourceRef`, dangling fiction `sourceRef`, duplicate closed day, missing union member, a union member that is a union, an office code that is not ST.3, and an old-format property. The C# runner (`tests/unit/Spaarke.Rules.Tests/Dates/EdgeCaseCorpusTests.cs`) now checks every active scenario on both `computed` and `rolled`.
 
 ## Case index
 

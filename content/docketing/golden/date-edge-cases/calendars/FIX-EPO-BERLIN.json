@@ -1,135 +1,99 @@
 {
+  "schemaVersion": "1.0",
   "calendarId": "FIX-EPO-BERLIN",
-  "fixture": true,
-  "assurance": "authored-draft",
-  "office": "EPO-BERLIN",
+  "office": "EP",
+  "kind": "office",
   "timeZone": "Europe/Berlin",
-  "weeklyClosedDays": [
-    "Saturday",
-    "Sunday"
-  ],
-  "description": "Fixture: EPO Berlin filing office closing days for 2027 only. Other years: weekends only (corpus dates outside 2027 avoid known closing days).",
-  "completeFor": [
-    {
-      "from": "2027-01-01",
-      "to": "2027-12-31",
-      "scope": "EPO closing days 2027"
-    }
+  "calendarVersion": "2026.1",
+  "description": "Golden-corpus fixture: EPO Berlin filing office closing days for 2027 only (OJ EPO 2026, A30). Which office a single-office day belongs to is inferred (labels say so). Coverage starts in 2024 although only 2027 days are listed: the corpus dates in 2024-2026 were chosen to avoid EPO closing days, so weekends only is correct for them. Not a production calendar (task 204).",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2024-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
   ],
   "sources": [
     {
-      "kind": "official-notice",
-      "citation": "OJ EPO 2026, A30",
-      "evidence": "V"
+      "id": "EPO-OJ-2026-A30",
+      "title": "OJ EPO 2026, A30 - Closing days of EPO filing offices in 2027",
+      "url": "https://www.epo.org/en/legal/official-journal/2026/06/a30",
+      "publishedOn": "2026-05-27"
     }
   ],
-  "entries": [
+  "closedDays": [
     {
       "date": "2027-01-01",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "New Year's Day (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "New Year's Day (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-03-08",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "International Women's Day (this office only; office assignment inferred, confirm from the notice table)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "S",
+      "label": "International Women's Day (this office only; office assignment inferred, confirm from the notice table) [S]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-03-26",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Good Friday (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Good Friday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-03-29",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Easter Monday (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Easter Monday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-05-06",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Ascension Day (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Ascension Day (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-05-17",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Whit Monday (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Whit Monday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-24",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Christmas Eve (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Christmas Eve (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-27",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Year-end closure (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-28",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Year-end closure (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-29",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Year-end closure (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-30",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Year-end closure (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     },
     {
       "date": "2027-12-31",
-      "closed": true,
-      "kind": "officeClosure",
-      "reason": "Year-end closure (all EPO offices)",
-      "source": "OJ EPO 2026, A30 (closing days 2027), research section 3.2 [V]",
-      "evidence": "V",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
       "recordedAt": "2026-05-27T00:00:00Z"
     }
   ]
