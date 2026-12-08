@@ -9,7 +9,7 @@
   "assurance": "migrated-draft",
   "migratedFrom": [1515],
   "migrationConfidence": "low",
-  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-16", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -59,9 +59,9 @@
     "trigger": "ASSET.PUBLICATION.RECORDED",
     "tests": [
       {
-        "attr": "asset.filingType.code",
+        "attr": "asset.filingType.routeCode",
         "test": "in",
-        "values": ["XX-TM-MD"]
+        "values": ["MADRID_DESIGNATION", "MADRID_IR"]
       },
       {
         "attr": "asset.filingType.code",

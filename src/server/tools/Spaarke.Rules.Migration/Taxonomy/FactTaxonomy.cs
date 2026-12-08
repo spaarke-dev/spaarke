@@ -11,7 +11,8 @@ public sealed record Milestone(string Code, string Label, string Fact);
 /// <summary>
 /// Legacy IPRight date fields to asset date facts and their milestone Action types (task 203). The fact names follow the IP fact
 /// contract where the repository already uses them (<c>asset.dates.filing</c>, <c>grant</c>, <c>registration</c>,
-/// <c>earliestPriority</c>, and since contract 1.4.0 <c>publication</c>, <c>allowance</c>, <c>nationalPhaseEntry</c>). A legacy date
+/// <c>earliestPriority</c>, and since contract 1.4.0 <c>publication</c>, <c>allowance</c>, <c>nationalPhaseEntry</c>; the legacy local
+/// filing date is one of filing or nationalPhaseEntry by the rule's routes, see <see cref="LocalFilingFact"/>). A legacy date
 /// field with no fact here (maximum term, expiry, annuity base, renewal year, search report, and the divisional filing, regulatory
 /// approval and order dates, which the IP owner dropped from the contract) is not translated.
 /// </summary>
@@ -25,6 +26,9 @@ public static class FactTaxonomy
     public const string Allowance = "asset.dates.allowance";
     public const string NationalPhaseEntry = "asset.dates.nationalPhaseEntry";
     public const string Expiry = "asset.dates.expiry";
+
+    /// <summary>The not-converted reason of a rule dated from the legacy local filing date that no single asset fact expresses (R4a-1).</summary>
+    public const string LocalFilingUndecided = "local filing date with no single asset fact";
 
     /// <summary>The "priority, else filing" legacy field: a firstNonEmpty reference.</summary>
     public const string PriorityElseFiling = "IPRight.Priority Else Filing Date";
@@ -44,11 +48,17 @@ public static class FactTaxonomy
         [NationalPhaseEntry] = new("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "National or regional phase entry date recorded", NationalPhaseEntry),
     };
 
+    /// <summary>The legacy "local" (national) filing date fields: their fact depends on the routes the rule is limited to (R4a-1).</summary>
+    public static IReadOnlySet<string> LocalFilingFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "IPRight.Local Filing Date", "IPRight.National Filing Date" };
+
+    public static bool IsLocalFiling(string? field) => field is not null && LocalFilingFields.Contains(field);
+
     /// <summary>
     /// The asset date fact of a legacy IPRight date field, or null. "Issue Date" is the grant for patents, designs, utility models
-    /// and SPCs and the registration for trademarks; a rule over both has no single fact (null).
+    /// and SPCs and the registration for trademarks; a rule over both has no single fact (null). The local filing date is
+    /// <paramref name="localFiling"/>, the rule's reading from <see cref="LocalFilingFact"/> (null: no single fact).
     /// </summary>
-    public static string? FactOf(string field, IReadOnlyList<string> ipTypes) => field switch
+    public static string? FactOf(string field, IReadOnlyList<string> ipTypes, string? localFiling) => field switch
     {
         "IPRight.Filing Date" => Filing,
         "IPRight.Publication Date" or "IPRight.TM Publication Date" => Publication,
@@ -56,16 +66,16 @@ public static class FactTaxonomy
         "IPRight.Local Registration Date" => Registration,
         "IPRight.Priority Date" => EarliestPriority,
         "IPRight.Allowance Date" or "IPRight.Notice of Allowance Date" => Allowance,
-        "IPRight.Local Filing Date" or "IPRight.National Filing Date" => NationalPhaseEntry,
+        "IPRight.Local Filing Date" or "IPRight.National Filing Date" => localFiling,
         PriorityElseFiling => Filing,
         _ => null,
     };
 
     /// <summary>
     /// The anchor step for a legacy base field: the Action base date, an asset date, or "priority, else filing". Null when the field
-    /// is not a date this migration can anchor on.
+    /// is not a date this migration can anchor on (including a local filing date with no single fact).
     /// </summary>
-    public static JsonObject? Anchor(string? baseField, IReadOnlyList<string> ipTypes)
+    public static JsonObject? Anchor(string? baseField, IReadOnlyList<string> ipTypes, string? localFiling)
     {
         switch (baseField)
         {
@@ -75,8 +85,50 @@ public static class FactTaxonomy
                 return new JsonObject { ["op"] = "anchor", ["kind"] = "firstNonEmpty", ["fact"] = EarliestPriority, ["orElse"] = Filing };
         }
 
-        return baseField is not null && FactOf(baseField, ipTypes) is { } fact
+        return baseField is not null && FactOf(baseField, ipTypes, localFiling) is { } fact
             ? new JsonObject { ["op"] = "anchor", ["kind"] = "assetDate", ["fact"] = fact }
+            : null;
+    }
+
+    /// <summary>
+    /// The asset fact the legacy local filing date means for a rule with these match tests (R4a-1). Legacy "Local Filing Date" is the
+    /// date the right was filed at the office: for a PCT national or regional phase right that is the phase entry date, for a right
+    /// filed directly at the office (national or regional route, or EU-wide) its own filing date. The filing types the rule's "in"
+    /// tests on the filing-type code, route or kind admit (IP reference list) decide it: only PCT phase routes →
+    /// <see cref="NationalPhaseEntry"/>; only direct-filing routes → <see cref="Filing"/>. No such test, or a mix, or a route of
+    /// neither group (international registrations, designations, validations): null, and the rule is not converted.
+    /// </summary>
+    public static string? LocalFilingFact(IEnumerable<JsonObject> tests)
+    {
+        IReadOnlyList<KeyValuePair<string, FilingTypeRef>> admitted = FilingTypeTaxonomy.Codes.ToArray();
+        var limited = false;
+        foreach (var test in tests.Where(t => t["test"]?.GetValue<string>() == "in"))
+        {
+            var values = (test["values"] as JsonArray ?? []).Select(v => v!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+            Func<KeyValuePair<string, FilingTypeRef>, bool>? keep = test["attr"]?.GetValue<string>() switch
+            {
+                ConditionTranslator.FilingTypeCode => p => values.Contains(p.Key),
+                ConditionTranslator.RouteCode => p => values.Contains(p.Value.Route),
+                ConditionTranslator.FilingKindCode => p => values.Contains(p.Value.Kind),
+                _ => null,
+            };
+            if (keep is null)
+            {
+                continue;
+            }
+
+            limited = true;
+            admitted = admitted.Where(keep).ToArray();
+        }
+
+        var routes = admitted.Select(p => p.Value.Route).ToHashSet(StringComparer.Ordinal);
+        if (!limited || routes.Count == 0)
+        {
+            return null;
+        }
+
+        return routes.All(FilingTypeTaxonomy.PctPhaseRoutes.Contains) ? NationalPhaseEntry
+            : routes.All(FilingTypeTaxonomy.DirectFilingRoutes.Contains) ? Filing
             : null;
     }
 }

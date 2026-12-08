@@ -86,7 +86,7 @@ public static class FullMigration
         private readonly HashSet<string> _actionNames = new(StringComparer.Ordinal);
         private readonly Dictionary<long, RuleContext> _contexts = [];
 
-        private sealed record RuleContext(NormalisedRule Rule, RuleAnalysis Analysis, IReadOnlyList<string> Offices, IReadOnlyList<string> NonSt3, IReadOnlyList<string> IpTypes, bool U14, Translation Translation);
+        private sealed record RuleContext(NormalisedRule Rule, RuleAnalysis Analysis, IReadOnlyList<string> Offices, IReadOnlyList<string> NonSt3, IReadOnlyList<string> IpTypes, bool U14, Translation Translation, string? LocalFiling);
 
         public FullMigrationOutput Execute()
         {
@@ -132,8 +132,18 @@ public static class FullMigration
                     continue;
                 }
 
-                var translation = ConditionTranslator.Translate(rule, offices.Offices, ipTypes, _actionNames);
-                _contexts[rule.Id] = new RuleContext(rule, analysis, offices.Offices, offices.NonSt3, ipTypes, u14, translation);
+                // The legacy local filing date means the phase entry date on PCT phase routes and the right's own filing date on
+                // direct filings (R4a-1). Which one is read from the filing-type tests; the date fact never changes those tests, so a
+                // first translation with the filing date gives them.
+                var translation = ConditionTranslator.Translate(rule, offices.Offices, ipTypes, _actionNames, FactTaxonomy.Filing);
+                var subtypeTest = SubtypeTest(rule, offices.Offices, ipTypes).Test;
+                var localFiling = FactTaxonomy.LocalFilingFact(subtypeTest is null ? translation.Tests : [.. translation.Tests, subtypeTest]);
+                if (localFiling != FactTaxonomy.Filing)
+                {
+                    translation = ConditionTranslator.Translate(rule, offices.Offices, ipTypes, _actionNames, localFiling);
+                }
+
+                _contexts[rule.Id] = new RuleContext(rule, analysis, offices.Offices, offices.NonSt3, ipTypes, u14, translation, localFiling);
             }
 
             ManualActions();
@@ -481,10 +491,10 @@ public static class FullMigration
                 return;
             }
 
-            var anchor = FactTaxonomy.Anchor(due.BaseField, context.IpTypes);
+            var anchor = FactTaxonomy.Anchor(due.BaseField, context.IpTypes, context.LocalFiling);
             if (anchor is null || anchor["kind"]!.GetValue<string>() is not ("assetDate" or "firstNonEmpty"))
             {
-                NotConverted(context, "cycle base is not an asset date");
+                NotConverted(context, anchor is null && FactTaxonomy.IsLocalFiling(due.BaseField) ? FactTaxonomy.LocalFilingUndecided + ": " + due.BaseField : "cycle base is not an asset date");
                 return;
             }
 
@@ -602,7 +612,7 @@ public static class FullMigration
                 return "no due date offset";
             }
 
-            var (dueAnchor, dueOffset, dueFailure) = Resolve(rule, due, context.IpTypes);
+            var (dueAnchor, dueOffset, dueFailure) = Resolve(rule, due, context.IpTypes, context.LocalFiling);
             if (dueFailure is not null)
             {
                 return dueFailure;
@@ -685,7 +695,7 @@ public static class FullMigration
             (JsonObject Anchor, Offset Offset)? bar = null;
             if (rule.Final is { } final)
             {
-                var (finalAnchor, finalOffset, finalFailure) = Resolve(rule, final, context.IpTypes);
+                var (finalAnchor, finalOffset, finalFailure) = Resolve(rule, final, context.IpTypes, context.LocalFiling);
                 if (finalFailure is not null)
                 {
                     return "final due date: " + finalFailure;
@@ -774,7 +784,7 @@ public static class FullMigration
         }
 
         /// <summary>The anchor and the single offset of a due or final date: a "Task base date" base is resolved through the rule's base offset.</summary>
-        private static (JsonObject? Anchor, Offset? Offset, string? Failure) Resolve(NormalisedRule rule, Offset offset, IReadOnlyList<string> ipTypes)
+        private static (JsonObject? Anchor, Offset? Offset, string? Failure) Resolve(NormalisedRule rule, Offset offset, IReadOnlyList<string> ipTypes, string? localFiling)
         {
             var baseField = offset.BaseField;
             var amount = offset.Amount;
@@ -789,9 +799,9 @@ public static class FullMigration
                 amount += moved.Amount;
             }
 
-            var anchor = FactTaxonomy.Anchor(baseField, ipTypes);
+            var anchor = FactTaxonomy.Anchor(baseField, ipTypes, localFiling);
             return anchor is null
-                ? (null, null, "dated from an unsupported base: " + (baseField ?? "none"))
+                ? (null, null, FactTaxonomy.IsLocalFiling(baseField) ? FactTaxonomy.LocalFilingUndecided + ": " + baseField : "dated from an unsupported base: " + (baseField ?? "none"))
                 : (anchor, new Offset(baseField, offset.Unit, amount), null);
         }
 
@@ -859,10 +869,10 @@ public static class FullMigration
                     return "derived value is not a date offset";
                 }
 
-                var anchor = FactTaxonomy.Anchor(offset.BaseField, context.IpTypes);
+                var anchor = FactTaxonomy.Anchor(offset.BaseField, context.IpTypes, context.LocalFiling);
                 if (anchor is null)
                 {
-                    return "derived date from an unsupported base: " + (offset.BaseField ?? "none");
+                    return FactTaxonomy.IsLocalFiling(offset.BaseField) ? FactTaxonomy.LocalFilingUndecided + ": " + offset.BaseField : "derived date from an unsupported base: " + (offset.BaseField ?? "none");
                 }
 
                 var formula = new JsonArray { anchor };

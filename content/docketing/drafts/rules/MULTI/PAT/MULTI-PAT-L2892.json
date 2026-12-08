@@ -7,19 +7,9 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    2892
-  ],
+  "migratedFrom": [2892],
   "migrationConfidence": "low",
-  "gaps": [
-    "MG-02",
-    "MG-03",
-    "MG-04",
-    "MG-07",
-    "MG-08",
-    "MS-07",
-    "MS-15"
-  ],
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -28,18 +18,8 @@
     "fact": "asset.dates.filing"
   },
   "scope": {
-    "offices": [
-      "DK",
-      "EE",
-      "EP",
-      "FI",
-      "NO",
-      "SE",
-      "UA"
-    ],
-    "ipTypes": [
-      "PATENT"
-    ]
+    "offices": ["DK", "EE", "EP", "FI", "NO", "SE", "UA"],
+    "ipTypes": ["PATENT"]
   },
   "match": {
     "trigger": "ASSET.FILING.RECORDED",
@@ -47,25 +27,17 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "EP-PAT-EPCT",
-          "XX-PAT-NP"
-        ]
+        "values": ["EP-PAT-EPCT", "XX-PAT-NP"]
       },
       {
-        "attr": "asset.parent.officeCode",
+        "attr": "asset.parent.officeSt3Code",
         "test": "in",
-        "values": [
-          "WO"
-        ]
+        "values": ["WO"]
       },
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "EP-PAT-EPCT",
-          "XX-PAT-NP"
-        ]
+        "values": ["EP-PAT-EPCT", "XX-PAT-NP"]
       }
     ]
   },

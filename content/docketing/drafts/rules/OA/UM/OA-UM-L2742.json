@@ -1,47 +1,42 @@
 {
   "schemaVersion": "1.0",
   "domain": "Docketing",
-  "ruleKey": "IN-PAT-L2624",
+  "ruleKey": "OA-UM-L2742",
   "version": 1,
-  "title": "File Statement and Undertaking - Form 3 (migrated legacy rule 2624)",
+  "title": "File Assignment of Priority Rights (migrated legacy rule 2742)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
-  "migratedFrom": [2624],
+  "migratedFrom": [2742],
   "migrationConfidence": "low",
-  "gaps": ["MG-01", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
   "governingDate": {
     "kind": "assetDate",
-    "fact": "asset.dates.nationalPhaseEntry"
+    "fact": "asset.dates.filing"
   },
   "scope": {
-    "offices": ["IN"],
-    "ipTypes": ["PATENT"]
+    "offices": ["OA"],
+    "ipTypes": ["UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+    "trigger": "ASSET.FILING.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["XX-PAT-DIV", "XX-PAT-NP"]
-      },
-      {
-        "attr": "asset.filingType.code",
-        "test": "in",
-        "values": ["XX-PAT-DIV", "XX-PAT-NP"]
+        "values": ["XX-UM-REG", "XX-UM-REGPCT"]
       }
     ]
   },
   "hitPolicy": "Unique",
-  "slot": "IN-PAT-L2624",
+  "slot": "OA-UM-L2742",
   "members": [
     {
       "key": "due",
-      "taskType": "TASK.FILE_STATEMENT_AND_UNDERTAKING_FORM_3",
+      "taskType": "TASK.FILE_ASSIGNMENT_OF_PRIORITY_RIGHTS",
       "class": "Mandatory",
       "closureGroup": "MAIN",
       "closeMode": "confirm",
@@ -53,7 +48,7 @@
         {
           "op": "anchor",
           "kind": "assetDate",
-          "fact": "asset.dates.nationalPhaseEntry"
+          "fact": "asset.dates.filing"
         },
         {
           "op": "plus",

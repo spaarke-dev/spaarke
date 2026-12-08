@@ -59,7 +59,9 @@ public static class ConditionTranslator
 
     /// <summary>The Madrid route codes (contract 1.2): an international registration and a designation under it.</summary>
     private static readonly string[] MadridRoutes = ["MADRID_DESIGNATION", "MADRID_IR"];
-    public const string ParentOffice = "asset.parent.officeCode";
+
+    /// <summary>The parent right's office (IP fact contract 1.3.0, <c>parent.officeSt3Code</c>).</summary>
+    public const string ParentOffice = "asset.parent.officeSt3Code";
     public const string Lifecycle = "asset.status.lifecycle";
 
     private static readonly string[] DateFormats = ["M/d/yyyy", "MM/dd/yyyy", "M/d/yyyy H:mm:ss", "yyyy-MM-dd"];
@@ -69,7 +71,8 @@ public static class ConditionTranslator
     /// <param name="offices">The rule's ST.3 offices.</param>
     /// <param name="ipTypes">The rule's IP types.</param>
     /// <param name="actionNames">The Action names of the vocabulary (comparison keys), for enumerating a text match.</param>
-    public static Translation Translate(NormalisedRule rule, IReadOnlyList<string> offices, IReadOnlyList<string> ipTypes, IReadOnlyCollection<string> actionNames)
+    /// <param name="localFiling">The asset fact of the legacy local filing date for this rule (<see cref="FactTaxonomy.LocalFilingFact"/>), or null when none.</param>
+    public static Translation Translate(NormalisedRule rule, IReadOnlyList<string> offices, IReadOnlyList<string> ipTypes, IReadOnlyCollection<string> actionNames, string? localFiling)
     {
         var result = new Translation();
         var groups = rule.Format.Groups;
@@ -80,7 +83,7 @@ public static class ConditionTranslator
         }
 
         var ranges = new SortedDictionary<string, (string? Min, bool MinInclusive, string? Max, bool MaxInclusive)>(StringComparer.Ordinal);
-        var context = new Context(offices, ipTypes, actionNames, result, ranges);
+        var context = new Context(offices, ipTypes, actionNames, localFiling, result, ranges);
         foreach (var group in groups)
         {
             if (group.Any(n => n < 1 || n > rule.Conditions.Count))
@@ -151,6 +154,7 @@ public static class ConditionTranslator
         IReadOnlyList<string> offices,
         IReadOnlyList<string> ipTypes,
         IReadOnlyCollection<string> actionNames,
+        string? localFiling,
         Translation result,
         SortedDictionary<string, (string? Min, bool MinInclusive, string? Max, bool MaxInclusive)> ranges)
     {
@@ -222,7 +226,13 @@ public static class ConditionTranslator
                     return;
             }
 
-            if (field.StartsWith("IPRight.", StringComparison.Ordinal) && FactTaxonomy.FactOf(field, ipTypes) is { } fact)
+            if (FactTaxonomy.IsLocalFiling(field) && localFiling is null)
+            {
+                Fail(FactTaxonomy.LocalFilingUndecided + ": " + field);
+                return;
+            }
+
+            if (field.StartsWith("IPRight.", StringComparison.Ordinal) && FactTaxonomy.FactOf(field, ipTypes, localFiling) is { } fact)
             {
                 AssetDate(field, fact, op, values, isNull);
                 return;
@@ -396,10 +406,13 @@ public static class ConditionTranslator
                 return;
             }
 
+            // A code list is used only when every (office, IP type) pair of the scope has a code; a partial list would drop the
+            // pairs with none from an "in" test and let them through a "notIn" test (R4a-3). Otherwise the route or kind test,
+            // which does not depend on the office, carries the legacy meaning (MG-16).
             if (op == LegacyRead.EqualTo && keys.All(k => k == "divisional"))
             {
-                var codes = Each((office, ipType) => FilingTypeTaxonomy.Divisional(office, ipType));
-                if (codes.Count > 0)
+                var (codes, complete) = Each((office, ipType) => FilingTypeTaxonomy.Divisional(office, ipType));
+                if (complete)
                 {
                     AddTest(In(FilingTypeCode, codes));
                     return;
@@ -412,8 +425,8 @@ public static class ConditionTranslator
 
             if (keys.Count == 1 && keys[0] == "madrid" && op is "Contains" or "DoesNotContains")
             {
-                var codes = Each((office, ipType) => ipType == "TRADEMARK" ? FilingTypeTaxonomy.Madrid(office) : null);
-                if (codes.Count > 0)
+                var (codes, complete) = Each((office, ipType) => ipType == "TRADEMARK" ? FilingTypeTaxonomy.Madrid(office) : null);
+                if (complete)
                 {
                     AddTest(op == "Contains" ? In(FilingTypeCode, codes) : NotIn(FilingTypeCode, codes, matchesNull: false));
                     return;
@@ -444,7 +457,6 @@ public static class ConditionTranslator
             if (op == LegacyRead.EqualTo)
             {
                 AddTest(In(ParentOffice, codes));
-                result.Gaps.Add(FullGaps.FactProposed);
                 return;
             }
 
@@ -452,7 +464,6 @@ public static class ConditionTranslator
             {
                 AddTest(NotIn(ParentOffice, codes, matchesNull: true));
                 result.Gaps.Add(FullGaps.NullTolerantNotIn);
-                result.Gaps.Add(FullGaps.FactProposed);
                 return;
             }
 
@@ -461,7 +472,10 @@ public static class ConditionTranslator
 
         private void Provisional(string op, IReadOnlyList<string> keys)
         {
-            if (offices.Count != 1 || offices[0] != "US" || keys.Count != 1)
+            // A provisional is a patent filing type (US; AU and IN since IP task 017). Every office of the rule needs one, or the code
+            // list would drop the offices with none (R4a-3); the reason text keeps its report group (provisionalOutsideUs).
+            var codes = offices.Select(o => FilingTypeTaxonomy.Provisional(o, "PATENT")).ToArray();
+            if (codes.Any(c => c is null) || keys.Count != 1)
             {
                 Fail("provisional flag outside the US");
                 return;
@@ -471,13 +485,13 @@ public static class ConditionTranslator
             var no = keys[0] is "false" or "no";
             if ((op == LegacyRead.EqualTo && yes) || (op == LegacyRead.NotEqualTo && no))
             {
-                AddTest(In(FilingTypeCode, ["US-PAT-PROV"]));
+                AddTest(In(FilingTypeCode, codes.OfType<string>()));
                 return;
             }
 
             if ((op == LegacyRead.EqualTo && no) || (op == LegacyRead.NotEqualTo && yes))
             {
-                AddTest(NotIn(FilingTypeCode, ["US-PAT-PROV"], matchesNull: false));
+                AddTest(NotIn(FilingTypeCode, codes.OfType<string>(), matchesNull: false));
                 return;
             }
 
@@ -499,13 +513,14 @@ public static class ConditionTranslator
                 return;
             }
 
+            // As for procedures (R4a-3): the code list only when every pair of the scope has a code for every value of the test.
             var codes = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var key in keys)
             {
-                var forKey = Each((office, ipType) => null, key);
-                if (forKey.Count == 0)
+                var (forKey, complete) = Each((office, ipType) => null, key);
+                if (!complete)
                 {
-                    RelationshipByRouteOrKind(op, keys, key);
+                    RelationshipByRouteOrKind(op, keys, key, partial: forKey.Count > 0);
                     return;
                 }
 
@@ -527,16 +542,17 @@ public static class ConditionTranslator
         }
 
         /// <summary>
-        /// A relationship with no filing-type code at the rule's offices, tested on the route or kind code instead (review Q6.2, MG-16),
-        /// when every value of the test maps onto the same attribute; otherwise a failure naming the first value with no code.
+        /// A relationship with no filing-type code at some or all of the rule's (office, IP type) pairs, tested on the route or kind code
+        /// instead (review Q6.2, MG-16), when every value of the test maps onto the same attribute; otherwise a failure naming the first
+        /// value with no code (<paramref name="partial"/>: the value has a code at some pairs only).
         /// </summary>
-        private void RelationshipByRouteOrKind(string op, IReadOnlyList<string> keys, string missingKey)
+        private void RelationshipByRouteOrKind(string op, IReadOnlyList<string> keys, string missingKey, bool partial)
         {
             var mapped = keys.Select(RouteOrKind).ToArray();
             if (mapped.Any(m => m is null) || mapped.Select(m => m!.Value.Attribute).Distinct(StringComparer.Ordinal).Count() != 1
                 || op is not (LegacyRead.EqualTo or LegacyRead.NotEqualTo))
             {
-                Fail("relationship to parent with no filing-type code: " + missingKey);
+                Fail((partial ? "relationship to parent with a filing-type code at only some offices: " : "relationship to parent with no filing-type code: ") + missingKey);
                 return;
             }
 
@@ -564,26 +580,27 @@ public static class ConditionTranslator
             _ => null,
         };
 
-        /// <summary>The codes one function gives over every office and IP type of the rule (or the relationship table when a key is given).</summary>
-        private IReadOnlyCollection<string> Each(Func<string, string, string?> map, string? relationshipKey = null)
+        /// <summary>
+        /// The codes one function gives over every office and IP type of the rule (or the relationship table when a key is given), and
+        /// whether every (office, IP type) pair gave one.
+        /// </summary>
+        private (IReadOnlyCollection<string> Codes, bool Complete) Each(Func<string, string, string?> map, string? relationshipKey = null)
         {
             var codes = new SortedSet<string>(StringComparer.Ordinal);
+            var complete = true;
             foreach (var office in offices)
             {
                 foreach (var ipType in ipTypes)
                 {
-                    if (relationshipKey is not null)
-                    {
-                        codes.UnionWith(FilingTypeTaxonomy.Relationship(relationshipKey, office, ipType));
-                    }
-                    else if (map(office, ipType) is { } code)
-                    {
-                        codes.Add(code);
-                    }
+                    IReadOnlyList<string> forPair = relationshipKey is not null
+                        ? FilingTypeTaxonomy.Relationship(relationshipKey, office, ipType)
+                        : map(office, ipType) is { } code ? [code] : [];
+                    complete &= forPair.Count > 0;
+                    codes.UnionWith(forPair);
                 }
             }
 
-            return codes;
+            return (codes, complete);
         }
 
         private static DateOnly Later(DateOnly? current, DateOnly candidate) => current is { } c && c > candidate ? c : candidate;

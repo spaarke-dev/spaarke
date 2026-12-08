@@ -15,14 +15,14 @@
   },
   "governingDate": {
     "kind": "assetDate",
-    "fact": "asset.dates.nationalPhaseEntry"
+    "fact": "asset.dates.filing"
   },
   "scope": {
     "offices": ["CN"],
     "ipTypes": ["PATENT"]
   },
   "match": {
-    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+    "trigger": "ASSET.FILING.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.code",
@@ -53,7 +53,7 @@
         {
           "op": "anchor",
           "kind": "assetDate",
-          "fact": "asset.dates.nationalPhaseEntry"
+          "fact": "asset.dates.filing"
         },
         {
           "op": "plus",

@@ -7,20 +7,9 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    1814
-  ],
+  "migratedFrom": [1814],
   "migrationConfidence": "low",
-  "gaps": [
-    "G11",
-    "MG-02",
-    "MG-03",
-    "MG-04",
-    "MG-07",
-    "MG-08",
-    "MS-07",
-    "MS-15"
-  ],
+  "gaps": ["G11", "MG-02", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -55,30 +44,21 @@
       "UA",
       "UG"
     ],
-    "ipTypes": [
-      "PATENT"
-    ]
+    "ipTypes": ["PATENT"]
   },
   "match": {
     "trigger": "ASSET.FILING.RECORDED",
     "tests": [
       {
-        "attr": "asset.parent.officeCode",
+        "attr": "asset.parent.officeSt3Code",
         "test": "notIn",
-        "values": [
-          "EP"
-        ],
+        "values": ["EP"],
         "matchesNull": true
       },
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "XX-PAT-APP",
-          "XX-PAT-NP",
-          "XX-PAT-REG",
-          "XX-PAT-REGPCT"
-        ]
+        "values": ["XX-PAT-APP", "XX-PAT-NP", "XX-PAT-REG", "XX-PAT-REGPCT"]
       }
     ]
   },

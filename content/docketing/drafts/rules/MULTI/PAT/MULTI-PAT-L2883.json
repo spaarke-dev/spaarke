@@ -9,7 +9,7 @@
   "assurance": "migrated-draft",
   "migratedFrom": [2883],
   "migrationConfidence": "low",
-  "gaps": ["MG-02", "MG-04", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "gaps": ["MG-02", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -53,7 +53,7 @@
         "values": ["XX-PAT-NP", "XX-PAT-REGPCT"]
       },
       {
-        "attr": "asset.parent.officeCode",
+        "attr": "asset.parent.officeSt3Code",
         "test": "in",
         "values": ["WO"]
       },

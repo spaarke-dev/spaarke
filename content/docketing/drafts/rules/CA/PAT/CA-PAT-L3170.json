@@ -30,7 +30,7 @@
         "values": ["XX-PAT-DIV"]
       },
       {
-        "attr": "asset.dates.nationalPhaseEntry",
+        "attr": "asset.dates.filing",
         "test": "range",
         "max": "2019-10-30",
         "maxInclusive": false

@@ -7,7 +7,7 @@
 
 | Area | Files | Purpose |
 |---|---|---|
-| Taxonomy | `src/server/tools/Spaarke.Rules.Migration/Taxonomy/` (`OfficeTaxonomy`, `FilingTypeTaxonomy`, `FactTaxonomy`, `CodeTaxonomy`, `ConditionTranslator`) | Legacy jurisdictions → ST.3 offices and calendars; subtypes/relationships/procedures → IP filing-type codes (IP reference list at commit ce84261759, 47 codes) or route/kind codes; IPRight date fields → asset facts; legacy names → Action/Task type codes (identity by code, never label); legacy condition groups → schema v1 tests |
+| Taxonomy | `src/server/tools/Spaarke.Rules.Migration/Taxonomy/` (`OfficeTaxonomy`, `FilingTypeTaxonomy`, `FactTaxonomy`, `CodeTaxonomy`, `ConditionTranslator`) | Legacy jurisdictions → ST.3 offices and calendars; subtypes/relationships/procedures → IP filing-type codes (IP reference list at commit ce84261759, 47 codes; 6d782a301d, 50 codes, since wave 4a) or route/kind codes; IPRight date fields → asset facts; legacy names → Action/Task type codes (identity by code, never label); legacy condition groups → schema v1 tests |
 | Emit | `.../Emit/` (`FullMigration`, `FullModel`, `CodeRegistry`, `FullGaps`) | Every active rule → DeadlineFamily (heads + T-MISS/T-EXT tiers + CLOSE closings by the Task label chain), CycleSchedule (IP-CYCLE1 + T-RECUR), FieldDerivation (IP-DERIVE), signal-map entries (DOC-ACTION, DOC-TASK) or catalog entries (MANUAL-ACTION); the draft catalog; a per-rule ledger |
 | Report | `.../Reports/FullCoverageReport.cs` → `content/docketing/migration/reports/coverage-full.json` | Every rule accounted for, per office, against the 005 targets, with U-14 handling |
 | Wiring | `MigrationRunner`, `Program` (`migrate` command, `--full-drafts`), `DraftValidation` (full tree) | `dotnet run --project src/server/tools/Spaarke.Rules.Migration -- all coverage regression migrate` |
@@ -34,7 +34,7 @@
 | MG-01 | Office has no calendar yet (only USPTO, EPO, WIPO): roll none |
 | MG-02 | Several offices, no shared calendar: roll none |
 | MG-03 | A subtype has no filing-type code at an office (or is U-14): left out of the test |
-| MG-04 | Proposed asset fact name (publication, allowance, nationalFiling, divisionalFiling, regulatoryApproval, order, parent.officeCode, expiry) |
+| MG-04 | Proposed asset fact name (expiry; parent office is the contract fact `asset.parent.officeSt3Code` since wave 4a) |
 | MG-05 | Text match on the Action type enumerated (1 to 5 names) |
 | MG-06 | "Claims priority" / "first priority number set" tested as earliestPriority is set |
 | MG-07 | Proposed milestone Action type recording an asset date (R5) |
@@ -53,9 +53,36 @@
 - **R3b-12** `RegressionReport`: `Passed` now also requires each change count within ±5% of the expected counts (review Q8.2 by default; `--expect-changes c,o,f` for fixtures). The explanation side reads the raw table rows, not the normaliser's output, so a generated change can no longer explain itself. The report states the shared-lookup limit (`diff.limit`).
 - **K3** `DraftValidation`: a draft the validator accepts but the model cannot parse is now an error (fail closed, exit 7).
 
+## Wave 4a fixes (review R4a-1..3, 2026-12-08)
+
+Filing-type input: IP task 017 export `scripts/seed-data/reference/sprk_ipfilingtype_ref.json` read from `origin/work/spaarke-ip-module-r1` at commit 6d782a301d (50 rows; branch not checked out). `FilingTypeTaxonomy.Codes` now carries each code's offices, route and kind. New mappings: `XX-PAT-PROV` (provisional subtype and provisional flag at AU, IN), `XX-UM-REG` / `XX-UM-REGPCT` (utility-model original / national phase at AP, OA). The migration uses no link-type codes, so the contract-style required-link codes change nothing here.
+
+- **R4a-2.** Parent-country tests read `asset.parent.officeSt3Code` (contract 1.3.0) and no longer carry MG-04. `matchesNull: true` (G11) is kept on "not equal"; reading a child of a null `parent` as null is fixed on the reader side (fix D).
+- **R4a-3.** A procedure (Divisional, Madrid), relationship or provisional-flag test uses filing-type codes only when every (office, IP type) pair of the rule has one. Otherwise the office-independent route/kind test (`RouteOrKind`, MG-16) is used when it expresses the legacy value; a value with no route/kind equivalent is not converted ("relationship to parent with a filing-type code at only some offices", none in the real data). Pairs of an IP type the value cannot apply to (a national phase of a design) count as missing too; the route/kind test reads the same for them.
+- **R4a-1. The rule implemented.** Legacy "Local Filing Date" / "National Filing Date" is the date the right was filed at the office. Evidence: rules 1781 and 1394 (national phase: the entry date, review 2026-12), and the divisional rules (CA 3168: "local filing date on or after 2019-10-30", the CA divisional transition, next to a due date from "Filing Date"; CN 1398 request for examination 2 months from it) `[Judgment]`. So the fact follows the filing types the rule's `in` tests (code, route, kind; subtype test included; intersected) admit in the IP reference list: only `PCT_NATIONAL_PHASE` / `REGIONAL_PCT_PHASE` routes → `asset.dates.nationalPhaseEntry`; only routes filed at the office itself (`NATIONAL`, `REGIONAL`, `EU_WIDE`) → `asset.dates.filing`, the right's own filing date. No such test, a mix of both groups, or another route (international registration, designation, validation) → no single fact: the rule is not converted, reason "local filing date with no single asset fact". `notIn` tests are not used to decide (they narrow nothing for certain).
+- **Re-check of the 43 drafts on nationalPhaseEntry** (41 in the review plus 2 with only a range test): 30 stay (PCT phase only); 11 move to `asset.dates.filing` (divisional only: ANY-PAT-L2873, CA-PAT-L3168, CA-PAT-L3170, CN-PAT-L1398, DE-PAT-L3443, EP-PAT-L1744, EP-PAT-L1808, EP-PAT-L4025, JP-PAT-L2897, KR-PAT-L2012, MULTI-PAT-L3482); 2 are no longer converted (BR-PAT-L3344 original or national phase; IN-PAT-L2624 divisional or national phase). Rule 2899 (CLOSE, not converted before) now reports this reason first.
+
+Changed drafts (197 files, compared semantically stage by stage; a file can have several causes): R4a-2 126, R4a-3 19, R4a-1 14 (11 changed, 2 removed, 1 catalog), taxonomy update 53 (6 new UM drafts, 44 changed rules, 3 catalogs), other 0.
+
+| Count | Before | After |
+|---|---|---|
+| Converted (spike included) | 2,589 | 2,593 |
+| DeadlineFamily drafts | 1,417 | 1,421 |
+| `all.automatic.converted` | 1,537 / 1,734 | 1,540 / 1,734 |
+| Not converted | 678 | 674 |
+| … no IP filing-type code for its legacy subtypes | 257 (automatic 119) | 251 (automatic 116) |
+| … local filing date with no single asset fact | 0 | 3 |
+| … closing rule has conditions beyond its trigger | 5 | 4 |
+| … every other reason | unchanged | unchanged |
+| Offices with an automatic rule unconverted | 268 | 268 |
+
+Gates: Migration tests 230 pass; regression 2020-10-02 pass (449/564/279, case-051 4/4); `Spaarke.Rules.Cli validate content/docketing/drafts --stage load` 0 errors; validator removed 0 drafts.
+
+Open: a legacy rule over both an original and a national phase filing (BR 3344) means "filing date, or the phase entry date on the PCT route", which `firstNonEmpty(nationalPhaseEntry, filing)` would express; not done (a reading, not a mapping). On divisionals the legacy "Filing Date" may be the parent's (deemed) date while "Local Filing Date" is the divisional's own (CA 3168 uses both): both now read `asset.dates.filing`; whether contract `dates.filing` on a divisional is its own or the deemed date is a question for the IP owner.
+
 ## Hand-offs
 
-- IP contract owner: proposed fact names (MG-04) and route/kind values (MG-16); utility-model filing types outside CN/DE/FR/JP/KR; a filing kind for a legacy "Priority" filing.
+- IP contract owner: proposed fact names (MG-04) and route/kind values (MG-16); utility-model filing types outside AP/CN/DE/FR/JP/KR/OA; a filing kind for a legacy "Priority" filing.
 - Task 413/420 (or whoever owns content review): 268 offices have at least one automatic rule unconverted; `officesBelowAutomatic` lists them.
 - Legacy two-letter jurisdiction codes are trusted as ST.3 (for example `ZN` appears); a check against the real ST.3 list is not done here.
 

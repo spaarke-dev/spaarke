@@ -34,7 +34,7 @@ public sealed class FullCoverageReport
     public const string Escalated = "escalated";
 
     public const string AutomaticReason =
-        "Task 005 classified these rules as automatic (verdict A, review Q10) and set no per-office conversion target; the tool leaves some of them unconverted for the reasons in automaticNotConvertedReasons (mostly IP contract gaps: no utility-model filing type outside CN/DE/FR/JP/KR, no filing kind for the legacy 'Priority' subtype, OR across fields G13). Escalated to the owner: not lowered, not guessed.";
+        "Task 005 classified these rules as automatic (verdict A, review Q10) and set no per-office conversion target; the tool leaves some of them unconverted for the reasons in automaticNotConvertedReasons (mostly IP contract gaps: no utility-model filing type outside AP/CN/DE/FR/JP/KR/OA, no filing kind for the legacy 'Priority' subtype, OR across fields G13). Escalated to the owner: not lowered, not guessed.";
 
     private readonly LegacyDataSet _data;
     private readonly FullMigrationOutput _output;

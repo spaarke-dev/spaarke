@@ -18,9 +18,13 @@ public enum FilingTypeStatus
 /// <summary>One reading of a legacy subtype for one office and IP type.</summary>
 public sealed record FilingTypeReading(FilingTypeStatus Status, string? Code);
 
+/// <summary>One row of the IP filing-type reference list: the offices it is restricted to (empty: any office), its route and kind code.</summary>
+public sealed record FilingTypeRef(IReadOnlyList<string> Offices, string Route, string Kind);
+
 /// <summary>
-/// Legacy subtypes and relationships to IP filing-type codes (task 203; IP task 016). The codes are the IP reference list
-/// <c>scripts/seed-data/reference/sprk_ipfilingtype_ref.json</c> at IP commit ce84261759 (47 codes, hyphen style). An <c>XX-</c> code
+/// Legacy subtypes and relationships to IP filing-type codes (task 203; IP tasks 016 and 017). The codes, offices, routes and kinds are
+/// the IP reference list <c>scripts/seed-data/reference/sprk_ipfilingtype_ref.json</c> at IP commit 6d782a301d (task 017: 50 codes,
+/// hyphen style; adds XX-PAT-PROV for AU and IN, XX-UM-REG and XX-UM-REGPCT for AP and OA). An <c>XX-</c> code
 /// with an office list applies at those offices only; one with no list applies at any office that has no own code. XX-TM-REREG and
 /// XX-DES-REREG are never mapped (valid nowhere until IP seeds HK and SG). Trademark and design filing types have no subtype (IP owner
 /// decision 2026-12-08), so a mapping never invents one: a subtype with no code is a gap.
@@ -28,59 +32,71 @@ public sealed record FilingTypeReading(FilingTypeStatus Status, string? Code);
 public static class FilingTypeTaxonomy
 {
     /// <summary>The IP reference release the codes were read from.</summary>
-    public const string ReferenceCommit = "ce84261759";
+    public const string ReferenceCommit = "6d782a301d";
 
-    /// <summary>The 47 filing-type codes with the offices each is restricted to (empty: any office).</summary>
-    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Codes { get; } = new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+    /// <summary>The filing-type codes with the offices each is restricted to (empty: any office), route and filing kind.</summary>
+    public static IReadOnlyDictionary<string, FilingTypeRef> Codes { get; } = new SortedDictionary<string, FilingTypeRef>(StringComparer.Ordinal)
     {
-        ["BX-TM-APP"] = ["BX"],
-        ["DE-UM-BRANCH"] = ["DE"],
-        ["EM-DES-RCD"] = ["EM"],
-        ["EM-TM-EUTM"] = ["EM"],
-        ["EP-PAT-APP"] = ["EP"],
-        ["EP-PAT-DIV"] = ["EP"],
-        ["EP-PAT-EPCT"] = ["EP"],
-        ["EP-PAT-UP"] = ["EP"],
-        ["GB-DES-REREG"] = ["GB"],
-        ["GB-TM-COMP"] = ["GB"],
-        ["US-DES-APP"] = ["US"],
-        ["US-DES-CON"] = ["US"],
-        ["US-DES-DIV"] = ["US"],
-        ["US-PAT-BYP"] = ["US"],
-        ["US-PAT-CIP"] = ["US"],
-        ["US-PAT-CON"] = ["US"],
-        ["US-PAT-DIV"] = ["US"],
-        ["US-PAT-NS"] = ["US"],
-        ["US-PAT-PLANT"] = ["US"],
-        ["US-PAT-PROV"] = ["US"],
-        ["US-PAT-RE"] = ["US"],
-        ["US-PAT-UTIL"] = ["US"],
-        ["US-TM-APP"] = ["US"],
-        ["US-TM-DIV"] = ["US"],
-        ["WO-DES-IR"] = ["WO"],
-        ["WO-PAT-PCT"] = ["WO"],
-        ["WO-TM-IR"] = ["WO"],
-        ["XX-DES-APP"] = [],
-        ["XX-DES-DIV"] = ["AU", "CA", "CN", "DE", "FR", "GB", "KR"],
-        ["XX-DES-HD"] = ["BX", "EM", "OA"],
-        ["XX-DES-REREG"] = ["HK", "SG"],
-        ["XX-PAT-APP"] = [],
-        ["XX-PAT-DIV"] = ["AU", "CA", "CN", "DE", "FR", "GB", "IN", "JP", "KR"],
-        ["XX-PAT-NP"] = [],
-        ["XX-PAT-REG"] = ["AP", "EA", "OA"],
-        ["XX-PAT-REGPCT"] = ["AP", "EA", "OA"],
-        ["XX-PAT-VAL"] = ["BA", "GE", "KH", "MA", "MD", "TN"],
-        ["XX-SPC"] = ["IS", "LI", "NO"],
-        ["XX-TM-APP"] = [],
-        ["XX-TM-CONV"] = [],
-        ["XX-TM-DIV"] = ["AU", "CA", "CN", "DE", "FR", "GB", "IN", "JP", "KR"],
-        ["XX-TM-MD"] = ["BX", "EM", "OA"],
-        ["XX-TM-REREG"] = ["HK", "SG"],
-        ["XX-TM-SERIES"] = ["AU", "GB"],
-        ["XX-TM-TRANS"] = [],
-        ["XX-UM-APP"] = ["CN", "DE", "FR", "JP", "KR"],
-        ["XX-UM-NP"] = ["CN", "DE", "FR", "JP", "KR"],
+        ["BX-TM-APP"] = new(["BX"], "REGIONAL", "ORIGINAL"),
+        ["DE-UM-BRANCH"] = new(["DE"], "NATIONAL", "BRANCH_OFF"),
+        ["EM-DES-RCD"] = new(["EM"], "EU_WIDE", "ORIGINAL"),
+        ["EM-TM-EUTM"] = new(["EM"], "EU_WIDE", "ORIGINAL"),
+        ["EP-PAT-APP"] = new(["EP"], "REGIONAL", "ORIGINAL"),
+        ["EP-PAT-DIV"] = new(["EP"], "REGIONAL", "DIVISIONAL"),
+        ["EP-PAT-EPCT"] = new(["EP"], "REGIONAL_PCT_PHASE", "ORIGINAL"),
+        ["EP-PAT-UP"] = new(["EP"], "UNITARY", "ORIGINAL"),
+        ["GB-DES-REREG"] = new(["GB"], "NATIONAL", "RE_REGISTRATION"),
+        ["GB-TM-COMP"] = new(["GB"], "NATIONAL", "RE_REGISTRATION"),
+        ["US-DES-APP"] = new(["US"], "NATIONAL", "ORIGINAL"),
+        ["US-DES-CON"] = new(["US"], "NATIONAL", "CONTINUATION"),
+        ["US-DES-DIV"] = new(["US"], "NATIONAL", "DIVISIONAL"),
+        ["US-PAT-BYP"] = new(["US"], "NATIONAL", "CONTINUATION"),
+        ["US-PAT-CIP"] = new(["US"], "NATIONAL", "CIP"),
+        ["US-PAT-CON"] = new(["US"], "NATIONAL", "CONTINUATION"),
+        ["US-PAT-DIV"] = new(["US"], "NATIONAL", "DIVISIONAL"),
+        ["US-PAT-NS"] = new(["US"], "PCT_NATIONAL_PHASE", "ORIGINAL"),
+        ["US-PAT-PLANT"] = new(["US"], "NATIONAL", "ORIGINAL"),
+        ["US-PAT-PROV"] = new(["US"], "NATIONAL", "PROVISIONAL"),
+        ["US-PAT-RE"] = new(["US"], "NATIONAL", "REISSUE"),
+        ["US-PAT-UTIL"] = new(["US"], "NATIONAL", "ORIGINAL"),
+        ["US-TM-APP"] = new(["US"], "NATIONAL", "ORIGINAL"),
+        ["US-TM-DIV"] = new(["US"], "NATIONAL", "DIVISIONAL"),
+        ["WO-DES-IR"] = new(["WO"], "HAGUE_IR", "ORIGINAL"),
+        ["WO-PAT-PCT"] = new(["WO"], "PCT_INTL", "ORIGINAL"),
+        ["WO-TM-IR"] = new(["WO"], "MADRID_IR", "ORIGINAL"),
+        ["XX-DES-APP"] = new([], "NATIONAL", "ORIGINAL"),
+        ["XX-DES-DIV"] = new(["AU", "CA", "CN", "DE", "FR", "GB", "KR"], "NATIONAL", "DIVISIONAL"),
+        ["XX-DES-HD"] = new(["BX", "EM", "OA"], "HAGUE_DESIGNATION", "ORIGINAL"),
+        ["XX-DES-REREG"] = new(["HK", "SG"], "NATIONAL", "RE_REGISTRATION"),
+        ["XX-PAT-APP"] = new([], "NATIONAL", "ORIGINAL"),
+        ["XX-PAT-DIV"] = new(["AU", "CA", "CN", "DE", "FR", "GB", "IN", "JP", "KR"], "NATIONAL", "DIVISIONAL"),
+        ["XX-PAT-NP"] = new([], "PCT_NATIONAL_PHASE", "ORIGINAL"),
+        ["XX-PAT-PROV"] = new(["AU", "IN"], "NATIONAL", "PROVISIONAL"),
+        ["XX-PAT-REG"] = new(["AP", "EA", "OA"], "REGIONAL", "ORIGINAL"),
+        ["XX-PAT-REGPCT"] = new(["AP", "EA", "OA"], "REGIONAL_PCT_PHASE", "ORIGINAL"),
+        ["XX-PAT-VAL"] = new(["BA", "GE", "KH", "MA", "MD", "TN"], "VALIDATION", "ORIGINAL"),
+        ["XX-SPC"] = new(["IS", "LI", "NO"], "NATIONAL", "ORIGINAL"),
+        ["XX-TM-APP"] = new([], "NATIONAL", "ORIGINAL"),
+        ["XX-TM-CONV"] = new([], "NATIONAL", "CONVERSION"),
+        ["XX-TM-DIV"] = new(["AU", "CA", "CN", "DE", "FR", "GB", "IN", "JP", "KR"], "NATIONAL", "DIVISIONAL"),
+        ["XX-TM-MD"] = new(["BX", "EM", "OA"], "MADRID_DESIGNATION", "ORIGINAL"),
+        ["XX-TM-REREG"] = new(["HK", "SG"], "NATIONAL", "RE_REGISTRATION"),
+        ["XX-TM-SERIES"] = new(["AU", "GB"], "NATIONAL", "ORIGINAL"),
+        ["XX-TM-TRANS"] = new([], "NATIONAL", "TRANSFORMATION"),
+        ["XX-UM-APP"] = new(["CN", "DE", "FR", "JP", "KR"], "NATIONAL", "ORIGINAL"),
+        ["XX-UM-NP"] = new(["CN", "DE", "FR", "JP", "KR"], "PCT_NATIONAL_PHASE", "ORIGINAL"),
+        ["XX-UM-REG"] = new(["AP", "OA"], "REGIONAL", "ORIGINAL"),
+        ["XX-UM-REGPCT"] = new(["AP", "OA"], "REGIONAL_PCT_PHASE", "ORIGINAL"),
     };
+
+    /// <summary>The route codes of the PCT national and regional phase (contract 1.4.0: the only routes with a phase entry date).</summary>
+    public static IReadOnlySet<string> PctPhaseRoutes { get; } = new HashSet<string>(StringComparer.Ordinal) { "PCT_NATIONAL_PHASE", "REGIONAL_PCT_PHASE" };
+
+    /// <summary>
+    /// The route codes on which a right is filed at the office itself (directly, regionally at a regional office, or EU-wide at
+    /// EUIPO): its own filing date is the date it was filed there.
+    /// </summary>
+    public static IReadOnlySet<string> DirectFilingRoutes { get; } = new HashSet<string>(StringComparer.Ordinal) { "NATIONAL", "REGIONAL", "EU_WIDE" };
 
     /// <summary>Codes never mapped by migration: valid nowhere until IP seeds their offices (IP task 016 hand-off).</summary>
     public static IReadOnlySet<string> ValidNowhere { get; } = new HashSet<string>(StringComparer.Ordinal) { "XX-TM-REREG", "XX-DES-REREG" };
@@ -105,7 +121,7 @@ public static class FilingTypeTaxonomy
         var code = key switch
         {
             "original" or "ordinary filing" => Original(office, ipType),
-            "provisional" => ipType == "PATENT" && office == "US" ? "US-PAT-PROV" : null,
+            "provisional" => Provisional(office, ipType),
             "national/regional phase" => NationalPhase(office, ipType),
             "divisional" => Divisional(office, ipType),
             "continuation" => office == "US" ? ipType switch { "PATENT" => "US-PAT-CON", "DESIGN" => "US-DES-CON", _ => null } : null,
@@ -136,6 +152,10 @@ public static class FilingTypeTaxonomy
     /// <summary>The Madrid filing types of an office (legacy "Procedure contains Madrid").</summary>
     public static string? Madrid(string office) => office == "WO" ? "WO-TM-IR" : Applicable("XX-TM-MD", office);
 
+    /// <summary>The provisional filing type of an office and IP type (US; AU and IN since IP task 017), or null.</summary>
+    public static string? Provisional(string office, string ipType) =>
+        ipType != "PATENT" ? null : office == "US" ? "US-PAT-PROV" : Applicable("XX-PAT-PROV", office);
+
     /// <summary>The divisional filing type of an office and IP type, or null.</summary>
     public static string? Divisional(string office, string ipType) => ipType switch
     {
@@ -148,8 +168,8 @@ public static class FilingTypeTaxonomy
     /// <summary>True when the code applies at the office: listed there, or a generic code no own code of the office displaces.</summary>
     public static bool AppliesAt(string code, string office) =>
         !ValidNowhere.Contains(code)
-        && Codes.TryGetValue(code, out var offices)
-        && (offices.Count == 0 || offices.Contains(office, StringComparer.Ordinal));
+        && Codes.TryGetValue(code, out var row)
+        && (row.Offices.Count == 0 || row.Offices.Contains(office, StringComparer.Ordinal));
 
     private static string? Original(string office, string ipType) => ipType switch
     {
@@ -161,7 +181,7 @@ public static class FilingTypeTaxonomy
             "AP" or "EA" or "OA" => "XX-PAT-REG",
             _ => "XX-PAT-APP",
         },
-        "UTILITY_MODEL" => Applicable("XX-UM-APP", office),
+        "UTILITY_MODEL" => office is "AP" or "OA" ? Applicable("XX-UM-REG", office) : Applicable("XX-UM-APP", office),
         "DESIGN" => office switch
         {
             "US" => "US-DES-APP",
@@ -191,7 +211,7 @@ public static class FilingTypeTaxonomy
             "AP" or "EA" or "OA" => "XX-PAT-REGPCT",
             _ => "XX-PAT-NP",
         },
-        "UTILITY_MODEL" => Applicable("XX-UM-NP", office),
+        "UTILITY_MODEL" => office is "AP" or "OA" ? Applicable("XX-UM-REGPCT", office) : Applicable("XX-UM-NP", office),
         _ => null,
     };
 
