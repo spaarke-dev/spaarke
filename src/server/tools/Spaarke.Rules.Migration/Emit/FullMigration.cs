@@ -516,6 +516,8 @@ public static class FullMigration
                 tests.Add(subtypeTest);
             }
 
+            FilingDateMayBeDeemed(context, [due.BaseField], tests, gaps);
+
             var label = Text.Clean(rule.CreatedLabels.First());
             var periodKind = CodeTaxonomy.PeriodKind(label);
             var taskCode = CodeTaxonomy.TaskCode(labelKey);
@@ -693,6 +695,7 @@ public static class FullMigration
 
             // The final due date: a terminal bar member, unless it equals the due date (the head is then terminal).
             (JsonObject Anchor, Offset Offset)? bar = null;
+            var baseFields = new List<string?> { dueOffset!.BaseField };
             if (rule.Final is { } final)
             {
                 var (finalAnchor, finalOffset, finalFailure) = Resolve(rule, final, context.IpTypes, context.LocalFiling);
@@ -700,6 +703,8 @@ public static class FullMigration
                 {
                     return "final due date: " + finalFailure;
                 }
+
+                baseFields.Add(finalOffset!.BaseField);
 
                 var same = finalAnchor!.ToJsonString() == dueAnchor!.ToJsonString();
                 if (!(same && finalOffset!.Unit == dueOffset!.Unit && finalOffset.Amount == dueOffset.Amount))
@@ -714,6 +719,8 @@ public static class FullMigration
                     }
                 }
             }
+
+            FilingDateMayBeDeemed(context, baseFields, tests, gaps);
 
             var split = triggers.Count > 1;
             for (var i = 0; i < triggers.Count; i++)
@@ -856,6 +863,7 @@ public static class FullMigration
             }
 
             var outcomes = new JsonArray();
+            var baseFields = new List<string?>();
             for (var i = 0; i < rule.IpUpdates.Count; i++)
             {
                 var field = _lookups.FieldName(rule.IpUpdates[i].FieldId);
@@ -875,6 +883,7 @@ public static class FullMigration
                     return FactTaxonomy.IsLocalFiling(offset.BaseField) ? FactTaxonomy.LocalFilingUndecided + ": " + offset.BaseField : "derived date from an unsupported base: " + (offset.BaseField ?? "none");
                 }
 
+                baseFields.Add(offset.BaseField);
                 var formula = new JsonArray { anchor };
                 if (DraftJson.Period(offset) is { } period)
                 {
@@ -904,6 +913,7 @@ public static class FullMigration
                 tests.Add(subtypeTest);
             }
 
+            FilingDateMayBeDeemed(context, baseFields, tests, gaps);
             var triggers = new List<string>();
             JsonObject governing;
             if (translation.TriggerActions.Count > 0)
@@ -1557,11 +1567,24 @@ public static class FullMigration
             gaps.UnionWith(OfficeGaps(context.Offices));
         }
 
+        /// <summary>
+        /// R4a-8: a rule that reads the legacy "Filing Date" or "Priority Else Filing Date" (a condition, or the base of a date it computes) on rights that can have
+        /// a parent carries MG-17. The anchor is not changed: which ancestor's date applies is a legal reading.
+        /// </summary>
+        private static void FilingDateMayBeDeemed(RuleContext context, IEnumerable<string?> baseFields, IEnumerable<JsonObject> tests, ISet<string> gaps)
+        {
+            if ((context.Translation.ReadsFilingDate || baseFields.Any(FactTaxonomy.ReadsLegacyFilingDate))
+                && FactTaxonomy.CanHaveParent(tests, context.Offices, context.IpTypes))
+            {
+                gaps.Add(FullGaps.DeemedFilingDate);
+            }
+        }
+
         private static IEnumerable<string> OfficeGaps(IReadOnlyList<string> offices) =>
             OfficeTaxonomy.CalendarOf(offices) is not null ? [] : offices.Count == 1 ? [FullGaps.NoCalendar] : [FullGaps.SeveralOffices];
 
         private static string Confidence(RuleContext context, IEnumerable<string> gaps, string? calendar) =>
-            context.Analysis.Verdict == Verdicts.C || calendar is null || gaps.Any(g => g.StartsWith('G') || g is FullGaps.FilingTypeNarrowed or FullGaps.TextMatchEnumerated or FullGaps.ProxyTest or FullGaps.ChainInferred or FullGaps.U14Deferred or FullGaps.FinalBeforeDue)
+            context.Analysis.Verdict == Verdicts.C || calendar is null || gaps.Any(g => g.StartsWith('G') || g is FullGaps.FilingTypeNarrowed or FullGaps.TextMatchEnumerated or FullGaps.ProxyTest or FullGaps.ChainInferred or FullGaps.U14Deferred or FullGaps.FinalBeforeDue or FullGaps.DeemedFilingDate)
                 ? "low"
                 : "medium";
 

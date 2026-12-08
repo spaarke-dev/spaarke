@@ -1,7 +1,7 @@
 namespace Spaarke.Rules.Migration.Emit;
 
 /// <summary>
-/// The gaps of the full migration (task 203, MG-01 to MG-15), on top of the spike's MS gaps and the review's G gaps. Every draft lists
+/// The gaps of the full migration (task 203, MG-01 to MG-17), on top of the spike's MS gaps and the review's G gaps. Every draft lists
 /// the ids that affect it; <c>coverage-full.json</c> carries this table and <c>notes/task-203-migration-full.md</c> explains each.
 /// </summary>
 public static class FullGaps
@@ -22,6 +22,7 @@ public static class FullGaps
     public const string FinalBeforeDue = "MG-14";
     public const string SignalConflictRemoved = "MG-15";
     public const string RouteKindProposed = "MG-16";
+    public const string DeemedFilingDate = "MG-17";
 
     /// <summary>The 005 decision on "not equal" over a nullable fact (proposed, keep schema v1): matchesNull true, listed for review.</summary>
     public const string NullTolerantNotIn = "G11";
@@ -56,5 +57,6 @@ public static class FullGaps
         [FinalBeforeDue] = "The legacy final due date falls before the due date and was not drafted.",
         [SignalConflictRemoved] = "One signal value maps to several Action types in one office; the conflicting entries were removed for review.",
         [RouteKindProposed] = "A legacy procedure or relationship with no IP filing-type code is tested on the filing route or kind code (review Q6.2; contract 1.2 illustrative values NATIONAL, PCT_NATIONAL_PHASE, REGIONAL_PCT_PHASE, HAGUE_DESIGNATION, MADRID_DESIGNATION, MADRID_IR, DIVISIONAL, CONTINUATION, CIP); procedure 'National or Divisional' is read as the national route, which a divisional takes.",
+        [DeemedFilingDate] = "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority.",
     };
 }

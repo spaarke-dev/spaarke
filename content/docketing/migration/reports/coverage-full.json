@@ -7227,6 +7227,7 @@
     "MG-13": "Scope decision U-14 is open: the rule covers contentious proceedings or domain names and is deferred, its proceeding subtype not tested.",
     "MG-14": "The legacy final due date falls before the due date and was not drafted.",
     "MG-15": "One signal value maps to several Action types in one office; the conflicting entries were removed for review.",
-    "MG-16": "A legacy procedure or relationship with no IP filing-type code is tested on the filing route or kind code (review Q6.2; contract 1.2 illustrative values NATIONAL, PCT_NATIONAL_PHASE, REGIONAL_PCT_PHASE, HAGUE_DESIGNATION, MADRID_DESIGNATION, MADRID_IR, DIVISIONAL, CONTINUATION, CIP); procedure 'National or Divisional' is read as the national route, which a divisional takes."
+    "MG-16": "A legacy procedure or relationship with no IP filing-type code is tested on the filing route or kind code (review Q6.2; contract 1.2 illustrative values NATIONAL, PCT_NATIONAL_PHASE, REGIONAL_PCT_PHASE, HAGUE_DESIGNATION, MADRID_DESIGNATION, MADRID_IR, DIVISIONAL, CONTINUATION, CIP); procedure 'National or Divisional' is read as the national route, which a divisional takes.",
+    "MG-17": "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority."
   }
 }

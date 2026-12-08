@@ -51,6 +51,60 @@ public static class FactTaxonomy
     /// <summary>The legacy "local" (national) filing date fields: their fact depends on the routes the rule is limited to (R4a-1).</summary>
     public static IReadOnlySet<string> LocalFilingFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "IPRight.Local Filing Date", "IPRight.National Filing Date" };
 
+    /// <summary>The legacy "Filing Date" field (R4a-8): the right's own filing date, or the deemed date on a right with a parent.</summary>
+    public const string LegacyFilingDate = "IPRight.Filing Date";
+
+    /// <summary>
+    /// True for a legacy field that reads the legacy "Filing Date": that field, and "Priority Else Filing Date", whose fallback is the
+    /// filing date when no priority date is set (R4a-8).
+    /// </summary>
+    public static bool ReadsLegacyFilingDate(string? field) => field is LegacyFilingDate or PriorityElseFiling;
+
+    /// <summary>
+    /// True when a right the rule can apply to may have a parent or source right (R4a-8), so that the legacy "Filing Date" may be its
+    /// deemed date. The filing types of the rule's offices and IP types (<see cref="FilingTypeTaxonomy.CodesAt"/>) are narrowed by the
+    /// rule's "in" tests on the filing-type code, route and kind (as for <see cref="LocalFilingFact"/>); the answer is yes when any
+    /// remaining type is in <see cref="FilingTypeTaxonomy.CodesWithParent"/>. Fail safe: also yes for a test on the parent's office
+    /// (the right has a parent), and when no filing type remains (nothing known to rule a parent out).
+    /// </summary>
+    public static bool CanHaveParent(IEnumerable<JsonObject> tests, IReadOnlyList<string> offices, IReadOnlyList<string> ipTypes)
+    {
+        var all = tests.ToArray();
+        if (all.Any(t => t["test"]?.GetValue<string>() == "in" && t["attr"]?.GetValue<string>() == ConditionTranslator.ParentOffice))
+        {
+            return true;
+        }
+
+        var admitted = Narrow(FilingTypeTaxonomy.CodesAt(offices, ipTypes), all, out _);
+        return admitted.Count == 0 || admitted.Any(p => FilingTypeTaxonomy.CodesWithParent.Contains(p.Key));
+    }
+
+    /// <summary>The filing types left by the "in" tests on code, route and kind; <paramref name="limited"/> is true when any such test exists.</summary>
+    private static IReadOnlyList<KeyValuePair<string, FilingTypeRef>> Narrow(IReadOnlyList<KeyValuePair<string, FilingTypeRef>> admitted, IEnumerable<JsonObject> tests, out bool limited)
+    {
+        limited = false;
+        foreach (var test in tests.Where(t => t["test"]?.GetValue<string>() == "in"))
+        {
+            var values = (test["values"] as JsonArray ?? []).Select(v => v!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+            Func<KeyValuePair<string, FilingTypeRef>, bool>? keep = test["attr"]?.GetValue<string>() switch
+            {
+                ConditionTranslator.FilingTypeCode => p => values.Contains(p.Key),
+                ConditionTranslator.RouteCode => p => values.Contains(p.Value.Route),
+                ConditionTranslator.FilingKindCode => p => values.Contains(p.Value.Kind),
+                _ => null,
+            };
+            if (keep is null)
+            {
+                continue;
+            }
+
+            limited = true;
+            admitted = admitted.Where(keep).ToArray();
+        }
+
+        return admitted;
+    }
+
     public static bool IsLocalFiling(string? field) => field is not null && LocalFilingFields.Contains(field);
 
     /// <summary>
@@ -100,27 +154,7 @@ public static class FactTaxonomy
     /// </summary>
     public static string? LocalFilingFact(IEnumerable<JsonObject> tests)
     {
-        IReadOnlyList<KeyValuePair<string, FilingTypeRef>> admitted = FilingTypeTaxonomy.Codes.ToArray();
-        var limited = false;
-        foreach (var test in tests.Where(t => t["test"]?.GetValue<string>() == "in"))
-        {
-            var values = (test["values"] as JsonArray ?? []).Select(v => v!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
-            Func<KeyValuePair<string, FilingTypeRef>, bool>? keep = test["attr"]?.GetValue<string>() switch
-            {
-                ConditionTranslator.FilingTypeCode => p => values.Contains(p.Key),
-                ConditionTranslator.RouteCode => p => values.Contains(p.Value.Route),
-                ConditionTranslator.FilingKindCode => p => values.Contains(p.Value.Kind),
-                _ => null,
-            };
-            if (keep is null)
-            {
-                continue;
-            }
-
-            limited = true;
-            admitted = admitted.Where(keep).ToArray();
-        }
-
+        var admitted = Narrow(FilingTypeTaxonomy.Codes.ToArray(), tests, out var limited);
         var routes = admitted.Select(p => p.Value.Route).ToHashSet(StringComparer.Ordinal);
         if (!limited || routes.Count == 0)
         {

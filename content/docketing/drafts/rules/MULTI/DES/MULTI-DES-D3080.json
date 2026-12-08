@@ -7,20 +7,9 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "FieldDerivation",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    3080
-  ],
+  "migratedFrom": [3080],
   "migrationConfidence": "low",
-  "gaps": [
-    "G9",
-    "MG-02",
-    "MG-03",
-    "MG-04",
-    "MG-07",
-    "MG-08",
-    "MS-07",
-    "MS-15"
-  ],
+  "gaps": ["G9", "MG-02", "MG-03", "MG-04", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -93,9 +82,7 @@
       "ZN",
       "ZW"
     ],
-    "ipTypes": [
-      "DESIGN"
-    ]
+    "ipTypes": ["DESIGN"]
   },
   "match": {
     "trigger": "ASSET.GRANT.RECORDED",
@@ -103,10 +90,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "XX-DES-APP",
-          "XX-DES-DIV"
-        ]
+        "values": ["XX-DES-APP", "XX-DES-DIV"]
       }
     ]
   },

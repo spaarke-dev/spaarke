@@ -89,6 +89,45 @@ public static class FilingTypeTaxonomy
         ["XX-UM-REGPCT"] = new(["AP", "OA"], "REGIONAL_PCT_PHASE", "ORIGINAL"),
     };
 
+    /// <summary>
+    /// The codes whose right can have a parent or a source right (R4a-8): the IP reference rows (commit <see cref="ReferenceCommit"/>)
+    /// with <c>sprk_parentrule</c> = required parent (24: divisionals, continuations, CIP, reissue, branch-off, unitary patent, national
+    /// and regional phase, validation, Hague and Madrid designations, SPC) or a non-empty <c>sprk_requiredlinktypes</c> (7: Madrid basic
+    /// mark, re-registration, conversion, transformation). On such a right the legacy "Filing Date" may hold the deemed date.
+    /// </summary>
+    public static IReadOnlySet<string> CodesWithParent { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "DE-UM-BRANCH", "EP-PAT-DIV", "EP-PAT-EPCT", "EP-PAT-UP", "US-DES-CON", "US-DES-DIV", "US-PAT-BYP", "US-PAT-CIP", "US-PAT-CON",
+        "US-PAT-DIV", "US-PAT-NS", "US-PAT-RE", "US-TM-DIV", "XX-DES-DIV", "XX-DES-HD", "XX-PAT-DIV", "XX-PAT-NP", "XX-PAT-REGPCT",
+        "XX-PAT-VAL", "XX-SPC", "XX-TM-DIV", "XX-TM-MD", "XX-UM-NP", "XX-UM-REGPCT",
+        "GB-DES-REREG", "GB-TM-COMP", "WO-TM-IR", "XX-DES-REREG", "XX-TM-CONV", "XX-TM-REREG", "XX-TM-TRANS",
+    };
+
+    /// <summary>The IP-type segment of a filing-type code (<c>XX-PAT-DIV</c> is "PAT") for each legacy IP type.</summary>
+    private static readonly Dictionary<string, string> TypeSegments = new(StringComparer.Ordinal)
+    {
+        ["PATENT"] = "PAT",
+        ["UTILITY_MODEL"] = "UM",
+        ["DESIGN"] = "DES",
+        ["TRADEMARK"] = "TM",
+        ["SPC"] = "SPC",
+    };
+
+    /// <summary>
+    /// The filing types a right of these offices and IP types can have: the codes of the IP type listed for the office, plus the
+    /// generic <c>XX-</c> codes (no office list), which apply at every national or regional office but not at WIPO (WO has its own
+    /// codes only). Codes valid nowhere are left out. Empty when the reference list has none (an IP type it does not cover).
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, FilingTypeRef>> CodesAt(IEnumerable<string> offices, IEnumerable<string> ipTypes)
+    {
+        var officeList = offices.ToArray();
+        var segments = ipTypes.Select(t => TypeSegments.GetValueOrDefault(t)).Where(s => s is not null).ToHashSet(StringComparer.Ordinal);
+        return Codes
+            .Where(p => !ValidNowhere.Contains(p.Key) && segments.Contains(p.Key.Split('-')[1]))
+            .Where(p => officeList.Any(o => p.Value.Offices.Contains(o, StringComparer.Ordinal) || (p.Value.Offices.Count == 0 && o != "WO")))
+            .ToArray();
+    }
+
     /// <summary>The route codes of the PCT national and regional phase (contract 1.4.0: the only routes with a phase entry date).</summary>
     public static IReadOnlySet<string> PctPhaseRoutes { get; } = new HashSet<string>(StringComparer.Ordinal) { "PCT_NATIONAL_PHASE", "REGIONAL_PCT_PHASE" };
 

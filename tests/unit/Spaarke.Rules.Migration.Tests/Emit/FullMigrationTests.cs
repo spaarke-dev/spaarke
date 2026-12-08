@@ -29,6 +29,7 @@ public class FullMigrationTests
     private const string TrademarkMatter = "3";
     private const int ContainsOperator = 3;
     private const int ProvisionalField = 12;
+    private const int PriorityElseFilingField = 13;
     private const string India = "8";
     private const string UnitedKingdom = "9";
 
@@ -72,6 +73,7 @@ public class FullMigrationTests
             new { ID = LocalFilingField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Local Filing Date" },
             new { ID = ParentCountryField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Parent Country Code" },
             new { ID = ProvisionalField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Provisional" },
+            new { ID = PriorityElseFilingField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Priority Else Filing Date" },
         });
         fixture.Write(AllowedTables.CountryMaster, new object[]
         {
@@ -453,6 +455,117 @@ public class FullMigrationTests
         var entry = output.Ledger.Single(e => e.RuleId == 1310);
         entry.Disposition.Should().Be(Dispositions.NotConverted);
         entry.Detail.Should().Be("provisional flag outside the US");
+    }
+
+    // ── R4a-8: legacy "Filing Date" may be the deemed date of a right with a parent ───────────────────────────────────────────
+
+    private static string[] GapsOf(JsonNode rule) => Strings(rule["gaps"]).ToArray();
+
+    [Fact]
+    public void AFilingDateRuleLimitedToRightsWithNoParent_IsUnchanged()
+    {
+        // A provisional (XX-PAT-PROV at IN) cannot have a parent: the legacy Filing Date is the right's own date.
+        var output = Run(ActTaskWith(1500, India, "1", (ProvisionalField, "Yes", 1)));
+
+        var rule = OnlyRule(output, 1500);
+        GapsOf(rule).Should().NotContain(FullGaps.DeemedFilingDate);
+        rule["members"]![0]!["formula"]![0]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing");
+    }
+
+    [Fact]
+    public void AFilingDateRuleLimitedToDivisionals_IsFlaggedAndLow_AndKeepsTheRightsOwnFilingDateAnchor()
+    {
+        var output = Run(ActTask(1510, jurisdiction: Germany, extra: [(RelationshipField, "Divisional")]));
+
+        var rule = OnlyRule(output, 1510);
+        Strings(TestOn(rule, "asset.filingType.code")["values"]).Should().Equal("XX-PAT-DIV");
+        GapsOf(rule).Should().Contain(FullGaps.DeemedFilingDate);
+        rule["migrationConfidence"]!.GetValue<string>().Should().Be("low");
+        rule["members"]![0]!["formula"]![0]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing", "which ancestor applies is a legal reading, not chosen here");
+    }
+
+    [Fact]
+    public void AFilingDateRuleOverOriginalsAndDivisionals_IsFlagged()
+    {
+        // "National or Divisional" is the national route, which admits originals and divisionals alike.
+        var output = Run(ActTask(1520, format: "1 AND (2 OR 3)", extra: [(ProcedureField, "National"), (ProcedureField, "Divisional")]));
+
+        var rule = OnlyRule(output, 1520);
+        GapsOf(rule).Should().Contain(FullGaps.DeemedFilingDate);
+        rule["migrationConfidence"]!.GetValue<string>().Should().Be("low");
+    }
+
+    [Fact]
+    public void AFilingDateRuleWithNoFilingTypeTest_IsFlagged()
+    {
+        var output = Run(ActTask(1530));
+
+        GapsOf(OnlyRule(output, 1530)).Should().Contain(FullGaps.DeemedFilingDate);
+    }
+
+    /// <summary><see cref="ActTaskWith"/> with the due date counted from the legacy "Priority Else Filing Date" instead of the filing date.</summary>
+    private static (object[] Rules, object[] Conditions, object[] Outcomes) PriorityElseFilingTask(int id, string jurisdiction, params (int Field, string? Value, int Op)[] extra)
+    {
+        var (rules, conditions, _) = ActTaskWith(id, jurisdiction, "1", extra);
+        return (
+            rules,
+            conditions,
+            [
+                LegacyFixture.Outcome(id * 10, id, 2, "Answer Office Letter " + id),
+                LegacyFixture.Outcome(id * 10 + 1, id, 2, "Answer Office Letter " + id, field: 3, value: "3", valueType: 1, baseField: PriorityElseFilingField, baseFieldValueType: 8),
+            ]);
+    }
+
+    [Fact]
+    public void APriorityElseFilingRuleThatCanHaveAParent_IsFlagged_AndKeepsTheFirstNonEmptyAnchor()
+    {
+        // On a divisional with no priority claim, firstNonEmpty falls back to the right's own filing date: the same deemed-date risk.
+        var output = Run(PriorityElseFilingTask(1560, "1"));
+
+        var rule = OnlyRule(output, 1560);
+        GapsOf(rule).Should().Contain(FullGaps.DeemedFilingDate);
+        rule["migrationConfidence"]!.GetValue<string>().Should().Be("low");
+        var anchor = rule["members"]![0]!["formula"]![0]!;
+        anchor["kind"]!.GetValue<string>().Should().Be("firstNonEmpty");
+        anchor["fact"]!.GetValue<string>().Should().Be("asset.dates.earliestPriority");
+        anchor["orElse"]!.GetValue<string>().Should().Be("asset.dates.filing");
+    }
+
+    [Fact]
+    public void APriorityElseFilingRuleLimitedToRightsWithNoParent_IsNotFlagged()
+    {
+        var output = Run(PriorityElseFilingTask(1570, India, (ProvisionalField, "Yes", 1)));
+
+        var rule = OnlyRule(output, 1570);
+        GapsOf(rule).Should().NotContain(FullGaps.DeemedFilingDate);
+        rule["members"]![0]!["formula"]![0]!["kind"]!.GetValue<string>().Should().Be("firstNonEmpty");
+    }
+
+    [Fact]
+    public void ALocalFilingDateRule_IsNotFlagged()
+    {
+        // The legacy Local Filing Date is the right's own date, on a divisional as on any right.
+        var output = Run(LocalFilingTask(1540, Germany, extra: [(RelationshipField, "Divisional")]));
+
+        var rule = OnlyRule(output, 1540);
+        GapsOf(rule).Should().NotContain(FullGaps.DeemedFilingDate);
+        rule["governingDate"]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing");
+    }
+
+    [Fact]
+    public void AnExpiryDerivationFromTheFilingDate_OnARuleThatCanHaveAParent_IsFlagged()
+    {
+        var rules = (
+            Rules: new[] { Rule(1550, 2, "1") },
+            Conditions: new[] { LegacyFixture.Condition(15500, 1550, 1, null, op: 2) },
+            Outcomes: new[] { LegacyFixture.Outcome(15500, 1550, 5, null, field: ExpiryField, value: "240", valueType: 1, baseField: 1, baseFieldValueType: 8) });
+
+        var output = Run(rules);
+
+        var rule = Draft(output, "rules/US/PAT/US-PAT-D1550.json");
+        GapsOf(rule).Should().Contain(FullGaps.DeemedFilingDate);
+        rule["migrationConfidence"]!.GetValue<string>().Should().Be("low");
+        rule["outcomes"]![0]!["formula"]![0]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing");
     }
 
     [Fact]

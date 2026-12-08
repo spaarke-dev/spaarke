@@ -42,6 +42,9 @@ public sealed class Translation
 
     /// <summary>True for legacy rules whose condition was only "the Action date is set" (any recorded Action satisfies it).</summary>
     public bool ImpliedOnly { get; set; }
+
+    /// <summary>True when a condition tests the legacy "Filing Date" (R4a-8).</summary>
+    public bool ReadsFilingDate { get; set; }
 }
 
 /// <summary>
@@ -234,6 +237,11 @@ public static class ConditionTranslator
 
             if (field.StartsWith("IPRight.", StringComparison.Ordinal) && FactTaxonomy.FactOf(field, ipTypes, localFiling) is { } fact)
             {
+                if (FactTaxonomy.ReadsLegacyFilingDate(field))
+                {
+                    result.ReadsFilingDate = true;
+                }
+
                 AssetDate(field, fact, op, values, isNull);
                 return;
             }

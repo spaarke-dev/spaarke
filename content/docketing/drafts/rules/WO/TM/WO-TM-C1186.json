@@ -7,19 +7,9 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "CycleSchedule",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    1186,
-    1430
-  ],
+  "migratedFrom": [1186, 1430],
   "migrationConfidence": "low",
-  "gaps": [
-    "MG-03",
-    "MG-07",
-    "MG-08",
-    "MS-07",
-    "MS-09",
-    "MS-15"
-  ],
+  "gaps": ["MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-09", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -27,12 +17,8 @@
     "kind": "cycleDate"
   },
   "scope": {
-    "offices": [
-      "WO"
-    ],
-    "ipTypes": [
-      "TRADEMARK"
-    ]
+    "offices": ["WO"],
+    "ipTypes": ["TRADEMARK"]
   },
   "match": {
     "trigger": "ASSET.REGISTRATION.RECORDED",
@@ -40,16 +26,12 @@
       {
         "attr": "asset.filingType.routeCode",
         "test": "in",
-        "values": [
-          "NATIONAL"
-        ]
+        "values": ["NATIONAL"]
       },
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "WO-TM-IR"
-        ]
+        "values": ["WO-TM-IR"]
       }
     ]
   },
