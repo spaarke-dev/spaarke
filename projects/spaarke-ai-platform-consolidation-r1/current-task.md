@@ -1,21 +1,25 @@
 # Current Task State: spaarke-ai-platform-consolidation-r1
 
-> **Last Updated**: 2026-12-04
+> **Last Updated**: 2026-12-07
 > **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1` · **Branch**: `work/spaarke-ai-platform-consolidation-r1` · **Board**: Issue #3667 under Epic #421
-> **Phase**: design. No POML tasks until the owner approves `design.md` and runs `/design-to-spec`.
+> **Phase**: planned. Tasks in `tasks/TASK-INDEX.md`; execution waits for the owner's go.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active work** | `design.md` written, waiting for owner review |
-| **Next action** | Owner approved engine (b) and "proceed as per recommendations" (2026-12-04; design §12). `/design-to-spec` in progress: Steps 1–3, then the Step 2.5 questions to the owner |
-| **Blocked on** | Owner review. PR #3213 merges only with PR #3665, after the owner approves #3665 |
-| **Coordination role** | Owner confirmed the fold-in in this session (2026-12-04, "Yes, confirmed"; first given in specialist-legal-agents-r1 as "Yes, fold it in"). Handover note received: `projects/copilot-platform-coordination/notes/handover-2026-12-04.md`, PR #3669 (the old session merges it when green). **This session is now the coordination point**: R4 rows and reports are recorded in the register at its current path until the move. **Owner 2026-12-04 ("Go, keep standing OK"):** go for the move PR (§10.2); the standing OK carries over, so a PR that changes only the register and this project's coordination notes may merge when CI is green, without asking each time (auto-merge stays off; anything else still needs a go per PR). Next: (1) once #3669 merges, tell mcp-r2, intake-pipeline-r1, acclerator-r1, specialist-legal-agents-r1, uac-r2 and provisioning-r1 (design §10.3); (2) the owner's go for the move PR (§10.2) and whether the register-only standing OK carries over. Open items: design §10.5 |
+| **Task** | none (no task started) |
+| **Status** | none |
+| **Active work** | `/project-pipeline` Steps 0–4.2 done 2026-12-07: plan.md, CLAUDE.md, POML tasks, TASK-INDEX.md |
+| **Next action** | Owner's go to start Phase 1 Wave 1. Before it: send the owed notices (mcp-r2: run-row schema for 030/062 and run arguments for 061; intake-r1: 025, 026, 063) |
+| **Blocked on** | Owner go for execution. Phase 0b (001) waits on the owner's approval of PR #3665 |
+| **Coordination role** | This session is the cross-project AI coordination point (`coordination/`). Register-only PRs merge when CI is green (standing OK); anything else needs a go per PR |
 
 ## Done so far
 
-- 2026-12-04: branch and worktree off origin/master `7ef5d4f70d`; Project Issue #3667 under Epic #421 (Type Project, Project Type AI, Status Active / Planning); label `spaarke-ai-platform-consolidation-r1`; `projects/INDEX.md` row; `design.md` drafted.
+- 2026-12-04: branch, worktree, Project Issue #3667, label, `projects/INDEX.md` row; `design.md`.
+- 2026-12-06: D7-1 guard merged (PR #3851, `55819dfa64`); durable host decided (two hosts, one contract).
+- 2026-12-07: `spec.md` and `notes/reuse-scan.md`; pipeline artifacts and tasks.
 
 ## Standing directives
 
@@ -26,4 +30,4 @@
 - BFF hygiene (root `CLAUDE.md` §10/§11). No hygiene-only PRs: dead code goes out with related fixes.
 - Tell mcp-r2 before changing `spaarke_run_playbook` arguments or `sprk_playbookrun` columns. Agree `Services/Intake/**` changes with intake-pipeline-r1.
 - Never open accelerator `answer-key/` folders or real NDAs.
-- Move no node-engine caller until the owner decides the engine question; each move needs a parity test first.
+- Each node-engine caller move needs a parity test first.

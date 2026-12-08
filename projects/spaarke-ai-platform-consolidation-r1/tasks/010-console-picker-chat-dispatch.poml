@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Console playbook picker runs via chat dispatch</title>
+    <phase>1 Defects</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx code and adds a test file</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component client fix with a canonical reference (pendingOutboundMessage seam)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>react, typescript, frontend</tags>
+  </metadata>
+
+  <prompt>Make a click on a Console playbook candidate run that playbook through the chat path (POST /api/ai/chat/sessions/{sessionId}/messages) instead of the removed /api/ai/playbook-dispatch/execute, and correct comments that present the old route as live.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 18 hooks, the SpaarkeAi Code Page and jest with React Testing Library.</role>
+  <goal>usePlaybookOptions sends the chosen playbook as a chat turn that SprkChat posts to /messages; the reply renders in the conversation; a hook test and the updated pane test assert it; no non-test source presents the old route as live.</goal>
+
+  <context>
+    <background>FR-01, #3650. Owner decision 2026-12-06: route via chat dispatch (notes/decisions.md#spec-interview). Server route deleted (ChatEndpoints.cs:404). /messages takes ChatSendMessageRequest (ChatEndpoints.cs:3674: a Message string, no playbook field); the agent loop reaches SessionDispatchOrchestrator through BindingCapabilityTool. ConversationPane.playbook-options.test.tsx:275 locks the dead URL.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/conversation/usePlaybookOptions.ts</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/conversation/__tests__/ConversationPane.playbook-options.test.tsx</file>
+      <file role="new">src/solutions/SpaarkeAi/src/components/conversation/__tests__/usePlaybookOptions.test.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SprkChat/types.ts</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/SprkChatAgentFactory.cs</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx (pendingOutboundMessage seam :766, :952)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-039">The picker click uses the existing chat send path only: no new route, no playbookId on ChatSendMessageRequest, no client-side intent routing.</constraint>
+    <constraint source="ADR-028">Requests changed in this task go through the existing authenticated send path.</constraint>
+    <constraint source="ADR-015">Logs in usePlaybookOptions.ts carry counts, ids and status codes only.</constraint>
+    <constraint source="ADR-012">The SprkChat types.ts edit is comment-only; the onSelectPlaybook signature is unchanged.</constraint>
+    <constraint source="project">Do not edit Api/Ai/ChatEndpoints.cs (shared with chatendpoints-decomposition-r1, project CLAUDE.md §4); its comments already say the route is deleted.</constraint>
+    <constraint source="project">The SprkChatAgentFactory.cs edit is comment-only. The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Host-to-send seam" location="src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx">LOCAL_CHIP.emailSummarize sends a programmatic turn through pendingOutboundMessage, which SprkChat.tsx:1682 POSTs to /messages; copy it.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Replace the fetch in handleSelectPlaybook with a dependency that queues a chat turn naming the chosen candidate (displayName from the last playbook_options payload) through pendingOutboundMessage; drop the "still being wired up" text.</step>
+    <step order="2">Wire it in ConversationPane.tsx (~:2266). With no chat session, send nothing and inject a short Assistant message.</step>
+    <step order="3">Add usePlaybookOptions.test.tsx; update ConversationPane.playbook-options.test.tsx to assert the POST to /messages.</step>
+    <step order="4">Correct comments: usePlaybookOptions.ts header, SprkChat/types.ts:1132, SprkChatAgentFactory.cs:1217. EngineOutputLedgerAdapter.cs and AnalysisExecutionHandler.cs:331 already say "deleted" and name no URL: leave them.</step>
+    <step order="5">Run `npm test` in src/solutions/SpaarkeAi and Spaarke.UI.Components; `dotnet build` the BFF.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>No server code emits `playbook_options` (Grep src/server, 2026-12-07), so the click is unreachable live. Unless notes/decisions.md records the owner's answer, STOP and ask: wire the click as specified, or delete the dormant leg (#3650's alternative).</trigger>
+    <trigger>If the playbook can run only by Binding id (POST /dispatch), STOP and escalate; do not switch routes or extend ChatSendMessageRequest.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row; notes/reuse-scan.md: no row (client code not scanned). Neighbour: ConversationPane.playbook-options.test.tsx tests the hook only through the pane.</existing>
+    <extension>No: a test file for the existing hook; FR-01 acceptance names a unit test of usePlaybookOptions.</extension>
+    <cost-of-doing-nothing>The only test asserts the dead URL, so the #3650 regression passes CI.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Picker click runs the playbook">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps><step>Trigger candidates if an emitter exists (else record "no emitter")</step><step>Click a seeded candidate</step><step>Check network and console</step></steps>
+      <expected>One POST to /messages; the reply streams into the conversation; no /playbook-dispatch request; no console errors.</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps><step>Switch to dark theme; view the candidate and injected messages</step></steps>
+      <expected>Fluent v9 tokens only; no hard-coded white or black.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">jest in SpaarkeAi and Spaarke.UI.Components</tool>
+    <tool name="dotnet">Build the BFF</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/SpaarkeAi/src/components/conversation/usePlaybookOptions.ts</output>
+    <output type="code">src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx</output>
+    <output type="test">src/solutions/SpaarkeAi/src/components/conversation/__tests__/usePlaybookOptions.test.tsx</output>
+    <output type="test">src/solutions/SpaarkeAi/src/components/conversation/__tests__/ConversationPane.playbook-options.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a chat session, when a candidate is clicked, then one chat turn naming that playbook is sent and the pane POSTs it to /api/ai/chat/sessions/{sessionId}/messages.</criterion>
+    <criterion testable="true">Negative: with no chat session, nothing is sent and the user sees an Assistant message.</criterion>
+    <criterion testable="true">Negative: a failed send (non-2xx, ApiError or AuthError) shows "I couldn't start that playbook"; no retry.</criterion>
+    <criterion testable="true">Grep of src/solutions/SpaarkeAi/src and src/client/shared/Spaarke.UI.Components/src, excluding tests asserting absence, finds no `/playbook-dispatch/execute`.</criterion>
+    <criterion testable="true">SpaarkeAi and Spaarke.UI.Components jest suites pass; the BFF builds.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-01. The built web resource sprk_spaarkeai under src/dataverse/ still holds the old URL; task 016 rebuilds it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

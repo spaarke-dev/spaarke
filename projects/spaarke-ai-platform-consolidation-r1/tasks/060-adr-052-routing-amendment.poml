@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="060" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>ADR-052 amendment: two durable hosts and the routing rule</title>
+    <phase>6 Durable</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>ADR amendment: changes a platform-wide placement rule that other projects and a drift test depend on.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Precise normative wording that must not contradict existing ADR-052 text or trip WorkloadPlacementDocDriftTests.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>none</deps>
+    <tags>adr, docs</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Amend ADR-052 (both twins) so the BFF durable runner becomes a sanctioned durable host beside Durable Task, with the written routing rule by shape that decides each workflow's host. The amendment is the "written reason" ADR-052 requires for a hand-rolled state machine, and it must merge before or with the first runner PR (063).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced in writing ADR amendments in the repo's concise/full twin format.</role>
+  <goal>ADR-052's "Orchestration, other hosts, governance" section states the two hosts, the routing rule, the BFF runner's frozen feature set and the no-third-host rule; INDEX rows updated; the volume-cap value left as a named placeholder that task 067 fills.</goal>
+
+  <context>
+    <background>FR-26 and spec ADR tension ADR-052 (Path B). Owner decision 2026-12-06 (notes/decisions.md#durable-host, design §5.6): two hosts, one contract. BFF runner: steps run one after another, no fan-out, no durable timers, under a volume cap; waits of any length allowed. Anything else: Durable Task in the rules engine project's host. Conditions: one contract, one run record and status API, a written routing rule, BFF runner features frozen at the contract (arguments, cancel, run record), no third host. Today ADR-052 says Durable Task runs "in its own host, never inside Sprk.Bff.Api" and that a hand-rolled Service Bus + state machine needs a written reason.</background>
+    <relevant-files>
+      <file role="modify">.claude/adr/ADR-052-workload-placement.md</file>
+      <file role="modify">docs/adr/ADR-052-workload-placement.md</file>
+      <file role="modify">.claude/adr/INDEX.md</file>
+      <file role="modify">docs/adr/INDEX.md</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="067" status="pending">Fills the volume-cap placeholder after the dev measurement (NFR-07)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-052">Scope: the amendment only. Keep "Durable Task never inside Sprk.Bff.Api"; the BFF runner is not Durable Task. Do not loosen the Functions or Container Apps Jobs rules.</constraint>
+    <constraint source="ADR-004">Scope: the BFF runner text. Its steps run as ADR-004 job handlers (job type 7 with sprk_harnesskey, per ADR-036 Path C); no document content in run payloads.</constraint>
+    <constraint source="project">Scope: wording. The amendment must not reintroduce any phrasing WorkloadPlacementDocDriftTests rejects; run that test before committing.</constraint>
+    <constraint source="project">Scope: merge order. Merges before or with the first runner PR (063); tell the rules engine project session and intake-r1 when merged (FR-29 notice log).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/spec.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read ADR-052 in full (both twins) and locate WorkloadPlacementDocDriftTests to learn the rejected phrasings.</step>
+    <step order="2">Write the amendment under "Orchestration, other hosts, governance": the two hosts; the routing rule by shape; the frozen BFF runner features; one run record and status API; no third host; the cap as "{cap: set by consolidation-r1 task 067}".</step>
+    <step order="3">Add the amendment line to the header's Last Updated, and to both INDEX files and the CAPABILITY-INDEX durable row.</step>
+    <step order="4">Run WorkloadPlacementDocDriftTests, Test-InstructionPaths.ps1 and validate-markdown-links.ps1.</step>
+    <step order="5">Open the PR; merge only on the owner's go; log the notices in coordination/coordination-map.md.</step>
+    <step order="6">Run tests and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If WorkloadPlacementDocDriftTests rejects wording that the decision requires, STOP and ask the owner rather than changing the test.</trigger>
+    <trigger>If the rules engine project has written a conflicting host rule by the time this runs, STOP and reconcile with the owner.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Run WorkloadPlacementDocDriftTests in tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">Doc checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">.claude/adr/ADR-052-workload-placement.md</output>
+    <output type="docs">docs/adr/ADR-052-workload-placement.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both ADR-052 twins state the two hosts, the routing rule by shape (sequential, no fan-out, no durable timers, under a volume cap; waits of any length), the frozen runner features and the no-third-host rule.</criterion>
+    <criterion testable="true">WorkloadPlacementDocDriftTests passes.</criterion>
+    <criterion testable="true">Test-InstructionPaths.ps1 and validate-markdown-links.ps1 report no failures.</criterion>
+    <criterion testable="true">Negative: the text still forbids Durable Task inside Sprk.Bff.Api.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-26, NFR-07; design §5.6. The test that fails a BFF-hosted workflow declaring fan-out or a timer is task 061's (contract), not this task's.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

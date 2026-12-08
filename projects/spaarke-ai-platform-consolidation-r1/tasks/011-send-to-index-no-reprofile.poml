@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Send to Index indexes without re-profiling</title>
+    <phase>1 Defects</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include bff-api and api; modifies .ts/.tsx code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Client switch to an existing route with a reference caller (FindView.tsx)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, api, react, typescript, frontend</tags>
+  </metadata>
+
+  <prompt>Make "Send to Index" index the selected documents without queuing a Document Profile run, and tell the user when nothing was indexed or indexing failed.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in shared-library React hooks, @spaarke/auth and the BFF RAG endpoints.</role>
+  <goal>useDocumentActions.sendToIndex calls the existing index-only route POST /api/ai/rag/send-to-index, reads its per-document results and sets actionError for any document not indexed; it never calls /api/documents/{id}/analyze; jest tests prove it.</goal>
+
+  <context>
+    <background>FR-02, #3651 (spec default accepted 2026-12-06). sendToIndex (useDocumentActions.ts:235-246) posts /api/documents/{id}/analyze (DocumentOperationsEndpoints.cs:614), a Document Profile job under a 7-day idempotency key (AppOnlyDocumentAnalysisJobHandler.cs:46, :172): a second click within 7 days does nothing and says nothing. The index-only route exists: RagEndpoints.cs:134 SendToIndex (body DocumentIds + TenantId; per-document Success, ChunksIndexed, ErrorMessage; per-document Write check; 403 when none writable). The only sendToIndex consumer is SemanticSearch App.tsx:914.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/useDocumentActions.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useDocumentActions.test.tsx</file>
+      <file role="modify">src/client/code-pages/SemanticSearch/src/App.tsx</file>
+      <file role="canonical-reference">src/client/office-addins/shared/taskpane/components/views/FindView.tsx (:418-434)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/RagEndpoints.cs (:134, :1941-2013)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">The hook keeps its exported result shape; any new option is optional or supplied by every in-repo caller in this task.</constraint>
+    <constraint source="ADR-028">The request uses @spaarke/auth authenticatedFetch; the tenant id comes from the caller's resolved runtime config, never hard-coded.</constraint>
+    <constraint source="ADR-015">sendToIndex logs carry document ids and status codes only.</constraint>
+    <constraint source="ADR-008">If a BFF route is touched, its tenant filter and per-document Write check stay unchanged.</constraint>
+    <constraint source="project">/api/documents/{id}/analyze and its idempotency key are not changed: EntityCreationService.ts and the todo wizard rely on them.</constraint>
+    <constraint source="project">If this task changes src/server/api/Sprk.Bff.Api/, the implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`), verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`) and runs /conflict-check (project CLAUDE.md §4).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Indexing result" location=".claude/patterns/ai/indexing-pipeline.md">A 200 with ChunksIndexed = 0 or Success = false is a failure shown to the user.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Change sendToIndex to one POST /api/ai/rag/send-to-index with all ids and the tenant id; remove analyzeDocument if unused.</step>
+    <step order="2">All Success with ChunksIndexed &gt; 0 clears actionError; any failed or zero-chunk document sets a message naming how many were not indexed (ErrorMessage when present); 403 and thrown errors keep the failureMessage wording.</step>
+    <step order="3">Supply the tenant id from SemanticSearch App.tsx (its resolved runtime config), mirroring FindView.tsx:421.</step>
+    <step order="4">Update useDocumentActions.test.tsx (:315 block, :424 thrown case).</step>
+    <step order="5">Run `npm test` in Spaarke.UI.Components and build src/client/code-pages/SemanticSearch.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If SemanticSearch cannot supply a tenant id or the route rejects it, STOP and escalate; do not make SendToIndexRequest.TenantId optional without the owner's go.</trigger>
+    <trigger>If the fix seems to need a change to /analyze or AppOnlyDocumentAnalysisJobHandler, STOP and escalate.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Send to Index on a recently profiled document">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_semanticsearch</url>
+      <steps><step>Select a document profiled within 7 days; run Send to Index</step><step>Check network and console</step></steps>
+      <expected>One POST to /api/ai/rag/send-to-index, none to /analyze; no error bar; no console errors.</expected>
+    </test>
+    <test name="Nothing indexed shows a message">
+      <steps><step>Send a document with no file to the index</step></steps>
+      <expected>The error bar says the document was not indexed.</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps><step>Repeat the failure case in dark theme</step></steps>
+      <expected>The error bar uses Fluent v9 tokens.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">jest in Spaarke.UI.Components; build SemanticSearch</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/useDocumentActions.ts</output>
+    <output type="code">src/client/code-pages/SemanticSearch/src/App.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useDocumentActions.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given documents profiled within 7 days, when sendToIndex runs, then one POST to /api/ai/rag/send-to-index carries all their ids and no request goes to /analyze.</criterion>
+    <criterion testable="true">All results Success with ChunksIndexed &gt; 0: actionError is null.</criterion>
+    <criterion testable="true">Negative: a result with Success false or ChunksIndexed 0 sets actionError naming the documents not indexed.</criterion>
+    <criterion testable="true">Negative: a 403 or a thrown ApiError/AuthError sets actionError; isActing returns to false.</criterion>
+    <criterion testable="true">Spaarke.UI.Components jest passes; SemanticSearch builds.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-02. DocumentOperationsEndpoints.cs:348 is the check-in helper TryEnqueueReindexJobAsync, not a route. Task 016 deploys SemanticSearch.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

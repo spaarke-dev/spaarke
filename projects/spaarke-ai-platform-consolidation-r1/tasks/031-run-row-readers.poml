@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Run-row read rule: admins, starter, document access</title>
+    <phase>3 Run record</phase>
+    <gate>after 030</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api, api, auth; modifies .cs authorization code</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive read rule (tags auth, authorization) under an approved ADR-008 tension</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares PlaybookRunRecordStore.cs with 030</parallel-reason>
+    <deps>030</deps>
+    <tags>bff-api, api, auth, authorization</tags>
+  </metadata>
+
+  <prompt>Extend the run-row read so admins read every run, the starter reads their own, and for System runs anyone who can open the document or matter the run worked on reads its status and failure reason. Today the read is starter-only, so 030's System rows are unreadable.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF authorization seams and the A1 service-side check.</role>
+  <goal>The run status and detail reads apply the FR-15 rule through one shared check; tests cover each reader and the denied user.</goal>
+
+  <context>
+    <background>FR-15; owner decision 2026-12-06 (notes/decisions.md#spec-interview); ADR-008 tension Path C: a service-side check under A1, because the documents come from the run row, not the request. "On behalf of" readers come with 062; leave a seam, add no column. The starter rule lives in GetOwnedRunAsync :258, GetOwnedRunLinkAsync ~:350 and GetOwnedCodedRunAsync ~:393, all via ReadTriggeredByOidAsync :445; REST routes reach it via PlaybookOrchestrationService.ReadOwnedStoredRunAsync :682.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs (:469, :682)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/IAiAuthorizationService.cs (AuthorizeAsync :89, the document check to reuse)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/DI/AuthorizationModule.cs (SystemAdmin policy :523)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/PlaybookRunEndpoints.cs (:69, :78, :108)</file>
+      <file role="canonical-reference">tests/integration/regression/PlaybookRunReadHarness.cs</file>
+      <file role="new">tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">System and app-only rows with no starter; trigger source</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">The document/matter branch reuses IAiAuthorizationService (or the existing record access check for matters) as a service-side A1 check; every run read route in PlaybookRunEndpoints.cs applies the same check. No new access algorithm.</constraint>
+    <constraint source="ADR-017">A denied caller gets the unknown-run answer (null / 404), so existence is not disclosed.</constraint>
+    <constraint source="ADR-028">No user token leaves the request; the Dataverse run read stays app-only.</constraint>
+    <constraint source="project">Only System-triggered runs get the document branch; a Person run stays readable by its starter and admins only. The starter's response is byte-identical to today's.</constraint>
+    <constraint source="project">mcp-r2's run tools read through GetOwnedRunLinkAsync and GetOwnedCodedRunAsync: tell mcp-r2 before changing either and wait for its reply (CLAUDE.md §4).</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+    </files>
+    <patterns>
+      <pattern name="A1 service-side check" location=".claude/patterns/api/endpoint-filters.md">When a resource comes from stored data, not the request</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Design one access decision (admin, starter, System + document/matter access) shared by the owner reads.</step>
+    <step order="2">Return what a System row worked on (sprk_inputcontextjson document ids, regarding record) to the check.</step>
+    <step order="3">Apply it in the REST run read path; keep the starter answer unchanged.</step>
+    <step order="4">Write PlaybookRunReadAccessTests.</step>
+    <step order="5">Run tests: the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing check answers "can this caller open this matter/record" without a new algorithm, STOP and escalate.</trigger>
+    <trigger>If RouteAuthorizationGuardTests needs a rule change for these routes, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 4 (verdict: extend the read beyond GetOwnedRunAsync); spec "New Components" row FR-15; CAPABILITY-INDEX: PlaybookRunRecordStore, IAiAuthorizationService.</existing>
+    <extension>Yes: extends the existing reads with admin and document branches; the only new file is the test.</extension>
+    <cost-of-doing-nothing>Rows 030 writes for System runs are readable by nobody, so a user cannot see why their document's profile failed.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs</output>
+    <output type="test">tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An admin (SystemAdmin) reads any run, including another user's Person run.</criterion>
+    <criterion testable="true">The starter reads their own run; the answer is unchanged.</criterion>
+    <criterion testable="true">A user with access to the document, or to the matter, a System run worked on reads its status and failure category.</criterion>
+    <criterion testable="true">Negative: a user without document or matter access gets the unknown-run answer for a System run.</criterion>
+    <criterion testable="true">Negative: a non-admin non-starter gets the unknown-run answer for a Person run, even with document access.</criterion>
+    <criterion testable="true">Security check: a seeding proof shows the denial test fails when the document branch is forced to allow, then passes after restore.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-15, "ADR Tensions" ADR-008. The "on behalf of" column is task 062.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

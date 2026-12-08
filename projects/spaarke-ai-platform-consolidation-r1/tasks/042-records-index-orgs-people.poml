@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Records index fills organizations and people</title>
+    <phase>4 D6</phase>
+    <gate>after 012</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; modifies .cs sync code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fills two existing fields in one writer with a named TODO and an existing test file</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>bff-api, azure-search</tags>
+  </metadata>
+
+  <prompt>Make the one records-index writer (from task 012) fill the existing organizations and people fields from each record's lookups, replacing the empty lists and TODO at RecordSyncJob.cs:886 (#3656).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse lookups and Azure AI Search document mapping.</role>
+  <goal>Every record the writer indexes carries the names of the organizations and people its lookups point at; a test of the sync mapping passes.</goal>
+
+  <context>
+    <background>FR-20 (#3656), D6. The records index already declares organizations and people (spaarke-records-index.json:58, :69). RecordSyncJob sets both to empty lists with "TODO: expand lookup joins" (:886-887). Task 012 (FR-03) makes one writer for records-index documents; build on whatever 012 merged (RecordSyncJob's RecordSearchDocument, or the DataverseIndexSyncService path).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs (:880-892)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordMatching/DataverseIndexSyncService.cs</file>
+      <file role="canonical-reference">infrastructure/ai-search/spaarke-records-index.json (:58, :69)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/RecordSyncJobTests.cs</file>
+      <file role="canonical-reference">tests/integration/regression/Issue3321_RecordSyncRemovesDeletedRecordsTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">One writer for records-index documents</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Change only the writer 012 left as the one writer; do not reintroduce a second records-index writer (FR-03).</constraint>
+    <constraint source="project">Lookup names are read in the sync job's existing Dataverse queries (formatted values or link-entity columns), not with one extra request per record.</constraint>
+    <constraint source="ADR-016">No unbounded fan-out against Dataverse; page sizes stay as they are.</constraint>
+    <constraint source="ADR-015">Logs carry record ids and counts only, never the names.</constraint>
+    <constraint source="project">The index schema is unchanged; no field is added or altered.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/patterns/dataverse/relationship-navigation.md</file>
+      <file>.claude/patterns/ai/indexing-pipeline.md</file>
+      <file>docs/architecture/AI-SEARCH-INDEX-CATALOG.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-016-ai-rate-limits.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+    </files>
+    <patterns>
+      <pattern name="Lookup values in one query" location=".claude/patterns/dataverse/relationship-navigation.md">Read lookup display names with the record query</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the writer as 012 left it; list, per synced entity type, the lookups that point at an account (organization) or contact/systemuser (person).</step>
+    <step order="2">Add those lookups' names to the existing queries and map them into Organizations and People.</step>
+    <step order="3">Extend RecordSyncJobTests for the mapping.</step>
+    <step order="4">Run tests: the BFF unit tests and tests/Spaarke.ArchTests.</step>
+    <step order="5">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If which lookup means "organization" or "person" for an entity type is ambiguous (several account or contact lookups with different roles), STOP and escalate with the list rather than choosing.</trigger>
+    <trigger>If 012 has not merged or left two writers, STOP; this task does not start.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/RecordSyncJobTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a matter with an account lookup and a contact lookup set, the indexed document's organizations and people contain their names.</criterion>
+    <criterion testable="true">Given a record with those lookups empty, both lists are empty and the record is still indexed.</criterion>
+    <criterion testable="true">Given an entity type with no party lookups, both lists are empty.</criterion>
+    <criterion testable="true">Negative: the sync issues no per-record extra Dataverse request (query count per page unchanged in the test).</criterion>
+    <criterion testable="true">The TODO at RecordSyncJob.cs:886 is gone.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-20; the dev filter check is in task 044.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

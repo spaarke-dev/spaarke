@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="026" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>D7-4: one review-rule list for skill text and server prompt</title>
+    <phase>2b D7</phase>
+    <gate>after PR #3857 merges</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tags testing, ai; adds a test-only .cs file and a data file (the rule list); no production code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Underspecified goal needing judgment: what counts as a rule in prose skill text and a prompt, how each is marked, and a format two content owners agree.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares `agreement-edit-plan.action.json` and `src/accelerators/core` with PR #3857; starts after it merges.</parallel-reason>
+    <deps>none</deps>
+    <tags>testing, ai</tags>
+  </metadata>
+
+  <prompt>Create one machine-readable list of the shared NDA review rules, built on the accelerator's playbook format and parser, and a blocking ArchTest that fails when the skill text or the `agreement-edit-plan` Action prompt lacks a listed rule or states one the list lacks. Known differences are a shrink-only baseline with reasons.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit source-scan tests and the Legal AI Accelerator's playbook format.</role>
+  <goal>A rule list agreed by intake-r1 and acclerator-r1 exists, and `tests/Spaarke.ArchTests/D7ReviewRuleListGuardTests.cs` passes on the branch, fires when a rule is removed from the prompt, and has a baseline with reasons.</goal>
+
+  <context>
+    <background>FR-13 (D7 item 4). Surfaces: the skill text (`src/accelerators/practices/nda/skills/spaarke-nda-review/SKILL.md` and `core/shared-references/spaarke-review-method.md`) and the Action prompt (`infra/dataverse/actions/agreement-edit-plan.action.json`). Known differences (coordination-map D7 row 4): the #3536 fallback rule and house positions (owner decision C2), plus any of RC1's four skill rules the prompt still lacks after #3857. Format base: `core/engines/playbook_parse.py`, `core/schemas/legal-playbook.schema.json`.</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/D7ReviewRuleListGuardTests.cs</file>
+      <file role="new">src/accelerators/core/shared-references/nda-review-rules.md (proposed; path agreed with acclerator-r1)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/D7SharedNdaStandardGuardTests.cs</file>
+      <file role="canonical-reference">src/accelerators/core/engines/playbook_parse.py</file>
+      <file role="canonical-reference">infra/dataverse/actions/agreement-edit-plan.action.json</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: content ownership (spec Out of Scope). This task builds the list and the check only. The prompt is intake-r1's; the skill text and engines are acclerator-r1's; any edit to them (rule markers included) is proposed to the owner, not made here.</constraint>
+    <constraint source="project">Scope: the baseline. Shrink-only, keyed by rule id and surface, each reason naming its blocker (C2 or a pending owner PR); a stale entry fails.</constraint>
+    <constraint source="project">Scope: test inputs. Read only the files above and the rule list. Never open any answer-key folder, and never use eval expected outputs as a rule source.</constraint>
+    <constraint source="ADR-039">Scope: the Action row. The guard only reads it; no catalogue, prompt or schema change.</constraint>
+    <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier); controls use in-memory text.</constraint>
+    <constraint source="project">Scope: coordination (coordination/README.md). intake-r1 and acclerator-r1 agree the list and the check before merge; record replies in task notes for 070 to log.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="D7 guard" location="tests/Spaarke.ArchTests/D7SharedNdaStandardGuardTests.cs">Reads accelerator and BFF files; owners in the failure message.</pattern>
+      <pattern name="Playbook format" location="src/accelerators/core/shared-references/playbook-format.md">Ids and closed field labels the list reuses.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm PR #3857 is merged (`gh pr view 3857`); rebase onto master.</step>
+    <step order="2">Inventory each surface's rules; draft the list (id, rule, surfaces) in playbook-format conventions; write both to notes.</step>
+    <step order="3">Agree with both owners the list's path and format, how a surface marks a rule, and the baseline.</step>
+    <step order="4">Write the test: listed rules present in both surfaces or baselined; no marked rule missing from the list; reason and stale facts; controls.</step>
+    <step order="5">Seeding proof: remove one rule from an in-memory prompt copy, confirm the guard fails naming it; record in notes.</step>
+    <step order="6">Run tests: `dotnet test tests/Spaarke.ArchTests`; all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the check needs a change to `playbook_parse.py`, the skill text or the prompt, STOP and send it to its owner; do not edit their content.</trigger>
+    <trigger>If a rule differs between the surfaces and is not a known difference, or an owner does not agree the list, STOP and report to both owners and the owner; do not baseline it yourself or merge.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for D7 checks. notes/reuse-scan.md row 11: no rules file exists; extend the playbook format and parser.</existing>
+    <extension>Yes for the format (playbook ids, labels); No for the list and check, which do not exist.</extension>
+    <cost-of-doing-nothing>Skill and server prompt drift in review rules (e.g. RC1's four) with no build failing; the editions review the same NDA differently.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Run tests/Spaarke.ArchTests</tool>
+    <tool name="gh">Confirm PR #3857 merged</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/D7ReviewRuleListGuardTests.cs</output>
+    <output type="data">src/accelerators/core/shared-references/nda-review-rules.md (or the agreed path)</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/026-d7-4-rule-inventory.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-not-fire: the guard passes against the real skill text, prompt and list.</criterion>
+    <criterion testable="true">Must-fire: an in-memory prompt with one listed rule removed is reported with rule id and surface.</criterion>
+    <criterion testable="true">Must-fire: an in-memory surface stating a marked rule the list lacks is reported.</criterion>
+    <criterion testable="true">Negative: a baseline entry with a short reason fails; a stale baseline entry fails.</criterion>
+    <criterion testable="true">The #3536 fallback rule and house positions are baseline entries naming decision C2.</criterion>
+    <criterion testable="true">The seeding proof and both owners' agreement are recorded in task notes before merge.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-13, NFR-05; C2 shrinks the baseline, it does not block the check. FAILURE-MODES G-22 if Python is run.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

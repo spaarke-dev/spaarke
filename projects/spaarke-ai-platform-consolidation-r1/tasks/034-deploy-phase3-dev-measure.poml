@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="034" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Deploy Phase 3 to dev; measure run-row load</title>
+    <phase>3 Run record</phase>
+    <gate>after 030–033; owner go via uac-r2</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 3 deployment with explicit constraints; no code is written</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Ordered deployment and measurement steps with a fixed procedure</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment: ordered, needs the owner's go per SHA</parallel-reason>
+    <deps>030,031,032,033</deps>
+    <tags>deploy, azure, bff-api, dataverse</tags>
+  </metadata>
+
+  <prompt>Deploy Phase 3 (030–033) to dev through the uac-r2 session with the owner's go, apply the sprk_playbookrun column changes on dev with the owner's go, and measure whether System-run row writes slow a bulk upload before turning them on (NFR-02).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in dev deployment hand-offs and Dataverse load measurement.</role>
+  <goal>Phase 3 runs on dev; the bulk-upload measurement with System-run writes off and on is recorded; the per-kind switch is set from the result; smoke checks for FR-14 to FR-17 pass.</goal>
+
+  <context>
+    <background>NFR-02: System-run writes are fail-safe and must not throttle bulk upload; measure on dev before enabling, with a per-kind switch (built in 030). Dev deploys and dev setting changes go through uac-r2 with the owner's go per SHA; Dataverse column creation on dev needs the owner's go (CLAUDE.md §5). No production action.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/dataverse/Add-PlaybookRunColumns.ps1</file>
+      <file role="canonical-reference">scripts/check-dataverse-columns.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-BffApi.ps1 (run by uac-r2 only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Run rows for every kind, per-kind switch, schema change</dependency>
+      <dependency task="031" status="pending">Run-row read rule</dependency>
+      <dependency task="032" status="pending">No empty analysis row</dependency>
+      <dependency task="033" status="pending">Settings deleted</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every dev deploy and dev setting change in this task is requested from the uac-r2 session with the merged SHA and runs only after the owner's go for that SHA; this session never deploys directly (CLAUDE.md §5).</constraint>
+    <constraint source="project">The sprk_playbookrun column changes are applied on dev only after the owner's go; the session does not sign in or handle credentials.</constraint>
+    <constraint source="ADR-052">Nothing in this task changes where any workload runs.</constraint>
+    <constraint source="project">No production action of any kind.</constraint>
+    <constraint source="ADR-015">The measurement notes record counts, timings and identifiers only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 030–033 are merged; record the master SHA.</step>
+    <step order="2">Ask the owner for the go to apply the sprk_playbookrun column changes on dev; after the go, apply them (Add-PlaybookRunColumns.ps1 or solution import) and verify with scripts/check-dataverse-columns.ps1.</step>
+    <step order="3">Send uac-r2 the SHA and the deploy request with System-run writes switched OFF; wait for the owner's go and uac-r2's confirmation.</step>
+    <step order="4">Baseline: run a dev bulk upload of a fixed set of documents; record total time, per-file time, Dataverse 429 count.</step>
+    <step order="5">Through uac-r2 with the owner's go, switch System-run writes ON; repeat the same bulk upload; record the same figures.</step>
+    <step order="6">If the ON run is materially slower or shows 429s, switch System-run writes OFF again through uac-r2 and escalate; otherwise leave them ON.</step>
+    <step order="7">Smoke checks: a scheduled or app-only run writes a row with trigger source; a reader with document access reads it; a user without access is denied; profiling leaves no empty analysis row.</step>
+    <step order="8">Write notes/phase3-dev-deploy.md with SHA, figures and smoke results.</step>
+    <step order="9">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner's go for the SHA or the column change is not given, STOP and wait; do not deploy by another route.</trigger>
+    <trigger>If System-run writes slow the bulk upload or cause Dataverse throttling, STOP with writes OFF and escalate with the figures.</trigger>
+    <trigger>If any smoke check fails, STOP and escalate; do not hot-fix on dev.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">pwsh scripts (column check)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/phase3-dev-deploy.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/phase3-dev-deploy.md records the deployed SHA, the owner's go, and the column check result.</criterion>
+    <criterion testable="true">Bulk-upload figures with System-run writes OFF and ON are recorded, and the switch's final state is stated with its reason.</criterion>
+    <criterion testable="true">Smoke: a System run on dev writes a row with trigger source; an allowed reader reads it; a user without document access is denied.</criterion>
+    <criterion testable="true">Smoke: dev profiling of a document leaves no empty sprk_analysis row.</criterion>
+    <criterion testable="true">Negative: no deploy or setting change happened without a recorded owner go.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md NFR-02, FR-14 to FR-17; plan.md R3. The new file is a notes record, not product surface.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
