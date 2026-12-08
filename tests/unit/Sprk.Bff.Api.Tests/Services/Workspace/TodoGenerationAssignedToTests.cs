@@ -52,14 +52,24 @@ public class TodoGenerationAssignedToTests
                 It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(),
                 It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+        // Rule 4 (EB-D-278): no Pending approval portion and no stored approver unless a test says so.
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == EligibleRelationship), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
     }
 
-    private TodoGenerationService CreateService(bool eventSourced = false)
+    private const string ApprovalEntity = "sprk_invoiceapproval";
+    private const string EligibleRelationship = "sprk_invoiceapproval_eligibleapprover_contact";
+
+    private TodoGenerationService CreateService(bool eventSourced = false, bool ebilling = true)
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Object);
         services.AddSingleton(_events.Object);
         services.AddSingleton(_comm.Object);
+        // Rule 4 reads the eBilling switch itself (EB-D-278).
+        services.AddSingleton(Options.Create(new Sprk.Bff.Api.Configuration.EbillingOptions { Enabled = ebilling }));
         // Task 146 (merged after 152): every generated to-do's OWNER comes from the one resolver; the double owns it by
         // a fixed team so these tests stay about the person it is FOR (sprk_assignedto).
         services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(_ownership);
@@ -208,6 +218,213 @@ public class TodoGenerationAssignedToTests
 
         outcome.Should().Be(Sprk.Bff.Api.Services.Dataverse.AssignedToDefaults.Outcome.ParentResponsibleContact);
         AssignedTo(todoWithStamp).Should().Be(InternalContact);
+    }
+
+    // ── Rule 4 (ebilling-r1 EB-D-278, uac-r2 2026-12-08): eBilling switch, eligible approvers, dedup per invoice ──
+    // In scope: the switch, one to-do per stored approver, the empty-set fallback, the (invoice, assignee) dedup in any
+    // status, the owned-child path for a secure invoice, and a failed approver read creating nothing (the one fail-closed
+    // branch the rule adds).
+
+    private static readonly Guid SecondInvoiceId = Guid.Parse("33333333-0000-0000-0000-000000000013");
+    private static readonly Guid PortionId = Guid.Parse("88888888-0000-0000-0000-000000000008");
+    private static readonly Guid ApproverA = Guid.Parse("99999999-0000-0000-0000-00000000000a");
+    private static readonly Guid ApproverB = Guid.Parse("99999999-0000-0000-0000-00000000000b");
+
+    private void InvoicesUnderReview(params (Guid Id, string Name)[] invoices) =>
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(invoices.Select(i => new Entity("sprk_invoice", i.Id) { ["sprk_name"] = i.Name }).ToList()));
+
+    /// <summary>
+    /// The invoice's Pending portion and its stored approvers. The fakes answer only a query that asks for them: the
+    /// portion only to a Pending-status query whose invoice In list holds the invoice, the approver rows only to an
+    /// intersect query whose portion In list holds the portion, so a dropped or wrong condition loses the approvers.
+    /// </summary>
+    private void PendingPortionWithApprovers(Guid invoiceId, params Guid[] approvers)
+    {
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                AsksFor(q, "sprk_approvalstatus", ConditionOperator.Equal, 100000000) && AsksFor(q, "sprk_invoice", ConditionOperator.In, invoiceId)
+                    ? new EntityCollection(new List<Entity>
+                    {
+                        new(ApprovalEntity, PortionId) { ["sprk_invoice"] = new EntityReference("sprk_invoice", invoiceId) },
+                    })
+                    : new EntityCollection());
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == EligibleRelationship), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                AsksFor(q, "sprk_invoiceapprovalid", ConditionOperator.In, PortionId)
+                    ? new EntityCollection(approvers.Select(a => new Entity(EligibleRelationship, Guid.NewGuid())
+                    {
+                        ["sprk_invoiceapprovalid"] = PortionId,
+                        ["contactid"] = a,
+                    }).ToList())
+                    : new EntityCollection());
+    }
+
+    private static bool AsksFor(QueryExpression q, string attribute, ConditionOperator op, object value) =>
+        q.Criteria.Conditions.Any(c => c.AttributeName == attribute && c.Operator == op && c.Values.Contains(value));
+
+    private List<Entity> InvoiceTodos() => _created.Where(t => ((string)t["sprk_name"]).StartsWith("Invoice Pending: ")).ToList();
+
+    /// <summary>The to-do table as the job sees it: the rows created so far in this run, filtered by the query's conditions.</summary>
+    private void TodoTableIsWhatWasCreated() =>
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_todo"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                new EntityCollection(_created.Where(t => q.Criteria.Conditions.All(c => Holds(c, t))).ToList()));
+
+    [Fact]
+    public async Task Rule4_TwoInvoicesWithTheSameName_EachGetsATodo()
+    {
+        // The to-do table holds what this run created, so a title-keyed dedup would find the first invoice's to-do and
+        // skip the second.
+        InvoicesUnderReview((InvoiceId, "INV-100"), (SecondInvoiceId, "INV-100"));
+        TodoTableIsWhatWasCreated();
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Select(t => t.GetAttributeValue<EntityReference>("sprk_regardinginvoice").Id)
+            .Should().BeEquivalentTo(new[] { InvoiceId, SecondInvoiceId }, "the dedup key is the invoice, not the title");
+    }
+
+    [Fact]
+    public async Task Rule4_PendingPortionWithTwoApprovers_OneTodoAssignedToEach()
+    {
+        InvoicesUnderReview((InvoiceId, "INV-200"));
+        PendingPortionWithApprovers(InvoiceId, ApproverA, ApproverB);
+        TodoTableIsWhatWasCreated();
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Select(AssignedTo).Should().BeEquivalentTo(new Guid?[] { ApproverA, ApproverB });
+        InvoiceTodos().Should().OnlyContain(t => !t.Contains("sprk_createdbyperson"), "system work: no creator person");
+    }
+
+    [Fact]
+    public async Task Rule4_ApproversOfTheInvoiceAfterTheFirstBatch_AreReadWithTheSecondBatch()
+    {
+        // 101 invoices: the approver read runs per batch of 100, and only the last invoice (alone in the second batch)
+        // has a Pending portion with an approver.
+        var invoices = Enumerable.Range(1, TodoGenerationService.ApproverReadBatchSize + 1)
+            .Select(n => (Id: Guid.Parse($"33333333-0000-0000-0001-{n:D12}"), Name: $"INV-B{n}"))
+            .ToArray();
+        var last = invoices[^1].Id;
+        InvoicesUnderReview(invoices);
+        PendingPortionWithApprovers(last, ApproverA);
+        var portionQueries = new List<QueryExpression>();
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => portionQueries.Add(q))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                AsksFor(q, "sprk_approvalstatus", ConditionOperator.Equal, 100000000) && AsksFor(q, "sprk_invoice", ConditionOperator.In, last)
+                    ? new EntityCollection(new List<Entity>
+                    {
+                        new(ApprovalEntity, PortionId) { ["sprk_invoice"] = new EntityReference("sprk_invoice", last) },
+                    })
+                    : new EntityCollection());
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        portionQueries.Select(q => q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_invoice").Values.Count)
+            .Should().Equal(TodoGenerationService.ApproverReadBatchSize, 1);
+        InvoiceTodos().Single(t => t.GetAttributeValue<EntityReference>("sprk_regardinginvoice").Id == last)
+            .Should().Match<Entity>(t => AssignedTo(t) == ApproverA);
+        InvoiceTodos().Should().HaveCount(invoices.Length, "every other invoice gets its one default-assignee to-do");
+    }
+
+    [Theory]
+    [InlineData(2)]          // Completed
+    [InlineData(659490002)]  // Dismissed
+    public async Task Rule4_AnExistingTodoForTheSameInvoiceAndApprover_IsNotCreatedAgain(int existingStatus)
+    {
+        InvoicesUnderReview((InvoiceId, "INV-300"));
+        PendingPortionWithApprovers(InvoiceId, ApproverA, ApproverB);
+        var stored = new Entity("sprk_todo", Guid.NewGuid())
+        {
+            ["sprk_name"] = "Invoice Pending: INV-300",
+            ["sprk_regardinginvoice"] = InvoiceId,
+            ["sprk_assignedto"] = ApproverA,
+            ["statuscode"] = existingStatus,
+        };
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_todo"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => q.Criteria.Conditions.All(c => Holds(c, stored))
+                ? new EntityCollection(new List<Entity> { stored })
+                : new EntityCollection());
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Select(AssignedTo).Should().Equal(new Guid?[] { ApproverB }, "approver A already has one, in any status");
+    }
+
+    [Fact]
+    public async Task Rule4_NoStoredApprover_OneTodoWithTheDefaultAssignee_DedupIgnoresTheAssignee()
+    {
+        InvoicesUnderReview((InvoiceId, "INV-400"));
+        var dedupQueries = new List<QueryExpression>();
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_todo"), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => dedupQueries.Add(q))
+            .ReturnsAsync(new EntityCollection());
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Should().ContainSingle();
+        AssignedTo(InvoiceTodos().Single()).Should().BeNull(
+            "no approver is supplied: AssignedToDefaults decides, and with no stamped core record it names nobody");
+        var rule4Query = dedupQueries.Single(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_regardinginvoice"));
+        rule4Query.Criteria.Conditions.Select(c => c.AttributeName).Should().BeEquivalentTo(new[] { "sprk_regardinginvoice", "sprk_name" },
+            "the fallback counts any Rule 4 to-do on the invoice; no assignee and no status condition");
+    }
+
+    [Fact]
+    public async Task Rule4_EbillingOff_ReadsNoInvoiceAndCreatesNothing()
+    {
+        InvoicesUnderReview((InvoiceId, "INV-500"));
+
+        await CreateService(ebilling: false).RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Should().BeEmpty();
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice" || q.EntityName == ApprovalEntity || q.EntityName == EligibleRelationship),
+            It.IsAny<CancellationToken>()), Times.Never, "the switch is read before any Rule 4 query");
+    }
+
+    [Fact]
+    public async Task Rule4_SecureInvoice_TodoOwnedByTheSecureTeamThroughTheInvoice()
+    {
+        var secureTeam = Guid.Parse("abababab-0000-0000-0000-0000000000ab");
+        _ownership.TeamId = secureTeam;
+        _ownership.IsSecureOwner = true;
+        InvoicesUnderReview((InvoiceId, "INV-600"));
+        PendingPortionWithApprovers(InvoiceId, ApproverA);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Single().GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(secureTeam);
+        _ownership.Requests.Should().Contain(r => r.Parents.Any(p => p.EntityLogicalName == "sprk_invoice" && p.RecordId == InvoiceId),
+            "the owner is resolved over the invoice regarding (owned-child path), not set from the approver");
+    }
+
+    [Fact]
+    public async Task Rule4_ApproverReadFails_CreatesNothingForThoseInvoices()
+    {
+        InvoicesUnderReview((InvoiceId, "INV-700"));
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("read failed"));
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Should().BeEmpty("no fallback to the default person when the approvers could not be read");
+        failed.Should().BeGreaterThan(0);
+    }
+
+    private static bool Holds(ConditionExpression c, Entity row)
+    {
+        var actual = !row.Contains(c.AttributeName) ? null
+            : row[c.AttributeName] is EntityReference reference ? reference.Id.ToString()
+            : row[c.AttributeName]?.ToString();
+        return c.Operator switch
+        {
+            ConditionOperator.Equal => Equals(actual, c.Values[0]?.ToString()),
+            ConditionOperator.BeginsWith => actual is not null && actual.StartsWith((string)c.Values[0], StringComparison.Ordinal),
+            _ => throw new NotSupportedException($"Fake does not evaluate {c.Operator}"),
+        };
     }
 
     [Fact]
