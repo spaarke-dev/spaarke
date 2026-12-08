@@ -95,6 +95,7 @@
     <criterion testable="true">Negative: existing push tests for matter and project consumers pass unchanged.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+  <criterion testable="true">Party rows (task 026 DEF-6, decided 2026-12-08 following the owner's E1 pattern): sprk_familyid and sprk_rightid are fixed after create on the inventor-link, ownership and inventor tables; a typed party change operation (like IpKeyFieldChange) runs IpPartyRules.CheckAsync and CheckInventorOrders on the row as it will be; the create path gets a sibling reader so a duplicate inventor order on one right is refused on a single create; test each.</criterion>
   </acceptance-criteria>
 
   <execution>
