@@ -804,6 +804,9 @@ public sealed class TodoGenerationService : IScheduledJob
     /// never by title: two invoices with the same name each get theirs, and a dismissed one is not re-created.</para>
     /// <para>A failed approver read counts that batch's invoices as failed and creates nothing for them (no fallback to
     /// the default person, who would then hold a stray to-do); the next run retries them.</para>
+    /// <para><b>After review (task 202b).</b> Before creating, the rule closes the open Rule 4 to-dos of invoices that
+    /// have left In Review (<see cref="CloseSettledInvoiceTodosAsync"/>), so the approvers who did not act are not left
+    /// holding them. It runs first so this run's new to-dos are never candidates.</para>
     /// </remarks>
     private async Task<(int Created, int Skipped, int Failed)> ProcessPendingInvoicesAsync(
         CancellationToken ct)
@@ -816,7 +819,9 @@ public sealed class TodoGenerationService : IScheduledJob
 
         var created = 0;
         var skipped = 0;
-        var failed = 0;
+        var (closed, failed) = await CloseSettledInvoiceTodosAsync(ct);
+        if (closed > 0)
+            _logger.LogInformation("TodoGeneration Rule 4: closed {Count} to-do(s) of invoices no longer in review", closed);
 
         _logger.LogDebug("TodoGeneration Rule 4: scanning invoices under review");
 
@@ -894,6 +899,128 @@ public sealed class TodoGenerationService : IScheduledJob
         return (created, skipped, failed);
     }
 
+    /// <summary>
+    /// The statuscode Rule 4 closes a settled invoice's to-dos with (task 202b; the owner's product call, recorded in the PR).
+    /// Its statecode is Inactive.
+    /// </summary>
+    internal const int SettledInvoiceTodoStatusCode = StatusCodeCompleted;
+
+    /// <summary>The person a to-do was made by (task 152); Rule 4 never writes it, so a row with one is someone's own.</summary>
+    internal const string FieldTodoCreatedByPerson = "sprk_createdbyperson";
+
+    /// <summary>
+    /// Task 202b (owner "Yes, close them" 2026-12-08; scope agreed with unified-access-control-r2 the same day): closes every
+    /// open Rule 4 to-do whose invoice was read and is no longer Active / In Review (approved, sent to AP, or closed).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Which rows.</b> <c>sprk_todo</c> with statecode Active, a regarding invoice, a name starting
+    /// <see cref="PendingInvoiceTitlePrefix"/> and NO <see cref="FieldTodoCreatedByPerson"/>: Rule 4's shape. A person-made
+    /// "Invoice Pending: …" to-do carries its maker and is never touched. No assignee condition: the approver set may have
+    /// changed since the to-do was made.</para>
+    /// <para><b>The write.</b> An Update of statecode and statuscode only, as system work: no owner, regarding or person
+    /// column, so nobody's access changes.</para>
+    /// <para><b>Fail closed.</b> The invoices are read in batches of <see cref="ApproverReadBatchSize"/> by one unpaged
+    /// query; a faulted or cut-off read closes nothing for that batch and counts its invoices as failed. An invoice the read
+    /// does not return (deleted, or not readable) closes nothing. A failed update counts one failure; the run goes on.</para>
+    /// </remarks>
+    private async Task<(int Closed, int Failed)> CloseSettledInvoiceTodosAsync(CancellationToken ct)
+    {
+        var regardingInvoice = TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"];
+
+        IReadOnlyList<(Guid TodoId, Guid InvoiceId)> open;
+        try
+        {
+            open = await ReadAllPagesAsync("Rule 4 close", QueryPages(
+                () =>
+                {
+                    var query = new QueryExpression(EntityTodo)
+                    {
+                        ColumnSet = new ColumnSet("sprk_todoid", regardingInvoice),
+                    };
+                    query.Criteria.AddCondition("statecode", ConditionOperator.Equal, StateCodeActive);
+                    query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
+                    query.Criteria.AddCondition(regardingInvoice, ConditionOperator.NotNull);
+                    query.Criteria.AddCondition(FieldTodoCreatedByPerson, ConditionOperator.Null);
+                    query.AddOrder("createdon", OrderType.Ascending);
+                    query.AddOrder("sprk_todoid", OrderType.Ascending);
+                    return query;
+                },
+                e => (e.Id, e.GetAttributeValue<EntityReference>(regardingInvoice)?.Id ?? Guid.Empty)), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the open to-dos of invoices; none is closed this run");
+            return (0, 1);
+        }
+
+        var byInvoice = open.Where(t => t.InvoiceId != Guid.Empty).GroupBy(t => t.InvoiceId).ToList();
+        var closed = 0;
+        var failed = 0;
+
+        for (var start = 0; start < byInvoice.Count; start += ApproverReadBatchSize)
+        {
+            var batch = byInvoice.Skip(start).Take(ApproverReadBatchSize).ToList();
+            IReadOnlySet<Guid> settled;
+            try
+            {
+                settled = await ReadSettledInvoicesAsync(batch.Select(g => g.Key).ToList(), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the status of {Count} invoice(s); none of their to-dos is closed this run", batch.Count);
+                failed += batch.Count;
+                continue;
+            }
+
+            foreach (var invoice in batch.Where(g => settled.Contains(g.Key)))
+            {
+                foreach (var (todoId, _) in invoice)
+                {
+                    try
+                    {
+                        await _dataverse!.UpdateAsync(EntityTodo, todoId, new Dictionary<string, object>
+                        {
+                            ["statecode"] = new OptionSetValue(StateCodeInactive),
+                            ["statuscode"] = new OptionSetValue(SettledInvoiceTodoStatusCode),
+                        }, ct);
+                        closed++;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogError(ex, "TodoGeneration Rule 4: failed closing to-do {TodoId} of invoice {InvoiceId}", todoId, invoice.Key);
+                        failed++;
+                    }
+                }
+            }
+        }
+
+        return (closed, failed);
+    }
+
+    /// <summary>
+    /// The invoices among <paramref name="invoiceIds"/> that were read and are no longer Active / In Review. One unpaged
+    /// read; a result that says more rows follow throws rather than answering from part of them. A row without both status
+    /// values is not counted as settled.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>> ReadSettledInvoicesAsync(IReadOnlyCollection<Guid> invoiceIds, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_invoice")
+        {
+            ColumnSet = new ColumnSet("sprk_invoiceid", "statecode", "statuscode"),
+        };
+        query.Criteria.AddCondition("sprk_invoiceid", ConditionOperator.In, invoiceIds.Cast<object>().ToArray());
+
+        var result = await _dataverse!.RetrieveMultipleAsync(query, ct);
+        if (result.MoreRecords)
+            throw new InvalidOperationException($"The status read of {invoiceIds.Count} invoice(s) came back cut off.");
+
+        return result.Entities
+            .Where(e => e.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state
+                && e.GetAttributeValue<OptionSetValue>("statuscode")?.Value is { } status
+                && !(state == Finance.InvoiceStatusCodes.StateActive && status == Finance.InvoiceStatusCodes.InReview))
+            .Select(e => e.Id)
+            .ToHashSet();
+    }
 
     // ──────────────────────────────────────────────────────────────────────────
     // Rule 5: Assigned tasks (standalone — no regarding parent)

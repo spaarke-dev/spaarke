@@ -52,6 +52,9 @@ public class TodoGenerationAssignedToTests
                 It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(),
                 It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+        // Rules 2 and 5 find nothing unless a test says so, so a pass's failure count is the rule under test's (task 202b).
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_matter" || q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         // Rule 4 (EB-D-278): no Pending approval portion and no stored approver unless a test says so.
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
@@ -367,7 +370,8 @@ public class TodoGenerationAssignedToTests
         InvoiceTodos().Should().ContainSingle();
         AssignedTo(InvoiceTodos().Single()).Should().BeNull(
             "no approver is supplied: AssignedToDefaults decides, and with no stamped core record it names nobody");
-        var rule4Query = dedupQueries.Single(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_regardinginvoice"));
+        // TopCount 1 is the dedup; the paged one with the same lookup is task 202b's close read.
+        var rule4Query = dedupQueries.Single(q => q.TopCount == 1 && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_regardinginvoice"));
         rule4Query.Criteria.Conditions.Select(c => c.AttributeName).Should().BeEquivalentTo(new[] { "sprk_regardinginvoice", "sprk_name" },
             "the fallback counts any Rule 4 to-do on the invoice; no assignee and no status condition");
     }
@@ -381,8 +385,192 @@ public class TodoGenerationAssignedToTests
 
         InvoiceTodos().Should().BeEmpty();
         _dataverse.Verify(d => d.RetrieveMultipleAsync(
-            It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice" || q.EntityName == ApprovalEntity || q.EntityName == EligibleRelationship),
-            It.IsAny<CancellationToken>()), Times.Never, "the switch is read before any Rule 4 query");
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice" || q.EntityName == ApprovalEntity || q.EntityName == EligibleRelationship
+                || (q.EntityName == "sprk_todo" && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_regardinginvoice"))),
+            It.IsAny<CancellationToken>()), Times.Never, "the switch is read before any Rule 4 query, the task 202b close read included");
+        _dataverse.Verify(d => d.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()),
+            Times.Never, "nothing is closed with eBilling off");
+    }
+
+    // ── Task 202b: closing the to-dos once the invoice leaves In Review ────────────────────────────────────────────
+
+    private static readonly Guid ApprovedInvoiceId = Guid.Parse("33333333-0000-0000-0000-000000000023");
+    private static readonly Guid PersonContact = Guid.Parse("99999999-0000-0000-0000-0000000000cc");
+    private readonly List<(Guid Id, Dictionary<string, object> Fields)> _updates = new();
+
+    /// <summary>
+    /// The invoice table: a status read (an <c>sprk_invoiceid</c> In list) gets the rows in its list, with their state and
+    /// status; the Rule 4 scan gets the rows still In Review.
+    /// </summary>
+    private void Invoices(params (Guid Id, int State, int Status)[] rows) =>
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                q.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_invoiceid" && c.Operator == ConditionOperator.In) is { } inList
+                    ? new EntityCollection(rows.Where(r => inList.Values.Contains(r.Id)).Select(r => new Entity("sprk_invoice", r.Id)
+                    {
+                        ["statecode"] = new OptionSetValue(r.State),
+                        ["statuscode"] = new OptionSetValue(r.Status),
+                    }).ToList())
+                    : new EntityCollection(rows.Where(r => r.State == 0 && r.Status == 1)
+                        .Select(r => new Entity("sprk_invoice", r.Id) { ["sprk_name"] = "INV-" + r.Id.ToString()[^4..] }).ToList()));
+
+    /// <summary>An open "Invoice Pending" to-do on <paramref name="invoiceId"/>; <paramref name="madeBy"/> marks a person-made one.</summary>
+    private static Entity OpenInvoiceTodo(Guid invoiceId, Guid? madeBy = null)
+    {
+        var todo = new Entity("sprk_todo", Guid.NewGuid())
+        {
+            ["sprk_name"] = "Invoice Pending: INV-1",
+            ["sprk_regardinginvoice"] = new EntityReference("sprk_invoice", invoiceId),
+            ["statecode"] = new OptionSetValue(0),
+        };
+        if (madeBy is { } person)
+            todo["sprk_createdbyperson"] = new EntityReference("contact", person);
+        return todo;
+    }
+
+    /// <summary>The stored to-dos, answered by the query's conditions; updates are captured.</summary>
+    private void TodoTable(params Entity[] rows)
+    {
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_todo"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                new EntityCollection(rows.Where(t => q.Criteria.Conditions.All(c => Holds(c, t))).ToList()));
+        _dataverse.Setup(d => d.UpdateAsync("sprk_todo", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, id, fields, _) => _updates.Add((id, fields)))
+            .Returns(Task.CompletedTask);
+    }
+
+    private static int Value(Dictionary<string, object> fields, string column) => ((OptionSetValue)fields[column]).Value;
+
+    [Theory]
+    [InlineData(0, 659490000)] // Approved
+    [InlineData(0, 659490001)] // Sent to AP
+    [InlineData(1, 659490002)] // Paid
+    [InlineData(1, 659490003)] // Rejected
+    [InlineData(1, 659490004)] // Returned to Firm
+    public async Task Rule4Close_InvoiceNoLongerInReview_TodoClosedWithStateAndStatusOnly(int state, int status)
+    {
+        var todo = OpenInvoiceTodo(ApprovedInvoiceId);
+        Invoices((ApprovedInvoiceId, state, status));
+        TodoTable(todo);
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        var update = _updates.Should().ContainSingle().Subject;
+        update.Id.Should().Be(todo.Id);
+        update.Fields.Keys.Should().BeEquivalentTo(new[] { "statecode", "statuscode" }, "a state change only: no owner, regarding or person");
+        Value(update.Fields, "statecode").Should().Be(1);
+        Value(update.Fields, "statuscode").Should().Be(TodoGenerationService.SettledInvoiceTodoStatusCode);
+        failed.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Rule4Close_InvoiceStillInReview_TodoStaysOpen()
+    {
+        Invoices((InvoiceId, 0, 1));
+        TodoTable(OpenInvoiceTodo(InvoiceId));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Rule4Close_PersonMadeTodoOnTheSameInvoice_StaysOpen()
+    {
+        var generated = OpenInvoiceTodo(ApprovedInvoiceId);
+        var own = OpenInvoiceTodo(ApprovedInvoiceId, madeBy: PersonContact);
+        Invoices((ApprovedInvoiceId, 0, 659490000));
+        TodoTable(generated, own);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Select(u => u.Id).Should().Equal(new[] { generated.Id }, "a to-do with a maker is that person's own, never Rule 4's");
+    }
+
+    [Fact]
+    public async Task Rule4Close_InvoiceNotReturnedByTheRead_ClosesNothing()
+    {
+        // Deleted, or not readable: the status read does not return it.
+        Invoices();
+        TodoTable(OpenInvoiceTodo(ApprovedInvoiceId));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Rule4Close_InvoiceStatusReadFaults_ClosesNothingAndCountsFailed()
+    {
+        TodoTable(OpenInvoiceTodo(ApprovedInvoiceId));
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("read failed"));
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().BeEmpty();
+        failed.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task Rule4Close_InvoiceStatusReadCutOff_ClosesNothingForThatBatch()
+    {
+        TodoTable(OpenInvoiceTodo(ApprovedInvoiceId));
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity>
+            {
+                new("sprk_invoice", ApprovedInvoiceId) { ["statecode"] = new OptionSetValue(0), ["statuscode"] = new OptionSetValue(659490000) },
+            })
+            { MoreRecords = true });
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().BeEmpty("a cut-off status read is not answered from part of its rows");
+        failed.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task Rule4Close_TheSecondBatchOfInvoices_IsStillClosedWhenTheFirstBatchReadFaults()
+    {
+        // 101 invoices with one to-do each: the first status read (100 invoices) faults, the second (1 invoice) answers.
+        var invoices = Enumerable.Range(0, TodoGenerationService.ApproverReadBatchSize + 1)
+            .Select(i => Guid.Parse($"33333333-0000-0000-0001-{i:D12}")).ToList();
+        var last = invoices[^1];
+        TodoTable(invoices.Select(i => OpenInvoiceTodo(i)).ToArray());
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+            {
+                var inList = q.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_invoiceid" && c.Operator == ConditionOperator.In);
+                if (inList is null)
+                    return new EntityCollection();
+                if (inList.Values.Count > 1)
+                    throw new InvalidOperationException("first batch read failed");
+                return new EntityCollection(new List<Entity>
+                {
+                    new("sprk_invoice", last) { ["statecode"] = new OptionSetValue(1), ["statuscode"] = new OptionSetValue(659490002) },
+                });
+            });
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().ContainSingle("only the second batch's invoice was read and is settled");
+        failed.Should().Be(TodoGenerationService.ApproverReadBatchSize, "the faulted batch's invoices count as failed");
+    }
+
+    [Fact]
+    public async Task Rule4Close_AFailedUpdate_CountsFailedAndTheNextTodoIsStillClosed()
+    {
+        var first = OpenInvoiceTodo(ApprovedInvoiceId);
+        var second = OpenInvoiceTodo(ApprovedInvoiceId);
+        Invoices((ApprovedInvoiceId, 1, 659490003));
+        TodoTable(first, second);
+        _dataverse.Setup(d => d.UpdateAsync("sprk_todo", first.Id, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("update failed"));
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Select(u => u.Id).Should().Equal(new[] { second.Id });
+        failed.Should().Be(1);
     }
 
     [Fact]
@@ -437,9 +625,12 @@ public class TodoGenerationAssignedToTests
     {
         var actual = !row.Contains(c.AttributeName) ? null
             : row[c.AttributeName] is EntityReference reference ? reference.Id.ToString()
+            : row[c.AttributeName] is OptionSetValue option ? option.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : row[c.AttributeName]?.ToString();
         return c.Operator switch
         {
+            ConditionOperator.Null => actual is null,
+            ConditionOperator.NotNull => actual is not null,
             ConditionOperator.Equal => Equals(actual, c.Values[0]?.ToString()),
             ConditionOperator.BeginsWith => actual is not null && actual.StartsWith((string)c.Values[0], StringComparison.Ordinal),
             _ => throw new NotSupportedException($"Fake does not evaluate {c.Operator}"),
