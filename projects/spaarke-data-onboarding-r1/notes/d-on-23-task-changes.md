@@ -66,11 +66,31 @@ Inputs folded in:
 
 `TASK-INDEX.md` has rows for 040–048, updated dependencies and gates, groups M–R, and a D-ON-23 wave block.
 
+## Fail-open gap and repo declarations (ontology-r1 2026-12-08)
+
+**The gap.** `sprk_dontmonitor` is field-secured. Dataverse returns null for a secured column the caller cannot read, and the term is "ne true OR null". So an evaluating identity without Read would treat every flagged row as unflagged and raise Signals on history.
+
+| Task | Change |
+|---|---|
+| 012 | A third profile, "Spaarke Monitoring Flag Reader" (Read only), separate from Writer (BFF set/clear) and Stamp (migration, Create). Named members: the ontology writer UAMI (`Ontology:Writer:ManagedIdentityClientId`; `SignalEvaluator`, nightly) and the BFF identity (045, the BFF Signals reads). Both `sprk_budgetrevision` branches are written in as pending the ontology owner's decision; the live apply skips that table until then. |
+| 041 | (i) The Reader profile on every evaluating identity. (ii) Fail closed: a field-permission probe (extending `SignalEvaluatorHealthCheck` or as a startup and per-run probe); while Read is missing or the probe faults, the evaluator, nightly and `SignalBaseline` refuse with `SIGNALS_DONTMONITOR_UNREADABLE` and never evaluate with nulls. Must-fire and must-not-fire tests and a seeding proof. (iii) Step 7.5: a live check on DEV, pending owner OK and a release blocker, that a flagged row is not a hit when the real evaluator runs as the writer identity. The Entity.xml must declare the Baselined option and the flag column exactly as the script creates them, and the repo is diffed against a fresh export after each live apply. |
+| 043 | The `sprk_budgetrevision` lock under each branch. Under (b), `AccessColumns` plus the 046 route are the whole lock, and its must-fire test is mandatory. |
+| 045 | The pass calls the probe first; while the column is unreadable it refuses, writes no Signals and no counts, and the confirm route stays closed. |
+| 046 | Hand-declares `sprk_RegardingBudget` and `sprk_RegardingBudgetRevision` in `sprk_DecisionRecord/Entity.xml`, matching the script (casing, targets, relationship names, cascade), copied from an existing `sprk_Regarding*` lookup. A test compares script and XML, and a fresh export is diffed after the live apply. Merging before the apply is fine; no BFF build that writes the lookups deploys where the columns do not exist yet. |
+
+Deploy order everywhere: schema → roles and profiles → BFF.
+
+**Pending on the ontology owner: field security on `sprk_budgetrevision`.** Ontology's rules forbid field-security profiles on that table.
+- (a) An exception for this one column.
+- (b) The column without field security, locked only by the 046 route and the `AccessColumns` refusal. Under (b), the Reader-profile and fail-closed conditions do not apply to that table.
+
+Recommendation: (b). The flag on a witness-only table is locked by the server-side writers, and (b) avoids an exception to ontology's rule. Under (a), the fail-closed probe would gate the nightly on one more profile assignment.
+
 ## Open dependencies on other sessions and the owner
 
 | Who | Open item |
 |---|---|
-| ontology-r1 | Review 041 (`Services/Signals/**`), 045, and 046's clear path and DR map entries. Its owner approves the two new `sprk_decisionrecord` lookups (046) and `sprk_dontmonitor` with each table's schema approval. Resolved: the column name, the 10-table list, the `notExists` placement, Option B with no fallback. The Baselined option value is checked read-only at execution. |
+| ontology-r1 | Review 041 (`Services/Signals/**`, the fail-closed probe), 045, and 046's clear path and DR map entries. Its owner decides field security on `sprk_budgetrevision` ((a) exception or (b) none; pending), approves the two new `sprk_decisionrecord` lookups (046) and `sprk_dontmonitor` with each table's schema approval, and gives the OK for 041's live acceptance check. Resolved: the column name, the 10-table list, the `notExists` placement, Option B with no fallback. The Baselined option value is checked read-only at execution. |
 | uac-r2 | Review gates on 042, 043, 044, 046 and 048 (two adversarial passes on 042, 046 and 048), and on 062. Resolved 2026-12-08: stage-run creation, the rollback identity, rollback four-eyes, four-eyes against every run, and the treatment of the DR lineage rows (OUR 046 PR adds them; uac-r2 reviews). |
 | rules-engine-r1 | None open. Send it the final 040 signatures. |
 | ebilling-r1 | None open. Tell it before the column lands on invoice, budget and budget revision; the 043 PR names the column for ISS-067 #3934. |
