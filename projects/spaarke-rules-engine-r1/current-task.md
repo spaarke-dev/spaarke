@@ -1,27 +1,29 @@
 # Current task — spaarke-rules-engine-r1
 
-> State, not history. Last checkpoint: 2026-12-08 (context 86%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, master merged at 445b982d49 (BFF builds 0/0). Nothing pushed yet.
+> State, not history. Last checkpoint: 2026-12-08. Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535, Board #2 fields set (Tasks Planned 109), label `spaarke-rules-engine-r1`.
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | `/project-pipeline projects/spaarke-rules-engine-r1`, **Step 3 (POML generation)** |
-| Owner answers (2026-12-08) | Merge master: done · Push + register: YES · Epic **#535** (Entity Functionality, same as IP module #3910) · **Start Wave 1 after registration** · "Run autonomous as much as you can unless you have an issue or dependency" |
-| In flight | 4 background Sonnet agents writing POMLs from `notes/task-briefs.md`: slice 1 = 001–018,100–108; slice 2 = 109–115,200–212,300–306; slice 3 = 400–420,500–505; slice 4 = 506–513,600–608,700–711,090. Each runs the lint for its own ids |
-| Next action | When all 4 report: (1) `pwsh -NoProfile -File scripts/Validate-TaskPoml.ps1 projects/spaarke-rules-engine-r1/tasks` must be clean for all 109; fix stragglers. (2) Fix TASK-INDEX tallies line (STANDARD 31, not 29). (3) Step 4: append row to `projects/INDEX.md` (BFF Y, SpaarkeAi Y, CI Y, Skill N — check design hot-path block line ~1226), commit "feat(rules-engine): initialize spaarke-rules-engine-r1 project", `git push -u origin work/spaarke-rules-engine-r1`. (4) Step 4.2: `/devops-project-register --epic 535`, `gh label create spaarke-rules-engine-r1 --force`, backfill-tasks-planned, verify board fields. (5) Step 5: dispatch Wave 1 (W01a: 001 002 003 007 010 011 012 014; W01b: 100) — max 6 agents per wave, model per POML; build check after the wave |
+| Activity | `/project-pipeline` **Step 5 — Wave 1 execution** (pipeline Steps 0–4.2 done) |
+| Owner answers (2026-12-08) | Epic #535 · Start Wave 1 · "Run autonomous as much as you can unless you have an issue or dependency" |
+| Dispatch rules | Concurrent agent cap on this machine = **4**. Agents run `task-execute` in this worktree, do NOT commit / edit TASK-INDEX / current-task; main session commits each task and updates TASK-INDEX. 003 and 100 both edit `Spaarke.sln` → never together |
+| In flight | Batch 1 background: 001 (opus), 002 (opus), 003 (sonnet xhigh), 010 (sonnet) |
+| Queued | 011, 012, 007, 014 (start as slots free), then 100 after 003 is done |
+| Next action | On each completion: review report + `git status`, commit that task's files ("feat/docs(rules-engine): task NNN …"), mark ✅ in TASK-INDEX, launch next queued. After all 9: `dotnet build src/server/api/Sprk.Bff.Api/` + new test projects, push, checkpoint, then Wave 2 |
 
-## Artifacts (all committed except the POMLs in flight)
+## Artifacts (all committed and pushed)
 
-- `spec.md` (FR-01..40, NFR-01..13, U-02..U-20 open; U-01 and U-16 resolved), `design.md` v0.5.2 + §12.1 legacy review + §12.2 Helios docketing review.
-- `README.md`, `plan.md`, `CLAUDE.md`, `tasks/TASK-INDEX.md` (109 tasks, 19 waves, FR coverage: none unmapped), `notes/task-briefs.md` — written by the planning agent; **not yet committed**.
+- `spec.md` (FR-01..40, NFR-01..13, U-02..U-20 open; U-01, U-16, U-18 resolved), `design.md` v0.5.2 + §12.1 legacy review + §12.2 Helios docketing review.
+- `README.md`, `plan.md`, `CLAUDE.md`, `tasks/TASK-INDEX.md` + 109 POMLs (lint clean), `notes/task-briefs.md`.
 - `notes/discovery-2026-12-08.md`, `notes/review-*.md` (3 Fable reviews), `notes/reuse-scan.md`.
 - Legacy decoded data (durable, outside repo): `C:\code_files\spaarke-rules-legacy-data\legacy-json\` (68 files; never open tblAppToken*, tblUserInfo*, Sessions*).
 
 ## Coordination state
 
 - **Onboarding (`local_84944a6a-…`)**: invariant-registry contract rev. 2 has our conditions (scope covers engine runs; `EngineRun` principal); our conditional agreement recorded in its §9; still needs field-mapping-r1 review + owner approval. `sprk_source` Engine = 5 is ours. Future annuity terms: per-row "Projected, not loaded"; series key = (asset, Task type code, ruleKey/memberKey).
-- **IP module (`local_0fe0494b-…`)**: fact contract 1.0.0/1.1.0/1.2.0 agreed both ways (IP e402f0ff05). Pending reply on **U-18** ownership split (decision wizards, `CreateFamilyMembers`, office-mail rung from IP 033) and OQ-2 (U-19). Tasks 410 and 603 wait on it.
+- **IP module (`local_0fe0494b-…`)**: fact contract 1.0.0/1.1.0/1.2.0 agreed both ways (IP e402f0ff05). U-18 ownership split agreed (IP ce82b5c236; folded into tasks 410/505/603). Still pending: OQ-2 (U-19, blocks 405) and contract 1.3.0 W5 (IP task 064; blocks the 603 pay-or-abandon path).
 - Open PR #3907 (email filing) edits `CommunicationService.cs` — coordinate in FR-31 tasks.
 
 ## Open owner questions
