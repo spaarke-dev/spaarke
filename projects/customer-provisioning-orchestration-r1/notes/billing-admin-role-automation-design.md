@@ -94,3 +94,36 @@ uac-r2 condition 5 (dev run order) is dev only; for L2 it is replaced by check 4
 
 The next SpaarkeMaster release (1.3.8.0) must carry the Billing Administrator's 121 grants in its role-privilege
 expectations file (ebilling G5).
+
+## Build findings (mapping of master, 2026-12-08)
+
+The owner approved building all three pieces ("Yes, build all three"). Mapping master before the build found the following.
+
+1. **No L2 step creates the External Collaborators unit, its team or its role.** H7b `SecureRecordSetupProcedure` only
+   finds the unit by name and refuses a wrong shape ("None" is normal on most stamps). Creation exists only in
+   `scripts/Set-ExternalCollaboratorRole.ps1`, from `config/external-collaborator-role.json`. P2 therefore also ports
+   creation into L2 (probably in H7b). uac-r2 ruling 1 is pending: every stamp or only eBilling stamps.
+2. **The flag script resolves a guest's home directory by domain.** It reads `#EXT#` systemusers in Dataverse, takes the
+   domain from `internalemailaddress` or the UPN, and calls Graph `findTenantInformationByDomainName`.
+   - That needs `CrossTenantInformation.ReadBasic.All`, which the L2 Worker does not hold (it has 7 roles, including
+     `Directory.Read.All`).
+   - P2 adds that role to `ControlPlaneGraphAppRoles`, with a least-privilege evidence row. Granting it is a live Entra
+     step and needs the owner's OK.
+   - uac-r2 ruling 2 is pending: port the same classification and refusals.
+3. **The 191 planned counts exist only as BFF heartbeat log lines**; no endpoint returns them.
+   - Proposal: on a re-run of an existing stamp, L2 never turns the switches on. It stops at a named manual gate that
+     points to the report-only heartbeats; the owner gives the go per switch. Only a fresh stamp (intake has no
+     `provisionedOn`) gets them on.
+   - uac-r2 ruling 3 is pending.
+   - The switches are `ExternalAccess:ExternalTeamShare:WritesEnabled`,
+     `ExternalAccess:ExternalTeamShare:ReownWritesEnabled` and `ExternalAccess:FlaggedUserPlacement:WritesEnabled`. Each
+     is off when absent, empty or unparsable.
+4. **Already done:** H4b already writes `ExternalAccess__CustomerBusinessUnitId` (required, from H10's customer BU, and
+   verified by H13 T7).
+5. **The "BFF contains #3786" check:** #3786 merged as `e92d589816`, but L2 records only `BffBuildId` (the CI build id),
+   not a commit. Next: check whether the artifact manifest carries the SHA, and if not, add it to the publish manifest
+   and to H9's InterStepState.
+6. **Fresh or re-run:** H4b detects a fresh stamp by the absence of the intake key `provisionedOn`.
+   `upgradeOfProvisionedOn` switches no handler.
+7. **P1 is in build** (an implementer agent on branch `feat/billing-admin-role-grants-file`): the file is
+   `config/billing-admin-role-grants.json`, read by the script and the ArchTests, with a new guard test.
