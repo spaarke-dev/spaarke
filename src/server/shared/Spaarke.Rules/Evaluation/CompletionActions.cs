@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using NodaTime;
 using Spaarke.Rules.Canonical;
-using Spaarke.Rules.Evaluation.RuleTypes;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -77,8 +76,7 @@ public sealed class CompletionActionDecision
 }
 
 /// <summary>
-/// Completion Actions and the re-entry of recorded facts (design 8.8, FR-04, FR-07): a recorded Task outcome becomes the Action its
-/// Task type declares, and an Action's recorded dates are visible to the rules it triggers. Pure, like the evaluator.
+/// Completion Actions (design 8.8, FR-07): a recorded Task outcome becomes the Action its Task type declares. Pure, like the evaluator.
 /// </summary>
 /// <remarks>
 /// <para><b><see cref="Decide"/></b> maps a recorded outcome to its completion Action (FR-07). A rule never fires on a Task status: the
@@ -86,20 +84,9 @@ public sealed class CompletionActionDecision
 /// by recalculation or by an Action, an outcome the Task type declares no Action for, NotApplicable and Missed (the miss sweep's own
 /// TaskMissed Action) record nothing. The Action's id is a hash of the Task id, the outcome and the Action type code, so a re-delivered
 /// completion has the same id and the executor's claim (task 403) dedupes it.</para>
-/// <para><b><see cref="Reenter"/></b> evaluates one Action the way a host evaluates every Action, in three steps over
-/// <see cref="Evaluator.Evaluate"/>:</para>
-/// <list type="number">
-/// <item>Milestone anchors: when the Action type is a milestone (catalog <c>recordsFact</c>), the fact it records is the Action's base
-/// date for this evaluation, even if the right's snapshot does not have it yet (late-arriving asset dates, FR-04).</item>
-/// <item>The FieldDerivation rules the Action triggers are evaluated first. The asset fields they write are then read with their new
-/// values by the other rules of the same Action: <c>TM.RENEWAL.FILED</c> advances <c>asset.dates.expiry</c> and the next-renewal rule
-/// anchors on the advanced date, not the old one and not the completion date (design 8.8). Two derivations that write different values
-/// to one field make it null, so a rule anchored on it reports the missing fact rather than guess.</item>
-/// <item>The other rules and the open blocks are evaluated with those facts; open watch items (blocks created by a Watch rule) are
-/// resolved by the Watch evaluator (confirmed or lapsed, design 6.3).</item>
-/// </list>
-/// <para>The plan lists the field writes, then the watch closes and lapse Actions, then the rest in the evaluator's order. It is one
-/// evaluation: nothing here chains a planned system Action into a further evaluation (loop control is the executor's, design 8.2).</para>
+/// <para><b>Re-entry</b> is the evaluator's: the completion Action is evaluated through <see cref="Evaluator.Evaluate"/>, the one entry
+/// point, which makes its milestone date and its field derivations visible to the rules it triggers and resolves open watch items (review
+/// R3b-6; the former <c>Reenter</c> is folded into it).</para>
 /// </remarks>
 public static class CompletionActions
 {
@@ -192,144 +179,6 @@ public static class CompletionActions
         }
 
         return ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(buffer.WrittenMemory));
-    }
-
-    /// <summary>
-    /// Evaluates one Action with the dates it records visible to the rules it triggers, and resolves the open watch items (see the
-    /// remarks). The same inputs give a byte-identical plan.
-    /// </summary>
-    public static OutcomePlan Reenter(EvaluationContext context, CatalogSet catalog)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(context.Action);
-        ArgumentNullException.ThrowIfNull(catalog);
-
-        var diagnostics = new List<PlanDiagnostic>();
-        var facts = context.Facts;
-
-        // 1. Milestone anchors: the Action records its asset date.
-        if (catalog.FindActionType(context.Action.TypeCode) is { Kind: CatalogActionKind.Milestone, RecordsFact: { } recorded })
-        {
-            facts = Overlay(facts, [new KeyValuePair<string, FactValue>(recorded, FactValue.OfDate(context.Action.BaseDate))]);
-        }
-
-        // 2. Field derivations first; their writes are the facts the other rules read.
-        var derivations = Evaluator.Evaluate(With(context, facts, context.Rules.Where(IsDerivation).ToList(), []));
-        var (written, conflicts) = Written(derivations);
-        diagnostics.AddRange(conflicts);
-        facts = Overlay(facts, written);
-
-        // 3. The rest, and the open watch items.
-        var watchRules = new Dictionary<OpenBlock, CompiledRule>();
-        var blocks = new List<OpenBlock>();
-        foreach (var block in context.OpenBlocks)
-        {
-            var rule = context.Rules.FirstOrDefault(r => string.Equals(r.Document.RuleKey, block.RuleKey, StringComparison.Ordinal) && r.Document.Version == block.RuleVersion);
-            if (rule?.Document.RuleType == RuleType.Watch)
-            {
-                watchRules[block] = rule;
-            }
-            else
-            {
-                blocks.Add(block);
-            }
-        }
-
-        var rest = With(context, facts, context.Rules.Where(r => !IsDerivation(r)).ToList(), blocks);
-        var watches = new PlanBuilder();
-        foreach (var (block, rule) in watchRules.OrderBy(w => w.Key.BlockId, StringComparer.Ordinal).ThenBy(w => w.Key.RuleKey, StringComparer.Ordinal).ThenBy(w => w.Key.RuleVersion))
-        {
-            WatchEvaluator.Resolve(rest, block, rule, watches);
-        }
-
-        var main = Evaluator.Evaluate(rest);
-
-        var plan = new OutcomePlan
-        {
-            SchemaVersion = OutcomePlan.SupportedSchemaVersion,
-            Source = new PlanSource { ActionId = context.Action.ActionId, ActionTypeCode = context.Action.TypeCode },
-            AsOf = context.AsOf,
-            Release = context.Settings.Release,
-            EngineVersion = context.Settings.EngineVersion,
-            CalendarVersions = derivations.CalendarVersions.Concat(watches.CalendarVersions).Concat(main.CalendarVersions)
-                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
-            Intents = [.. derivations.Intents, .. watches.Intents, .. main.Intents],
-            Diagnostics = [.. diagnostics, .. derivations.Diagnostics, .. watches.Diagnostics, .. main.Diagnostics],
-        };
-        plan.Validate();
-        return plan;
-    }
-
-    private static bool IsDerivation(CompiledRule rule) => rule.Document.RuleType == RuleType.FieldDerivation;
-
-    private static EvaluationContext With(EvaluationContext context, FactSnapshot facts, IReadOnlyList<CompiledRule> rules, IReadOnlyList<OpenBlock> blocks) => new()
-    {
-        Action = context.Action,
-        Facts = facts,
-        Rules = rules,
-        Calendars = context.Calendars,
-        Parameters = context.Parameters,
-        Settings = context.Settings,
-        AsOf = context.AsOf,
-        CalendarKnownAt = context.CalendarKnownAt,
-        OpenBlocks = blocks,
-    };
-
-    /// <summary>The values the planned field writes give, field order (ordinal); a field written with two different values is null.</summary>
-    private static (List<KeyValuePair<string, FactValue>> Written, List<PlanDiagnostic> Conflicts) Written(OutcomePlan derivations)
-    {
-        var written = new List<KeyValuePair<string, FactValue>>();
-        var conflicts = new List<PlanDiagnostic>();
-        foreach (var field in derivations.Intents.OfType<UpdateFieldIntent>().GroupBy(w => w.Field, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
-        {
-            var values = field.Select(Value).ToList();
-            var texts = values.Select(v => v.Kind + ":" + v.ToTraceText()).Distinct(StringComparer.Ordinal).ToList();
-            if (texts.Count == 1)
-            {
-                written.Add(new KeyValuePair<string, FactValue>(field.Key, values[0]));
-                continue;
-            }
-
-            written.Add(new KeyValuePair<string, FactValue>(field.Key, FactValue.Null));
-            conflicts.Add(Diagnostics.Defect(
-                "The rules " + string.Join(", ", field.Select(w => w.Rule.RuleKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-                + " derive different values for " + field.Key + "; rules of this Action that read it see no value.",
-                field.First().Rule.RuleKey,
-                field.First().MemberKey));
-        }
-
-        return (written, conflicts);
-    }
-
-    private static FactValue Value(UpdateFieldIntent write) => write.ValueKind switch
-    {
-        RuleValueKind.Date => FactValue.OfDate(write.DateValue),
-        RuleValueKind.Code when write.Value?.Text is { } text => FactValue.OfText(text),
-        RuleValueKind.Boolean when write.Value?.Boolean is { } flag => FactValue.OfBoolean(flag),
-        RuleValueKind.Integer when write.Value?.Integer is { } number => FactValue.OfInteger(number),
-        _ => FactValue.Null,
-    };
-
-    private static FactSnapshot Overlay(FactSnapshot facts, IReadOnlyList<KeyValuePair<string, FactValue>> values)
-    {
-        if (values.Count == 0)
-        {
-            return facts;
-        }
-
-        var map = new SortedDictionary<string, FactValue>(StringComparer.Ordinal);
-        foreach (var name in facts.Names)
-        {
-            facts.TryGet(name, out var value);
-            map[name] = value;
-        }
-
-        foreach (var (name, value) in values)
-        {
-            map[name] = value;
-        }
-
-        return FactSnapshot.Create(map, facts.Links);
     }
 
     private static void RequireWellFormed(string text, string name)

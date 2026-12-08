@@ -167,6 +167,12 @@ public static class DiagnosticCodes
     /// <summary>A decision close has no decision flow, or a decision flow is given without a decision close.</summary>
     public const string DecisionFlowMismatch = "RV064";
 
+    /// <summary>A closure group lists one Action type in two closing entries, or the rule lists one Action type in two block-closing entries: the close it makes cannot be told (review R3b-2; the evaluator closes nothing and reports it).</summary>
+    public const string ClosingActionRepeated = "RV065";
+
+    /// <summary>Trigger members read each other's dates (memberDate, as the anchor or a bound) in a cycle, so none of them can be dated first (review R3b-7).</summary>
+    public const string MemberDateCycle = "RV066";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -174,6 +180,12 @@ public static class DiagnosticCodes
 
     /// <summary>An UpdateField outcome's value does not fit its value kind: a date takes a formula and no value, the others take a value of their kind and no formula.</summary>
     public const string UpdateFieldValueInvalid = "RV071";
+
+    /// <summary>One rule writes the same field in two UpdateField outcomes (review R3b-5; the evaluator plans no write to a field written with two values).</summary>
+    public const string FieldWrittenTwice = "RV072";
+
+    /// <summary>A date UpdateField reads the field it writes (<c>expiry := expiry + P10Y</c>): evaluated again after its write was applied, it moves the field again (known limit K2). A warning.</summary>
+    public const string SelfReferentialDerivation = "RV073";
 
     // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
 
@@ -239,8 +251,12 @@ public static class DiagnosticCodes
         Info(ClosureGroupInvalid, nameof(ClosureGroupInvalid), ContentSeverity.Error, "A closure group breaks its own rules."),
         Info(NarrowedValueNotAllowed, nameof(NarrowedValueNotAllowed), ContentSeverity.Error, "The value is outside the narrower set this place allows."),
         Info(DecisionFlowMismatch, nameof(DecisionFlowMismatch), ContentSeverity.Error, "A decision close needs a decision flow, and only a decision close takes one."),
+        Info(ClosingActionRepeated, nameof(ClosingActionRepeated), ContentSeverity.Error, "One Action type is listed twice among a group's closing entries or the block-closing entries."),
+        Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
+        Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
+        Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
         Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),

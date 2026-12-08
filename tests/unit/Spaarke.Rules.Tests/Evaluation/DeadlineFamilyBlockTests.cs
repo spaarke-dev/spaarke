@@ -164,6 +164,129 @@ public sealed class DeadlineFamilyBlockTests
         Assert.Equal(4, after.Intents.Count);
     }
 
+    // ── Wave 3b review fixes ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "R3b-2: two closing entries for one Action type in a group close nothing and report the content defect, without a throw")]
+    public void DuplicateGroupClosingEntries_FailClosed()
+    {
+        var rule = NonFinal();
+        var closing = rule["closureGroups"]![0]!["closingActions"]!.AsArray();
+        closing.Add(closing[0]!.DeepClone());
+        var blockId = BlockKeys.BlockId("action-0001", "US-PAT-OA-NONFINAL", 1);
+        var ctx = Context(Action(ResponseFiledAction, new NodaTime.LocalDate(2027, 2, 20), "action-0002"), UsPatent(), [Compile(rule)], [new OpenBlock { BlockId = blockId, RuleKey = "US-PAT-OA-NONFINAL", RuleVersion = 1 }]);
+
+        var plan = Evaluator.Evaluate(ctx);
+
+        Assert.Empty(plan.Intents);
+        var defect = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, defect.Kind);
+        Assert.Contains("RESPONSE", defect.Message, StringComparison.Ordinal);
+        Assert.Contains(ResponseFiledAction, defect.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "R3b-2: two block-closing entries for one Action type close nothing and report the content defect, without a throw")]
+    public void DuplicateBlockClosingEntries_FailClosed()
+    {
+        var rule = NonFinal();
+        rule["blockClosingActions"] = System.Text.Json.Nodes.JsonNode.Parse("""
+            [{ "actionTypeCode": "US.PAT.ABANDONED.NOTICE", "closeOutcome": "NotApplicable" },
+             { "actionTypeCode": "US.PAT.ABANDONED.NOTICE", "closeOutcome": "Completed" }]
+            """);
+        var blockId = BlockKeys.BlockId("action-0001", "US-PAT-OA-NONFINAL", 1);
+        var ctx = Context(Action("US.PAT.ABANDONED.NOTICE", Mailed, "action-0003"), UsPatent(), [Compile(rule)], [new OpenBlock { BlockId = blockId, RuleKey = "US-PAT-OA-NONFINAL", RuleVersion = 1 }]);
+
+        var plan = Evaluator.Evaluate(ctx);
+
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, Assert.Single(plan.Diagnostics).Kind);
+    }
+
+    /// <summary>The non-final block with ssp = mailed + 7 months capped at the bar's computed date (whenNull ignore), bar = + 6 months.</summary>
+    private static System.Text.Json.Nodes.JsonObject CappedOnBar(bool barFirst) => Variant(NonFinal(), "US-PAT-OA-NONFINAL", r =>
+    {
+        var members = r["members"]!.AsArray();
+        var ssp = members[0]!.AsObject();
+        ssp["formula"] = System.Text.Json.Nodes.JsonNode.Parse("""
+            [{ "op": "anchor", "kind": "actionBaseDate" }, { "op": "plus", "period": "P7M" },
+             { "op": "cap", "kind": "memberDate", "member": "bar", "date": "due", "basis": "computed", "whenNull": "ignore" },
+             { "op": "roll", "mode": "forward", "calendar": "USPTO" }]
+            """);
+        if (barFirst)
+        {
+            var bar = members[3]!;
+            members.RemoveAt(3);
+            members.Insert(0, bar);
+        }
+    });
+
+    [Theory(DisplayName = "R3b-7: a cap on a trigger member declared later reads that member's date; declaration order does not change the date")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MemberDateBound_IndependentOfDeclarationOrder(bool barFirst)
+    {
+        var plan = Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), UsPatent(), [Compile(CappedOnBar(barFirst))]));
+
+        Assert.Empty(plan.Diagnostics);
+        var ssp = plan.Intents.Cast<CreateTaskIntent>().Single(t => t.MemberKey == "ssp");
+        Assert.Equal("2027-05-30", Iso(ssp.ComputedDate)); // the bar's computed date, not mailed + 7 months (2027-06-30)
+        Assert.Equal("2027-06-01", Iso(ssp.DueDate));
+        Assert.Contains(ssp.Trace.Facts, f => f.Name == "member.bar.due.computed" && f.Value == "2027-05-30");
+
+        // The plan still lists the members in declared order.
+        var declared = barFirst ? new[] { "bar", "ssp", "ext1", "ext2" } : ["ssp", "ext1", "ext2", "bar"];
+        Assert.Equal(declared, plan.Intents.Cast<CreateTaskIntent>().Select(t => t.MemberKey));
+    }
+
+    [Fact(DisplayName = "R3b-7 negative: trigger members whose memberDate references form a cycle plan nothing and report a content defect")]
+    public void MemberDateCycle_IsAContentDefect()
+    {
+        var rule = Variant(CappedOnBar(barFirst: false), "US-PAT-OA-NONFINAL", r =>
+            r["members"]![3]!["formula"] = System.Text.Json.Nodes.JsonNode.Parse("""
+                [{ "op": "anchor", "kind": "actionBaseDate" }, { "op": "plus", "period": "P6M" },
+                 { "op": "latestOf", "kind": "memberDate", "member": "ssp", "date": "due", "basis": "computed", "whenNull": "ignore" },
+                 { "op": "roll", "mode": "forward", "calendar": "USPTO" }]
+                """));
+
+        var plan = Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), UsPatent(), [Compile(rule)]));
+
+        Assert.Empty(plan.Intents);
+        var defect = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, defect.Kind);
+        Assert.Contains("ssp", defect.Message, StringComparison.Ordinal);
+        Assert.Contains("bar", defect.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "R3b-4: an undated link of the requested type is a missing fact, not skipped; no date is planned")]
+    public void LinkDate_UndatedLink_IsMissing()
+    {
+        var rule = Variant(NonFinal(), "US-PAT-OA-NONFINAL", r =>
+            r["members"]![0]!["formula"]![0] = System.Text.Json.Nodes.JsonNode.Parse("""{ "op": "anchor", "kind": "linkDate", "linkTypeCode": "PRIORITY", "select": "earliest" }"""));
+        var links = new[] { new LinkFact("PRIORITY", null), new LinkFact("PRIORITY", new NodaTime.LocalDate(2026, 3, 1)) };
+        var facts = Facts([("asset.office.st3Code", FactValue.OfText("US")), ("asset.ipType", FactValue.OfText("PATENT"))], links);
+
+        var plan = Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), facts, [Compile(rule)]));
+
+        Assert.Empty(plan.Intents);
+        var missing = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.MissingFact, missing.Kind);
+        Assert.Equal(["asset.links.PRIORITY"], missing.MissingFacts);
+        Assert.Equal("ssp", missing.MemberKey);
+    }
+
+    [Fact(DisplayName = "R3b-4 control: when every link of the type is dated, the earliest one anchors the date")]
+    public void LinkDate_AllDated_TakesTheEarliest()
+    {
+        var rule = Variant(NonFinal(), "US-PAT-OA-NONFINAL", r =>
+            r["members"]![0]!["formula"]![0] = System.Text.Json.Nodes.JsonNode.Parse("""{ "op": "anchor", "kind": "linkDate", "linkTypeCode": "PRIORITY", "select": "earliest" }"""));
+        var links = new[] { new LinkFact("PRIORITY", new NodaTime.LocalDate(2026, 3, 1)), new LinkFact("PRIORITY", new NodaTime.LocalDate(2026, 1, 15)), new LinkFact("PCT_PARENT", null) };
+        var facts = Facts([("asset.office.st3Code", FactValue.OfText("US")), ("asset.ipType", FactValue.OfText("PATENT"))], links);
+
+        var plan = Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), facts, [Compile(rule)]));
+
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal("2026-04-15", Iso(plan.Intents.Cast<CreateTaskIntent>().Single(t => t.MemberKey == "ssp").ComputedDate));
+    }
+
     [Fact(DisplayName = "Version negative: two versions in force on one date are a content defect, not a pick")]
     public void Version_TwoInForce_IsADefect()
     {

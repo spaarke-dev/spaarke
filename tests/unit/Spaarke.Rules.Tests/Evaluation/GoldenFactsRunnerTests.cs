@@ -102,7 +102,14 @@ public sealed class GoldenFactsRunnerTests
             }
             else if (inScope)
             {
-                // The fixtures are IP fact contract 1.2.0 (no renewal state): a test the right does not meet, or the missing facts.
+                // Nothing planned: either a match test the right does not meet (silent, by design), or the plan says why (R3b-10: an
+                // empty diagnostic list must not pass for an in-scope rule whose tests hold). Fixtures of contract 1.2.0 carry no
+                // renewal state, so what is reported is the missing facts.
+                if (!FailsAMatchTest(rule.Document, facts))
+                {
+                    Assert.NotEmpty(reported);
+                }
+
                 Assert.All(reported, d => Assert.Equal(PlanDiagnosticKind.MissingFact, d.Kind));
             }
             else
@@ -111,6 +118,29 @@ public sealed class GoldenFactsRunnerTests
                 Assert.Empty(reported);
             }
         }
+    }
+
+    /// <summary>
+    /// True when one of the rule's match tests is false for the facts. Only the test kinds the CycleSchedule drafts use are read here
+    /// (an <c>in</c> test on a code); any other kind fails the runner rather than be guessed.
+    /// </summary>
+    private static bool FailsAMatchTest(RuleDocument rule, FactSnapshot facts)
+    {
+        foreach (var test in rule.Match.Tests)
+        {
+            if (test is not InTest inTest)
+            {
+                throw new InvalidOperationException(rule.RuleKey + ": the golden runner does not read the test '" + test.Test + "'; extend FailsAMatchTest.");
+            }
+
+            // An absent fact decides nothing: the matcher reports it as missing.
+            if (facts.TryGet(test.Attr, out var value) && !(value.Text is { } text && inTest.Values.Any(v => v.Text == text)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [Theory(DisplayName = "Golden: each fixture under each draft trigger gives a valid, repeatable plan, and in-scope rules plan their trigger tiers")]

@@ -65,6 +65,28 @@ public static class BlockKeys
         return blockId + "/block";
     }
 
+    /// <summary>
+    /// The member key of the create intent of a remedy added to an open block: <c>{blockId}/{memberKey}</c> (review R3b-1). An
+    /// <c>on: action</c> remedy fires in every open block of its rule version, so the block id keeps their intent ids apart. The
+    /// intent's <c>BlockId</c> names the block too; a host may stamp the Task with this key or with the bare member key, and the
+    /// evaluator reads either as the member (<see cref="IsMember"/>).
+    /// </summary>
+    public static string Remedy(string blockId, string memberKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(blockId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(memberKey);
+        return blockId + "/" + memberKey;
+    }
+
+    /// <summary>True when <paramref name="stampedKey"/>, a member key as the host recorded it in block <paramref name="blockId"/>, is the rule's member <paramref name="memberKey"/>: the bare key or its <see cref="Remedy"/> form.</summary>
+    public static bool IsMember(string blockId, string? stampedKey, string memberKey) =>
+        stampedKey is not null
+        && (string.Equals(stampedKey, memberKey, StringComparison.Ordinal)
+            || (stampedKey.Length == blockId.Length + 1 + memberKey.Length
+                && stampedKey.StartsWith(blockId, StringComparison.Ordinal)
+                && stampedKey[blockId.Length] == '/'
+                && stampedKey.EndsWith(memberKey, StringComparison.Ordinal)));
+
     private static void RequireWellFormed(string text, string name)
     {
         try

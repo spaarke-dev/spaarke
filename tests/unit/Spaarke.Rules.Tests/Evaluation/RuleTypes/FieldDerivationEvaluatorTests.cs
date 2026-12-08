@@ -53,16 +53,30 @@ public sealed class FieldDerivationEvaluatorTests
         Assert.Equal(IntentId.Compute("action-0001", expiry.Rule, IntentKind.UpdateField, "asset.dates.expiry"), expiry.IntentId);
     }
 
-    [Fact(DisplayName = "FieldDerivation: two writes to one field get distinct member keys (#n), so distinct intent ids")]
+    [Fact(DisplayName = "FieldDerivation: two agreeing writes to one field get distinct member keys (#n), so distinct intent ids")]
     public void RepeatedField_GetsDistinctKeys()
+    {
+        var rule = GrantFields();
+        rule["outcomes"]!.AsArray().Add(JsonNode.Parse("""{ "type": "UpdateField", "gate": "Auto", "field": "asset.status.stageCode", "valueKind": "code", "value": "GRANTED" }"""));
+
+        var plan = Evaluate(rule, Utility(new LocalDate(2019, 4, 15)));
+
+        Assert.Equal(["asset.status.stageCode", "asset.dates.expiry", "asset.status.stageCode#2"], plan.Intents.Select(i => i.MemberKey));
+        Assert.Equal(3, plan.Intents.Select(i => i.IntentId).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact(DisplayName = "FieldDerivation: two disagreeing writes to one field plan no write to it and report the conflict (R3b-5)")]
+    public void RepeatedField_Disagreeing_DropsEveryWrite()
     {
         var rule = GrantFields();
         rule["outcomes"]!.AsArray().Add(JsonNode.Parse("""{ "type": "UpdateField", "gate": "Auto", "field": "asset.status.stageCode", "valueKind": "code", "value": "IN_FORCE" }"""));
 
         var plan = Evaluate(rule, Utility(new LocalDate(2019, 4, 15)));
 
-        Assert.Equal(["asset.status.stageCode", "asset.dates.expiry", "asset.status.stageCode#2"], plan.Intents.Select(i => i.MemberKey));
-        Assert.Equal(3, plan.Intents.Select(i => i.IntentId).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(["asset.dates.expiry"], plan.Intents.Select(i => i.MemberKey));
+        var defect = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, defect.Kind);
+        Assert.Contains("asset.status.stageCode", defect.Message, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "FieldDerivation: boolean and integer literals are written as given")]

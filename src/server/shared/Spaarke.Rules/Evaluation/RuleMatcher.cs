@@ -125,6 +125,14 @@ internal static class RuleMatcher
             date = cycleDates[inForce[0]];
         }
 
+        if (inForce.Count == 0 && cycleDates is not null)
+        {
+            // Each version planned a cycle, but none is in force on its own cycle date (a gap between the versions' windows). Not a
+            // "rule does not apply": a due period would be dropped with nothing said (review R3b-3). Undecided, naming each version's
+            // date, unless no version's scope and tests match the right at all.
+            return NoVersionOnItsCycleDate(ctx, versions, cycleDates, facts);
+        }
+
         if (inForce.Count == 0)
         {
             return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
@@ -167,6 +175,39 @@ internal static class RuleMatcher
         return diagnostics.Count > 0
             ? new RuleDecision { Kind = DecisionKind.Undecided, Rule = chosen, Run = run, Diagnostics = diagnostics }
             : new RuleDecision { Kind = DecisionKind.Hit, Rule = chosen, Run = run };
+    }
+
+    private static RuleDecision NoVersionOnItsCycleDate(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, IReadOnlyDictionary<CompiledRule, LocalDate> cycleDates, FactReader facts)
+    {
+        var latest = versions[^1];
+        var applies = false;
+        foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
+        {
+            var check = new Check();
+            var run = new RuleRun(ctx, version, ctx.Action.BaseDate, facts.Fork());
+            Scope(run, check);
+            foreach (var test in version.Document.Match.Tests)
+            {
+                Test(run, test, check);
+            }
+
+            applies |= !check.False;
+        }
+
+        if (!applies)
+        {
+            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+        }
+
+        var dates = versions.Select(v =>
+            "version " + Diagnostics.Number(v.Document.Version) + ": "
+            + (cycleDates.TryGetValue(v, out var date) ? Diagnostics.Iso(date) : "no period")
+            + " (in force " + Diagnostics.Iso(v.Document.Effective.From) + " to " + (v.Document.Effective.To is { } to ? Diagnostics.Iso(to) : "open") + ")");
+        return Undecided(latest, Diagnostics.Defect(
+            "No version of " + latest.Document.RuleKey + " is in force on the date of the cycle it plans (" + string.Join("; ", dates)
+            + "), so no period is planned; the versions' windows leave this cycle uncovered.",
+            latest.Document.RuleKey,
+            null));
     }
 
     private static bool InForce(RuleEffective effective, LocalDate date) =>

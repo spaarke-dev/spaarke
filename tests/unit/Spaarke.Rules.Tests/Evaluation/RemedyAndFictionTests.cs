@@ -39,7 +39,10 @@ public sealed class RemedyAndFictionTests
         var blockId = BlockKeys.BlockId("action-0001", "EP-PAT-ART94-3-P2M", 1);
         var block = new OpenBlock
         {
-            BlockId = blockId, RuleKey = "EP-PAT-ART94-3-P2M", RuleVersion = 1, BaseDate = Mailed,
+            BlockId = blockId,
+            RuleKey = "EP-PAT-ART94-3-P2M",
+            RuleVersion = 1,
+            BaseDate = Mailed,
             Members = [new OpenBlockMember { MemberKey = "ssp", ComputedDue = new LocalDate(2027, 1, 30), DueDate = new LocalDate(2027, 2, 1) }],
         };
         var regarding = new ActionRegarding { BlockId = blockId, MemberKey = "ssp", Outcome = ContentCompletionOutcome.Extended };
@@ -48,12 +51,12 @@ public sealed class RemedyAndFictionTests
         var plan = Evaluator.Evaluate(ctx);
 
         var ext1 = Assert.IsType<CreateTaskIntent>(Assert.Single(plan.Intents));
-        Assert.Equal("ext1", ext1.MemberKey);
+        Assert.Equal(blockId + "/ext1", ext1.MemberKey); // remedies are keyed by block (R3b-1)
         Assert.Equal(blockId, ext1.BlockId);
         Assert.Equal("2027-02-28", Iso(ext1.ComputedDate));
         Assert.Equal("block.baseDate", ext1.Trace.Steps[0].Argument);
         Assert.Equal("anchor 2026-11-30", ext1.Trace.Steps[0].Render());
-        Assert.Equal(IntentId.Compute("action-0002", ext1.Rule, IntentKind.CreateTask, "ext1"), ext1.IntentId);
+        Assert.Equal(IntentId.Compute("action-0002", ext1.Rule, IntentKind.CreateTask, blockId + "/ext1"), ext1.IntentId);
     }
 
     [Fact(DisplayName = "Remedy negative: a remedy already in the block is not planned again; another outcome activates nothing")]
@@ -106,7 +109,10 @@ public sealed class RemedyAndFictionTests
         var blockId = BlockKeys.BlockId("action-0001", "US-PAT-OA-NONFINAL", 1);
         var block = new OpenBlock
         {
-            BlockId = blockId, RuleKey = "US-PAT-OA-NONFINAL", RuleVersion = 1, BaseDate = Mailed,
+            BlockId = blockId,
+            RuleKey = "US-PAT-OA-NONFINAL",
+            RuleVersion = 1,
+            BaseDate = Mailed,
             Members = [new OpenBlockMember { MemberKey = "bar", ComputedDue = new LocalDate(2027, 5, 30), DueDate = new LocalDate(2027, 6, 1) }],
         };
         var missed = new ActionRegarding { BlockId = blockId, MemberKey = "bar", Outcome = ContentCompletionOutcome.Missed };
@@ -114,7 +120,7 @@ public sealed class RemedyAndFictionTests
         var plan = Evaluator.Evaluate(Context(Action("SYS.TASK.MISSED", new LocalDate(2027, 6, 2), "action-0009", regarding: missed), UsPatent(), [Compile(NonFinalWithRemedies())], [block]));
 
         var revive = Assert.IsType<CreateTaskIntent>(Assert.Single(plan.Intents));
-        Assert.Equal("revive", revive.MemberKey);
+        Assert.Equal(blockId + "/revive", revive.MemberKey);
         Assert.Equal("2027-08-01", Iso(revive.DueDate));
         Assert.Equal("the rule does not roll this date", revive.RollReason);
         Assert.Equal(ContentGate.Confirm, revive.Gate);
@@ -129,10 +135,52 @@ public sealed class RemedyAndFictionTests
         var plan = Evaluator.Evaluate(Context(Action("US.PAT.INTERVIEW.HELD", new LocalDate(2027, 1, 12), "action-0010"), UsPatent(), [Compile(NonFinalWithRemedies())], [block]));
 
         var report = Assert.IsType<CreateTaskIntent>(Assert.Single(plan.Intents));
-        Assert.Equal("report", report.MemberKey);
+        Assert.Equal(blockId + "/report", report.MemberKey);
         Assert.Equal("2027-01-26", Iso(report.DueDate));
         Assert.Equal("action.baseDate", report.Trace.Steps[0].Argument);
         Assert.Equal("anchor 2027-01-12", report.Trace.Steps[0].Render());
+    }
+
+    [Fact(DisplayName = "R3b-1: an on-action remedy fires once per open block of its rule version, keyed by block, and the plan is valid")]
+    public void ActionRemedy_TwoOpenBlocks_OneIntentPerBlock()
+    {
+        var first = BlockKeys.BlockId("action-0001", "US-PAT-OA-NONFINAL", 1);
+        var second = BlockKeys.BlockId("action-0005", "US-PAT-OA-NONFINAL", 1);
+        var blocks = new[] { first, second }
+            .Select(id => new OpenBlock { BlockId = id, RuleKey = "US-PAT-OA-NONFINAL", RuleVersion = 1, BaseDate = Mailed })
+            .ToList();
+
+        var plan = Evaluator.Evaluate(Context(Action("US.PAT.INTERVIEW.HELD", new LocalDate(2027, 1, 12), "action-0010"), UsPatent(), [Compile(NonFinalWithRemedies())], blocks));
+
+        Assert.Empty(plan.Diagnostics);
+        var reports = plan.Intents.Cast<CreateTaskIntent>().ToList();
+        Assert.Equal(new[] { first, second }.Order(StringComparer.Ordinal), reports.Select(r => r.BlockId));
+        Assert.All(reports, r =>
+        {
+            Assert.Equal(r.BlockId + "/report", r.MemberKey);
+            Assert.Equal("2027-01-26", Iso(r.DueDate));
+            Assert.Equal(IntentId.Compute("action-0010", r.Rule, IntentKind.CreateTask, r.BlockId + "/report"), r.IntentId);
+        });
+        Assert.NotEqual(reports[0].IntentId, reports[1].IntentId);
+    }
+
+    [Fact(DisplayName = "R3b-1: a remedy the host stamped with its block-qualified key is already in the block and is not planned again")]
+    public void ActionRemedy_StampedWithBlockKey_IsNotPlannedAgain()
+    {
+        var blockId = BlockKeys.BlockId("action-0001", "US-PAT-OA-NONFINAL", 1);
+        var block = new OpenBlock
+        {
+            BlockId = blockId,
+            RuleKey = "US-PAT-OA-NONFINAL",
+            RuleVersion = 1,
+            BaseDate = Mailed,
+            Members = [new OpenBlockMember { MemberKey = blockId + "/report" }],
+        };
+
+        var plan = Evaluator.Evaluate(Context(Action("US.PAT.INTERVIEW.HELD", new LocalDate(2027, 1, 12), "action-0010"), UsPatent(), [Compile(NonFinalWithRemedies())], [block]));
+
+        Assert.Empty(plan.Intents);
+        Assert.Empty(plan.Diagnostics);
     }
 
     // ── notification fiction (OQ-104-1 working decision: the step runs where the rule puts it) ───────────────────────────

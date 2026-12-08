@@ -7,7 +7,8 @@ namespace Spaarke.Rules.Validation;
 //
 // Not here, by design: chained memberDate anchors (SV-21), one terminal member per firstCompletes group, unclosable groups, loops
 // and overlap are static analysis (tasks 110 and 111). This pass checks that what a rule names exists and that each object obeys its
-// own conditional rules.
+// own conditional rules. Two checks are here because the evaluator cannot decide such content at all (review R3b-2, R3b-7): a
+// repeated closing entry (RV065) and trigger members whose memberDate references form a cycle (RV066).
 internal sealed partial class RuleChecker
 {
     private void CheckMembersAndGroups()
@@ -48,6 +49,11 @@ internal sealed partial class RuleChecker
             CheckMember(members[i], Item("/members", i));
         }
 
+        if (members is not null)
+        {
+            CheckMemberDateCycles(members);
+        }
+
         for (var i = 0; groups is not null && i < groups.Count; i++)
         {
             CheckClosureGroup(groups[i], Item("/closureGroups", i));
@@ -56,10 +62,16 @@ internal sealed partial class RuleChecker
         if (_doc.BlockClosingActions is { } blockClosing)
         {
             CheckCount(blockClosing.Count, 1, 10, "/blockClosingActions", "blockClosingActions");
+            var blockCodes = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < blockClosing.Count; i++)
             {
                 var pointer = Item("/blockClosingActions", i);
                 ActionCode(blockClosing[i].ActionTypeCode, Child(pointer, "actionTypeCode"), "actionTypeCode");
+                if (!blockCodes.Add(blockClosing[i].ActionTypeCode))
+                {
+                    Error(DiagnosticCodes.ClosingActionRepeated, Child(pointer, "actionTypeCode"), "the block-closing Action '" + blockClosing[i].ActionTypeCode + "' is listed more than once; one entry per Action type", blockClosing[i].ActionTypeCode);
+                }
+
                 if (blockClosing[i].CloseOutcome is not (ContentCompletionOutcome.Completed or ContentCompletionOutcome.NotApplicable))
                 {
                     Error(
@@ -69,6 +81,20 @@ internal sealed partial class RuleChecker
                         blockClosing[i].CloseOutcome.ToString());
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Trigger members are dated in memberDate dependency order (<see cref="Evaluation.MemberDateOrder"/>); members on a cycle of
+    /// memberDate references cannot be (RV066). Remedies are left out: they are dated one at a time against the block's recorded dates.
+    /// </summary>
+    private void CheckMemberDateCycles(IReadOnlyList<RuleTaskMember> members)
+    {
+        var trigger = members.Where(member => member.Activation is TriggerActivation).ToList();
+        foreach (var key in Evaluation.MemberDateOrder.OnACycle(trigger))
+        {
+            var index = members.ToList().FindIndex(member => string.Equals(member.Key, key, StringComparison.Ordinal));
+            Error(DiagnosticCodes.MemberDateCycle, Child(Item("/members", index), "formula"), "trigger member '" + key + "' reads its own date through a chain of memberDate references, so it cannot be dated", key);
         }
     }
 
@@ -165,11 +191,16 @@ internal sealed partial class RuleChecker
 
         var closingPointer = Child(pointer, "closingActions");
         CheckCount(closing.Count, 1, 10, closingPointer, "closingActions");
+        var codes = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < closing.Count; i++)
         {
             var itemPointer = Item(closingPointer, i);
             var action = closing[i];
             ActionCode(action.ActionTypeCode, Child(itemPointer, "actionTypeCode"), "closing actionTypeCode");
+            if (!codes.Add(action.ActionTypeCode))
+            {
+                Error(DiagnosticCodes.ClosingActionRepeated, Child(itemPointer, "actionTypeCode"), "the closing Action '" + action.ActionTypeCode + "' is listed more than once in group '" + group.Code + "'; one entry per Action type", action.ActionTypeCode);
+            }
 
             if (action.CloseOutcome is not (ContentCompletionOutcome.Completed or ContentCompletionOutcome.NotApplicable or ContentCompletionOutcome.Extended))
             {

@@ -15,7 +15,7 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// arrives as the miss sweep's TaskMissed Action about that member (design 8.3).</para>
 /// <para><b>On the trigger</b> the item is planned whole with the rule's outcomes (CreateEvent, CloseEvent), or not at all: when the
 /// lapses-on date or an outcome cannot be planned, the plan says why and holds nothing of the rule (as for a DeadlineFamily block).</para>
-/// <para><b>On a later Action</b> (<see cref="Resolve"/>, reached through <see cref="CompletionActions.Reenter"/>): a confirming Action
+/// <para><b>On a later Action</b> (<see cref="Resolve"/>, reached through <see cref="Evaluator.Evaluate"/>): a confirming Action
 /// closes the item with the outcome Completed; a TaskMissed Action about the item closes it with the outcome NotApplicable and, when the
 /// rule declares a lapse Action, records it as a system Action (<see cref="CreateTaskIntent"/> with
 /// <see cref="PlanEventKind.SystemAction"/>, working decision Q-106-1). The close member keys end <c>/confirmed</c> and <c>/lapsed</c>.</para>

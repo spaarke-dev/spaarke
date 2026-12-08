@@ -18,7 +18,12 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// that created them: a closure group or the whole block is closed when its closing Action arrives (<c>closedByAction</c>), and a
 /// remedy member is added when its activation fires: <c>on: action</c> (the Action type), <c>on: missed</c> (a TaskMissed system
 /// Action about the member) or <c>on: outcome</c> (a completion Action about the member with that outcome). A remedy that already
-/// exists in the block is not planned again.</para>
+/// exists in the block is not planned again. A remedy's member key is <c>{blockId}/{memberKey}</c> (<see cref="BlockKeys.Remedy"/>): an
+/// <c>on: action</c> remedy fires in every open block of its rule version, and each block's intent needs its own id (review R3b-1). A
+/// block's members are matched by the bare key or that form.</para>
+/// <para><b>Fail closed.</b> Trigger members are dated in memberDate dependency order (<see cref="MemberDateOrder"/>); members that
+/// read each other's dates plan no block. Two closing entries for one Action type in a group, or two block-closing entries, close
+/// nothing; both are content defects, reported (RV065, RV066).</para>
 /// </remarks>
 internal static class DeadlineFamilyEvaluator
 {
@@ -31,8 +36,23 @@ internal static class DeadlineFamilyEvaluator
         var members = (rule.Members ?? []).Where(member => member.Activation is TriggerActivation).ToList();
 
         var dated = new Dictionary<string, (RuleTaskMember Member, FormulaResult Result, FactReader Facts)>(StringComparer.Ordinal);
+        var memberFailures = new Dictionary<RuleTaskMember, PlanDiagnostic>(ReferenceEqualityComparer.Instance);
         var failures = new List<PlanDiagnostic>();
-        foreach (var member in members)
+
+        // A member that reads another trigger member's date is dated after it (review R3b-7); a cycle cannot be dated at all.
+        var (order, unordered) = MemberDateOrder.Order(members);
+        if (unordered.Count > 0)
+        {
+            var cycle = MemberDateOrder.OnACycle(unordered);
+            var dependents = unordered.Select(m => m.Key).Except(cycle, StringComparer.Ordinal).ToList();
+            failures.Add(Diagnostics.Defect(
+                "The trigger members " + string.Join(", ", cycle) + " read each other's dates (memberDate), so none of them can be dated first"
+                + (dependents.Count > 0 ? "; " + string.Join(", ", dependents) + " read one of them" : string.Empty) + ".",
+                rule.RuleKey,
+                null));
+        }
+
+        foreach (var member in order)
         {
             var facts = run.Facts.Fork();
             var scope = new FormulaScope
@@ -46,12 +66,15 @@ internal static class DeadlineFamilyEvaluator
             var result = FormulaEvaluator.Evaluate(member.Formula, scope);
             if (result.Diagnostic(rule.RuleKey, member.Key) is { } diagnostic)
             {
-                failures.Add(diagnostic);
+                memberFailures[member] = diagnostic;
                 continue;
             }
 
             dated[member.Key] = (member, result, facts);
         }
+
+        // The members' reasons in declared order, whatever order they were dated in.
+        failures.AddRange(members.Where(memberFailures.ContainsKey).Select(member => memberFailures[member]));
 
         var outcomes = new List<PlanIntent>();
         foreach (var (outcome, index) in (rule.Outcomes ?? []).Select((outcome, index) => (outcome, index)))
@@ -71,7 +94,7 @@ internal static class DeadlineFamilyEvaluator
         foreach (var (member, result, facts) in members.Where(m => dated.ContainsKey(m.Key)).Select(m => dated[m.Key]))
         {
             var finalDue = member.FinalDueMember is { } finalKey && dated.TryGetValue(finalKey, out var bar) ? bar.Result.Due : null;
-            plan.Add(TaskIntent(run, member, result, facts, blockId, run.GoverningDate, finalDue));
+            plan.Add(TaskIntent(run, member, member.Key, result, facts, blockId, run.GoverningDate, finalDue));
             plan.UsedCalendar(result.Calendar);
         }
 
@@ -92,14 +115,39 @@ internal static class DeadlineFamilyEvaluator
             var members = rule.Members ?? [];
             foreach (var group in rule.ClosureGroups ?? [])
             {
-                foreach (var closing in (group.ClosingActions ?? []).Where(c => string.Equals(c.ActionTypeCode, ctx.Action.TypeCode, StringComparison.Ordinal)))
+                // One closing entry per Action type in a group (RV065). Two would close the group twice, or with two outcomes or
+                // targets: which one is meant cannot be told, so nothing is closed (a wrong close of a live deadline is the dangerous
+                // failure, design 6.2) and the plan says why (review R3b-2).
+                var entries = (group.ClosingActions ?? []).Where(c => string.Equals(c.ActionTypeCode, ctx.Action.TypeCode, StringComparison.Ordinal)).ToList();
+                if (entries.Count > 1)
+                {
+                    plan.Add(Diagnostics.Defect(
+                        "The closure group " + group.Code + " lists the closing Action " + ctx.Action.TypeCode + " " + Diagnostics.Number(entries.Count)
+                        + " times, so its close in the open block " + block.BlockId + " is not decided.",
+                        rule.RuleKey,
+                        null));
+                    continue;
+                }
+
+                foreach (var closing in entries)
                 {
                     var taskTypes = members.Where(m => string.Equals(m.ClosureGroup, group.Code, StringComparison.Ordinal)).Select(m => m.TaskType).Distinct(StringComparer.Ordinal).ToList();
                     plan.Add(CloseIntent(run, block, BlockKeys.ClosureGroup(block.BlockId, group.Code, closing.Target), taskTypes, closing.CloseOutcome, group.CloseGate));
                 }
             }
 
-            foreach (var closing in (rule.BlockClosingActions ?? []).Where(c => string.Equals(c.ActionTypeCode, ctx.Action.TypeCode, StringComparison.Ordinal)))
+            var blockEntries = (rule.BlockClosingActions ?? []).Where(c => string.Equals(c.ActionTypeCode, ctx.Action.TypeCode, StringComparison.Ordinal)).ToList();
+            if (blockEntries.Count > 1)
+            {
+                plan.Add(Diagnostics.Defect(
+                    "The rule lists the block-closing Action " + ctx.Action.TypeCode + " " + Diagnostics.Number(blockEntries.Count)
+                    + " times, so the close of the open block " + block.BlockId + " is not decided.",
+                    rule.RuleKey,
+                    null));
+                continue;
+            }
+
+            foreach (var closing in blockEntries)
             {
                 var taskTypes = members.Select(m => m.TaskType).Distinct(StringComparer.Ordinal).ToList();
 
@@ -123,18 +171,17 @@ internal static class DeadlineFamilyEvaluator
                 continue; // reported once by Closes
             }
 
-            var existing = new HashSet<string>(block.Members.Select(m => m.MemberKey), StringComparer.Ordinal);
             foreach (var member in rule.Document.Members ?? [])
             {
                 var regarding = action.Regarding is { } r && string.Equals(r.BlockId, block.BlockId, StringComparison.Ordinal) ? r : null;
                 var (fires, fromAction) = member.Activation switch
                 {
                     ActionActivation on => (string.Equals(on.ActionTypeCode, action.TypeCode, StringComparison.Ordinal), true),
-                    MissedActivation on => (regarding is not null && string.Equals(regarding.MemberKey, on.Member, StringComparison.Ordinal) && regarding.Outcome == ContentCompletionOutcome.Missed, false),
-                    OutcomeActivation on => (regarding is not null && string.Equals(regarding.MemberKey, on.Member, StringComparison.Ordinal) && regarding.Outcome == on.Outcome, false),
+                    MissedActivation on => (regarding is not null && BlockKeys.IsMember(block.BlockId, regarding.MemberKey, on.Member) && regarding.Outcome == ContentCompletionOutcome.Missed, false),
+                    OutcomeActivation on => (regarding is not null && BlockKeys.IsMember(block.BlockId, regarding.MemberKey, on.Member) && regarding.Outcome == on.Outcome, false),
                     _ => (false, false),
                 };
-                if (!fires || existing.Contains(member.Key))
+                if (!fires || block.Members.Any(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, member.Key)))
                 {
                     continue;
                 }
@@ -162,9 +209,11 @@ internal static class DeadlineFamilyEvaluator
                 }
 
                 var finalDue = member.FinalDueMember is { } finalKey
-                    ? block.Members.FirstOrDefault(m => string.Equals(m.MemberKey, finalKey, StringComparison.Ordinal))?.DueDate
+                    ? block.Members.FirstOrDefault(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, finalKey))?.DueDate
                     : null;
-                plan.Add(TaskIntent(run, member, result, facts, block.BlockId, action.BaseDate, finalDue));
+
+                // Keyed by block: an on-action remedy fires in every open block of its rule version (review R3b-1).
+                plan.Add(TaskIntent(run, member, BlockKeys.Remedy(block.BlockId, member.Key), result, facts, block.BlockId, action.BaseDate, finalDue));
                 plan.UsedCalendar(result.Calendar);
             }
         }
@@ -201,7 +250,7 @@ internal static class DeadlineFamilyEvaluator
 
     private static MemberDates? BlockMember(OpenBlock block, string key, ActionRegarding? regarding, LocalDate actionBaseDate)
     {
-        var member = block.Members.FirstOrDefault(m => string.Equals(m.MemberKey, key, StringComparison.Ordinal));
+        var member = block.Members.FirstOrDefault(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, key));
         if (member is null)
         {
             return null;
@@ -209,16 +258,16 @@ internal static class DeadlineFamilyEvaluator
 
         // The completion Action about the member records its completion date: the Action's base date (design 6.2, closedByAction).
         var completion = member.CompletionDate
-            ?? (regarding is not null && string.Equals(regarding.MemberKey, key, StringComparison.Ordinal) && regarding.Outcome != ContentCompletionOutcome.Missed
+            ?? (regarding is not null && BlockKeys.IsMember(block.BlockId, regarding.MemberKey, key) && regarding.Outcome != ContentCompletionOutcome.Missed
                 ? actionBaseDate
                 : null);
         return new MemberDates(member.ComputedDue, member.DueDate, completion);
     }
 
-    private static CreateTaskIntent TaskIntent(RuleRun run, RuleTaskMember member, FormulaResult result, FactReader facts, string blockId, LocalDate effectiveDate, LocalDate? finalDue) => new()
+    private static CreateTaskIntent TaskIntent(RuleRun run, RuleTaskMember member, string memberKey, FormulaResult result, FactReader facts, string blockId, LocalDate effectiveDate, LocalDate? finalDue) => new()
     {
-        IntentId = run.IntentIdOf(IntentKind.CreateTask, member.Key),
-        MemberKey = member.Key,
+        IntentId = run.IntentIdOf(IntentKind.CreateTask, memberKey),
+        MemberKey = memberKey,
         Gate = member.Gate,
         Trace = run.Trace(effectiveDate, result.Trace.Select(TraceStep.From).ToList(), facts.Read),
         EventKind = PlanEventKind.Task,

@@ -314,4 +314,11 @@ public sealed class EvaluationContext
 
     /// <summary>The right's open blocks, for remedies and closes by a later Action. Empty when none.</summary>
     public IReadOnlyList<OpenBlock> OpenBlocks { get; init; } = [];
+
+    /// <summary>
+    /// The release's catalog. When the Action type is a milestone (catalog <c>recordsFact</c>), the fact it records is the Action's base
+    /// date for this evaluation (FR-04, <see cref="Evaluator.Evaluate"/>). Null: no milestone date is overlaid, and a rule that reads a
+    /// milestone fact the snapshot does not have reports it missing. Hosts pass the release's catalog.
+    /// </summary>
+    public CatalogSet? Catalog { get; init; }
 }

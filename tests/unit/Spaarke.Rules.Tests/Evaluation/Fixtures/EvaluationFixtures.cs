@@ -87,18 +87,20 @@ internal static class EvaluationFixtures
         FactSnapshot facts,
         IEnumerable<CompiledRule> rules,
         IReadOnlyList<OpenBlock>? openBlocks = null,
-        IReadOnlyList<ParametersDocument>? parameters = null) => new()
-    {
-        Action = action,
-        Facts = facts,
-        Rules = rules.ToList(),
-        Calendars = Calendars(),
-        Parameters = parameters ?? [],
-        Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = "test-release.1" },
-        AsOf = new LocalDate(2026, 12, 8),
-        CalendarKnownAt = KnownAt,
-        OpenBlocks = openBlocks ?? [],
-    };
+        IReadOnlyList<ParametersDocument>? parameters = null,
+        CatalogSet? catalog = null) => new()
+        {
+            Catalog = catalog,
+            Action = action,
+            Facts = facts,
+            Rules = rules.ToList(),
+            Calendars = Calendars(),
+            Parameters = parameters ?? [],
+            Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = "test-release.1" },
+            AsOf = new LocalDate(2026, 12, 8),
+            CalendarKnownAt = KnownAt,
+            OpenBlocks = openBlocks ?? [],
+        };
 
     /// <summary>The context of the non-final rejection mailed on 2026-11-30 for a US patent, with only that rule.</summary>
     internal static EvaluationContext NonFinalContext(params JsonObject[] extraRules) =>

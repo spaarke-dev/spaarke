@@ -50,9 +50,7 @@ public sealed class WatchEvaluatorTests
     };
 
     private static OutcomePlan Later(EvaluationAction action, JsonObject? rule = null) =>
-        CompletionActions.Reenter(
-            Context(action, HagueDesign(), [Compile(rule ?? Watch())], [OpenWatch()], TreatyPeriods()),
-            TestCatalogs.Empty);
+        Evaluator.Evaluate(Context(action, HagueDesign(), [Compile(rule ?? Watch())], [OpenWatch()], TreatyPeriods(), TestCatalogs.Empty));
 
     [Fact(DisplayName = "Watch: the trigger plans the watch item at the stated offset (published + the US refusal period of one year)")]
     public void Trigger_PlansTheItemAtTheOffset()

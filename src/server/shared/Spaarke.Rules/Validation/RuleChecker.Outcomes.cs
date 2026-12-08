@@ -14,9 +14,16 @@ internal sealed partial class RuleChecker
         }
 
         CheckCount(outcomes.Count, 1, 20, "/outcomes", "outcomes");
+        var fields = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < outcomes.Count; i++)
         {
             CheckOutcome(outcomes[i], Item("/outcomes", i));
+
+            // One write per field per rule (review R3b-5): two writes to one field are a conflict the evaluator plans neither of.
+            if (outcomes[i] is UpdateFieldOutcome update && !fields.Add(update.Field))
+            {
+                Error(DiagnosticCodes.FieldWrittenTwice, Child(Item("/outcomes", i), "field"), "field '" + update.Field + "' is written by more than one UpdateField outcome of this rule", update.Field);
+            }
         }
     }
 
@@ -100,6 +107,34 @@ internal sealed partial class RuleChecker
         }
     }
 
+    /// <summary>
+    /// A date write that reads the field it writes (<c>expiry := expiry + P10Y</c>) moves the field again each time it is evaluated
+    /// after its write was applied (known limit K2): a warning, so the author knows the executor's claim is what keeps it to one write.
+    /// </summary>
+    private void CheckSelfReference(string field, IReadOnlyList<RuleStep> formula, string formulaPointer)
+    {
+        for (var i = 0; i < formula.Count; i++)
+        {
+            if (formula[i] is not RuleDateRefStep step)
+            {
+                continue;
+            }
+
+            foreach (var (name, value) in new[] { ("fact", step.Fact), ("orElse", step.OrElse) })
+            {
+                if (string.Equals(value, field, StringComparison.Ordinal))
+                {
+                    Add(
+                        DiagnosticCodes.SelfReferentialDerivation,
+                        ContentSeverity.Warning,
+                        Child(Item(formulaPointer, i), name),
+                        "the date written to '" + field + "' is computed from '" + field + "' itself; evaluated again after the write, it moves the field again",
+                        field);
+                }
+            }
+        }
+    }
+
     private void CheckUpdateField(UpdateFieldOutcome update, string pointer)
     {
         var fieldPointer = Child(pointer, "field");
@@ -119,6 +154,7 @@ internal sealed partial class RuleChecker
             else
             {
                 CheckFormula(update.Formula, Child(pointer, "formula"));
+                CheckSelfReference(update.Field, update.Formula, Child(pointer, "formula"));
             }
 
             if (update.Value is not null)

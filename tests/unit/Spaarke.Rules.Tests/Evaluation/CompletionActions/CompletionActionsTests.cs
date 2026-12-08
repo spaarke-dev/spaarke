@@ -34,8 +34,9 @@ public sealed class CompletionActionsTests
         Cause = cause,
     };
 
+    /// <summary>Evaluates a completion Action with the release catalog, the way a host does (re-entry is the evaluator's, R3b-6).</summary>
     private static OutcomePlan Reenter(EvaluationAction action, IReadOnlyList<CompiledRule> rules, FactSnapshot? facts = null) =>
-        Engine.Reenter(Context(action, facts ?? GoldenFacts("renewal-due-trademark-us"), rules), TestCatalogs.TmRenewal());
+        Evaluator.Evaluate(Context(action, facts ?? GoldenFacts("renewal-due-trademark-us"), rules, catalog: TestCatalogs.TmRenewal()));
 
     // ── The renewal chain ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,15 +76,19 @@ public sealed class CompletionActionsTests
         Assert.Equal(IntentId.Compute(action.ActionId, next.Rule, IntentKind.CreateTask, "renewal"), next.IntentId);
     }
 
-    [Fact(DisplayName = "Re-entry control: without the derivation first, the same rule would re-plan the renewal already open (2027-02-14)")]
-    public void WithoutReentry_TheNextRenewalReadsTheOldExpiry()
+    [Fact(DisplayName = "R3b-6: the public Evaluate applies the derivation first, so the renewal-filed Action plans from the new expiry, never the old 2027-02-14")]
+    public void Evaluate_RenewalFiled_PlansFromTheNewExpiry()
     {
         var action = Engine.Decide(Renewal(ContentCompletionOutcome.Completed), TestCatalogs.TmRenewal()).Action!;
 
+        // No catalog in the context (the CLI golden suite's call): the derivation still runs first.
         var plan = Evaluator.Evaluate(Context(action, GoldenFacts("renewal-due-trademark-us"), RenewalRules()));
 
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal("2037-02-14", Iso(Assert.IsType<UpdateFieldIntent>(plan.Intents[0]).DateValue));
         var next = plan.Intents.OfType<CreateTaskIntent>().Single();
-        Assert.Equal("2027-02-14", Iso(next.DueDate));
+        Assert.Equal("2037-02-14", Iso(next.DueDate));
+        Assert.Contains(next.Trace.Facts, f => f.Name == "asset.dates.expiry" && f.Value == "2037-02-14");
     }
 
     [Fact(DisplayName = "FR-07 negative: a renewal closed as not applicable records no Action, so no next renewal is planned")]
@@ -185,36 +190,39 @@ public sealed class CompletionActionsTests
         var action = Action("US.TM.REGISTERED", new LocalDate(2027, 3, 1), "action-reg");
 
         var plan = Reenter(action, [Compile(RegistrationAnchored())], facts);
-        var unaware = Evaluator.Evaluate(Context(action, facts, [Compile(RegistrationAnchored())]));
+        var unaware = Evaluator.Evaluate(Context(action, facts, [Compile(RegistrationAnchored())])); // no catalog: no milestone overlay
 
         Assert.Equal("2037-03-01", Iso(Assert.IsType<CreateTaskIntent>(Assert.Single(plan.Intents)).DueDate));
         Assert.Equal(["asset.dates.registration"], Assert.Single(unaware.Diagnostics).MissingFacts);
     }
 
-    [Fact(DisplayName = "Re-entry negative: two derivations that write different expiries leave the field unknown; the dependent rule reports it")]
+    [Fact(DisplayName = "R3b-5: two derivations that write different expiries plan no write to that field, keep their other writes, and say why")]
     public void ConflictingDerivations_MakeTheFieldUnknown()
     {
         var other = Variant(TestCatalogs.Rule("rule.us-tm-renewal-term.json"), "XX-TEST-TM-RENEWAL-TERM-B", rule =>
         {
             rule["slot"] = "XX-TEST-TM-RENEWAL-TERM-B";
             rule["outcomes"]![0]!["formula"]![1]!["period"] = "P9Y";
+            rule["outcomes"]!.AsArray().Add(JsonNode.Parse("""{ "type": "UpdateField", "gate": "Confirm", "field": "asset.status.stageCode", "valueKind": "code", "value": "RENEWED" }"""));
         });
         var action = Engine.Decide(Renewal(ContentCompletionOutcome.Completed), TestCatalogs.TmRenewal()).Action!;
 
         var plan = Reenter(action, [.. RenewalRules(), Compile(other)]);
 
-        Assert.Equal(2, plan.Intents.OfType<UpdateFieldIntent>().Count());
+        Assert.DoesNotContain(plan.Intents.OfType<UpdateFieldIntent>(), w => w.Field == "asset.dates.expiry");
+        Assert.Equal("asset.status.stageCode", Assert.Single(plan.Intents.OfType<UpdateFieldIntent>()).Field);
         Assert.Empty(plan.Intents.OfType<CreateTaskIntent>());
         Assert.Contains(plan.Diagnostics, d => d.Kind == PlanDiagnosticKind.ContentDefect && d.Message.Contains("asset.dates.expiry", StringComparison.Ordinal));
         Assert.Contains(plan.Diagnostics, d => d.Kind == PlanDiagnosticKind.MissingFact && d.RuleKey == "XX-TEST-TM-RENEWAL-NEXT");
     }
 
-    [Fact(DisplayName = "Re-entry: with no milestone, derivation or watch it is exactly the evaluator's plan (same bytes)")]
-    public void Reenter_IsTheEvaluatorWhenNothingIsRecorded()
+    [Fact(DisplayName = "Re-entry: with no milestone, derivation or watch, a catalog changes nothing (same bytes)")]
+    public void Evaluate_WithOrWithoutCatalog_SameWhenNothingIsRecorded()
     {
         var ctx = NonFinalContext();
+        var withCatalog = Context(ctx.Action, ctx.Facts, ctx.Rules, catalog: TestCatalogs.Empty);
 
-        Assert.Equal(PlanJson.Canonical(Evaluator.Evaluate(ctx)), PlanJson.Canonical(Engine.Reenter(ctx, TestCatalogs.Empty)));
+        Assert.Equal(PlanJson.Canonical(Evaluator.Evaluate(ctx)), PlanJson.Canonical(Evaluator.Evaluate(withCatalog)));
     }
 
     [Fact(DisplayName = "Re-entry: byte-identical plans for the same inputs, whatever order the rules come in")]
@@ -249,7 +257,7 @@ public sealed class CompletionActionsTests
         var regarding = new ActionRegarding { BlockId = block.BlockId, MemberKey = "watch", Outcome = ContentCompletionOutcome.Missed };
         var facts = Facts([("asset.office.st3Code", FactValue.OfText("US")), ("asset.ipType", FactValue.OfText("TRADEMARK"))]);
 
-        var plan = Engine.Reenter(Context(Action("SYS.TASK.MISSED", Mailed, "action-0002", regarding: regarding), facts, [Compile(rule)], [block]), TestCatalogs.TmRenewal());
+        var plan = Evaluator.Evaluate(Context(Action("SYS.TASK.MISSED", Mailed, "action-0002", regarding: regarding), facts, [Compile(rule)], [block], catalog: TestCatalogs.TmRenewal()));
 
         Assert.Equal("XX.LOOP.WINDOW.LAPSED", plan.Intents.OfType<CreateTaskIntent>().Single().TypeCode);
         Assert.Equal("XX.LOOP.WINDOW.LAPSED", ((ActionTypeTrigger)RuleJson.Parse(rule.ToJsonString()).Match.Trigger).Code);

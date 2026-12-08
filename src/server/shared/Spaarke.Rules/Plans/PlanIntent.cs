@@ -46,8 +46,10 @@ public abstract record PlanIntent
     public required string IntentId { get; init; }
 
     /// <summary>
-    /// The member key inside the rule (<c>ssp</c>, <c>ext1</c>) for a block member. For an intent that is not a member, the key the
-    /// outcome is known by (the field path, the template, the purpose). It tells apart two intents of one kind from one rule.
+    /// The member key inside the rule (<c>ssp</c>, <c>ext1</c>) for a block member the trigger creates; <c>{blockId}/{memberKey}</c>
+    /// for a remedy added to an open block, which an Action may add in several blocks of one rule version (review R3b-1). For an intent
+    /// that is not a member, the key the outcome is known by (the field path, the template, the purpose). It tells apart two intents of
+    /// one kind from one rule.
     /// </summary>
     public required string MemberKey { get; init; }
 

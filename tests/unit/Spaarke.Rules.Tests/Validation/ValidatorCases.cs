@@ -267,6 +267,14 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.DecisionFlowMismatch, "a decision close without a flow", DeadlineFamily, Set("/members/0/closeMode", "decision"), "/members/0/decisionFlow"));
         cases.Add(Fire(DiagnosticCodes.DecisionFlowMismatch, "a flow on a quick close", DeadlineFamily, Set("/members/0/decisionFlow", "SOME_FLOW"), "/members/0/decisionFlow"));
         cases.Add(Quiet(DiagnosticCodes.DecisionFlowMismatch, "a decision close with its flow", ClosedByAction));
+        cases.Add(Fire(DiagnosticCodes.ClosingActionRepeated, "two closing entries for one Action type in a group", DeadlineFamily, r => r["closureGroups"]![0]!["closingActions"]!.AsArray().Add(r["closureGroups"]![0]!["closingActions"]![0]!.DeepClone()), "/closureGroups/0/closingActions/2/actionTypeCode"));
+        cases.Add(Fire(DiagnosticCodes.ClosingActionRepeated, "two closing entries for one Action type in a group, different targets", DeadlineFamily, Set("/closureGroups/0/closingActions/1/actionTypeCode", "US.PAT.OA.RESPONSE.FILED"), "/closureGroups/0/closingActions/1/actionTypeCode"));
+        cases.Add(Fire(DiagnosticCodes.ClosingActionRepeated, "two block-closing entries for one Action type", DeadlineFamily, r => r["blockClosingActions"]!.AsArray().Add(Step("""{ "actionTypeCode": "US.PAT.ABANDONMENT.MAILED", "closeOutcome": "Completed" }""")), "/blockClosingActions/1/actionTypeCode"));
+        cases.Add(Quiet(DiagnosticCodes.ClosingActionRepeated, "one entry per Action type in each group and in the block; the same type in two groups", DeadlineFamily, Set("/closureGroups/1", Step("""{ "code": "WORK", "policy": "closedByAction", "closeGate": "Auto", "closingActions": [{ "actionTypeCode": "US.PAT.OA.RESPONSE.FILED", "closeOutcome": "Completed", "target": "allOpen" }] }"""))));
+        cases.Add(Fire(DiagnosticCodes.MemberDateCycle, "two trigger members read each other's dates", DeadlineFamily, Set("/members/0/formula", Step("""[{ "op": "anchor", "kind": "memberDate", "member": "internalTarget", "date": "due", "basis": "computed" }, { "op": "plus", "period": "P3M" }, { "op": "roll", "mode": "forward", "calendar": "USPTO" }]""")), "/members/0/formula"));
+        cases.Add(Fire(DiagnosticCodes.MemberDateCycle, "a trigger member bounded by its own date", DeadlineFamily, r => JsonEdit.Insert(r, "/members/1/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "ext1", "date": "due", "basis": "computed", "whenNull": "ignore" }""")), "/members/1/formula"));
+        cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a chain of memberDate references with no cycle, in any declaration order", DeadlineFamily, r => JsonEdit.Insert(r, "/members/0/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "bar", "date": "due", "basis": "computed", "whenNull": "ignore" }"""))));
+        cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a remedy anchored on a trigger member it is activated by", ClosedByAction));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));
@@ -276,6 +284,11 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.UpdateFieldValueInvalid, "a code field with no value", FieldDerivation, Remove("/outcomes/0/value"), "/outcomes/0/value"));
         cases.Add(Fire(DiagnosticCodes.UpdateFieldValueInvalid, "a code field with an integer", FieldDerivation, Set("/outcomes/0/value", 5), "/outcomes/0/value"));
         cases.Add(Quiet(DiagnosticCodes.UpdateFieldValueInvalid, "a code value and a date formula", FieldDerivation));
+        cases.Add(Fire(DiagnosticCodes.FieldWrittenTwice, "one rule writes one field twice", FieldDerivation, r => r["outcomes"]!.AsArray().Add(Step("""{ "type": "UpdateField", "gate": "Confirm", "field": "asset.status.stageCode", "valueKind": "code", "value": "GRANTED" }""")), "/outcomes/2/field"));
+        cases.Add(Quiet(DiagnosticCodes.FieldWrittenTwice, "one write per field", FieldDerivation));
+        cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write anchored on the field it writes", FieldDerivation, Set("/outcomes/1/formula/0/fact", "asset.dates.expiry"), "/outcomes/1/formula/0/fact"));
+        cases.Add(Fire(DiagnosticCodes.SelfReferentialDerivation, "a date write bounded by the field it writes", FieldDerivation, r => JsonEdit.Insert(r, "/outcomes/1/formula", 2, Step("""{ "op": "cap", "kind": "firstNonEmpty", "fact": "asset.dates.grant", "orElse": "asset.dates.expiry", "whenNull": "ignore" }""")), "/outcomes/1/formula/2/orElse"));
+        cases.Add(Quiet(DiagnosticCodes.SelfReferentialDerivation, "a date write read from another field", FieldDerivation));
 
         cases.AddRange(ReleaseCases.Build());
         return cases;

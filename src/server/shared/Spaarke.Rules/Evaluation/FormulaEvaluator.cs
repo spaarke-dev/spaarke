@@ -428,10 +428,16 @@ internal static class FormulaEvaluator
             case RuleDateRefKind.LinkDate:
                 var linkType = reference.LinkTypeCode ?? throw Stop.Content("A linkDate reference names its link type.");
                 var name = "asset.links." + linkType;
-                var dates = scope.Run.Context.Facts.Links
-                    .Where(link => string.Equals(link.LinkTypeCode, linkType, StringComparison.Ordinal) && link.Date is not null)
-                    .Select(link => link.Date!.Value)
-                    .ToList();
+                var links = scope.Run.Context.Facts.Links.Where(link => string.Equals(link.LinkTypeCode, linkType, StringComparison.Ordinal)).ToList();
+                if (links.Any(link => link.Date is null))
+                {
+                    // A link of the type with no date could be the earliest (or the latest): selecting among the dated ones would give a
+                    // date that may be wrong, so the reference is missing, whatever whenNull says (review R3b-4).
+                    scope.Facts.Record(name, null);
+                    throw Stop.MissingFacts([name]);
+                }
+
+                var dates = links.Select(link => link.Date!.Value).ToList();
                 LocalDate? selected = dates.Count == 0 ? null
                     : reference.Select == RuleLinkSelect.Latest ? DateOperators.LatestOf(dates) : DateOperators.EarliestOf(dates);
                 scope.Facts.Record(name, selected is { } linkDate ? Diagnostics.Iso(linkDate) : null);
