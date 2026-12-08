@@ -156,9 +156,9 @@ All UI must support three theme modes:
 
 | Mode | Theme Object | When Active |
 |------|--------------|-------------|
-| Light | `webLightTheme` / `spaarkeLight` | Default in most environments |
-| Dark | `webDarkTheme` / `spaarkeDark` | User preference or org policy |
-| High Contrast | `teamsHighContrastTheme` | Accessibility requirement |
+| Light | `webLightTheme` (stock Fluent) | Default: no stored choice, or the user chose Light |
+| Dark | `webDarkTheme` (stock Fluent) | The user chose Dark (the stored Spaarke choice) |
+| High Contrast | `teamsHighContrastTheme` | Existing use only (platform high-contrast context, Office add-ins); not offered by the theme switch |
 
 **Implementation Pattern:**
 

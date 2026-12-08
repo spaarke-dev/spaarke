@@ -183,9 +183,9 @@ const useStyles = makeStyles({
 
 | Mode | Theme | PCF | Code Page |
 |------|-------|-----|-----------|
-| Light | `webLightTheme` / `spaarkeLight` | ✅ | ✅ |
-| Dark | `webDarkTheme` / `spaarkeDark` | ✅ | ✅ |
-| High Contrast | `teamsHighContrastTheme` | ✅ | ✅ |
+| Light | `webLightTheme` (stock Fluent) | ✅ | ✅ |
+| Dark | `webDarkTheme` (stock Fluent) | ✅ | ✅ |
+| High Contrast | `teamsHighContrastTheme`: existing use only (platform high-contrast context, Office add-ins); not offered by the theme switch | ✅ | ✅ |
 
 ---
 
