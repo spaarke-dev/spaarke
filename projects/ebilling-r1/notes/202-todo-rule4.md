@@ -91,3 +91,8 @@ One review pass at uac-r2's gate.
   - **K1, person marker.** `sprk_createdbyperson` is stamped only on app-only creates; a to-do a person made on the native form has it null. Such a to-do titled exactly "Invoice Pending: ..." and regarding a settled invoice would be closed. This matches the rule uac-r2 set; it is rare.
   - **K1, job result.** The closed count appears in the log line, not in the job's result JSON.
   - **Superseded to-dos stay open.** A correction that is accepted leaves the superseded invoice's to-dos open. Closing them safely needs the supersede undo to reopen them (a second writer); not built.
+
+### 202b decisions after the gate
+
+- **Closing status: Completed** (owner, 2026-12-08, typed in this session). `SettledInvoiceTodoStatusCode` = 2, statecode Inactive; no code change.
+- **uac-r2 gate on #3958 (head f24a775e34): changes requested, one item.** A to-do a person made in the native form has `sprk_createdbyperson` null. The close scan now also requires `createdby` = the job's own identity (`GetCurrentIdentityIdAsync`, WhoAmI, once per run); if it cannot be read, nothing is closed and one failure is counted. Superseded staying open was agreed. This closes the "person marker" known limit.
