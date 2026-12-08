@@ -714,3 +714,12 @@ Applies to rows 2, 5, 6, 12 and 14 of their `notes/invariant-registry-contract.m
   - A re-run of an existing stamp never turns the switches on; it stops at a manual gate (heartbeats + the owner's go per switch).
   - "Fresh" means no `provisionedOn` AND no business records; if either is unclear, it counts as existing.
 - **Item 5:** prove the BFF contains #3786 by ANCESTRY of `e92d589816` from the manifest SHA. An unknown SHA fails closed.
+
+## 2026-12-08: provisioning-r1 P1, PR #3925 (billing-admin grants file), uac-r2 review PASS
+
+Head 70e91b134f. The file matches the earlier rulings (e876f5b6ff, ca894866e3, conditions 1, 2 and 6, D-185).
+- The never-rules are kept and now also checked on the file rows: no Create/Write on versions or assignments, nothing on the Stored File, nothing for external roles.
+- placementCheckTables is pinned to ExternalNeverTables.
+- The script fails closed on a bad file and keeps its no-Delete/Assign/Share check.
+- Nit: add an explicit must-fire guard that adminVerbs never names Delete, Assign or Share.
+- Merging needs ebilling-r1's review and the owner's go in provisioning-r1.
