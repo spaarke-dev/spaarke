@@ -352,13 +352,13 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] As an internal user who is **not** a billing administrator, a record's Procedures list loads (read only); there is no Assign or edit button.
 - [ ] As an external portal user, nothing about Procedures appears anywhere.
 
-## AJ. FIX-R1 batch (task 197, PR #3848): MERGED 2026-12-07 (83275cbe7e). Test after it is in a dev BFF (uac-r2 candidate, your go there)
+## AJ. FIX-R1 batch (task 197, PR #3848): MERGED 2026-12-07 (83275cbe7e). LIVE ON DEV: BFF candidate 66 = 5e9f2c610c since 2026-12-08 ~03:02Z (uac-r2 gate pass). Ready to test
 
 - [ ] Optional now (no deploy needed; #1957): open a Paid or Rejected invoice in Matter Management. The command bar shows no Activate / Deactivate (Re-activate) button, and the invoice grid shows none either. If one appears, tell me: the ribbon may need Command Checker > Regenerate ribbon metadata.
 - [ ] After deploy: the BFF starts and /healthz is green. Nothing visible changes: the retired job was never run.
 - Known, not part of this PR: the matter finance summary (summary page, Copilot finance tool, matter summary) shows "no financial data" for most matters. That is ISS-063 #3832, now fixed by task 198 (section AK).
 
-## AK. Matter finance summary reads counted spend (task 198, PR #3886): MERGED 2026-12-07 (935a483025). Test after it is in a dev BFF (uac-r2 candidate, your go there)
+## AK. Matter finance summary reads counted spend (task 198, PR #3886): MERGED 2026-12-07 (935a483025). LIVE ON DEV: BFF candidate 66 = 5e9f2c610c since 2026-12-08 ~03:02Z. Ready to test
 
 - [ ] Ask Copilot for a matter's finance figures, on a matter with at least one approved invoice. Total spend equals the matter's "Total Spend to Date" after a Recalculate. It does not say "no financial data".
 - [ ] On a matter with a budget and no approved invoice: spend is $0 and the remaining amount equals the budget.
