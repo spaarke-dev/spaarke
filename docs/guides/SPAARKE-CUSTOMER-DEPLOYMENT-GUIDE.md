@@ -1270,7 +1270,7 @@ none — registration approval, the first resolution of a licensed user, and the
 existing contact never re-owns it.
 The rule is plane-independent: every **identity** contact the BFF creates in its own environment gets this team.
 
-> **A fifth contact create is outside this rule.** The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"). That create is app-only, runs after an as-the-caller check, and is owned by the **caller's own business-unit default team, record-first**, through the general record-ownership resolver (`OwnedChildWrite`); it does **not** read `ExternalAccess__CustomerBusinessUnitId`. It creates no sign-in identity (no `oid`, no plane) and is not refused when this setting is unset.
+> **The chat create and the repair pass use the same team** (field-mapping-server-write-path-r1 task 052b, owner 2026-11-08; `RecordOwnershipResolver` `CustomerContactOwnerAsync`). The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"); it is owned by this settings default Owner team, never the callers team. A contact created outside the product (a native form, an import) is re-owned to that team by the repair pass. When the setting is unset, names the Secure Record unit, or the unit has no single default Owner team, the chat create is refused (`record_owner_customer_contact_team_unresolved`, HTTP 409) and the repair pass leaves contacts alone. These creates make no sign-in identity (no `oid`, no plane).
 
 | | |
 |---|---|
