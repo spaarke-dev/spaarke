@@ -4,7 +4,7 @@
     <title>Delete AutoEnqueueAi and AutoIndexToRag</title>
     <phase>3 Run record</phase>
     <gate>startable; stamp check first</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; modifies a .cs options class</rigor-reason>
     <model-tier>sonnet</model-tier>

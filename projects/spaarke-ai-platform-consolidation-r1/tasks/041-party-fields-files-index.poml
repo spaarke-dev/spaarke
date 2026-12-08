@@ -4,7 +4,7 @@
     <title>Party names on the files index</title>
     <phase>4 D6</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; modifies .cs indexing code and an index schema</rigor-reason>
     <model-tier>sonnet</model-tier>

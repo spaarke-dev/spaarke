@@ -22,11 +22,11 @@
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
-| 032 | No empty analysis row; delete dead AI code | 3 Run record | 🔲 [open] | none | Group B |
-| 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | 🔲 [open] | none (stamp check first) | Group B |
+| 032 | No empty analysis row; delete dead AI code | 3 Run record | ✅ [done] | none | Group B |
+| 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | 🔄 [wip] | none (stamp check first) | Group B |
 | 034 | Deploy Phase 3 to dev; measure run-row load | 3 Run record | 🔲 [open] | 030, 031, 032, 033 | — (deploy, uac-r2) |
-| 040 | Similar documents callable as the caller | 4 D6 | 🔲 [open] | none | Group B |
-| 041 | Party names on the files index | 4 D6 | 🔲 [open] | none | Group B |
+| 040 | Similar documents callable as the caller | 4 D6 | ✅ [done] | none | Group B |
+| 041 | Party names on the files index | 4 D6 | 🔄 [wip] | none | Group B |
 | 042 | Records index fills organizations and people | 4 D6 | 🔲 [open] | 012 | Group C |
 | 043 | Indexing failures retried; catch-up sweep job | 4 D6 | 🔲 [open] | none | Group C |
 | 044 | Deploy Phase 4; enable RecordSync and catch-up in dev | 4 D6 | 🔲 [open] | 040, 041, 042, 043 | — (deploy, uac-r2) |
