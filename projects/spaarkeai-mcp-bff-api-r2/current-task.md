@@ -14,6 +14,14 @@
 Next:
 1. A4 (043 E2E checklist in Chat and Cowork, both themes) and A5 (041 run D, re-run the misses from run C): both are unblocked now that the owner is signed in.
 2. Optional: the owner runs one Console playbook by hand (Summarize a document with a file).
+- **2026-12-08, consolidation-r1 tasks 030/031/061/062 (c5f93135ec on its branch):** agreed in principle, conditions sent.
+  - Names: `sprk_triggersource` (choice: Person/Schedule/Intake/AppOnly/System; a missing value reads as Person) and `sprk_onbehalfofuser` (lookup to systemuser).
+  - Conditions:
+    - The 60-min stale rule must not mark long System runs as timed out.
+    - The System-row switch stays off until #3179 retention exists.
+    - The 031 decision goes in the store reads so MCP gets it too. Denied callers still get the unknown-run answer; the starter's answer stays byte-identical. The added check must fit the 30 s tool budget.
+    - 061: run_playbook's schema stays backward compatible; argument errors return `isError` with a reasonCode; the idempotency fingerprint is computed on the normalised arguments; the description stays ≤ 1,024 characters (A5 re-run); v0 rows still read.
+  - Review the MCP-facing parts when their PRs open.
 3. Review requested by specialist-legal-agents-contracts-r2 (via specialist-legal-agents-r1, local_a9bd8869-…), commit 4921ab74c4 on `work/specialist-legal-agents-contracts-r2`: `[McpProfileGoverned]` + `McpProfileNarrowing` in `McpModule.ConfigureSessionOptions`. My reading: OK. It fails closed, only removes tools, and changes nothing when no tool is governed. Non-blocking notes: cache the profile per caller (the lookup runs on every stateless request), and log the per-request refusal at Debug. Also confirm six `sprk_playbookrun` column names (their task 002) and that r2 owns the MCP server. Reply was sent with this checkpoint.
 4. Remaining owner items: A2 (runbook E1), A11 (run-record retention, #3179), A12.
 
