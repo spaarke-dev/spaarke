@@ -4,7 +4,7 @@
     <title>Measure the dev baseline after candidate 66</title>
     <phase>0 Baseline and guard</phase>
     <gate>startable once candidate 66 is live on dev</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Read-only measurement and a notes file; no code change</rigor-reason>
     <model-tier>sonnet</model-tier>
