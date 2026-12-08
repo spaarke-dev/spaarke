@@ -49,6 +49,11 @@
     <constraint source="ADR-004">Scope: every handler touched stays idempotent under at-least-once delivery; payloads carry identifiers only (ADR-015).</constraint>
     <constraint source="project">Scope: run record. Rows go through PlaybookRunRecordStore; a failed write never fails the run (FR-14).</constraint>
     <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: gate (intake-r1, 2026-12-08). intake-r1 Phase 1 is not closed (its tasks 018 and 029 wait on the owner's hand tests A1–A8); intake-r1 says when it closes. Sequence 063 after intake's #3340 fix (a second approval cycle on one request), or agree the order with intake-r1.</constraint>
+    <constraint source="project">Scope: compile parity. IntakeRunJobHandler, IntakeRunStore and their constructor signatures stay as intake's types over the core: three suites construct the handler directly (IntakeRunTestBed.cs:176, IntakeEngineDispatchSeamTests.cs:1686, NdaIntakeHarnessSeamTests.cs:2124). State this in notes/runner-extraction.md.</constraint>
+    <constraint source="project">Scope: behaviour the core keeps exactly: deterministic RunIdFor(request, passKey); the If-Match claim with the #3688 single re-read and retry (IsClaimedByAnother), also in HoldUnsentRunAsync; a resumed run never re-runs an AI step; the terminal state written last; the per-door and per-harness kill switches (ADR-032); engine completions untrusted and bound to their run; the external run-status read (#3519 outputsMayBeIncomplete); the admin redrive of held runs (#3353).</constraint>
+    <constraint source="project">Scope: access. A generic run with no sprk_servicerequest needs its own ownership rule (today #3310: a run is never more exposed than its request), reviewed by uac-r2, before any generic run is created on any environment.</constraint>
+    <constraint source="project">Scope: review. Send notes/runner-extraction.md to intake-r1 before any code, and the PR again before merge.</constraint>
   </constraints>
 
   <knowledge>
@@ -112,6 +117,9 @@
     <criterion testable="true">ProcessingJobType has no new value; NoThirdDurableHostGuardTests passes with the core allow-listed and still fires on its planted runner.</criterion>
     <criterion testable="true">Negative: a payload naming an unknown harness key is poisoned, not retried.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Every intake test suite compiles and passes with no edit, including the three that construct IntakeRunJobHandler directly.</criterion>
+    <criterion testable="true">A resumed run does not re-run a completed AI step, and the terminal state is the last write, for both an intake run and a generic run.</criterion>
+    <criterion testable="true">Negative: no generic run can be created until the uac-r2-reviewed ownership rule is in place.</criterion>
   </acceptance-criteria>
 
   <notes>spec.md FR-25, FR-26, Success Criterion 7; plan.md R4. Intake tests also live in tests/integration/contract/Api/Intake. CAPABILITY-INDEX rows 34/36 need the core's path: hand the row text to the main session (sub-agents cannot write .claude/).</notes>

@@ -36,6 +36,8 @@
     <constraint source="project">Scope: copy rule. A file elsewhere in the repo named like a module in `src/accelerators/core/engines/*.py`, or with identical content, fails; exclusions (`.git`, `node_modules`, `bin`, `obj`, build output, any folder the owners name) are listed in the test with reasons.</constraint>
     <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier); controls use in-memory text and a temp directory, never edits to real files. No Dockerfile, workflow or engine change.</constraint>
     <constraint source="project">Scope: coordination (coordination/README.md shared-change notices). intake-r1 (owns the image) and acclerator-r1 (owns the engines) agree the check before merge; record replies in task notes for 070 to log.</constraint>
+    <constraint source="project">Scope: copy rule (intake-r1 agreed 2026-12-08). The engine-copy rule is content identity (same normalised content under any name). A name match alone is not a finding: projects/ebilling-r1/notes/spikes/extraction/probe.py shares a name with core/engines/probe.py on master today. Report a name match only where the content is also similar, or exclude projects/** as notes with a stated reason.</constraint>
+    <constraint source="project">Scope: Dockerfile. Line 74 is the one engines COPY; line 75 (summary-intro.md asset), line 78 (entrypoint/*.py, intake's own code, not engines) and line 68 (requirements.txt) are legitimate and stay outside the rule. No Dockerfile change. Send intake-r1 the final test text before merge.</constraint>
   </constraints>
 
   <knowledge>
@@ -55,7 +57,7 @@
 
   <steps mode="directional">
     <step order="1">Write the Dockerfile parser (`COPY` flags such as `--chown`, several sources, line continuations) and the engine-copy scan from `SourceScan.RepoRoot`.</step>
-    <step order="2">Write the facts: the real Dockerfile and repo pass; controls fire on a `COPY other/path/*.py /app/engines/` text, on a Dockerfile text with no engines `COPY`, on a temp file named like an engine, and on same content under another name.</step>
+    <step order="2">Write the facts: the real Dockerfile and repo pass; controls fire on a `COPY other/path/*.py /app/engines/` text, on a Dockerfile text with no engines `COPY`, on a temp file with an engine's content under its own name, and on same content under another name; not on a same-named file with different content.</step>
     <step order="3">Make failure messages name the rule, the owners (intake-r1, acclerator-r1) and the fix.</step>
     <step order="4">Seeding proof: point the guard at a temp Dockerfile copy with the engines path changed, confirm it fails, discard; record in notes.</step>
     <step order="5">Send the check to intake-r1 and acclerator-r1; record replies in notes.</step>
@@ -87,10 +89,11 @@
   <acceptance-criteria>
     <criterion testable="true">Must-not-fire: the guard passes against the real Dockerfile and repo tree.</criterion>
     <criterion testable="true">Must-fire: a Dockerfile text whose `/app/engines/` `COPY` comes from another path, and one with no engines `COPY`, are each reported.</criterion>
-    <criterion testable="true">Must-fire: a planted file named like an engine module, and one with an engine's content under another name, are each reported with their path.</criterion>
+    <criterion testable="true">Must-fire: a planted file with an engine module's content, under its own name and under another name, is reported with its path.</criterion>
     <criterion testable="true">Negative: the line-75 asset `COPY` and the entrypoint `COPY` are not reported.</criterion>
     <criterion testable="true">The seeding proof and both owners' agreement are recorded in task notes before merge.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Must-not-fire: a file under projects/** that shares only a name with an engine module (e.g. probe.py) with different content is not reported.</criterion>
   </acceptance-criteria>
 
   <notes>Spec FR-11, NFR-05; coordination-map D7 row 2 (RC1 engine changes are additive; intake's image picks them up at its next build).</notes>

@@ -39,6 +39,9 @@
     <constraint source="ADR-039">Scope: the Action row. The guard only reads it; no catalogue, prompt or schema change.</constraint>
     <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier); controls use in-memory text.</constraint>
     <constraint source="project">Scope: coordination (coordination/README.md). intake-r1 and acclerator-r1 agree the list and the check before merge; record replies in task notes for 070 to log.</constraint>
+    <constraint source="project">Scope: surfaces (intake-r1 agreed 2026-12-08). Cover agreement-edit-plan.action.json AND agreement-edit-replan.action.json, plus their seed rows in scripts/seed-data/ai-content/sprk_analysisaction.json (tied by the seeded-action-matches-source ArchTest). After #3857 the prompts state all four RC1 skill rules (incl. the sentence-by-sentence model-language rule, 28f9abf5d1); only the C2 items start in the baseline: the #3536 fallback rule and house positions.</constraint>
+    <constraint source="project">Scope: prompt text. Match rule statements without editing intake's prompt text. Any marker in a prompt is a prompt change needing intake's edit, a dev Action re-seed with an owner go and an output check: if unavoidable, propose markers to intake-r1, which lands them in its own prompt PR.</constraint>
+    <constraint source="project">Scope: rule ids. Give each rule a stable id so a later C# check (#3858, word-for-word Model language) can cite it. The path under src/accelerators is acclerator-r1's call.</constraint>
   </constraints>
 
   <knowledge>
@@ -100,6 +103,8 @@
     <criterion testable="true">The #3536 fallback rule and house positions are baseline entries naming decision C2.</criterion>
     <criterion testable="true">The seeding proof and both owners' agreement are recorded in task notes before merge.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Both the plan and the replan prompts (JSON and seed rows) are checked against the rule list; the baseline holds only the #3536 fallback rule and house positions.</criterion>
+    <criterion testable="true">No file under infra/dataverse/actions or the seed data is edited by this task.</criterion>
   </acceptance-criteria>
 
   <notes>Spec FR-13, NFR-05; C2 shrinks the baseline, it does not block the check. FAILURE-MODES G-22 if Python is run.</notes>
