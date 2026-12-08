@@ -8,7 +8,7 @@
     <Descriptions>
       <Description description="Complete Spaarke platform solution - all sprk_ components plus customized standard entities" languagecode="1033" />
     </Descriptions>
-    <Version>1.3.6.0</Version>
+    <Version>1.3.7.0</Version>
     <Managed>2</Managed>
     <Publisher>
       <UniqueName>Spaarke</UniqueName>
@@ -504,7 +504,6 @@
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.SpaarkeGridCustomizer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.TrackingFieldTrio" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount" behavior="0" />
-      <RootComponent type="66" schemaName="sprk_Spaarke.Records.MatterHeader" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Records.RecordHeader" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.SpeDocumentViewer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Visuals.VisualHost" behavior="0" />

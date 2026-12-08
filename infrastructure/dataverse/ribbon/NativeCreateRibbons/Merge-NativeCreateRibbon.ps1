@@ -14,7 +14,7 @@
          NOT removed from any role. Applies to every table in the config.
       2. NEW, nativeNew = "redirected". Hides the platform New on the grid (Mscrm.HomepageGrid.<t>.NewRecord) and on the form
          (Mscrm.Form.<t>.NewRecord and Mscrm.Form.<t>.SaveAndNew), and adds a Spaarke "New <label>" button (label with no text plus: the icon is the plus) on the form,
-         first after Save (MainTab.Save, Sequence 11), and on the home grid (MainTab.Management, Sequence 5, first) when gridButton = "add"; its command calls the table's standalone launcher and carries
+         directly after Refresh (MainTab.ModernClient, Sequence 18), and on the home grid (MainTab.Management, Sequence 5, first) when gridButton = "add"; its command calls the table's standalone launcher and carries
          sprk.CreatePrivilege.<t>.DisplayRule (task 180, #3643). An existing grid wizard button is left as it is.
       3. NEW, nativeNew = "hidden-outright". Ensures the five platform New hides an invoice-family table carries (form New, form
          Save & New, grid New, subgrid Add New Standard, subgrid New). No replacement button.
@@ -149,15 +149,20 @@ if ($entry.nativeNew -eq 'redirected') {
         Add-Fragment $displayRules "<DisplayRule Id=`"$ruleId`"><EntityPrivilegeRule EntityName=`"$t`" PrivilegeType=`"Create`" PrivilegeDepth=`"Basic`" /></DisplayRule>"
     }
 
-    # POSITION (command-bar standard, #3643, owner 2026-12-04): on a form New is the first button directly after Save; in a list view it
-    # is the first button. Evidence (theme r3 ribbon feed read 2026-12-04, task-044-notes.md; the group order and sequences are the
-    # platform's, the same on every table): a form bar's first group is Mscrm.Form.<t>.MainTab.Save with Save at Sequence 10, the next
-    # control at 15 or more (Document's Check-in at 15, SaveAsComplete at 20) and SaveAndClose at 30 (Matter has none), so New goes into
-    # that group at Sequence 11. The earlier placement (MainTab.Actions, Sequence 1) is the LAST form group, so New sat after every
-    # other group, not after Save. A list bar's first group is Mscrm.HomepageGrid.<t>.MainTab.Management, whose platform New is at
-    # Sequence 10, so New goes there at Sequence 5 (the Matter list button already sits at 5 in SpaarkeMaster). scripts/Test-
-    # NativeCreateSurfaces.ps1 -Verify and tests/Spaarke.ArchTests (SecureChildNewCommandAgreementTests) judge these same values.
-    $surfaces = @(@{ Name = 'Form'; Location = "Mscrm.Form.$t.MainTab.Save.Controls._children"; Sequence = 11 })
+    # POSITION (command-bar standard, #3643; form placement changed by owner decision 2026-12-06 after a live walk-through): on a form
+    # New is the first button directly after Refresh; in a list view it is the first button. Evidence (RetrieveEntityRibbon read live on
+    # dev 2026-12-06 for all 23 tables in native-create-surfaces.json; the group order and sequences are the platform's, the same on
+    # every table): a form bar orders by group, then Sequence. Group Mscrm.Form.<t>.MainTab.Save (group Sequence 10) holds Save 10,
+    # SaveAsComplete 20, SaveAndClose 30, NewRecordForBPFEntity 45, Activate 50, Deactivate 60, Delete 70, OpenActiveStage 80. The next
+    # group, Mscrm.Form.<t>.MainTab.ModernClient (group Sequence 11), holds only RefreshModernButton at Sequence 17 (and PDFButtonId with
+    # no Sequence); two tables (sprk_externalidentifier, sprk_procedureversion) also carry an AccessChecker button at 17 there. So New
+    # goes into MainTab.ModernClient at Sequence 18: after Delete (end of the Save group) and Refresh, before the next group
+    # (MainTab.Management 20, MainTab.Actions 30). The previous placement (MainTab.Save, Sequence 11) was "directly after Save", and the
+    # one before it (MainTab.Actions, Sequence 1) the LAST form group. A list bar's first group is Mscrm.HomepageGrid.<t>.MainTab.Management,
+    # whose platform New is at Sequence 10, so New goes there at Sequence 5 (the Matter list button already sits at 5 in SpaarkeMaster;
+    # unchanged). scripts/Test-NativeCreateSurfaces.ps1 -Verify and tests/Spaarke.ArchTests (SecureChildNewCommandAgreementTests) judge
+    # these same values.
+    $surfaces = @(@{ Name = 'Form'; Location = "Mscrm.Form.$t.MainTab.ModernClient.Controls._children"; Sequence = 18 })
     if ($entry.gridButton -eq 'add') { $surfaces += @{ Name = 'Grid'; Location = "Mscrm.HomepageGrid.$t.MainTab.Management.Controls._children"; Sequence = 5 } }
     foreach ($s in $surfaces) {
         $id = "sprk.NativeCreate.$t.$($s.Name).New"

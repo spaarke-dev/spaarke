@@ -25,6 +25,7 @@
 // (runs inside ContextBinder.BindAsync), so it belongs in the BFF, not a separate service.
 
 using System.Security.Claims;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.Context;
@@ -80,6 +81,9 @@ public sealed record CallerSystemUserResolution
 /// <summary>Default <see cref="ICallerSystemUserResolver"/> — see file header for Component/Placement Justification.</summary>
 public sealed class CallerSystemUserResolver : ICallerSystemUserResolver
 {
+    /// <summary>The unresolved reason for a principal authenticated by the WorkforceHome scheme (ADR-028 A9).</summary>
+    public const string WorkforceHomePlaneReason = "workforce-home-plane";
+
     private readonly ISystemUserIdentityResolver _identity;
     private readonly ILogger<CallerSystemUserResolver> _logger;
 
@@ -100,6 +104,21 @@ public sealed class CallerSystemUserResolver : ICallerSystemUserResolver
         if (caller is null)
         {
             return CallerSystemUserResolution.Unresolved("no-claims-principal");
+        }
+
+        // ADR-028 A9 (task 189, uac-r2 change 3): a workforce contact's HOME-DIRECTORY token (a customer tid) never
+        // resolves to a systemuser by its oid. That oid belongs to the customer's directory, not Spaarke's, and only a
+        // stored (tid, oid) link may map such a principal (WorkforcePrincipalResolver.ResolveHomeAsync). Today only the
+        // ExternalCollaboration policy names the WorkforceHome scheme, so the default-policy routes (MembershipEndpoints,
+        // the communication routes) answer such a token 401 before any handler runs. This refusal keeps the resolver
+        // itself from ever being the hole if one of its consumers is reached on that plane. The test is the one
+        // plane-selection uses: the authenticating scheme, never iss.
+        if (WorkforcePrincipalResolver.IsWorkforceHomePrincipal(caller))
+        {
+            _logger.LogInformation(
+                "CallerSystemUserResolver: caller authenticated by the WorkforceHome scheme (a home-directory token) — " +
+                "never resolved to a systemuser by oid (ADR-028 A9).");
+            return CallerSystemUserResolution.Unresolved(WorkforceHomePlaneReason);
         }
 
         // Reuse the SAME oid-claim extraction chain as the sibling contact resolver (ADR-028).

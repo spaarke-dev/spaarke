@@ -240,7 +240,7 @@ public static partial class ProblemDetailsHelper
         }
 
         return Results.Problem(
-            title: "Record owner unresolved",
+            title: RecordOwnerRefusedTitle(refusalCode),
             // fm task 056: the private-message write guard's read fault is retryable too.
             statusCode: string.Equals(refusalCode, Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable,
                 StringComparison.Ordinal)
@@ -251,6 +251,18 @@ public static partial class ProblemDetailsHelper
             detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
             extensions: extensions);
     }
+
+    /// <summary>
+    /// The title of a <see cref="RecordOwnerRefused(string?, string?, string, string?)"/> answer. The two private-message
+    /// codes (fm task 056) are not about an owner, so they carry their own titles; every other code keeps
+    /// "Record owner unresolved" (DI-038, #3023). Clients branch on <c>reasonCode</c>, never on the title.
+    /// </summary>
+    internal static string RecordOwnerRefusedTitle(string? refusalCode) => refusalCode switch
+    {
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.PrivateMessageNotFileable => "Private message cannot be filed",
+        Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable => "Private message check unavailable",
+        _ => "Record owner unresolved",
+    };
 
     /// <summary>
     /// The ONE 409 for a document delete refused because other documents still name the document as their

@@ -23,7 +23,7 @@ import {
 } from '@spaarke/ui-components';
 import { authenticatedFetch } from './services/authInit';
 import { getBffBaseUrl } from './config/runtimeConfig';
-import { getUserId } from './services/xrmProvider';
+import { getUserId } from '@spaarke/ui-components';
 
 const useStyles = makeStyles({
   root: {

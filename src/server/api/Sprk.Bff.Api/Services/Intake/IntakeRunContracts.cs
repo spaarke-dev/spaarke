@@ -38,6 +38,14 @@ public static class IntakeRequestStages
     public const int AwaitingApproval = 100000003;
     public const int Returned = 100000004;
     public const int Closed = 100000005;
+
+    /// <summary>
+    /// THE set of stages a claim is possible in: Awaiting approval (the approval's claim) and Needs triage (the triage's claim). These are the
+    /// two stages <see cref="IntakeApprovalService"/>'s claim chain accepts (its approval and triage state checks); any other stage refuses a
+    /// claim as wrong state. The claim describer keys "this item needs a claim" on it (issue #3449), so a screen never offers or holds on a
+    /// claim the claim write would refuse.
+    /// </summary>
+    public static bool IsClaimable(int? stage) => stage is AwaitingApproval or NeedsTriage;
 }
 
 /// <summary><c>sprk_servicerequest.sprk_intakechannel</c> option values (notes/decisions.md 2026-11-27).</summary>

@@ -33,7 +33,10 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
             _analysisServiceMock.Object,
             _idempotencyServiceMock.Object,
             _telemetryMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
     }
 
     #region Helper Methods

@@ -3,4 +3,5 @@ export * from './authBootstrap';
 export * from './usePcfAuthBootstrap';
 export * from './hostContext';
 export * from './manifestSettings';
+export * from './PcfShellFrame';
 export * from './timelineShellStyles';

@@ -43,6 +43,7 @@ import type { IFamilySelection } from './recordFamilyService';
 import type { RecordFamilyAction } from './RecordFamilyModal';
 import {
   buildPushRequest,
+  emailDocumentLinkSkipText,
   groupRowsByTable,
   isNoFilingEdgeRefusal,
   isNoProfileRefusal,
@@ -51,6 +52,7 @@ import {
   pushErrorText,
   pushFieldMappings,
   sourceRuleSkipText,
+  type IEmailDocumentLinkSkip,
   type IPushError,
   type IPushPreviewChange,
   type IPushSource,
@@ -112,6 +114,11 @@ interface IReview {
    * listed once (case-insensitive, the first spelling kept). Carried through the apply like `skippedRuleCount`.
    */
   oneTimeRuleColumns: string[];
+  /**
+   * DI-060: the children whose email-document link column a rule was skipped for, over the tables, each child and column once.
+   * Rendered by {@link emailDocumentLinkSkipText} from these structured entries, never from the server's warnings.
+   */
+  emailDocumentLinkSkips: IEmailDocumentLinkSkip[];
   /**
    * Task 022 fix round 4 (the mapping-source rule): records the preview returned with a source-rule code. Their values are not
    * listed and the apply does not write them.
@@ -219,6 +226,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           noProfileTables: [],
           skippedRuleCount: 0,
           oneTimeRuleColumns: [],
+          emailDocumentLinkSkips: [],
           sourceRuleSkips: [],
         };
         for (const { table, ids } of groupRowsByTable(rows)) {
@@ -253,6 +261,12 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
               review.oneTimeRuleColumns.push(column);
             }
           }
+          for (const skip of response.emailDocumentLinkSkips) {
+            const same = (s: IEmailDocumentLinkSkip) =>
+              s.recordId.toLowerCase() === skip.recordId.toLowerCase() &&
+              s.column.toLowerCase() === skip.column.toLowerCase();
+            if (!review.emailDocumentLinkSkips.some(same)) review.emailDocumentLinkSkips.push(skip);
+          }
           review.sourceRuleSkips.push(...response.errors.filter(isSourceRuleSkip));
         }
         if (!run.cancelled) setPhase({ kind: 'review', ...review });
@@ -277,6 +291,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
       noProfileTables: phase.noProfileTables,
       skippedRuleCount: phase.skippedRuleCount,
       oneTimeRuleColumns: phase.oneTimeRuleColumns,
+      emailDocumentLinkSkips: phase.emailDocumentLinkSkips,
       sourceRuleSkips: phase.sourceRuleSkips,
     };
     setPhase({ kind: 'applying', ...review });
@@ -415,6 +430,11 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
             {phase.oneTimeRuleColumns.length > 0 && (
               <Text className={styles.muted}>{oneTimeRulesText(phase.oneTimeRuleColumns)}</Text>
             )}
+            {emailDocumentLinkSkipText(phase.emailDocumentLinkSkips).map(line => (
+              <Text key={line} className={styles.muted}>
+                {line}
+              </Text>
+            ))}
             {sourceRuleSkipText(phase.sourceRuleSkips).map(line => (
               <MessageBar key={line} intent="warning">
                 <MessageBarBody>{line}</MessageBarBody>

@@ -25,6 +25,7 @@ HOST_PATHS = re.compile(r"~/\.claude|\.claude/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}[
 PRACTICE_PREFIXES = {"nda", "lh", "msa", "svc", "lic", "dpa", "intake", "invoice", "cre", "employment", "patent"}
 FILE_EXT = r"docx|docm|dotx|md|json|ya?ml|pdf|html?|txt|py|zip|xlsx?|csv|pptx|png|jpe?g|eml|msg|rtf"
 REF_RE = re.compile(r"(?<![\w/-])((?:scripts|references|assets)/[A-Za-z0-9_.\-/]+[A-Za-z0-9_])")
+PATTERN_TAIL_RE = re.compile(r"[-._/][<*{]")  # REF_RE stopped at a placeholder: 'references/baseline-<side>.md'
 CMD_RE = re.compile(r"python\s+scripts/([A-Za-z0-9_]+\.py)([^\n`]*)")
 TEXT_EXT = {".md", ".py", ".json", ".html", ".txt", ".yaml", ".yml"}
 
@@ -55,8 +56,72 @@ def _files(root):
             yield os.path.join(dp, f), False
 
 
-def lint_skill(folder, topic_ids):
-    """Return a list of (rule, message) for one assembled skill folder."""
+VERSION_TOKEN = "{{version}}"  # in a skill's source text: the build writes the accelerator's version there
+ENGINE_VERSION_RE = re.compile(r'^VERSION = "([^"]*)"', re.M)  # review_visuals.py: shown in dashboard footers
+STAMPED_EXT = {".md", ".html", ".txt"}
+
+
+SELF_VERSION_RE = r"(?<![\w-]){name} v(\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)"  # '<skill> v<x>'
+
+
+def _version_problems(folder, fm, version):
+    """version-stamp: the built skill shows the accelerator's version and no other (one version stamp per release):
+    metadata.version, no unreplaced token, the review_visuals footer, and every '<skill name> v<x>' in its text."""
+    out = []
+    shown = (fm.get("metadata") or {}).get("version") if isinstance(fm.get("metadata"), dict) else None
+    if str(shown) != version:
+        out.append(("version-stamp", f"SKILL.md metadata.version is {shown!r}, the accelerator version is {version!r}"))
+    name = str(fm.get("name") or os.path.basename(os.path.normpath(folder)))
+    self_version = re.compile(SELF_VERSION_RE.format(name=re.escape(name)))
+    for path, is_dir in _files(folder):
+        if is_dir:
+            continue
+        rel = os.path.relpath(path, folder)
+        ext = os.path.splitext(path)[1].lower()
+        if ext in STAMPED_EXT and VERSION_TOKEN in _read(path):
+            out.append(("version-stamp", f"{rel} still holds the unreplaced token {VERSION_TOKEN}"))
+        if ext in STAMPED_EXT:
+            for other in sorted({m.group(1) for m in self_version.finditer(_read(path))} - {version}):
+                out.append(("version-stamp", f"{rel} names the skill as '{name} v{other}', the accelerator version "
+                                             f"is {version!r}"))
+        if os.path.basename(path) == "review_visuals.py":
+            m = ENGINE_VERSION_RE.search(_read(path))
+            if m and m.group(1) != version:
+                out.append(("version-stamp", f"{rel} shows VERSION {m.group(1)!r}, the accelerator version is "
+                                             f"{version!r}"))
+    return out
+
+
+def stamp_version(folder, version):
+    """Write the accelerator's version into an assembled skill: the {{version}} token in its text files, the SKILL.md
+    metadata.version line, and the VERSION constant of a copied review_visuals.py. accelerator.yaml `version` is the
+    only place a version is written by hand."""
+    for path, is_dir in _files(folder):
+        if is_dir:
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        name = os.path.basename(path)
+        if ext not in STAMPED_EXT and name != "review_visuals.py":
+            continue
+        with open(path, encoding="utf-8", newline="") as f:  # newline="": keep the file's line endings
+            text = f.read()
+        new = text.replace(VERSION_TOKEN, version)
+        if name == "review_visuals.py":
+            new = ENGINE_VERSION_RE.sub(lambda m: f'VERSION = "{version}"', new, count=1)
+        elif name == "SKILL.md":
+            m = re.match(r"^(---\r?\n)(.*?)(\r?\n---\r?\n.*)$", new, re.S)
+            if m:
+                head = re.sub(r"(?m)^([ \t]+version:)[ \t]*[^\r\n]*", lambda mm: f"{mm.group(1)} {version}", m.group(2), count=1)
+                new = m.group(1) + head + m.group(3)
+        if new != text:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+
+
+def lint_skill(folder, topic_ids, version=None):
+    """Return a list of (rule, message) for one assembled skill folder.
+
+    version = the accelerator's version: when given, the built skill must show exactly that (rule version-stamp)."""
     out = []
     add = lambda rule, msg: out.append((rule, msg))  # noqa: E731
     skill_md = os.path.join(folder, "SKILL.md")
@@ -128,9 +193,9 @@ def lint_skill(folder, topic_ids):
                 add("host-paths", f"{os.path.relpath(path, folder)} contains a host-specific path "
                                   f"({HOST_PATHS.search(text).group(0)!r})")
             if ext == ".py":
-                continue  # code identifiers like "nda.something" are not topic references
-            if ext == ".md" and os.path.abspath(path) != os.path.abspath(skill_md):
-                md_texts[os.path.relpath(path, folder)] = text
+                continue  # code identifiers like "nda.something" are not topic references; help texts name examples
+            if os.path.abspath(path) != os.path.abspath(skill_md):
+                md_texts[os.path.relpath(path, folder)] = text  # every shipped text is checked for missing references
             for m in topic_pat.finditer(text):
                 if m.group(0) not in topic_ids:
                     add("topic-ids", f"{os.path.relpath(path, folder)} uses unknown topic id {m.group(0)}")
@@ -143,11 +208,17 @@ def lint_skill(folder, topic_ids):
         add("guardrails", "references/guardrails.md missing")
     if "guardrails.md" not in body:
         add("guardrails", "SKILL.md does not point to references/guardrails.md")
-    if "not legal advice" not in (body + desc).lower():
-        add("disclaimer", "SKILL.md has no 'not legal advice' line")
+    # No disclaimer rule: the owner rejected disclaimers in outputs (the user knows they are using an AI tool).
 
+    if version is not None:
+        out.extend(_version_problems(folder, fm, version))
+
+    # every scripts/, references/ or assets/ path named in the skill's text files (SKILL.md and every Markdown, HTML,
+    # text, JSON or YAML file it ships; not the scripts, whose help texts name example paths) must be in the skill; a
+    # pattern such as references/baseline-<side>.md is not a path
     for src, text in md_texts.items():
-        for ref in sorted(set(REF_RE.findall(text))):
+        refs = {m.group(1) for m in REF_RE.finditer(text) if not PATTERN_TAIL_RE.match(text, m.end())}
+        for ref in sorted(refs):
             if "<" in ref or "*" in ref:
                 continue
             if not os.path.exists(os.path.join(folder, ref)):
@@ -211,6 +282,43 @@ def lint_plugin(manifest_path):
     if len(m.get("description", {}).get("full", "")) > 4000:
         out.append(("plugin-manifest", "description.full exceeds 4000 chars"))
     return out
+
+
+# ---------------------------------------------------------------- model-language completeness (release gate)
+RELEASE_STATUS = "release"  # accelerator.yaml status; every other status (mvp-test, release-candidate) only warns
+STATUSES = ("mvp-test", "release-candidate", RELEASE_STATUS)  # the closed set of accelerator.yaml statuses
+
+
+def status_problem(status, label="accelerator.yaml"):
+    """None when status is one of STATUSES, else why the build must stop (a typo must never pass as a non-release)."""
+    if status in STATUSES:
+        return None
+    return f"{label}: status {status!r} is not one of {', '.join(STATUSES)}"
+
+
+def model_language_gaps(parsed):
+    """Topic ids of a parsed playbook (playbook_parse.parse output) with no model language that are not marked
+    'Model language: n/a' on purpose. Catalogue topics the playbook is silent on have none either, so they count."""
+    gaps = [t["id"] for t in parsed["topics"] if not t.get("model_language") and not t.get("model_language_na")]
+    return gaps + list(parsed.get("silent_topics", []))  # silent topics are never among the playbook's topics
+
+
+def model_language_gate(parsed, status, label):
+    """Design rule 5.7-14 needs wording to quote: every non-retired topic has model language or says n/a.
+
+    Returns (level, message): level 'ok' (message None), 'warn' (the build continues) or 'fail'. A playbook of an
+    accelerator whose status is 'release' fails the build; mvp-test and release-candidate print the warning and go on;
+    a status outside STATUSES fails."""
+    bad = status_problem(status, label)
+    if bad:
+        return "fail", bad
+    gaps = model_language_gaps(parsed)
+    if not gaps:
+        return "ok", None
+    total = len(parsed["topics"]) + len(parsed.get("silent_topics", []))
+    msg = (f"{label}: model language missing on {len(gaps)} of {total} topics "
+           f"(write it, or 'Model language: n/a' where none is meant): {', '.join(gaps)}")
+    return ("fail" if status == RELEASE_STATUS else "warn"), msg
 
 
 # ---------------------------------------------------------------- package gates (build_package.py)

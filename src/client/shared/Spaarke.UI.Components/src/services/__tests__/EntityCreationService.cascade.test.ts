@@ -101,10 +101,10 @@ describe('EntityCreationService.indexUploadedFiles', () => {
     const service = new EntityCreationService({} as IWebApiWithCreate, fetchMock, 'https://bff.example.test');
 
     const warnings = await service.indexUploadedFiles(
-      [{ id: '01ITEM', name: 'a.docx', size: 10, driveId: 'b!drive' }],
+      [{ id: '01ITEM', name: 'a.docx', size: 10, driveId: 'b!drive', clientFileId: 'f-a' }],
       'tenant-1',
       { entityType: 'sprk_matter', entityId: 'matter-1', entityName: 'M' },
-      ['doc-1']
+      { 'f-a': 'doc-1' }
     );
 
     expect(warnings).toEqual([]);

@@ -126,7 +126,7 @@ public sealed record BillingSignalMapping(SignalWriteRequest Request, BillingMes
 /// version's, else the type's default. Exception (ontology-r1 re-check F2): when the primary reason has its own message
 /// (<see cref="BillingRuleCatalogue.ReasonTemplate"/>) the headline is its own too (<see cref="BillingRuleCatalogue.ReasonHeadline"/>),
 /// and when the primary reason is flag-only the lane is Decide and the severity Info, not the host rule's.</para>
-/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>SignalEvaluationService</c> builds Ontology requests from a
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the Finance spend signal evaluation service (retired in ebilling-r1 task 197) built Ontology requests from a
 /// predicate hit, not a billing finding. Extension: no; a billing finding's subject is a line index and its message needs the D-112
 /// withheld variant. Cost of doing nothing: 049 has no tested way to turn a finding into a write the writer accepts.</para>
 /// </remarks>
