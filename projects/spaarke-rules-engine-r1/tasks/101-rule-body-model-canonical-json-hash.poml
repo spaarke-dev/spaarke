@@ -4,7 +4,7 @@
     <title>Rule-body model, canonical JSON and content hash</title>
     <phase>1 Core and US content</phase>
     <gate>startable after 001 and 100</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (model, canonical serializer, hash) with more than 5 steps; modifies code files.</rigor-reason>
     <model-tier>sonnet</model-tier>
