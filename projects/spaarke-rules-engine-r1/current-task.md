@@ -7,9 +7,9 @@
 | Field | Value |
 |---|---|
 | Activity | `/project-pipeline` Step 5 — executing waves autonomously (owner: "run autonomous as much as you can unless you have an issue or dependency") |
-| Done | Waves 1–2 (reviewed + fixed); Wave 3a 104, 105, 106, 110, 112, 115, 204 (reviewed + fixed); **107** evaluator core (committed, carries wave 3a review fixes 1/2 + coverage diagnostic + diagnostics-only tier + OQ-104-1 working decision). Rules tests 1755, RulesPurity 13/13, BFF build 0/0 at last gate |
-| Running | **005** migration spike 8–10 (opus high; owner accepted MS-01..MS-24). Its files: `src/server/tools/Spaarke.Rules.Migration/**`, `content/docketing/drafts/**`, `content/docketing/migration/**`, `notes/migration-spike.md`, migration tests |
-| Next action | (1) List startable tasks with the POML deps query (below); start 108 (Watch/FieldDerivation/Notice + switch golden runner to production calendars + fix synthetic example RV033), 109 (cycle; uses IP 1.3.0 renewal.* and LAPSE_INSTRUCTED rule), 111 (deep analysis, deps 105/107) as slots allow (cap 4, avoid same-file overlap). (2) On 005 done: commit, then 203. (3) After this wave (107/108/109/111/005): BFF build + full ArchTests, ONE adversarial review (base = commit before 107: `git log --grep "task 110 structural" -1`), fix, push, checkpoint |
+| Done | Waves 1–2, Wave 3a (reviewed + fixed); 107 (7a2b1fdf98), 108 (b21965f9fc), 005 (ab8a4c2976), 111 (803b91253d) — wave 3b NOT yet reviewed |
+| Running | **109** cycle schedule (opus high; got hand-offs from 108/111/005 by message), **203** migration all jurisdictions (opus high), **200** content layout + Rules CLI (sonnet high), **400** fact resolver, first BFF task (sonnet high). None of 200/203/400 edits Spaarke.sln: main session adds Migration, Migration.Tests, Cli, Cli.Tests projects after |
+| Next action | Commit each as it reports (PATH must include `C:\code_files\spaarke\node_modules\.bin` or the prettier pre-commit hook fails and leaves a stale index). After 109: BFF build + full ArchTests, ONE adversarial review of wave 3b (base 9d7016d7d5^ i.e. before 107 = `git log --grep "task 110 structural" -1`; 108 skipped its own review), fix, push, checkpoint. Then Spaarke.sln edits |
 | Blocked (owner) | 302/303 (U-06 HOLD), 305 (#3933 HOLD), 006 (U-10 Excel report), 015 (push OK + onboarding 002) |
 | Dispatch rules | Agents run `task-execute` here; never commit / never edit TASK-INDEX or current-task / never `.claude/`. Main session: read report, `git status`, commit task files BY PATH, mark ✅ in TASK-INDEX + POML `<status>completed</status>`, `scripts/check-task-status-drift.ps1 -Project spaarke-rules-engine-r1`, fold hand-offs as `<constraint source="task NNN">` after `<constraints>` (XML-escape text: `[Security.SecurityElement]::Escape`), `scripts/Validate-TaskPoml.ps1`, push |
 
@@ -17,7 +17,7 @@ Startable-tasks query (PowerShell, from `projects/spaarke-rules-engine-r1/tasks`
 
 ## Uncommitted right now
 
-- Task 005 agent work only (see Running).
+- Running agents' work only (109, 200, 203, 400).
 
 ## Coordination state
 
