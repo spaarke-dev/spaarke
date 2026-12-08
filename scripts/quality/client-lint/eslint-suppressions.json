@@ -2099,11 +2099,6 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/LegalWorkspace/src/contexts/FeedTodoSyncContext.tsx": {
     "no-restricted-syntax": {
       "count": 1
@@ -2585,11 +2580,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/solutions/SpaarkeAi/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {

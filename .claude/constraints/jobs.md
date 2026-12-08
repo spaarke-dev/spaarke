@@ -36,6 +36,7 @@ Load when:
 - ✅ **MUST** use deterministic IdempotencyKey patterns
 - ✅ **MUST** set Service Bus `MessageId` = `IdempotencyKey` — but it de-duplicates only where the queue has duplicate detection enabled, a create-time property that is **off** on the BFF queues (ADR-004 A1 §5). Receive-side idempotency is what protects you
 - ✅ **MUST** SHA-256 hash IdempotencyKey values exceeding 128 characters (Service Bus MessageId limit)
+- ✅ **MUST** get every BFF Service Bus sender from `ServiceBusSenderCache.Get(entityName)` and never dispose it: one shared sender (AMQP link) per queue or topic. A new sender per send costs ~300 ms (dev). Enforced by: `ServiceBusSenderGuardTests` (only the cache calls `.CreateSender(`)
 - ✅ **MUST** propagate CorrelationId from original request
 - ✅ **MUST** emit JobOutcome events (Completed, Failed, Poisoned)
 - ✅ **MUST** follow ADR-052 §7 for multi-step orchestration (Durable Task in its own host, or a hand-rolled state machine with a written reason)

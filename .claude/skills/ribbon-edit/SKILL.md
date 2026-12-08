@@ -68,7 +68,7 @@ For icons to display correctly in the modern command bar:
 **Example:**
 ```xml
 <FlyoutAnchor
-    Alt="$LocLabels:sprk.ThemeMenu.Alt"
+    Alt="$LocLabels:sprk.ThemeSwitch.{table}.Flyout.Label"
     Image16by16="$webresource:sprk_ThemeMenu16.svg"
     Image32by32="$webresource:sprk_ThemeMenu32.svg"
     ModernImage="$webresource:sprk_ThemeMenu32.svg"
@@ -235,7 +235,7 @@ Remove-Item -Path "infrastructure\dataverse\ribbon\temp" -Recurse -Force
 ### Ribbon Element IDs
 
 Use publisher prefix and descriptive names:
-- `{prefix}.{Feature}.{ElementType}` - e.g., `sprk.ThemeMenu.FlyoutAnchor`
+- `{prefix}.{Feature}.{ElementType}` - e.g., `sprk.ThemeSwitch.{table}.Grid.Flyout` (generated per table by `infrastructure/dataverse/ribbon/ThemeSwitch/`)
 
 ### CustomAction Locations
 

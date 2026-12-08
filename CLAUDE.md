@@ -147,7 +147,7 @@ Full reference: `docs/procedures/testing-and-code-quality.md`.
 | BFF API | `src/server/api/Sprk.Bff.Api/Program.cs` |
 | PCF controls | `src/client/pcf/{Control}/control/index.ts` |
 | Code pages | `src/solutions/{Page}/src/main.tsx` |
-| Dataverse write path (no plugins) | `src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs` |
+| Dataverse write path (no plugins) | `src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs` (create pipeline: mapping, owner, stamp; tables in `RecordTableRules.cs`) |
 | AI pipeline | `src/server/api/Sprk.Bff.Api/Services/Ai/AnalysisOrchestrationService.cs` |
 | Shared UI | `src/client/shared/Spaarke.UI.Components/src/index.ts` |
 | Auth | `src/server/api/Sprk.Bff.Api/Infrastructure/Graph/GraphClientFactory.cs` |
@@ -206,7 +206,7 @@ When about to do the thing on the left, read the document on the right first. �
 | Provision or deploy a customer environment | `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`, `/provision-environment`, and §9's Key Vault rule |
 | Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant | `.claude/constraints/copilot-tenant.md` (rules R1–R8). 🔒 Register row before upload; the owner makes every admin-portal change |
 | Create a new code page, or add the Navigator side pane to an entity | `docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md`. Registering the Navigator (`ensureNavigatorSidePane()`) is a standard code-page build step |
-| Touch field mapping or set-regarding | `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md` |
+| Touch field mapping or set-regarding | `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`; makers: `docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md`. 🔒 Mapping runs only on the server, fill-only; no client `createRecord` of a registry table (`noClientRegistryCreate.test.ts`) |
 | Build or configure a data grid | `docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md` |
 | Touch Calendar components | `src/client/shared/Spaarke.Events.Components/README.md`. 🔒 Keep `src/solutions/CalendarSidePane/` working (unused now, may return) |
 | Change chat attachment limits | `docs/standards/CHAT-ATTACHMENT-POLICY.md` |

@@ -2017,7 +2017,7 @@ internal sealed record NdaEditPlan(
     IReadOnlyList<NdaNote>? Notes = null,
     IReadOnlyList<NdaPrecheckContent>? PrecheckContent = null)
 {
-    /// <summary>The stamp written on the run and every output (NFR-09), e.g. "Spaarke NDA – Mutual v1.2".</summary>
+    /// <summary>The stamp written on the run and every output (NFR-09), e.g. "Spaarke NDA – Mutual v1.3".</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string Stamp => $"{StandardName} v{StandardVersion}";
 }

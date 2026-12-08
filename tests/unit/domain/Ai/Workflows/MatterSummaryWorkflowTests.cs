@@ -422,6 +422,69 @@ public sealed class MatterSummaryWorkflowTests
         BuildFinance(null).Available.Should().BeFalse();
     }
 
+    // ebilling-r1 task 198 (owner decision 2026-12-07, EB-D-275): a matter with a budget and no counted invoice now has a summary with spend
+    // 0. The narrator gets it as an available section with the zero spend and the budget, and no velocity (null is omitted), so it is
+    // narrated as "nothing spent against the budget", not as missing finance.
+    [Fact]
+    public void BuildFinance_ZeroSpendBudgetOnlySummary_IsAvailableWithZeroSpendAndNoVelocity()
+    {
+        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 0m, Budget = 5000m, BudgetVariance = 5000m, VelocityPct = null });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        finance.Available.Should().BeTrue();
+        json.GetProperty("available").GetBoolean().Should().BeTrue();
+        json.GetProperty("currentSpend").GetDecimal().Should().Be(0m, "a zero spend is a figure, not an absent one");
+        json.GetProperty("budget").GetDecimal().Should().Be(5000m);
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(5000m);
+        json.TryGetProperty("velocityPct", out _).Should().BeFalse("no velocity without prior-month spend; the null is omitted");
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alert list is read yet (EB-D-277); none is passed");
+    }
+
+    // ebilling-r1 task 198 round 4: the summary's velocity is month to date, and the narrator's prompt does not explain it, so the facts carry
+    // velocityBasis beside velocityPct, exactly when velocityPct is present. Before, the operand had a bare velocityPct.
+    [Theory]
+    [InlineData("-100", true)]
+    [InlineData("12.5", true)]
+    [InlineData(null, false)]
+    public void BuildFinance_VelocityBasis_TravelsExactlyWithVelocity(string? velocity, bool present)
+    {
+        var finance = BuildFinance(new FinanceSummaryDto
+        {
+            CurrentSpend = 100m,
+            Budget = 1000m,
+            BudgetVariance = 900m,
+            VelocityPct = velocity is null ? null : decimal.Parse(velocity, System.Globalization.CultureInfo.InvariantCulture),
+        });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        json.TryGetProperty("velocityPct", out _).Should().Be(present);
+        json.TryGetProperty("velocityBasis", out var basis).Should().Be(present, "the basis travels with the figure and only with it");
+        if (present)
+        {
+            basis.GetString().Should().Be("this month so far compared with all of last month; low early in a month");
+        }
+    }
+
+    // EB-D-277 (owner, 2026-12-07): spend and budget alerts are not available in the summary yet (task 201 adds the read). An empty signal
+    // list is passed as nothing, so the narrator cannot report an over-budget matter as having "no alerts". Before, the operand carried
+    // "activeSignals": [].
+    [Fact]
+    public void BuildFinance_OverBudgetWithNoSignals_PassesNoAlertListToTheNarrator()
+    {
+        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 1500m, Budget = 1000m, BudgetVariance = -500m, ActiveSignals = [] });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        finance.ActiveSignals.Should().BeNull();
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are not known here");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static List<string> SumChatV1Errors(JsonElement output)

@@ -364,7 +364,7 @@ public static class FinanceBaseValues
     /// The COUNTED invoices of <paramref name="parentIds"/> (task 165b-4, EB-D-208; ontology-r1 option (b)): the parents' invoices whose status is
     /// one of <see cref="CountedInvoiceStatuses"/> AND that have their approve Decision Record (<see cref="InvoiceApproveRecord"/>: writer-created,
     /// under the approval's own key). Every spend reader sums or buckets these rows (<see cref="ReadAsync"/>, <see cref="FinanceRollupService"/>,
-    /// the finance tool), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
+    /// the finance tool, and since task 198 <see cref="FinanceSummaryService"/>), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
     /// <paramref name="extraColumns"/>.
     /// </summary>
     /// <remarks>

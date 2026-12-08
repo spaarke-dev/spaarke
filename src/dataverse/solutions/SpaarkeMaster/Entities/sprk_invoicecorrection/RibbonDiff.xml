@@ -1,18 +1,125 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_invoicecorrection.Button.Hide" Location="AccessChecker.OpenDialog.sprk_invoicecorrection.Button" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_invoicecorrection.AddToQueue.Hide" Location="Mscrm.Form.sprk_invoicecorrection.AddToQueue" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_invoicecorrection.Assign.Hide" Location="Mscrm.Form.sprk_invoicecorrection.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_invoicecorrection.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_invoicecorrection.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_invoicecorrection.SendSelected.Hide" Location="Mscrm.Form.sprk_invoicecorrection.SendSelected" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_invoicecorrection.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_invoicecorrection.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_invoicecorrection.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_invoicecorrection.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_invoicecorrection.Send.Hide" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.Send" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_invoicecorrection.Assign.Hide" Location="Mscrm.SubGrid.sprk_invoicecorrection.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_invoicecorrection.Charts.Hide" Location="Mscrm.SubGrid.sprk_invoicecorrection.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_invoicecorrection.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_invoicecorrection.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_invoicecorrection.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_invoicecorrection.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.CustomAction" Location="Mscrm.Form.sprk_invoicecorrection.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_invoicecorrection.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Light" Command="sprk.ThemeSwitch.sprk_invoicecorrection.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_invoicecorrection.Form.Dark" Command="sprk.ThemeSwitch.sprk_invoicecorrection.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_invoicecorrection.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_invoicecorrection.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Light" Command="sprk.ThemeSwitch.sprk_invoicecorrection.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_invoicecorrection.Grid.Dark" Command="sprk.ThemeSwitch.sprk_invoicecorrection.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_invoicecorrection.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_invoicecorrection.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_invoicecorrection.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_invoicecorrection.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_invoicecorrection.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_invoicecorrection.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_invoicecorrection.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

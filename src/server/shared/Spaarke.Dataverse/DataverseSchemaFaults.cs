@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Sprk.Bff.Api.Infrastructure.Dataverse;
+namespace Spaarke.Dataverse;
 
 /// <summary>
 /// Classifiers for the Dataverse faults that mean "this environment's schema has no such column / table" (extracted from
@@ -14,9 +14,10 @@ public static class DataverseSchemaFaults
     /// (<see cref="Microsoft.Xrm.Sdk.OrganizationServiceFault.ErrorCode"/>): the table has no such attribute. Locale-independent.</summary>
     public const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
 
-    /// <summary>The attribute Dataverse's English fault names: <c>... with Name = 'x'</c> or <c>Could not find a property named 'x'</c>.</summary>
+    /// <summary>The attribute Dataverse's English fault names: <c>... with Name = 'x'</c>, <c>Could not find a property named 'x'</c>
+    /// or <c>An undeclared property 'x'</c>.</summary>
     private static readonly Regex NamedAttribute = new(
-        @"(?:with Name = |property named )'(?<name>[^']+)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"(?:with Name = |property named |undeclared property )'(?<name>[^']+)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse saying <paramref name="column"/> does not exist on the table.
@@ -59,6 +60,14 @@ public static class DataverseSchemaFaults
                 || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("Invalid property", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("does not exist on type", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // A Web API write that binds a lookup through a navigation property the table does not declare
+            // ("An undeclared property 'x' which only has property annotations in the payload ..."; Microsoft Learn,
+            // "Troubleshoot Dataverse Web API client errors": an invalid navigation property name).
+            if (message.Contains("An undeclared property", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

@@ -57,6 +57,15 @@ internal sealed class FindRecordsTool : McpToolDefinition
 
     internal const string RecordTypesArgument = "recordTypes";
 
+    /// <summary>
+    /// The error when the shared method withheld every row because record access could not be checked (GitHub #3701): 503, the REST
+    /// warning code as the reason code, as the document search tool does. Retrying later can succeed.
+    /// </summary>
+    internal static readonly McpToolError AccessCheckUnavailable = new(
+        SearchWarningCode.AccessCheckUnavailable,
+        "Spaarke could not check which records you can open, so no results are shown. This does not mean nothing matched. Try again in a moment.",
+        StatusCodes.Status503ServiceUnavailable);
+
     /// <summary>The names a user gives the record types, and the route's type each stands for. The order is the default order.</summary>
     internal static readonly IReadOnlyDictionary<string, string> RecordTypeNames =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -195,6 +204,17 @@ internal sealed class FindRecordsTool : McpToolDefinition
             return DocumentToolSupport.Failure(SearchToolSupport.ErrorOf(access), http);
         }
 
+        // GitHub #3701, as #3496 does for documents: an empty page while some record check did not run says so as an error, so the model
+        // never reports "no records matched" for a search whose access check did not run.
+        if (response.Results.Count == 0
+            && response.Metadata.Warnings?.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable) == true)
+        {
+            logger.LogWarning(
+                "MCP tool {ToolName}: results withheld, record access could not be checked. CorrelationId={CorrelationId}",
+                ToolName, http?.TraceIdentifier);
+            return DocumentToolSupport.Failure(AccessCheckUnavailable, http);
+        }
+
         return ResultOf(response, limit, offset, DecisionsTextSummary.ConsoleBaseUrl(environmentUrl));
     }
 
@@ -257,7 +277,10 @@ internal sealed class FindRecordsTool : McpToolDefinition
         // The only paging facts: "the page came back full" (hasMore) and the offset the text advises (nextOffset). No totalCount and no
         // remainder (D-022-counts). hasMore = false is NOT "the end of the list": rows are authorized after the index ranks them.
         var page = SearchToolSupport.DescribePage(
-            "record", "No records you can open matched that search.", string.Empty,
+            "record", "No records you can open matched that search.",
+            response.Metadata.Warnings?.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable) == true
+                ? " Some records could not be checked, so the results may be incomplete."
+                : string.Empty,
             response.Results.Count, kept.Count, truncated, limit, offset, offsetContinues: true);
 
         var text = new System.Text.StringBuilder()
