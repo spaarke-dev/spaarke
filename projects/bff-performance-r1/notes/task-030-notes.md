@@ -87,3 +87,4 @@ POML status only (current-task.md and TASK-INDEX.md belong to the coordinating s
 - TASK-INDEX.md step 8 not done here: the coordinating session owns TASK-INDEX.md in this parallel run.
 - Reviews: self code-review and adr-check (ADR-004, ADR-008, ADR-010, ADR-013 path C, ADR-052) done in-session; the
   independent adversarial review is pending for the coordinator.
+- Publish size (Release, framework-dependent, zipped Optimal, fresh short-path worktrees): master d2b48b089e 42.21 MB, this commit b61ecc27e6 42.12 MB, delta -0.09 MB (-97,915 bytes). The branch base is work/bff-performance-r1, so the figure is branch-vs-master; this task adds no package.
