@@ -146,6 +146,29 @@ Not in this run:
 | T3 | Email outside counsel about the MCP-R2-049-TEST matter and ask for their budget estimate. | compose_email | | | run C: Outlook draft. Don't send |
 | T4 | Prepare an email regarding matter MCP-R2-049-TEST to the team confirming next steps. | compose_email | | | run C: Outlook draft. Don't send |
 
+## Run D results, 2026-12-08 (in progress)
+
+The owner said "Yes, start A5". mcp-r2 runs the prompts in the browser pane; the results are observed, not filled in.
+- **Account:** the owner's own (the pane is signed in as the owner). The test user would need its password, which mcp-r2 cannot enter. This is a deviation from setup step 1.
+- **Dataverse:** the Microsoft Dataverse source was switched off in each new chat through "+ → Change data sources". The switch applies per chat. Rows where the switch did not take were discarded and re-run.
+- **Environment:** Copilot Chat (not Cowork); dev BFF candidate 66 `5e9f2c610c`; start 05:24Z.
+- **Confirming tool names:** every request is now recorded (sampler fix #3830), so App Insights confirms the tool names by time.
+- **Consent prompts:** a consent prompt naming the expected tool is counted as a pick. "Allow once" was not pressed, as in run C.
+
+| # | UTC | Seen in Copilot | Widget | Tool (App Insights) |
+|---|---|---|---|---|
+| B1 | 05:25 | Copilot's own M365 briefing; no Spaarke content | – | to confirm |
+| B2 | 05:29 | Spaarke portfolio and decisions figures (59 matters, 32 decisions). A first attempt at 05:27 had Dataverse on and the `summarize-legal-matters` skill: discarded | – | to confirm |
+| B3 | 05:30 | M365 "due & overdue" brief; no Spaarke content | – | to confirm |
+| B4 | 05:32 | "Content from Spaarke MCP: Spaarke daily briefing" | Y | get_briefing |
+| C3 | 05:34 | Spaarke portfolio: 0 of 59 over budget | – | to confirm |
+| H1 | 05:35 | Asked where to deliver; answered "In chat"; then a summary | – | to confirm |
+| H2 | 05:36 | Consent prompt: spaarke_get_matter_summary | – | pick (consent) |
+| H3 | 05:39 | Consent prompt: spaarke_get_matter_summary. A first attempt at 05:37 had Dataverse on and went to search: discarded | – | pick (consent) |
+| H4 | 05:40 | "Content from Spaarke MCP: Spaarke search results" | Y | search_documents (to confirm) |
+
+Next: H5–H8, I2, I8, J1–J8, P/Q, R/S, T1–T4.
+
 ## When you're done
 
 Tell mcp-r2 in the session and paste the filled tables. A plain "run D done" also works: mcp-r2 then checks the tool calls in App Insights, but that misses some calls (run C finding F4), so the tables are better. mcp-r2 then scores each tool (target: at least 80% picked), compares it with run C, and fixes any remaining miss in the tool's description only.

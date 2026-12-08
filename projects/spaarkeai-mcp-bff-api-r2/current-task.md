@@ -11,8 +11,19 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-Next:
-1. A4 (043 E2E checklist in Chat and Cowork, both themes) and A5 (041 run D, re-run the misses from run C): both are unblocked now that the owner is signed in.
+## IN FLIGHT: task 041 run D (A5; owner "Yes, start A5", 2026-12-08)
+- STANDARD rigor. mcp-r2 runs the 59 prompts in the browser pane on the owner's account, in Copilot Chat, with Dataverse switched off in each chat. Results so far: `notes/routing-eval-D.md` "Run D results" (B1–B4, C3, H1–H4 done, 05:24–05:40Z).
+- **Method per row** (JS in a browser_batch):
+  1. Navigate to copilot.cloud.microsoft.
+  2. Open "+ → Change data sources" and click Microsoft Dataverse until it reads off (it takes 2 clicks).
+  3. Press Escape, focus `[role=textbox]`, type the prompt, press Return, wait 30 s.
+  4. Read the last "Copilot said:" text, the iframe titles, and any "Content from …" or "wants to use …" lines.
+- Consent prompts count as picks; do not press Allow.
+- **Next action:** run H5–H8, then I2, I8, J1–J8, P1–Q8 (↳ rows in the same chat), R1–S8 (writes on MCP-R2-049-TEST only) and T1–T4 (never Send).
+- **Then:** query App Insights for MCP tool calls from 05:24Z (traces "MCP tool …"), fill the Tool column, score per tool and compare with run C in `notes/routing-eval-summary.md`. Fix any remaining miss in descriptions only.
+
+Next (after A5):
+1. A4 (043 E2E in Chat and Cowork, both themes).
 2. Optional: the owner runs one Console playbook by hand (Summarize a document with a file).
 - **2026-12-08, consolidation-r1 tasks 030/031/061/062 (c5f93135ec on its branch):** agreed in principle, conditions sent.
   - Names: `sprk_triggersource` (choice: Person/Schedule/Intake/AppOnly/System; a missing value reads as Person) and `sprk_onbehalfofuser` (lookup to systemuser).
