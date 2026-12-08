@@ -211,6 +211,9 @@ internal sealed class RecordFamilyReader
             ["sprk_eventlog"] = "sprk_eventlogname",
             ["sprk_externalidentifier"] = "sprk_name",
             ["sprk_fileversion"] = "sprk_versionnumber",
+            // spaarke-data-onboarding-r1 task 036a: an import batch's own family (RecordFamilyEdges). sprk_importbatch is not yet in the
+            // solution source: its primary name is sprk_name per scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (task 011).
+            ["sprk_importbatch"] = "sprk_name",
             ["sprk_invoiceapproval"] = "sprk_name",
             ["sprk_invoicecorrection"] = "sprk_name",
             ["sprk_invoicesubmission"] = "sprk_name",
@@ -218,6 +221,7 @@ internal sealed class RecordFamilyReader
             ["sprk_memo"] = "sprk_name",
             ["sprk_policy"] = "sprk_name",
             [PolicyVersionTable] = "sprk_name",
+            ["sprk_processingjob"] = "sprk_name",
             ["sprk_signal"] = "sprk_name",
             ["sprk_spendsignal"] = "sprk_name",
             ["sprk_spendsnapshot"] = "sprk_name",

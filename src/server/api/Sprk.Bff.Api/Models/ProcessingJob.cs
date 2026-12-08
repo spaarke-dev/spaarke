@@ -136,7 +136,14 @@ public enum ProcessingJobType
     /// One intake pipeline run (spaarke-intake-pipeline-r1 FR-06): the run record of a <c>sprk_servicerequest</c>.
     /// Not an Office job: the Office job-status reads never return it (FR-06b, <c>OfficeJobStatusService.IsIntakeRun</c>).
     /// </summary>
-    IntakeRun = 7
+    IntakeRun = 7,
+
+    /// <summary>
+    /// One stage run of an onboarding batch (spaarke-data-onboarding-r1 task 036, spec FR-02): a <c>sprk_processingjob</c> row
+    /// linked to its batch by <c>sprk_importbatch</c>. Not an Office job. The value is created by task 011's schema script;
+    /// <c>ImportBatchStageRuns.JobType</c> in <c>Spaarke.Dataverse</c> carries the same number.
+    /// </summary>
+    OnboardingStage = 8
 }
 
 /// <summary>

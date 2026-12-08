@@ -14,13 +14,15 @@
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:ScriptPath = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingBatchSchema.ps1'
 
-function Invoke-AgainstFake([string]$Scenario) {
+function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup) {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1'
-    $raw = (& pwsh -NoProfile -File $fixture -ScriptPath $script:ScriptPath -Scenario $Scenario 2>&1 | Out-String)
+    $extra = @(if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' })
+    $raw = (& pwsh -NoProfile -File $fixture -ScriptPath $script:ScriptPath -Scenario $Scenario @extra 2>&1 | Out-String)
     $text = [regex]::Replace($raw, "\x1b\[[0-9;]*m", '')
     $exit = [regex]::Match($text, 'RUNNER-EXIT: (-?\d+)').Groups[1].Value
     $writes = [regex]::Match($text, 'RUNNER-NONGET: (\d+)').Groups[1].Value
-    return [pscustomobject]@{ Text = $text; Exit = $exit; Writes = $writes }
+    $drReads = [regex]::Match($text, 'RUNNER-DRLOOKUPREADS: (\d+)').Groups[1].Value
+    return [pscustomobject]@{ Text = $text; Exit = $exit; Writes = $writes; DecisionLookupReads = $drReads }
 }
 
 Describe 'the script text' {
@@ -51,5 +53,38 @@ Describe 'the Verify step (LIVE run against the fake Dataverse)' {
         $r.Exit | Should Be '1'
         $r.Text | Should Match 'Verification failed'
         $r.Text | Should Match 'sprk_importbatch\.sprk_failurecode is Memo, expected String'
+    }
+}
+
+# spaarke-data-onboarding-r1 task 036a: section D, the Decision Record subject lookup sprk_regardingimportbatch (behind
+# -IncludeDecisionRecordLookup; Delete and Archive RemoveLink, the rest NoCascade).
+Describe 'section D: the Decision Record subject lookup (-IncludeDecisionRecordLookup)' {
+    It 'is SKIPPED without the switch and reads nothing about the lookup' {
+        $r = Invoke-AgainstFake 'Ok'
+        $r.Exit | Should Be '0'
+        $r.Text | Should Match 'SKIPPED\s+section D is off'
+        $r.DecisionLookupReads | Should Be '0'
+    }
+
+    It 'with the switch, passes Verify on the world as planned (exit 0, nothing written, the lookup read)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordLookup
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'skipped\s+sprk_regardingimportbatch \(exists, Lookup -> sprk_importbatch\)'
+        $r.Text | Should Match 'all columns, options, lookups and field security read back as planned'
+        [int]$r.DecisionLookupReads | Should BeGreaterThan 0
+    }
+
+    It 'with the switch, fails (exit 1) when the lookup''s Archive cascade is not RemoveLink' {
+        $r = Invoke-AgainstFake 'BadDecisionArchive' -IncludeDecisionRecordLookup
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match 'Verification failed'
+        $r.Text | Should Match "sprk_decisionrecord\.sprk_regardingimportbatch cascade Archive is 'NoCascade', expected RemoveLink"
+    }
+
+    It 'declares the *_reginvoice cascade shape in the script text' {
+        $text = Get-Content -LiteralPath $script:ScriptPath -Raw
+        $text | Should Match "Delete = 'RemoveLink'; Archive = 'RemoveLink'"
+        $text | Should Match "-RelSchema 'sprk_decisionrecord_regimportbatch' -Target \`$Batch"
     }
 }

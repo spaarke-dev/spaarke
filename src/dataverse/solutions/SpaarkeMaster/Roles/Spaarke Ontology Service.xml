@@ -16,6 +16,8 @@
     <RolePrivilege name="prvAppendTosprk_DecisionRecord" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Document" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Event" level="Global" />
+    <!-- PLACEHOLDER-DEV-EXPORT: hand-written; replace with the DEV export before any PR to master (ontology D-242) -->
+    <RolePrivilege name="prvAppendTosprk_ImportBatch" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Invoice" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Matter" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Policy" level="Global" />

@@ -485,6 +485,41 @@ public sealed class ExternalVisibilityTests
         (await DecideOne("sprk_decisionrecord", record)).Reason.Should().Be(ExternalVisibilityReason.CorePairUndecided);
     }
 
+    // ── spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): an import batch is a non-secure core, never lineage ──
+
+    /// <summary>A batch approval Decision Record as its writer files it: sprk_regardingimportbatch set, no core. The column is no
+    /// SecureChildLineage lookup (the batch is <c>RecordOwnershipResolver.NonSecureCoreRoots</c>), so the walk reaches no root: the
+    /// record is Undecided and hidden, and the External-team share engine shares it with nobody.</summary>
+    [Fact]
+    public async Task ABatchOnlyDecisionRecord_ReachesNoRoot_AndIsNotVisible()
+    {
+        var record = _world.Add("sprk_decisionrecord");
+        _world.Entity("sprk_decisionrecord", record)["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", Guid.NewGuid());
+
+        var result = await Decide(("sprk_decisionrecord", record));
+        var decision = result.For("sprk_decisionrecord", record);
+
+        decision.Verdict.Should().NotBe(ExternalVisibilityVerdict.Visible);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Undecided);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NoRoot);
+        result.RootsOf("sprk_decisionrecord", record).Should().BeEmpty();
+    }
+
+    /// <summary>Must-not-fire control: a Decision Record that names a batch AND a secure matter still reaches the matter through its
+    /// other lookup (secure-if-any is untouched by the batch).</summary>
+    [Fact]
+    public async Task ADecisionRecordUnderABatchAndASecureMatter_ReachesTheSecureMatter()
+    {
+        var matter = _world.Root(secure: true);
+        var record = _world.Add("sprk_decisionrecord", ("sprk_regardingmatter", matter));
+        _world.Entity("sprk_decisionrecord", record)["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", Guid.NewGuid());
+
+        var result = await Decide(("sprk_decisionrecord", record));
+
+        result.RootsOf("sprk_decisionrecord", record).Should().Equal(("sprk_matter", matter));
+        result.ReachesEffectivelySecureRoot("sprk_decisionrecord", record).Should().BeTrue();
+    }
+
     // ── ebilling (a′) ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]

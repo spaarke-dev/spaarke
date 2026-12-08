@@ -244,6 +244,11 @@ public class RecordOwnerAssignmentCensusTests
             "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
             + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
             + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("OnboardingStageRunCreator.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): CreateRunAsync, the stage run of an onboarding batch (job type 8, "
+            + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
+            + "sprk_importbatch lookup (036a's rule: the configured batch approver team); no method takes an owner id; a refusal throws "
+            + "OnboardingStageRunOwnerRefusedException and creates nothing. Replaces round 1's create in ImportBatchStageRuns.cs."),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -701,6 +706,9 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
             + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
+            + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
@@ -4597,6 +4605,9 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("ProcedureAssignmentService.cs", "RecordRuleCreateAsync", "the calling billing admin (oid) of a record rule"),
         new PersonBearingWriter("ProcedureAssignmentService.cs", "RecordRuleVersionCreateAsync", "the calling billing admin (oid) of a record rule's version"),
         new PersonBearingWriter("StoredFileService.cs", "BuildRow", "the person handed in (creatorPersonId), stamped with RecordCreatorPerson"),
+        // spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): the BFF create of a stage run records the calling person in
+        // sprk_createdbyperson (and sprk_initiatedby); the approval's four-eyes check (task 036c) reads it on every run of the batch.
+        new PersonBearingWriter("OnboardingStageRunCreator.cs", "CreateRunAsync", "the person starting the stage (callingPerson, the systemuser of the caller)"),
     };
 
     /// <summary>
@@ -4649,6 +4660,9 @@ public class RecordOwnerAssignmentCensusTests
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
+        ["ImportBatchStageRuns.cs"] = "the onboarding job's side of a stage run (find the queued run, adopt it, complete it): the job acts for "
+            + "nobody and writes no person column. The run's person is stamped by the BFF's OnboardingStageRunCreator at create "
+            + "(spaarke-data-onboarding-r1 task 036b round 2, uac-r2 2026-12-08)",
     };
 
     private static readonly Regex PersonToken = new(
@@ -4845,6 +4859,9 @@ public class RecordOwnerAssignmentCensusTests
         Assert.Contains(scanned, f => f.Contains("Spaarke.Dataverse", StringComparison.Ordinal));
         Assert.Contains(scanned, f => f.Contains("Sprk.Bff.Api", StringComparison.Ordinal));
         Assert.Contains(scanned, f => f.Contains("Spaarke.Core", StringComparison.Ordinal));
+        // spaarke-data-onboarding-r1 036b review: the onboarding job is under src/server/services, inside the scan root, so a
+        // sprk_processingjob create there is a census row too (OnboardingStageRunCreateBoundaryTests pins that it has none).
+        Assert.Contains(scanned, f => f.Contains("Sprk.Onboarding.Job", StringComparison.Ordinal));
     }
 
     // =============================================================================================

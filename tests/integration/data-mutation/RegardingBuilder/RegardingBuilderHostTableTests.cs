@@ -3,6 +3,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -138,6 +140,98 @@ public class RegardingBuilderHostTableTests
             .ReturnsAsync((Entity?)null);
         catalog.Setup(c => c.QueryRecordTypeRefAsync("sprk_billingevent", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_recordtype_ref", LineTypeRefId) { ["sprk_recorddisplayname"] = "Invoice Line" });
+        // spaarke-data-onboarding-r1 task 036a: no catalog row for the import batch (the untyped pair, D-133).
+        catalog.Setup(c => c.QueryRecordTypeRefAsync("sprk_importbatch", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Entity?)null);
         return new TodoRegardingBuilder(catalog.Object, coreAncestors, NullLogger<TodoRegardingBuilder>.Instance);
     }
+
+    // ── spaarke-data-onboarding-r1 task 036a (ontology-r1 Option B, 2026-12-08): the Decision-Record-only import batch subject ──────
+
+    private static readonly Guid BatchId = Guid.Parse("0036a000-0000-4000-8000-0000000000b1");
+
+    [Fact(DisplayName = "036a: a Decision Record about an import batch is filed under sprk_regardingimportbatch, with the untyped pair")]
+    public async Task DecisionRecordHost_ImportBatchSubject_IsFiledUnderSprkRegardingImportBatch()
+    {
+        var builder = Builder(CoreAncestorResolverFixtures.Inert());
+        var record = new Entity("sprk_decisionrecord");
+
+        // The Decision Record writer's own filing call (DecisionRecordWriter.FileUnderSubjectAsync).
+        await builder.ApplySubjectLookupAndPairAsync(record, "sprk_importbatch", BatchId, "Subject name");
+
+        AssertSubjectAndPair(record, "sprk_importbatch", BatchId, "sprk_regardingimportbatch", typed: false);
+        // The writer's subject check admits it (no refusal before any I/O).
+        DecisionRecordWriter.SubjectOf(Request(new DecisionRecordRef("sprk_importbatch", BatchId)))
+            .Should().Be(new DecisionRecordRef("sprk_importbatch", BatchId));
+    }
+
+    [Theory(DisplayName = "036a: a subject in neither map is still refused decision_subject_unsupported, before any I/O")]
+    [InlineData("sprk_budget")]
+    [InlineData("sprk_processingjob")]
+    [InlineData("sprk_importbatches")]
+    public void DecisionRecordWriter_ASubjectOutsideTheMap_IsStillRefusedSubjectUnsupported(string table)
+    {
+        var act = () => DecisionRecordWriter.SubjectOf(Request(new DecisionRecordRef(table, BatchId)));
+
+        act.Should().Throw<DecisionRecordRefusedException>()
+            .Which.Reason.Should().Be(DecisionRecordRefusalReason.SubjectUnsupported).And.Be("decision_subject_unsupported");
+    }
+
+    [Fact(DisplayName = "036a: a Signal create with an import batch subject is refused by the builder; sprk_signal has no import batch lookup")]
+    public async Task SignalHost_ImportBatchSubject_IsRefused()
+    {
+        var builder = Builder(CoreAncestorResolverFixtures.Inert());
+        var signal = new Entity("sprk_signal");
+
+        var act = async () => await builder.ApplySubjectLookupAndPairAsync(signal, "sprk_importbatch", BatchId, "Subject name");
+
+        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("regardingEntityName");
+        signal.Attributes.Should().BeEmpty("nothing is written on a refused subject");
+    }
+
+    [Fact(DisplayName = "036a: sprk_signal still points at the shared map, so no Signal reader's $select names sprk_regardingimportbatch")]
+    public void SignalReaders_DoNotSelectTheImportBatchColumn()
+    {
+        const string column = "sprk_regardingimportbatch";
+        TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_signal"]
+            .Should().BeSameAs(TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity,
+                "the Signal readers $select every value of the Signal's map: a key without a column on sprk_signal breaks them");
+        TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Values.Should().NotContain(column);
+        SignalWriter.RegardingLookupByEntity.Should().BeSameAs(TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity);
+        TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_decisionrecord"].Should().Contain("sprk_importbatch", column,
+            "the Decision Record's own map carries it");
+
+        // The five Signal readers' column lists (036-BLOCKED.md, ontology-r1): read as built, so a reader that starts reading another
+        // map is caught here too.
+        IEnumerable<string> Read(Type type, string field)
+        {
+            var info = type.GetField(field, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            info.Should().NotBeNull($"{type.Name}.{field} is a Signal reader's column list");
+            return info!.GetValue(null) switch
+            {
+                string[] columns => columns,
+                string select => select.Split(','),
+                var other => throw new InvalidOperationException($"{type.Name}.{field} is {other?.GetType().Name}"),
+            };
+        }
+
+        var lists = new[]
+        {
+            Read(typeof(DecisionCommitService), "SignalColumns"),
+            Read(typeof(DecisionCommitService), "SignalSubjectColumns"),
+            Read(typeof(DecisionRecordWriter), "BillingSignalSubjectColumns"),
+            Read(typeof(SignalCoreRecordAccess), "SubjectLookupSelect"),
+            Sprk.Bff.Api.Services.Finance.Submission.StoredSignalSetCheck.SubjectColumns,
+        };
+        foreach (var list in lists)
+        {
+            list.Should().Contain(c => c.Contains("sprk_regardinginvoiceline"), "each list holds the shared subject lookups");
+            list.Should().NotContain(c => c.Contains(column, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static DecisionRecordRequest Request(DecisionRecordRef subject) => new(
+        Guid.NewGuid(), Guid.NewGuid(), Core: null, ItemSubject: subject, ConfirmedByUserId: Guid.NewGuid(), DecidedOn: null,
+        Steps: [], FollowOns: [], GateTier: null, ResolvedSignalIds: [], FactValues: new Dictionary<string, object?>(),
+        DeciderRole: null, Because: null, Reason: null);
 }

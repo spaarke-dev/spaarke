@@ -274,6 +274,8 @@ public class RecordFamilyEdgesGuardTests
     /// ebilling-r1 (UAC-r2 review accepted, 2026-10-28): the 21 rows of sprk_externalidentifier, sprk_invoiceapproval,
     /// sprk_invoicecorrection and sprk_invoicesubmission, sprk_billingevent / sprk_invoice .sprk_regardingworkassignment and
     /// sprk_decisionrecord / sprk_signal .sprk_regardinginvoiceline (RecordFamilyEdges, the ebilling-r1 block).
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): the 2 not-secure rows of an import batch's own family,
+    /// sprk_decisionrecord.sprk_regardingimportbatch and sprk_processingjob.sprk_importbatch (source: OwnershipParentEntities).
     /// </summary>
     internal static readonly string[] PinnedAccessRows =
     {
@@ -327,6 +329,7 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_decisionrecord.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingevent -> sprk_event | LineageHop | secure",
+        "Filing | sprk_decisionrecord.sprk_regardingimportbatch -> sprk_importbatch | LineageHop | not-secure",
         "Filing | sprk_decisionrecord.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardinginvoiceline -> sprk_billingevent | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingmatter -> sprk_matter | Stamp | secure",
@@ -402,6 +405,7 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_memo.sprk_reportcard -> sprk_reportcard | LineageHop | secure",
         "Filing | sprk_policy.sprk_matter -> sprk_matter | LineageHop | secure",
         "Filing | sprk_policyversion.sprk_policy -> sprk_policy | LineageHop | secure",
+        "Filing | sprk_processingjob.sprk_importbatch -> sprk_importbatch | LineageHop | not-secure",
         "Filing | sprk_project.sprk_regardingrecordid -> sprk_matter | Pair | secure",
         "Filing | sprk_project.sprk_regardingrecordid -> sprk_project | Pair | secure",
         "Filing | sprk_reportcard.sprk_regardingmatter -> sprk_matter | Stamp | secure",

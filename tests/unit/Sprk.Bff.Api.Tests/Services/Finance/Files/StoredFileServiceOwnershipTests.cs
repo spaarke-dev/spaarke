@@ -82,10 +82,14 @@ public sealed class StoredFileServiceOwnershipTests
         return owner.Id;
     }
 
+    /// <summary>
+    /// Every parent kind and path EXCEPT the import batch: spaarke-data-onboarding-r1 task 036a (uac-r2 ruling (B), 2026-12-08) made the
+    /// batch the ownership parent of its own import-report file, answered by the configured batch approver team (the batch tests below).
+    /// </summary>
     public static TheoryData<StoredFileParentKind, CreatePath> EveryParentKindAndPath()
     {
         var data = new TheoryData<StoredFileParentKind, CreatePath>();
-        foreach (var kind in Enum.GetValues<StoredFileParentKind>())
+        foreach (var kind in Enum.GetValues<StoredFileParentKind>().Where(k => k != StoredFileParentKind.ImportBatch))
         {
             data.Add(kind, CreatePath.Upload);
             data.Add(kind, CreatePath.App);
@@ -130,13 +134,11 @@ public sealed class StoredFileServiceOwnershipTests
         owner.Should().NotBe(OwnershipDirectory.RestrictedContentTeam);
     }
 
-    [Theory(DisplayName = "uac-r2 Q2: a parent that files nothing (a billing export, a procedure version, an import batch) leaves the file unfiled - the acting user's business unit decides, through the restricted-content team of that user's customer top unit")]
+    [Theory(DisplayName = "uac-r2 Q2: a parent that files nothing (a billing export, a procedure version) leaves the file unfiled - the acting user's business unit decides, through the restricted-content team of that user's customer top unit")]
     [InlineData(StoredFileParentKind.BillingExport, CreatePath.Upload)]
     [InlineData(StoredFileParentKind.BillingExport, CreatePath.App)]
     [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.Upload)]
     [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.App)]
-    [InlineData(StoredFileParentKind.ImportBatch, CreatePath.Upload)]
-    [InlineData(StoredFileParentKind.ImportBatch, CreatePath.App)]
     public async Task NoCoreParent_FallsBackToTheActingUser_ThenTheRestrictedContentTeam(StoredFileParentKind kind, CreatePath path)
     {
         var parent = new StoredFileParent(kind, ParentId);
@@ -158,8 +160,6 @@ public sealed class StoredFileServiceOwnershipTests
     [InlineData(StoredFileParentKind.BillingExport, true)]
     [InlineData(StoredFileParentKind.ProcedureVersion, false)]
     [InlineData(StoredFileParentKind.ProcedureVersion, true)]
-    [InlineData(StoredFileParentKind.ImportBatch, false)]
-    [InlineData(StoredFileParentKind.ImportBatch, true)]
     public async Task NoCoreParent_WithASourceDocument_TheDocumentIsThePrimary(StoredFileParentKind kind, bool secureDocument)
     {
         var parent = new StoredFileParent(kind, ParentId);
@@ -190,7 +190,6 @@ public sealed class StoredFileServiceOwnershipTests
     [Theory(DisplayName = "uac-r2 Q2 (fail closed): an app create under a parent that files nothing, with no acting user, is refused and writes nothing")]
     [InlineData(StoredFileParentKind.BillingExport)]
     [InlineData(StoredFileParentKind.ProcedureVersion)]
-    [InlineData(StoredFileParentKind.ImportBatch)]
     public async Task NoCoreParent_NoActingUser_IsRefused(StoredFileParentKind kind)
     {
         var parent = new StoredFileParent(kind, ParentId);
@@ -201,5 +200,162 @@ public sealed class StoredFileServiceOwnershipTests
         result.RefusalCode.Should().Be(StoredFileRefusal.OwnerUnresolved);
         rig.Gateway.StorageCalls.Should().Be(0);
         rig.Dataverse.Writes.Should().Be(0);
+    }
+
+    // ── spaarke-data-onboarding-r1 task 036a (uac-r2 ruling (B), 2026-12-08): the import batch owns its import-report file ──────
+    // The batch lookup routes through RecordOwnershipResolver's batch rule to the configured batch approver team, on both create paths
+    // and on the existing-row question; a missing or ambiguous team refuses, with no fallback; a file with no batch lookup is unchanged.
+
+    private static readonly Guid ApproverTeam = Guid.Parse("0036a000-0000-4000-8000-0000000000f1");
+    private const string ApproverTeamName = "Onboarding Batch Approvers";
+
+    public enum ApproverWorld { TeamResolves, NothingConfigured, NoSuchTeam, TwoTeams }
+
+    /// <summary>
+    /// <see cref="World"/> with the batch approver configuration: the customer's main unit (<see cref="OwnershipDirectory.ChildBu"/>,
+    /// above the acting users' Litigation unit), and the approver team named in it, per <paramref name="world"/>.
+    /// </summary>
+    private static OwnershipDirectory ApproverDirectory(StoredFileParent parent, ApproverWorld world)
+    {
+        var directory = World(parent);
+        directory.CustomerBusinessUnitSetting = OwnershipDirectory.ChildBu.ToString();
+        if (world == ApproverWorld.NothingConfigured)
+            return directory.WithTeam(ApproverTeam, OwnershipDirectory.ChildBu, isDefault: false, teamType: 0, ApproverTeamName);
+
+        directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey] = ApproverTeamName;
+        directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey] = OwnershipDirectory.ChildBu.ToString();
+        if (world != ApproverWorld.NoSuchTeam)
+            directory.WithTeam(ApproverTeam, OwnershipDirectory.ChildBu, isDefault: false, teamType: 0, ApproverTeamName);
+        if (world == ApproverWorld.TwoTeams)
+            directory.WithTeam(Guid.NewGuid(), OwnershipDirectory.ChildBu, isDefault: false, teamType: 0, ApproverTeamName);
+        return directory;
+    }
+
+    [Theory(DisplayName = "036a must-not-fire: the import-report file of a batch is owned by the configured approver team, on both create paths - never the restricted-content team or a default team")]
+    [InlineData(CreatePath.Upload)]
+    [InlineData(CreatePath.App)]
+    public async Task ImportReport_IsOwnedByTheApproverTeam(CreatePath path)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.ImportBatch, ParentId);
+        var rig = new StoredFileRig { Ownership = ApproverDirectory(parent, ApproverWorld.TeamResolves) };
+
+        var owner = OwnerOf(rig, await CreateAsync(rig, path, parent, requestedBy: AppRequester));
+
+        owner.Should().Be(ApproverTeam);
+        owner.Should().NotBe(OwnershipDirectory.RestrictedContentTeam);
+        DefaultTeams.Should().NotContain(owner);
+        var asked = rig.OwnerContexts.Should().ContainSingle().Subject;
+        asked.ChildEntityLogicalName.Should().Be(StoredFileSchema.Entity);
+        asked.Parents.Should().Equal(new RecordOwnershipParent(StoredFileSchema.ImportBatchTable, ParentId));
+    }
+
+    [Fact(DisplayName = "036a must-not-fire: an app create of the import report with no acting user still gets the approver team (the batch answers, not the caller)")]
+    public async Task ImportReport_NoActingUser_IsOwnedByTheApproverTeam()
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.ImportBatch, ParentId);
+        var rig = new StoredFileRig { Ownership = ApproverDirectory(parent, ApproverWorld.TeamResolves) };
+
+        var owner = OwnerOf(rig, await CreateAsync(rig, CreatePath.App, parent, requestedBy: null));
+
+        owner.Should().Be(ApproverTeam);
+    }
+
+    [Theory(DisplayName = "036a: an import report with a source document - the batch is the primary; an ordinary document leaves the approver team, a Secure one gives the Secure team (secure-if-any)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportReport_WithASourceDocument_TheBatchLeads_SecureIfAnyStillWins(bool secureDocument)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.ImportBatch, ParentId);
+        var documentId = Guid.Parse("d0c00000-0000-4000-8000-0000000000f3");
+        var directory = ApproverDirectory(parent, ApproverWorld.TeamResolves).WithRecord(
+            StoredFileSchema.DocumentTable, documentId,
+            secureDocument ? OwnershipDirectory.SecureBu : OwnershipDirectory.CustomerChildBu,
+            owningTeam: secureDocument ? OwnershipDirectory.SecureNamedTeam : OwnershipDirectory.CustomerChildTeam);
+        var rig = new StoredFileRig { Ownership = directory };
+        var spec = new StoredFileRowSpec
+        {
+            FileId = Guid.NewGuid(),
+            Purpose = StoredFilePurpose.ImportReport,
+            Parent = parent,
+            Name = "a.pdf",
+            ContentType = "application/pdf",
+            SourceDocumentId = documentId,
+        };
+
+        var owner = OwnerOf(rig, await rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), AppRequester, CancellationToken.None));
+
+        var asked = rig.OwnerContexts.Should().ContainSingle().Subject;
+        asked.TargetEntityLogicalName.Should().Be(StoredFileSchema.ImportBatchTable);
+        owner.Should().Be(secureDocument ? OwnershipDirectory.SecureNamedTeam : ApproverTeam);
+    }
+
+    [Theory(DisplayName = "036a must-fire: a missing or ambiguous approver team refuses the import-report create and writes nothing (no fallback team)")]
+    [InlineData(ApproverWorld.NothingConfigured, CreatePath.Upload)]
+    [InlineData(ApproverWorld.NothingConfigured, CreatePath.App)]
+    [InlineData(ApproverWorld.NoSuchTeam, CreatePath.Upload)]
+    [InlineData(ApproverWorld.NoSuchTeam, CreatePath.App)]
+    [InlineData(ApproverWorld.TwoTeams, CreatePath.Upload)]
+    [InlineData(ApproverWorld.TwoTeams, CreatePath.App)]
+    public async Task ImportReport_TheApproverTeamCannotBeResolved_IsRefused(ApproverWorld world, CreatePath path)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.ImportBatch, ParentId);
+        var rig = new StoredFileRig { Ownership = ApproverDirectory(parent, world) };
+
+        var result = await CreateAsync(rig, path, parent, requestedBy: AppRequester);
+
+        result.IsCreated.Should().BeFalse();
+        result.RefusalCode.Should().Be(StoredFileRefusal.OwnerUnresolved);
+        rig.Gateway.StorageCalls.Should().Be(0);
+        rig.Dataverse.Writes.Should().Be(0);
+        var answer = await rig.Ownership!.Resolver().ResolveOwnerAsync(rig.OwnerContexts.Single(), CancellationToken.None);
+        answer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved, answer.Reason);
+    }
+
+    [Theory(DisplayName = "036a must-not-fire: a stored file with no batch lookup keeps its owner path, even with the approver team configured")]
+    [InlineData(StoredFileParentKind.Invoice, CreatePath.Upload)]
+    [InlineData(StoredFileParentKind.Invoice, CreatePath.App)]
+    [InlineData(StoredFileParentKind.BillingExport, CreatePath.Upload)]
+    [InlineData(StoredFileParentKind.BillingExport, CreatePath.App)]
+    [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.Upload)]
+    [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.App)]
+    public async Task NoBatchLookup_KeepsTheRestrictedContentTeam_WithTheApproverTeamConfigured(StoredFileParentKind kind, CreatePath path)
+    {
+        var parent = new StoredFileParent(kind, ParentId);
+        var rig = new StoredFileRig { Ownership = ApproverDirectory(parent, ApproverWorld.TeamResolves) };
+
+        var owner = OwnerOf(rig, await CreateAsync(rig, path, parent, requestedBy: AppRequester));
+
+        owner.Should().Be(OwnershipDirectory.RestrictedContentTeam);
+        owner.Should().NotBe(ApproverTeam);
+    }
+
+    [Theory(DisplayName = "036a parity: the existing-row question (ForExistingRowAsync) about the written import report gets the create's answer, resolved or refused")]
+    [InlineData(ApproverWorld.TeamResolves)]
+    [InlineData(ApproverWorld.NoSuchTeam)]
+    [InlineData(ApproverWorld.TwoTeams)]
+    public async Task ImportReport_TheExistingRowAnswer_EqualsTheCreateAnswer(ApproverWorld world)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.ImportBatch, ParentId);
+        var directory = ApproverDirectory(parent, world);
+        // The row as BuildRow writes it: the batch lookup is the only lookup that files it.
+        var row = new Entity(StoredFileSchema.Entity, Guid.NewGuid())
+        {
+            [StoredFileSchema.ImportBatchTable] = new EntityReference(StoredFileSchema.ImportBatchTable, ParentId),
+        };
+        var noReads = new Moq.Mock<Spaarke.Dataverse.IGenericEntityService>(Moq.MockBehavior.Strict);
+
+        var existing = await RecordOwnershipContext.ForExistingRowAsync(row, new ExistingRowReads(noReads.Object, null, null), CancellationToken.None);
+        var create = RecordOwnershipContext.ForChild(row);
+        var resolver = directory.Resolver();
+        var existingAnswer = await resolver.ResolveOwnerAsync(existing.Context, CancellationToken.None);
+        var createAnswer = await resolver.ResolveOwnerAsync(create, CancellationToken.None);
+
+        existing.Undetermined.Should().BeNull();
+        existing.Context.Parents.Should().Equal(create.Parents);
+        existingAnswer.Should().BeEquivalentTo(createAnswer);
+        if (world == ApproverWorld.TeamResolves)
+            existingAnswer.OwningTeamId.Should().Be(ApproverTeam);
+        else
+            existingAnswer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved);
     }
 }

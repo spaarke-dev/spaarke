@@ -655,6 +655,8 @@
   <EntityRelationship Name="sprk_decisionrecord_regcomm" />
   <EntityRelationship Name="sprk_decisionrecord_regdocument" />
   <EntityRelationship Name="sprk_decisionrecord_regevent" />
+  <!-- PLACEHOLDER-DEV-EXPORT: hand-written; replace with the DEV export before any PR to master (ontology D-242) -->
+  <EntityRelationship Name="sprk_decisionrecord_regimportbatch" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoice" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoiceline" />
   <EntityRelationship Name="sprk_decisionrecord_regmatter" />

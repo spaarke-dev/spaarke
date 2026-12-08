@@ -18,11 +18,19 @@
                           Verify reads the cascade of an existing lookup, so only Verify can see it.
     WrongTypeAfterCreate  sprk_importbatch.sprk_failurecode is absent; the create is accepted but the column then reads back as a
                           Memo instead of a String (what a half-propagated or mis-typed create looks like). Only Verify re-checks the type.
+    BadDecisionArchive    (task 036a, with -IncludeDecisionRecordLookup) sprk_decisionrecord.sprk_regardingimportbatch exists with
+                          Archive NoCascade instead of RemoveLink. Only Verify reads the full cascade.
+
+.PARAMETER IncludeDecisionRecordLookup
+    Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
+    Without it the world has no such lookup: any read of it would answer 404, and the script must not read it.
 #>
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
-    [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate')][string]$Scenario = 'Ok'
+    [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive')][string]$Scenario = 'Ok',
+    [switch]$IncludeDecisionRecordLookup
 )
+$global:FakeReads = [System.Collections.Generic.List[string]]::new()
 
 $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
 
@@ -58,6 +66,10 @@ $global:FakeAttrs = @{
 }
 if ($Scenario -eq 'BadCascade') { $global:FakeAttrs["$b.sprk_approval"].Delete = 'Cascade' }
 if ($Scenario -eq 'WrongTypeAfterCreate') { $global:FakeAttrs.Remove("$b.sprk_failurecode") }
+if ($IncludeDecisionRecordLookup) {
+    $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Archive = 'RemoveLink' }
+    if ($Scenario -eq 'BadDecisionArchive') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'].Archive = 'NoCascade' }
+}
 
 function global:New-FakeLabel([string]$t) { [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = $t } } }
 function global:New-FakeNotFound {
@@ -79,6 +91,7 @@ function global:Invoke-RestMethod {
         return $null
     }
     $p = $Uri -replace '^https://[^/]+/api/data/v9\.2/', ''
+    $global:FakeReads.Add($p)
     $attrs = $global:FakeAttrs
 
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)(?:/Microsoft\.Dynamics\.CRM\.(\w+)AttributeMetadata)?(\?.*)?$") {
@@ -103,7 +116,10 @@ function global:Invoke-RestMethod {
         if (-not $a -or $a.Type -ne 'Lookup') { return [pscustomobject]@{ value = @() } }
         return [pscustomobject]@{ value = @([pscustomobject]@{
                     SchemaName = "rel_$($Matches[2])"; ReferencedEntity = $a.Target
-                    CascadeConfiguration = [pscustomobject]@{ Delete = $a.Delete; Assign = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade'; Reparent = 'NoCascade' }
+                    CascadeConfiguration = [pscustomobject]@{
+                        Delete = $a.Delete; Assign = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade'; Reparent = 'NoCascade'
+                        Merge = 'NoCascade'; RollupView = 'NoCascade'; Archive = $(if ($a.Archive) { $a.Archive } else { 'NoCascade' })
+                    }
                 }) }
     }
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)(\?.*)?$") {
@@ -116,7 +132,8 @@ function global:Invoke-RestMethod {
     throw "FAKE: unexpected GET $p"
 }
 
-& $ScriptPath -DataverseUrl 'https://spaarkedev1.crm.dynamics.com'
+& $ScriptPath -DataverseUrl 'https://spaarkedev1.crm.dynamics.com' -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup
 "RUNNER-EXIT: $LASTEXITCODE"
+"RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
 "RUNNER-NONGET: $($global:FakeWrites.Count)"
 $global:FakeWrites | ForEach-Object { "RUNNER-WRITE: $_" }

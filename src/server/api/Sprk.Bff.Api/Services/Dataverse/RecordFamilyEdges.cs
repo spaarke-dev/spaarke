@@ -25,7 +25,9 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <para><b>Service requests.</b> A service request is an ownership parent of its own (a root,
 /// <c>RecordOwnershipResolver.OwnershipParentEntities</c>, <c>RecordOwnershipResolver.cs:1157-1160</c>; its filing columns are
 /// read by <c>FilingParentOf</c>, <c>:660-680</c>), so the lookups to it are filing edges of ITS family, outside the Secure
-/// family. SecureChildLineage's "not a filing parent" describes only the Secure lineage map (UAC-r2 ruling, 2026-10-28).</para>
+/// family. SecureChildLineage's "not a filing parent" describes only the Secure lineage map (UAC-r2 ruling, 2026-10-28).
+/// An import batch is the same (spaarke-data-onboarding-r1 task 036a, uac-r2 ruling 2026-12-08): a non-secure core of its own
+/// (<c>RecordOwnershipResolver.NonSecureCoreRoots</c>), its source registry <c>RecordOwnershipResolver.OwnershipParentEntities</c>.</para>
 /// <para><b>Left out, each with its reason.</b> Links an existing registry itself declares are not filing:
 /// <c>sprk_document.sprk_currentversionid</c>, <c>.sprk_canonicaldocument</c> and <c>sprk_analysis.sprk_outputfileid</c>
 /// (SecureChildLineage keeps them only because an extra lookup can only narrow a mirror);
@@ -107,6 +109,7 @@ internal static class RecordFamilyEdges
     private const string Project = "sprk_project";
     private const string WorkAssignment = "sprk_workassignment";
     private const string ServiceRequest = "sprk_servicerequest";
+    private const string ImportBatch = RecordOwnershipResolver.ImportBatchEntity;
 
     private const string Agreement = "sprk_agreement";
     private const string Analysis = "sprk_analysis";
@@ -376,6 +379,17 @@ internal static class RecordFamilyEdges
             ("sprk_signal", "sprk_regardingservicerequest"),
             (ToDo, "sprk_regardingservicerequest"),
         }.Select(r => Row(r.Item1, r.Item2, ServiceRequest, inSecureFamily: false)));
+
+        // --- an import batch's own family (spaarke-data-onboarding-r1 task 036a, uac-r2 ruling 2026-12-08): like a service request,
+        // a non-secure core of its own (RecordOwnershipResolver.NonSecureCoreRoots), an ownership parent from
+        // RecordOwnershipResolver.OwnershipParentEntities; outside the Secure family and never SecureChildLineage. Its batch approval
+        // Decision Record (sprk_regardingimportbatch, TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) and its stage runs
+        // (sprk_processingjob.sprk_importbatch, task 011's schema) are filed under it. ---
+        rows.AddRange(new[]
+        {
+            ("sprk_decisionrecord", "sprk_regardingimportbatch"),
+            ("sprk_processingjob", "sprk_importbatch"),
+        }.Select(r => Row(r.Item1, r.Item2, ImportBatch, inSecureFamily: false)));
 
         return rows;
     }

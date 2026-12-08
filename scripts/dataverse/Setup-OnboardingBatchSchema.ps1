@@ -22,6 +22,13 @@
          lookup sprk_importbatch (RemoveLink, same shape as sprk_procedureversion / sprk_invoice / sprk_billingexport, no relationship
          is parental, no Related-menu entry), field-secured like the other parents (writer profile read/create/update, reader read).
          Without the switch the section is only reported as SKIPPED and nothing about sprk_storedfile is read or written.
+      D  sprk_decisionrecord (ONLY with -IncludeDecisionRecordLookup; task 036a, ontology-r1 Option B and uac-r2 rulings 2026-12-08):
+         the subject lookup sprk_regardingimportbatch -> sprk_importbatch, the batch approval's subject on the Decision Record ONLY
+         (never on sprk_signal). The sprk_decisionrecord_reginvoice shape: Delete and Archive RemoveLink, every other cascade
+         NoCascade, Related menu UseCollectionName (as every sprk_Regarding* lookup of the Decision Record). An ownership edge of the import batch's own family, never Secure
+         lineage (the batch is a non-secure core, RecordOwnershipResolver.NonSecureCoreRoots). No sprk_recordtype_ref catalog row is
+         created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
+         section is only reported as SKIPPED and nothing about the lookup is read or written.
 
     Writers (ADR-002): every column and lookup is written only by the BFF or the onboarding job through the server write path.
     No plugin, business rule, workflow, calculated column, form or view is created. ADR-015: text and memo columns hold ids, codes,
@@ -47,6 +54,11 @@
     Also run section C (sprk_storedfile). Needs ebilling-r1's agreement (given in writing 2026-12-07; see
     projects/spaarke-data-onboarding-r1/notes/coordination-log.md) and the stored-file code change in the same release.
 
+.PARAMETER IncludeDecisionRecordLookup
+    Also run section D (sprk_decisionrecord.sprk_regardingimportbatch). Needs the task 036a code (TodoRegardingBuilder's Decision
+    Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_ImportBatch on
+    "Spaarke Ontology Service".
+
 .PARAMETER SolutionUniqueName
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution the ebilling and intake schema scripts use).
 
@@ -59,6 +71,7 @@
 .EXAMPLE
     pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun
     pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile -IncludeDecisionRecordLookup
 
 .EXAMPLE
     # Live (needs the owner's OK; run it twice - the second run must report nothing to do):
@@ -76,6 +89,7 @@ param(
     [string]$DataverseUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
     [switch]$DryRun,
     [switch]$IncludeStoredFile,
+    [switch]$IncludeDecisionRecordLookup,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [string]$ReaderProfileName = 'Spaarke BFF-Managed Field Readers',
     [string]$WriterProfileName = 'Spaarke BFF-Managed Field Writers'
@@ -94,6 +108,13 @@ $Job = 'sprk_processingjob'
 $StoredFile = 'sprk_storedfile'
 $Decision = 'sprk_decisionrecord'
 $ExpectedBatchEntitySet = 'sprk_importbatches'   # pinned by the C# StoredFileSchema; verified live after the create
+
+# Section D (task 036a): the Decision Record subject lookup (TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) and its cascade.
+$DecisionBatchLookup = 'sprk_regardingimportbatch'
+$DecisionBatchCascade = @{
+    Assign = 'NoCascade'; Delete = 'RemoveLink'; Archive = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'
+    Share = 'NoCascade'; Unshare = 'NoCascade'; RollupView = 'NoCascade'
+}
 
 $JobTypeColumn = 'sprk_jobtype'
 $JobTypeValue = 8
@@ -330,6 +351,7 @@ Write-Host 'Onboarding batch schema - sprk_importbatch, processingjob job type +
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
 Write-Host "Mode        : $(if ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
+Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
 Write-Host ''
 
 $exit = 0
@@ -487,6 +509,21 @@ try {
         Invoke-LookupSecurity $StoredFile $Batch
     }
 
+    # --- D. sprk_decisionrecord (task 036a) --------------------------------------------------------------------------------------
+    Write-Section "D. $Decision : subject lookup $DecisionBatchLookup -> $Batch (Delete and Archive RemoveLink)"
+    if (-not $IncludeDecisionRecordLookup) {
+        Write-Host '  SKIPPED  section D is off. It needs the task 036a code and role edit in the same release; pass -IncludeDecisionRecordLookup to run it.' -ForegroundColor Yellow
+    }
+    else {
+        Set-EbEntity $Decision
+        # The sprk_decisionrecord_reginvoice shape (every sprk_Regarding* relationship of sprk_DecisionRecord in the solution source):
+        # Delete and Archive RemoveLink, the rest NoCascade, Related menu UseCollectionName under Details. Declared by hand in
+        # src/dataverse/solutions/SpaarkeMaster (Entity.xml + Other/Relationships/sprk_ImportBatch.xml); keep the two in step.
+        Add-Lookup -Column $DecisionBatchLookup -SchemaName 'sprk_RegardingImportBatch' -RelSchema 'sprk_decisionrecord_regimportbatch' -Target $Batch -Display 'Regarding Import Batch' `
+            -Description 'The import batch a batch approval Decision Record is about (its subject; ADR-024 pair). Decision Record only. REMOVELINK. Written only by the BFF (DecisionRecordWriter through the shared regarding builder).' `
+            -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
+    }
+
     # --- Publish -----------------------------------------------------------------------------------------------------------------
     Write-Section 'Publish'
     Publish-Changes
@@ -505,6 +542,11 @@ try {
                 if (-not $lk -or $lk.Targets -notcontains $x.Target) { $bad.Add("$($x.Table).$($x.Column) does not target $($x.Target)") }
                 $rel = @((Get-DvOrNull "EntityDefinitions(LogicalName='$($x.Table)')/ManyToOneRelationships?`$select=SchemaName,CascadeConfiguration&`$filter=ReferencingAttribute eq '$($x.Column)'").value) | Select-Object -First 1
                 if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne 'RemoveLink') { $bad.Add("$($x.Table).$($x.Column) delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected RemoveLink") }
+                if ($x.Table -eq $Decision -and $x.Column -eq $DecisionBatchLookup) {
+                    foreach ($k in $DecisionBatchCascade.Keys) {
+                        if ([string]$rel.CascadeConfiguration.$k -ne $DecisionBatchCascade[$k]) { $bad.Add("$($x.Table).$($x.Column) cascade $k is '$($rel.CascadeConfiguration.$k)', expected $($DecisionBatchCascade[$k])") }
+                    }
+                }
             }
         }
         $kind = Get-LocalOptions $Batch 'sprk_batchkind'

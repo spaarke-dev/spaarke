@@ -1905,6 +1905,19 @@ public static class RecordOwnerRefusal
     /// (2) Extension — one more code in the set every re-file writer already renders. (3) Cost of doing nothing — a refused filing
     /// would carry a code naming an owner fault, which a client cannot tell from a retryable one.</remarks>
     public const string PrivateMessageNotFileable = "sdap.communication.private.not_fileable";
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): a Decision Record with no core record whose subject is an
+    /// import batch (<c>sprk_importbatch</c>) is owned by the configured batch approver team, and that team cannot be used: unset,
+    /// misconfigured, no non-default Owner team matches, or two match (<see cref="ConfiguredOwnerTeam"/>). Nothing is written; the
+    /// record is never given another team. An administrator fixes the setting. HTTP 409.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="CustomerContactTeamUnresolved"/> and
+    /// <see cref="NoOwnerSource"/>, which name the customer unit's team or a missing parent, not the approver team. (2) Extension — one
+    /// more code in the set every Decision Record writer already carries (<c>DecisionRecordRefusedException.OwnerRefusalCode</c>).
+    /// (3) Cost of doing nothing — the refusal would carry a code naming the wrong cause, and an operator could not tell an unset
+    /// approver team from a missing parent.</remarks>
+    public const string ImportBatchApproverTeamUnresolved = "record_owner_import_batch_approver_team_unresolved";
 }
 
 /// <summary>
@@ -2298,6 +2311,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         "sprk_spendsignal",
         "sprk_spendsnapshot",
         "sprk_todo",
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is the parent of its approval Decision
+        // Record, its report StoredFile and its stage runs. UserOwned (task 011's script). Its answer is the configured batch approver
+        // team, not its business unit's (ResolveFromParentsAsync, ImportBatchApproverTeamAsync). A non-secure core of its own family,
+        // like the service request (NonSecureCoreRoots): not a reparentable child, no SecureChildLineage entry or target.
+        "sprk_importbatch",
     ];
 
     private static readonly HashSet<string> ParentSet = new(OwnershipParentEntities, StringComparer.OrdinalIgnoreCase);
@@ -2398,7 +2416,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>
     /// True for a CHILD table whose owner a generic re-filing must re-derive: an ownership parent that is not itself a
-    /// root. A root's own ownership (the three secure-flagged roots and the service request) is not re-derived by a generic
+    /// root. A root's own ownership (the three secure-flagged roots and the non-secure cores, <see cref="NonSecureCoreRoots"/>) is not re-derived by a generic
     /// re-filing: Make Secure and Remove Secure stay provisioning's — a secure root is provisioned into isolation through task
     /// 144's endpoint, never by a bare re-own (owner S6) — so a generic update that changes a root's lookups does not reassign
     /// it. Owner amendment 2026-10-29 ("the family members have the same ownership"): in ORDINARY (non-secure) mode a FILED
@@ -2410,16 +2428,27 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     public static bool IsReparentableChild(string? entityLogicalName) =>
         IsOwnershipParent(entityLogicalName)
         && !SecureFlaggedRoots.Contains(entityLogicalName!)
-        && !string.Equals(entityLogicalName, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase);
+        && !NonSecureCoreRoots.Contains(entityLogicalName!);
 
     /// <summary>
-    /// A CORE record: a root (the three secure-flagged roots) or the service request. Never content of a row asked on the
-    /// content path (<see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>): it stays in the secure check.
+    /// The NON-SECURE core records: ownership parents that are each a core of their own family, outside the Secure family —
+    /// the service request and (spaarke-data-onboarding-r1 task 036a, uac-r2 ruling 2026-12-08) the import batch. Never secure,
+    /// never handed to the Secure Record Owners team, never a reparentable child (<see cref="IsReparentableChild"/>) and never a
+    /// <c>SecureChildLineage</c> target; a row filed under one is decided through <see cref="OwnershipParentEntities"/> and
+    /// <c>RecordFamilyEdges</c>, never the Secure lineage. Each is UserOwned (the <see cref="OwnershipParentEntities"/> remarks).
+    /// The one list the guards read (Task 146 b2, the client ownership-child agreement) instead of a second hard-coded name.
+    /// </summary>
+    public static readonly IReadOnlySet<string> NonSecureCoreRoots =
+        new HashSet<string>(["sprk_servicerequest", ImportBatchEntity], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A CORE record: a root (the three secure-flagged roots) or a non-secure core (<see cref="NonSecureCoreRoots"/>). Never content
+    /// of a row asked on the content path (<see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>): it stays in the
+    /// secure check.
     /// </summary>
     private static bool IsCoreRecord(string? entityLogicalName) =>
         !string.IsNullOrWhiteSpace(entityLogicalName)
-        && (SecureFlaggedRoots.Contains(entityLogicalName)
-            || string.Equals(entityLogicalName, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase));
+        && (SecureFlaggedRoots.Contains(entityLogicalName) || NonSecureCoreRoots.Contains(entityLogicalName));
 
     /// <summary>
     /// A parent whose filing answers for it when it is not team-owned (the owner question's look-through and the secure
@@ -2604,6 +2633,42 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         }
 
         return await CustomerContactOwnerAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>spaarke-data-onboarding-r1 task 036a: the parent table whose children the approver-team rule owns.</summary>
+    internal const string ImportBatchEntity = "sprk_importbatch";
+
+    /// <summary>
+    /// Task 036a (uac-r2 rulings 2026-12-08): the answer for a row whose PRIMARY parent is an import batch — the Decision Record of its
+    /// approval, its StoredFile report, its stage runs (<c>sprk_processingjob</c>): the configured batch approver team
+    /// (<see cref="ConfiguredOwnerTeamReference.ImportBatchApprover"/>, read from this resolver's configuration where it is used, as the
+    /// Secure Record keys are), resolved to exactly one non-default Owner team INSIDE the customer's main business-unit subtree by
+    /// <see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/> — the resolution the approval filter (task 036c) reuses. The
+    /// customer's main unit is the customer top business unit of <c>ExternalAccess:CustomerBusinessUnitId</c>
+    /// (<see cref="ExternalAccessOptionsValidator.CustomerBusinessUnitKey"/>, the setting that already names the customer's unit for
+    /// contacts). Unset, misconfigured, missing, ambiguous or outside that subtree refuses
+    /// (<see cref="RecordOwnerRefusal.ImportBatchApproverTeamUnresolved"/>); never another team. A read fault propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> ImportBatchApproverTeamAsync(CancellationToken ct)
+    {
+        var customerUnit = Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey]?.Trim(), out var unit)
+            ? unit
+            : (Guid?)null;
+        var team = await ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(
+            _dataverse, _configuration, ConfiguredOwnerTeamReference.ImportBatchApprover(_configuration), customerUnit, ct).ConfigureAwait(false);
+        if (team.IsResolved)
+            return RecordOwnerResolution.Owned(team.TeamId!.Value);
+
+        _logger.LogError(
+            "Refusing to resolve the owner of a row filed under an import batch: the batch approver team ({TeamIdKey}, or {TeamNameKey} "
+            + "with {BusinessUnitKey}, inside the customer unit {CustomerKey}) cannot be used ({Status}: {Reason}). The row is not given "
+            + "another team.",
+            ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey, ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey,
+            ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey, ExternalAccessOptionsValidator.CustomerBusinessUnitKey,
+            team.Status, team.Reason);
+        return RecordOwnerResolution.Refused(
+            RecordOwnerRefusal.ImportBatchApproverTeamUnresolved,
+            $"the import batch approver team cannot be resolved ({team.Status}: {team.Reason})");
     }
 
     /// <summary>The owner decision alone — <see cref="ResolveOwnerAsync"/> without the person who asked.</summary>
@@ -4766,6 +4831,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             }
 
             facts.Add(fact);
+        }
+
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is a parent whose ANSWER is the configured
+        // batch approver team, for every row filed under it (the approval Decision Record, the report StoredFile, the stage runs): one
+        // answer per parent. Secure-if-any over every parent still comes first; the batch itself (owned by the onboarding identity) is
+        // never looked through to its own lookups, and the answer is no business unit's default team.
+        if (string.Equals(facts[0].Parent.EntityLogicalName, ImportBatchEntity, StringComparison.OrdinalIgnoreCase))
+        {
+            if (await SecureDecisionAsync(facts, context, committedReads, ct).ConfigureAwait(false) is { } secureOverBatch)
+                return secureOverBatch;
+            return await ImportBatchApproverTeamAsync(ct).ConfigureAwait(false);
         }
 
         // A content row of a parent that is not team-owned: the PARENT's own filing decides (task 146 verifier item 3).

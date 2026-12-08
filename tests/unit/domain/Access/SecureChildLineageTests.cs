@@ -44,7 +44,8 @@ public class SecureChildLineageTests
             .Should().BeEquivalentTo(SecureChildLineage.Roots);
     }
 
-    /// <summary>Every lookup files a row under a root or another mirrored child — never an identity or a service request.</summary>
+    /// <summary>Every lookup files a row under a root or another mirrored child — never an identity or a non-secure core (a service
+    /// request; an import batch, spaarke-data-onboarding-r1 task 036a).</summary>
     [Fact]
     public void EveryLookupTargetsARootOrAMirroredChild()
     {
@@ -55,8 +56,9 @@ public class SecureChildLineageTests
             {
                 (SecureChildLineage.IsRoot(target) || SecureChildLineage.IsChild(target))
                     .Should().BeTrue($"{table.LogicalName}.{column} targets {target}");
-                target.Should().NotBe("sprk_servicerequest",
-                    "the ownership resolver never looks through a service request, so nothing under one is secure");
+                RecordOwnershipResolver.NonSecureCoreRoots.Should().NotContain(target,
+                    "the ownership resolver never looks through a non-secure core (a service request, an import batch), so nothing "
+                    + "under one is secure");
             }
         }
     }
@@ -101,6 +103,25 @@ public class SecureChildLineageTests
         });
         decisionRecord.Should().HaveCount(12);
         decisionRecord.Keys.Should().NotContain("sprk_regardingservicerequest");
+        decisionRecord.Keys.Should().NotContain("sprk_regardingimportbatch", "an import batch is a non-secure core (036a)");
+    }
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): an import batch is treated exactly like a service request — a
+    /// non-secure core of its own family. It is an ownership parent but not a reparentable child, neither a lineage root nor a lineage
+    /// child, no lineage lookup targets it, and its stage runs (sprk_processingjob) get no lineage row for it.
+    /// </summary>
+    [Fact]
+    public void AnImportBatch_IsANonSecureCore_LikeTheServiceRequest()
+    {
+        RecordOwnershipResolver.NonSecureCoreRoots.Should().BeEquivalentTo(["sprk_servicerequest", "sprk_importbatch"]);
+        RecordOwnershipResolver.IsOwnershipParent("sprk_importbatch").Should().BeTrue("a stage run or Decision Record under it is routed");
+        RecordOwnershipResolver.IsReparentableChild("sprk_importbatch").Should().BeFalse();
+        RecordOwnershipResolver.IsReparentableChild("sprk_servicerequest").Should().BeFalse();
+        SecureChildLineage.IsRoot("sprk_importbatch").Should().BeFalse();
+        SecureChildLineage.IsChild("sprk_importbatch").Should().BeFalse();
+        SecureChildLineage.Children.Keys.Should().NotContain("sprk_processingjob");
+        SecureChildLineage.Children.Values.SelectMany(c => c.Lookups.Values).Should().NotContain("sprk_importbatch");
     }
 
     /// <summary>

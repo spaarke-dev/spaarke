@@ -204,9 +204,11 @@ public class SecureChildNewCommandAgreementTests
             "adapters", "bffChildWriteAdapter.ts"));
         var client = Quoted(Regex.Match(adapter, @"OWNERSHIP_CHILD_TABLES[^=]*=\s*new Set\(\[(?<list>[^\]]*)\]\)").Groups["list"].Value);
 
-        var roots = new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest" };
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): the roots drop out by the resolver's own rule — the
+        // secure-flagged roots and the non-secure cores (RecordOwnershipResolver.NonSecureCoreRoots: the service request, the
+        // import batch) — not by a hard-coded list.
         var server = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.OwnershipParentEntities
-            .Where(t => !roots.Contains(t, StringComparer.OrdinalIgnoreCase))
+            .Where(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsReparentableChild)
             .OrderBy(t => t, StringComparer.Ordinal).ToArray();
 
         Assert.NotEmpty(client);

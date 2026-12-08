@@ -266,6 +266,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [RecordOwnerRefusal.DirectTeamUnusable] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.DirectTeamUnavailable] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.CustomerContactTeamUnresolved] = RecordProcedureRefusalClass.Retryable,
+            [RecordOwnerRefusal.ImportBatchApproverTeamUnresolved] = RecordProcedureRefusalClass.Retryable,  // 036a: an approver-team configuration an administrator clears
             [RecordOwnerRefusal.PrivateMessageNotFileable] = RecordProcedureRefusalClass.Retryable,          // a communication re-file's code; not raised on a create
         };
 

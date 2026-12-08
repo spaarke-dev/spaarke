@@ -532,3 +532,16 @@ They are ordinary secure-if-any children. Our 046 PR adds the lineage rows and u
 - the typed core is stamped through `CoreAncestorResolver`, and ownership comes from `RecordOwnershipResolver`;
 - the guards are updated from code;
 - tests: a Decision Record on a budget or budget revision under a Secure matter is secure and owned by the Secure team.
+
+## 2026-12-08 — 036a rulings: StoredFile (B), Entity.xml declaration (a); then a solution import risk
+
+**uac-r2 chose (B).** The batch owns its own import-report StoredFile, routed to the approver team through the resolver. It stays out of SecureChildLineage. A missing or ambiguous team refuses. Applied: 807 BFF passes.
+
+**ontology-r1 chose (a).** Hand-declare `sprk_RegardingImportBatch` in the sprk_DecisionRecord Entity.xml so it matches the script, and diff it against a fresh export after the live apply. Applied, with relationship `sprk_decisionrecord_regimportbatch`. The script changed from `DoNotDisplay` to `UseCollectionName` to match the other lookups.
+
+**Risk found.** `sprk_importbatch` is not declared in SpaarkeMaster, yet the new relationship and the role's `prvAppendTosprk_ImportBatch` reference it. Importing SpaarkeMaster where the table is missing would likely fail. Asked ontology-r1 to choose:
+- (1) declare the whole entity in the solution source (recommended);
+- (2) hold the references until after the apply and export;
+- (3) its existing pattern.
+
+The master merge is gated on this answer.

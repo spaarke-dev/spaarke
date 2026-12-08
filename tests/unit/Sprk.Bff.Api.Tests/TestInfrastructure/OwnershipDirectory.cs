@@ -184,7 +184,7 @@ internal sealed class OwnershipDirectory
             ["SecureRecord:BusinessUnitName"] = SecureBuName,
             ["SecureRecord:OwnerTeamName"] = SecureOwnerTeamName,
             ["ExternalAccess:CustomerBusinessUnitId"] = CustomerBusinessUnitSetting,
-        }).Build();
+        }.Concat(ExtraSettings)).Build();
 
         return new RecordOwnershipResolver(
             seam?.Invoke(entities.Object) ?? entities.Object, // ISS-010: a counting seam, when given
@@ -496,6 +496,9 @@ internal sealed class OwnershipDirectory
 
     /// <summary>uac-r2 191c: <c>ExternalAccess:CustomerBusinessUnitId</c> as the resolver reads it (null: unset).</summary>
     public string? CustomerBusinessUnitSetting { get; set; }
+
+    /// <summary>spaarke-data-onboarding-r1 task 036a: further settings the resolver reads (the import batch approver team keys).</summary>
+    public Dictionary<string, string?> ExtraSettings { get; } = new(StringComparer.Ordinal);
 
     /// <summary>uac-r2 191c: the External Collaborators unit (191e's name, a child of the root) and its default owner team.</summary>
     public static readonly Guid ExternalCollaboratorsBu = Guid.Parse("0e5c0e5c-0191-4191-8191-0000000000e1");

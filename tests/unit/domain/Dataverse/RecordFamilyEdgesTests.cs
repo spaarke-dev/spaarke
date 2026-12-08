@@ -61,8 +61,12 @@ public class RecordFamilyEdgesTests
     [Fact]
     public void InSecureFamily_IsFalseOnlyForAServiceRequestParent()
     {
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): false exactly for a non-secure core's parent — the service
+        // request and the import batch (RecordOwnershipResolver.NonSecureCoreRoots), read from the resolver, not a second list.
+        RecordOwnershipResolver.NonSecureCoreRoots.Should().Contain("sprk_servicerequest");
         RecordFamilyEdges.All.Should().OnlyContain(e =>
-            e.InSecureFamily != string.Equals(e.ParentTable, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase));
+            e.InSecureFamily != RecordOwnershipResolver.NonSecureCoreRoots.Contains(e.ParentTable));
+        RecordFamilyEdges.All.Should().Contain(e => e.ParentTable == "sprk_importbatch" && !e.InSecureFamily);
     }
 
     [Fact]
@@ -180,6 +184,20 @@ public class RecordFamilyEdgesTests
         {
             var folder = Directory.EnumerateDirectories(entities).FirstOrDefault(d =>
                 string.Equals(Path.GetFileName(d), table, StringComparison.OrdinalIgnoreCase));
+            if (folder is null && ScriptCreatedTables.TryGetValue(table, out var script))
+            {
+                // Checked against the script that creates the table instead: it exists, declares no autonumber column, and the
+                // table maps no record-number column.
+                var text = File.Exists(Path.Combine(RepoRoot(), script)) ? File.ReadAllText(Path.Combine(RepoRoot(), script)) : null;
+                if (text is null)
+                    problems.Add($"{table}: no Entity.xml folder, and its schema script {script} is missing");
+                else if (text.Contains("AutoNumberFormat", StringComparison.OrdinalIgnoreCase))
+                    problems.Add($"{table}: {script} declares an autonumber column; map it as the record number");
+                else if (RecordFamilyEdges.RecordNumberColumnOf(table) is { } mappedFromScript)
+                    problems.Add($"{table}: maps {mappedFromScript}, which {script} does not create");
+                continue;
+            }
+
             if (folder is null)
             {
                 problems.Add($"{table}: no Entity.xml folder");
@@ -199,6 +217,17 @@ public class RecordFamilyEdgesTests
 
         problems.Should().BeEmpty("every family table with a record-number column returns it, and no table maps a missing column");
     }
+
+    /// <summary>
+    /// Family tables not yet exported into the solution source, each with the repo script that creates it (checked in its place).
+    /// spaarke-data-onboarding-r1 task 036a: sprk_importbatch, created by task 011's schema script; it leaves this list when the
+    /// table is exported into <c>SpaarkeMaster/Entities</c> (then the Entity.xml check applies).
+    /// </summary>
+    private static readonly System.Collections.Generic.IReadOnlyDictionary<string, string> ScriptCreatedTables =
+        new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_importbatch"] = Path.Combine("scripts", "dataverse", "Setup-OnboardingBatchSchema.ps1"),
+        };
 
     private static string RepoRoot()
     {

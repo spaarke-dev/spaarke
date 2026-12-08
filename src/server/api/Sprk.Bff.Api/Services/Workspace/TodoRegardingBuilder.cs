@@ -99,6 +99,10 @@ internal sealed class TodoRegardingBuilder
     /// source <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Signal/Entity.xml</c> and <c>sprk_DecisionRecord/Entity.xml</c>).
     /// ebilling-r1 task 026 (FR-15, D-31): <c>sprk_regardinginvoiceline</c> → <c>sprk_billingevent</c> (the Invoice Line,
     /// D-18), live on spaarkedev1 2026-10-16 (<c>scripts/ebilling/Deploy-EbillingSignalLineSubjectSchema.ps1</c>).
+    /// <para>This is <c>sprk_signal</c>'s whole map. <c>sprk_decisionrecord</c>'s map is this one plus the Decision-Record-only
+    /// subjects (<see cref="DecisionRecordRegardingLookupByEntity"/>). A key added HERE is a Signal subject too, and the Signal
+    /// readers <c>$select</c> every value of this map (<c>SignalWriter.RegardingLookupByEntity</c>), so it needs the column on
+    /// <c>sprk_signal</c> as well; a subject only a Decision Record has goes in the Decision Record map instead.</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> SignalAndDecisionRecordRegardingLookupByEntity =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -116,6 +120,19 @@ internal sealed class TodoRegardingBuilder
         };
 
     /// <summary>
+    /// <c>sprk_decisionrecord</c>'s own subject map: every shared subject (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>)
+    /// plus the subjects only a Decision Record is filed under. spaarke-data-onboarding-r1 task 036a (ontology-r1 ruling 2026-12-08,
+    /// Option B): <c>sprk_regardingimportbatch</c> → <c>sprk_importbatch</c>, the batch approval's subject. The column is on
+    /// <c>sprk_decisionrecord</c> only (<c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordLookup</c>);
+    /// <c>sprk_signal</c> has none, so a Signal create with an import-batch subject is refused by this builder.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> DecisionRecordRegardingLookupByEntity =
+        new Dictionary<string, string>(SignalAndDecisionRecordRegardingLookupByEntity, StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_importbatch"] = "sprk_regardingimportbatch",
+        };
+
+    /// <summary>
     /// The host tables this builder writes the regarding association on, each with its own parent → specific lookup
     /// map (task 141, D-133). The ADR-024 mutual-exclusion guard on a host checks that host's own lookups.
     /// </summary>
@@ -124,7 +141,7 @@ internal sealed class TodoRegardingBuilder
         {
             ["sprk_todo"] = RegardingLookupByEntity,
             ["sprk_signal"] = SignalAndDecisionRecordRegardingLookupByEntity,
-            ["sprk_decisionrecord"] = SignalAndDecisionRecordRegardingLookupByEntity,
+            ["sprk_decisionrecord"] = DecisionRecordRegardingLookupByEntity,
         };
 
     /// <summary>

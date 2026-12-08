@@ -22,8 +22,10 @@ namespace Spaarke.ArchTests;
 /// falling back to the relationship's referenced name for a table the solution does not carry. Privilege names are compared
 /// case-insensitively: Dataverse resolves them that way, and the repo already holds both <c>prvAppendTosprk_analysisaction</c>
 /// (Spaarke AI Analysis Admin) and the live <c>prvAppendTosprk_AnalysisAction</c> spelling.</para>
-/// <para><b>Two further sources.</b> Every key of <see cref="TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity"/>
-/// (the parents the BFF actually writes a regarding lookup to), and <see cref="SubjectTablesWithoutLookup"/>.</para>
+/// <para><b>Two further sources.</b> Every key of both ledger tables' regarding maps
+/// (<see cref="TodoRegardingBuilder.RegardingLookupsByHostTable"/> for <c>sprk_signal</c> and <c>sprk_decisionrecord</c>: the parents the BFF
+/// actually writes a regarding lookup to, including a Decision-Record-only subject such as <c>sprk_importbatch</c>, spaarke-data-onboarding-r1
+/// task 036a), and <see cref="SubjectTablesWithoutLookup"/>.</para>
 /// </remarks>
 public class OntologyWriterAppendToGuardTests
 {
@@ -82,9 +84,13 @@ public class OntologyWriterAppendToGuardTests
             Assert.Contains(expected, required, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Every parent the BFF writes a regarding lookup to.
-        foreach (var parent in TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Keys)
+        // Every parent the BFF writes a regarding lookup to, on either ledger table.
+        foreach (var parent in RegardingParents())
             Assert.Contains("prvAppendTo" + SchemaSuffix(parent, EntitySchemaNames()), required, StringComparer.OrdinalIgnoreCase);
+
+        // spaarke-data-onboarding-r1 task 036a: the Decision-Record-only subject, required through the Decision Record's own map. Task
+        // 011's script creates the column; the solution's relationship files declare it (Other/Relationships/sprk_ImportBatch.xml).
+        Assert.Contains("prvAppendTosprk_ImportBatch", required, StringComparer.OrdinalIgnoreCase);
 
         // The ebilling 026 subject.
         Assert.Contains("prvAppendTosprk_BillingEvent", required, StringComparer.OrdinalIgnoreCase);
@@ -171,13 +177,22 @@ public class OntologyWriterAppendToGuardTests
 
         foreach (var target in LookupTargets())
             tables.Add(SchemaSuffix(target, schemaNames));
-        foreach (var parent in TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Keys)
+        foreach (var parent in RegardingParents())
             tables.Add(SchemaSuffix(parent, schemaNames));
         foreach (var subject in SubjectTablesWithoutLookup)
             tables.Add(SchemaSuffix(subject, schemaNames));
 
         return tables.Select(t => "prvAppendTo" + t).ToList();
     }
+
+    /// <summary>
+    /// Every key of every ledger table's regarding map (<see cref="TodoRegardingBuilder.RegardingLookupsByHostTable"/>): the shared Signal
+    /// and Decision Record subjects and the Decision-Record-only ones (task 036a). Read per table, never from one table's map only, so a
+    /// subject added to one table's map alone is still required.
+    /// </summary>
+    internal static IEnumerable<string> RegardingParents() =>
+        LedgerTables.SelectMany(table => TodoRegardingBuilder.RegardingLookupsByHostTable[table].Keys)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Referenced entity names of every OneToMany relationship whose referencing side is a ledger table, minus the exclusions.</summary>
     private static List<string> LookupTargets()
