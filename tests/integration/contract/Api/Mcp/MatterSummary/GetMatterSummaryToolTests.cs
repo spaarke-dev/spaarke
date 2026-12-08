@@ -64,10 +64,10 @@ public sealed class GetMatterSummaryToolTests : IClassFixture<MatterSummaryProgr
         var tools = await McpCall.ListToolsAsync(client, McpProgramHostFactory.MintToken(Oid));
 
         var tool = tools[GetMatterSummaryTool.ToolName];
-        tool.GetProperty("title").GetString().Should().Be("Get a matter's AI summary");
+        tool.GetProperty("title").GetString().Should().Be("Summarise a matter (Spaarke AI summary)");
         var description = tool.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
-        description.Should().Contain("Use for:").And.Contain("Not for:").And.Contain("AI summary of one matter");
+        description.Should().Contain("Use for:").And.Contain("Not for:").And.Contain("summarising one Spaarke matter").And.Contain("matter's AI summary");
         description.Should().Contain("spaarke_get_matter_finance", "it says where finance goes, and it is not finance or health");
         var annotations = tool.GetProperty("annotations");
 
