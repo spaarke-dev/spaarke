@@ -364,7 +364,7 @@ Design defaults carried in (not re-asked):
 ## Unresolved Questions
 
 - [x] **U-01 Reuse: executor seams** — **Resolved 2026-12-08 (owner): use the existing seams.** `DecisionCommitService` + `DecisionActionCatalog` for `decision` closes; `IActionSeam` + `IEventsCapability` for Auto intents. See Owner Clarifications.
-- [ ] **U-02 D-DK-17 extraction engine** — Content Understanding vs JPS structured outputs - Blocks: FR-32 implementation and the Content Understanding resource request (decided by the Phase 0 probe).
+- [x] **U-02 D-DK-17 extraction engine** (decided 2026-12-08: JPS structured outputs; U-11 calibration gate accepted; design §17) — Content Understanding vs JPS structured outputs - Blocks: FR-32 implementation and the Content Understanding resource request (decided by the Phase 0 probe).
 - [ ] **U-03 D-DK-19 build host** — BFF chunked jobs vs Durable Task worker vs Container Apps Job - Blocks: FR-24 / FR-25 host (decided by the Phase 0 volume test; a separate host needs owner approval).
 - [ ] **U-04 Write identity for interactive writes** (design §8.5, M5/M9) - Blocks: the interference design and throttling budget split.
 - [ ] **U-05 D-DK-12 field-write trust order** - Blocks: FR-17 allow-list details (after the Phase 0 field inventory).

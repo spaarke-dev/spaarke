@@ -1,5 +1,7 @@
 # Owner questions — spaarke-rules-engine-r1
 
+> **Owner answers 2026-12-08:** U-06 **hold** (302/303 stay blocked) · #3933 / 305 **hold** · 005 schema gaps MS-01..MS-24 **accepted as proposed** · D-DK-17 = JPS **yes** · U-11 calibration gate **yes**. Section B working decisions and section C remain open.
+
 > Consolidated 2026-12-08 after Waves 1–3a. Ranked: what blocks work first, then decisions already taken with a working default (confirm or override), then content/legal questions for later. Detail lives in the note named on each row.
 
 ## A. Blocking work now
