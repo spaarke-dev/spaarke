@@ -67,3 +67,9 @@ No golden expectation looked legally wrong; none was changed.
 - Golden corpus: 51 cases, 139 scenarios; 119 active run on computed and rolled (118 with a roll, 10 with a notification fiction); 20 skipped (6 reserved, 14 unconfirmed).
 - `validate_corpus.py`: `cases=51 variants=88 active=40 reserved=6 unconfirmed=5 phase3=4 calendars=7 errors=0`; 8 must-fire controls failed as they should.
 - Red to green: with the roll disabled and the fiction made to throw (task 103 behaviour) and `RuleChecker.Formula.cs` at HEAD, 110 tests failed (105 golden scenarios, the formerly-deferred, recalculation and next-cycle tests, the RV058 must-fire and the calendar-set publish test); restored, all pass.
+
+## Known limits recorded by the wave 3a review (2026-12-08)
+
+- Weekend days (weeklyClosedDays) are not bitemporal: a change to an office's weekly closure pattern cannot be dated by recorded-at.
+- One closure entry per date: re-recording a closure on a date after it was withdrawn cannot be expressed.
+- OQ-104-1 is not only a rejection question: a rule that obeys RV033 (excess fiction directly after the anchor) produces WRONG dates. Example: document 2024-08-28, received 2024-09-07, 6-month period: correct 2025-02-28 + 3 days = 2025-03-03; the RV033-compliant chain gives 2025-02-28 (3 days early). The golden case-020 shape (fiction after the period) fails RV033. Owner decision needed before tasks 107 and 205 rely on either form.
