@@ -723,3 +723,15 @@ Head 70e91b134f. The file matches the earlier rulings (e876f5b6ff, ca894866e3, c
 - The script fails closed on a bad file and keeps its no-Delete/Assign/Share check.
 - Nit: add an explicit must-fire guard that adminVerbs never names Delete, Assign or Share.
 - Merging needs ebilling-r1's review and the owner's go in provisioning-r1.
+
+## 2026-12-08 — Owner census for the generic bulk writers (data-onboarding-r1 task 014, field-mapping-r1 task 061)
+
+Asked: a new `Registry` census disposition (A), a Pending waiver (B), or the writer calling the resolver (C). Ruled: none of them. The existing **`Seam`** disposition fits. The writer refuses any row with no `ownerid` bind, for every table, and binds what it is handed (`RefusesAndBindsTheOwner`). The batch owner route (contract row 5) is listed in `UnscannedWriters`, so the census asserts it calls `ResolveOwnerAsync`. Task 015 adds a pure registry check that the row's owner equals the route's answer for its source key, failing closed when the answer is missing. Until 015 lands, the seam refuses every child row, so 014 is green and fails closed with nothing waived. A was rejected because the disposition has no teeth before 015 (a waiver by another name); B because it is not needed; C because it copies the invariant onto the bulk path (WP-7). The scanner misresolved a member-access table argument (`request.Table`) to an unrelated `const Table`: a census defect, fixed in data-onboarding's branch with seeds that must fire and must not fire, reviewed by uac-r2.
+
+**Upsert.** Allowed in the writer. Each row is resolved to Create or Update(stored) by a keyed read per chunk before checks run; an unreadable stored row is rejected as undecided. On Update:
+- the writer drops `ownerid` (a load never re-owns);
+- a stored row that is effectively secure is rejected (`I-2.secure_single_path`);
+- a changed filing-parent lookup is rejected (`I-2.reparent_single_path`, the #3907 lesson);
+- a changed Assigned * column is rejected (the create-grant job does not revoke).
+
+The batch lease plus landing-key ownership makes read-then-send safe.
