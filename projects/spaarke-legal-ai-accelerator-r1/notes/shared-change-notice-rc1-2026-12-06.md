@@ -32,6 +32,13 @@ None of these changes lands on master until the affected owners have replied.
 - **Step 2:** the content PR adds v1.3, Receiving and Disclosing. It declares `standard:` pointing at **v1.2**, and every accelerator reference follows the key: skill baselines, package playbook, Word copy and build tests.
 - **Step 3:** intake's re-pin PR moves the BFF pin and flips the `standard:` line to v1.3 **in one commit**.
 - **Step 4:** delete v1.2.
+
+**Progress (2026-12-08):**
+- Step 1: #3839 merged (64404e02).
+- Step 2: #3855 merged on 2026-12-07 (60a29206) and synced to the work branch (41dbc82eae).
+- Step 3: #3857 has the owner's go and auto-merge is on. It was rebased onto master after step 2.
+- Step 4: not started. Send a notice before the PR, which needs the owner's go.
+- Consolidation was told on 2026-12-08, including the new shared-file fact: `evals/expected/nda-01-golden-plan.json` is read as-is by intake's tests and harness, and `LiteralGoldenPlanContractTests` guards it.
 - **#3839 and #3851:** whichever merges second removes #3851's four KnownDrift lines for `baseline-mutual.md`.
 
 **Topic ids, Mutual v1.2 → v1.3:** the same 24 ids. None renamed, added or removed (checked 2026-12-06 against the `## topic:` headings). Disclosing v1.0 uses the same 24 ids. Receiving v1.0 omits four by design: `nda.one-sided-carveouts`, `nda.reverse-engineering`, `nda.data-use-licence-back`, `nda.trade-secret-preservation`.
