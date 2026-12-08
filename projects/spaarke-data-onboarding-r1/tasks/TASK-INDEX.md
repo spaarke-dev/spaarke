@@ -16,7 +16,7 @@
 | 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔲 [open] | 011 | Group B | sonnet / high | STANDARD | startable after 011 |
 | 013 | Bulk-message primitives on `IGenericEntityService` | 1 | ✅ [done] | none | Group A | opus / high | FULL | startable |
 | 014 | `IBulkRecordWriter` with ledger and resume | 1 | 🔲 [open] | 013 | Group B | opus / high | FULL | startable after 013 |
-| 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | field-mapping-server-write-path-r1 `RecordCreationService` landed |
+| 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | unblocked by field-mapping: `RecordCreationService` landed (8489a2081b, merged here 2026-12-08); waits on 010 (owner) and 014 |
 | 016 | `MigrationGuard`, consumer checks and ArchTest | 1 | 🔲 [open] | 011 | Group C | opus / high | FULL | startable after 011 |
 | 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔄 [wip] | none | Group A | sonnet / high | FULL | code, tests, ArchTest, Dockerfile, workflow done; image build, in-image noop run and Trivy not run (no Docker here) - first CI run covers them |
 | 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔲 [open] | 017 | Group B | sonnet / high | STANDARD | startable after 017 |
@@ -67,7 +67,7 @@ The crosswalk (050 → 051 → 052 → 054 → 056 → 057) runs in parallel wit
 
 ## High-risk items
 
-- **015** (T1 extraction): collides with `field-mapping-server-write-path-r1`; sequenced after its `RecordCreationService` work lands; reconcile-only fallback.
+- **015** (T1 extraction): was sequenced after `field-mapping-server-write-path-r1`'s `RecordCreationService` work; that landed (8489a2081b, PR #3912) and is merged into this branch (2026-12-08). Field-mapping's remaining work is close-out only. Reconcile-only fallback unchanged.
 - **013** (interface change): every `IGenericEntityService` fake and implementer must compile; open PRs #3874 and #3873 touch `DataverseServiceClientImpl.cs`, so rebase first.
 - **052 / 054 / 057** (crosswalk accuracy): the owner-flagged hardest problem; the known-answer test is the gate.
 - **062** (rollback): permanent delete, so synthetic dev batches only.
@@ -81,7 +81,7 @@ Wave 1 (parallel, 6 agents): 001, 002, 003, 011, 013, 017        — goal-eligib
 Wave 2 (parallel, 4 agents): 012, 014, 018, 019                  — goal-eligible: NO (new abstractions; Bicep deploy surface)
          + serial: 004 once 001–003 are done (live, owner OK)
 Wave 3 (parallel, up to 6): 015*, 016, 020*, 021, 030, 036       — goal-eligible: NO (auth/identity, cross-cutting consumers)
-         * gated: 015 on field-mapping-server-write-path-r1; 020 on Azure SQL approval
+         * gated: 015 on 010 + 014 (field-mapping gate cleared 2026-12-08, 8489a2081b); 020 on Azure SQL approval
 Wave 4: serial 022 (deploy) · parallel 031, 032                   — goal-eligible: NO (deploy; 2-task wave)
 Wave 5 (parallel, 3 agents): 033, 035, 050                       — goal-eligible: NO (050 is design judgment)
 Wave 6 (parallel, 3 agents): 034, 051, 063                       — goal-eligible: NO (ADR-004 contract judgment in 063)
