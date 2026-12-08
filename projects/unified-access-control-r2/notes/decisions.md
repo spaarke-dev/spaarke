@@ -807,3 +807,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - ON: the approver must differ from the stored stager; an unknown stager refuses.
   - OFF: both people are still recorded, and the Decision Record notes that four-eyes was off.
 - **The batch row:** created by the admin route, owned by the approver team through the no-core rule, with `sprk_createdbyperson`, and counted in the census.
+- **IP §3c (ip-module-r1, owner answer 2026-12-08, their 23c4aa427a):** walled records are treated like any other record; outputs are trimmed per reader; no aggregate count. uac-r2 conditions, gated with task 030:
+  - absent everywhere: no total, rank gap or summary counts a walled item; notifications are built per recipient after trimming; an outsider/insider equality test;
+  - stored outputs about a walled record are its children, owned through RecordOwnershipResolver; combined outputs are trimmed at read time and never stored combined.
