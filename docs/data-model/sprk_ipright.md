@@ -52,7 +52,7 @@ Written by: **User** (form or API), **BFF** (only the BFF writes it), **Import**
 | Office | `sprk_officeid` | Lookup to `sprk_countryregion_ref` | BFF / user | Task 011 office columns. Delete restricted |
 | IP Type | `sprk_iptype` | Choice (global `sprk_iptype`), required | BFF / user | |
 | Filing Type | `sprk_filingtypeid` | Lookup to `sprk_ipfilingtype_ref` | BFF / user | Validity at the office is checked by the BFF (FR-08) |
-| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | BFF | The core-ancestor stamp (ADR-024, ADR-034); always equals the family. The right's own regarding fields are task 015 |
+| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | BFF | The core-ancestor stamp (ADR-024, ADR-034); always equals the family. The same column name serves as the typed lookup on events and communications (task 015, see "Regarding" below) |
 | Matter | `sprk_matterid` | Lookup to `sprk_matter` | User | Optional (FR-28) |
 
 ### Numbers (design 5.3)
@@ -171,11 +171,44 @@ IP type, lifecycle and ST.27 state and stage bind to the global choices created 
 
 Portfolio views filter by IP type, office, lifecycle and family. Dataverse has no metadata call that adds a plain index: it indexes foreign keys and tunes indexes itself. The identity key (office, type first) is itself an index that serves office and type filters. No extra key is created only to get an index, because a key enforces uniqueness. If measured views at the reference volume (about 140,000 rights) are slow, add the index through Dataverse index management then (task 040 measures).
 
+## Regarding: the right and the family as targets (task 015, FR-17, ADR-024)
+
+> Created in dev by `scripts/Set-IpRegardingSchema.ps1` (`-Verify` checks every item below); source sync is task 046.
+
+The right (and the family) is a regarding target: an event or communication is filed under it with a typed lookup, the five resolver fields and a `sprk_RecordType_Ref` row. The recipe is the one in [`sprk_servicerequest.md`](sprk_servicerequest.md) section 4.
+
+**Which records can be filed under a family or right** (owner decision 2026-12-08, `notes/decisions.md`): events, communications (email regards through communication), documents, To Dos, memos and analyses.
+
+**Typed lookups added** (one pair on each child table; delete behaviour RemoveLink; the target's Related menu shows the child table by its collection name):
+
+| Child table | Columns (both) | Targets | Relationship names |
+|---|---|---|---|
+| `sprk_event`, `sprk_communication`, `sprk_todo`, `sprk_memo`, `sprk_analysis` | `sprk_regardingipfamily`, `sprk_regardingipright` | `sprk_ipfamily`, `sprk_ipright` | `{table}_RegardingIPFamily_sprk_ipfamily`, `{table}_RegardingIPRight_sprk_ipright` |
+| `sprk_document` | `sprk_relatedipfamily`, `sprk_relatedipright` | `sprk_ipfamily`, `sprk_ipright` | `sprk_document_RelatedIPFamily_sprk_ipfamily`, `sprk_document_RelatedIPRight_sprk_ipright` |
+
+**The document follows its own convention.** `sprk_document` links to parents through the `sprk_related{target}` vocabulary (`DocumentLinkFields`, like `sprk_relatedmatter` and `sprk_relatedservicerequest`), not the regarding pattern. It has no `sprk_regarding{target}` lookups and only two resolver fields, and none was added. The two new lookups are shaped like the existing `sprk_related*` ones (RemoveLink, Related menu by collection name). The `DocumentLinkFields` entries and the resolvers that read them are BFF work in task 032.
+
+**One column is both the typed lookup and the stamp.** On a child table `sprk_regardingipfamily` is the lookup "filed directly under the family" and also the copied core-ancestor stamp (ADR-034), exactly as `sprk_regardingmatter` is on `sprk_event` and `sprk_communication` today (`CoreAncestorResolver.CoreAncestorLookups`, `IntermediateRootColumns`). `sprk_regardingipright` is the intermediate lookup. The right itself carries `sprk_regardingipfamily` (task 012) as its stamp. No separate stamp column exists. Only one entity-specific regarding lookup is set on a row; the BFF enforces it (task 032).
+
+**Resolver fields.** The five (`sprk_regardingrecordtype`, `...id`, `...name`, `...url`, `...number`) already exist on the five regarding-pattern tables (checked in dev) and stay the only polymorphic carrier. None was added or renamed, and none was added to the document.
+
+**Record types.** `sprk_RecordType_Ref` rows (created in dev, and listed in `DataverseWebApiRecordTypeSeeder.SeedRecordTypes` for new environments):
+
+| Logical name | Code | Display name field | Regarding field | Record number field |
+|---|---|---|---|---|
+| `sprk_ipfamily` | `IPFM` | `sprk_name` | `sprk_regardingipfamily` | `sprk_referencenumber` |
+| `sprk_ipright` | `IPRT` | `sprk_name` | `sprk_regardingipright` | `sprk_referencenumber` |
+
+**Not covered here.**
+- **Email.** The out-of-box `email` table has no typed regarding lookups; email regards through `sprk_communication` (ADR-045), so the two communication lookups serve email (spec assumption on email typed lookups).
+- **Other tables.** `sprk_signal` and `sprk_decisionrecord` (stamped outside the access taxonomy) get no IP lookups; the owner's list above does not include them.
+- **BFF wiring** for all of the above (`RegardingLookupMap` copies, `IncomingAssociationResolver`, `CoreAncestorResolver` entries, `DocumentLinkFields`, the client resolver): task 032.
+
 ## Behaviour owned elsewhere
 
 - Create rules, filing-type validity, identity and number writes, lifecycle derivation: BFF (tasks 021 to 024).
 - Family restamp on a move, ethical walls, external grants, and **field-level security on the access columns**: tasks 030 and 031. Task 012 creates the columns only.
-- Typed regarding lookups on events, documents and communications (the right as a target): task 015.
+- Typed regarding and related lookups on events, communications, To Dos, memos, analyses and documents (the right as a target): task 015, section "Regarding: the right and the family as targets" above. BFF wiring (`RegardingLookupMap` copies, `IncomingAssociationResolver`, `CoreAncestorResolver`, `DocumentLinkFields`): tasks 021, 030 and 032.
 - Links, classes, design items, inventors and ownership: tasks 013, 014, 050.
 - Forms and views: task 040.
 

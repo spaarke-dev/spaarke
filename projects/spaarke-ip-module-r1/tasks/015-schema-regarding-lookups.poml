@@ -4,7 +4,7 @@
     <title>Schema: typed regarding lookups for family and right on event, document, communication (FR-17)</title>
     <phase>1 Patents end to end (schema)</phase>
     <gate>012 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New lookup columns on existing tables and reference rows via script; ADR-024 constraint; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,6 +94,8 @@
     <criterion testable="true">sprk_RecordType_Ref has rows for sprk_ipfamily and sprk_ipright in dev, and the seeder lists both; provisioning tests pass.</criterion>
     <criterion testable="true">Negative: no resolver field is added or renamed; no plugin; no solution ZIP.</criterion>
   </acceptance-criteria>
+
+  <notes>2026-12-08: done in dev, verified (-Verify PASS; second -Apply created 0; provisioning tests pass). Regarding lookups (sprk_regardingipfamily, sprk_regardingipright) on sprk_event, sprk_communication, sprk_todo, sprk_memo, sprk_analysis; sprk_document got sprk_relatedipfamily and sprk_relatedipright instead (its own sprk_related* convention, owner decision DEF-2, no resolver field added); the two sprk_RecordType_Ref rows and the seeder entries; data-model section in sprk_ipright.md. BFF wiring (DocumentLinkFields, RegardingLookupMap copies, resolvers) is task 032. See notes/task-015-notes.md. rework: none task 015</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
