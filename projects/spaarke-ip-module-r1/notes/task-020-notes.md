@@ -21,3 +21,17 @@ No package or csproj change; one static class (a few hundred bytes of IL). A fre
 In the BFF: a pure static function used by the BFF write path, the identity key and the inbound-mail rung, so there is no separate-host question (ADR-052 signals: none; no background work). ADR-010: static, no DI, no interface. Existing/extension/cost: justification in the POML.
 
 rework: fix-round-1 task 020
+
+## Publish size (measured by the main session, 2026-12-08)
+
+BFF Hygiene §10 + NFR-01 verified. Both sides were built in fresh detached worktrees at short paths (`C:\wtipm`, `C:\wtipb`), which were then removed with `Remove-WorktreeSafe.ps1`.
+
+| Side | Commit | Files | PDBs | Zip |
+|---|---|---|---|---|
+| master merge base | `e2be1b02a9` | 186 | 4 (included) | 42.09 MB |
+| branch | `e402f0ff05` | 186 | 4 (included) | 42.09 MB |
+
+- **Delta:** +0.002 MB.
+- **How it was built:** `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, framework-dependent with the project's default RID, Release configuration, zipped with `Compress-Archive -CompressionLevel Optimal`.
+- **CVEs:** no package or csproj change, so the task adds no new HIGH CVE.
+- **Acceptance criterion 5:** met.
