@@ -36,6 +36,7 @@
   </context>
 
   <constraints>
+    <constraint source="ontology-r1 review 2026-12-08 (notes/policy-store-fit.md 10.1)">Scope: settings and simulation. The docketing service owns sprk_currentversion and sprk_inforceto on DK- rows: state the rule in code and docs (D-14 admin stamps are Ontology-only). Add one line to component model 4.11 through the terminology PR: a system rule type holds configuration, not a predicate (SubmissionIntegrity, DocketingSettings); never authorable, never evaluated. sprk_rulesimulation owner and lineage registration (I-6 hard-deny) needs uac-r2 review; sprk_storedfile lookups need ebilling-r1 review.</constraint>
     <constraint source="project">Scope: table security. User-owned rows, with org-level read only for administrators; the security role change is listed in the doc and applied by task 700, not here.</constraint>
     <constraint source="project">Scope: the schema script. Additive and idempotent only (no column or table deletes, no type changes): check existence before every create, modelled on `scripts/ebilling/Deploy-EbillingPolicyStoreSchema.ps1`, `scripts/Add-*Column.ps1` and `scripts/Deploy-NotificationOutboxEntity.ps1`. It takes the environment URL as a parameter and supports `-WhatIf`.</constraint>
     <constraint source="project">Scope: live environments. This task writes the script only and changes no live environment; the live apply happens in the deploy tasks 700/701.</constraint>

@@ -271,6 +271,31 @@ One line per U-06 item (spec line 16, line 317 and U-06 at line 371), then the D
 
 **PENDING.** Request written 2026-12-08 (this note: §9 checklist, §11 questions). It goes to the ontology owner through the rules-engine main session; this task sent no message itself. **No agreement has been given.** When the answers arrive, record them in §9's Answer column with the date and the person, and update U-06 in `spec.md` (the main session does this). Escalate if the owner rejects Official scope (POML trigger).
 
+### 10.1 Technical review by the ontology-r1 session (2026-12-08) — review input, NOT the owner's sign-off
+
+The session checked against origin/master 8ac3a23122: agree on 9 of 11, reject Q8(a) as written, narrow Q4.
+
+| Q | Review position | What changes here |
+|---|---|---|
+| Q1 Domain | Agree. `DomainOf`'s `_` arm throws, so every new member must be mapped. `BillingRuleCatalogueTests.cs:112` pins `Enum.GetValues<RuleType>()` count = 17: update it in the same PR. Leave `AddOntologyPolicyAllowlist` / `IsOntologyPolicy` / `IsClosableOnRetirement` untouched. | Task 302 constraint |
+| Q2 Official scope | No Signals objection; §3 wording change agreed. `sprk_ruleset` and its `sprk_scope` choice belong to **ebilling-r1**, which must agree the option. | ebilling-r1 review needed |
+| Q3 Release columns | No ontology reader affected; ebilling-r1 owns the table; a deterministic id instead of an alternate key is fine. | ebilling-r1 review needed |
+| Q4 Rule types | **Narrowed:** R1 adds only 100000022 DocketingSettings. Record 100000017–21 as reserved in a `RuleType.cs` comment and here; add them in R2. | §4 proposal narrowed; task 302 constraint |
+| Q5 Settings as policy | Agree, with conditions: (a) the docketing service owns `sprk_currentversion` / `sprk_inforceto` on DK- rows and states its rule (D-14 is Ontology-only); (b) component model §4.11 gets one line on system rule types; (c) DK- prefix agreed. | Task 303 constraint; §4.11 line in the terminology PR |
+| Q6 Required columns empty | Agree: empty, no filler. | — |
+| Q7 Isolation | Agree; L-1 needs **ebilling-r1** confirmation (ProcedureResolver is ebilling code). Isolation tests go next to `tests/integration/seam/Signals/PolicyDomainAllowlistSeamTests.cs`, not a new unit file. Send the 302 PR to ontology-r1 (it touches `Services/Signals/**`). | Task 302 constraint |
+| Q8(a) Field-secure `sprk_domain` | **Rejected as written.** A secured column reads as null without the grant, and `IsOntologyPolicy` reads null as Ontology: fail-open. The exposure is already closed twice (empty lane fails at `SignalReevaluationJob.cs:254`; DocketingSettings refused as RuleTypeUnsupported). Accept L-3 as a known limit, as Billing does. Correction: L-3 fails that one policy and marks the run unsuccessful; the other policies still evaluate. The same null-read caution applies to field-secured `sprk_ruleset` release columns: the engine identity must hold the read grant. | Q8(a) withdrawn; task 302 constraint |
+| Q8(b) Views | Leave them in R1. | — |
+| Q9 Path A | Agree as written. Q9b agreed on one condition: engine reminders never go through the ontology notification playbooks or the due-soon step (D-73); engine path only. | Task 305 constraint |
+| Q10 `sprk_rulesimulation` | No objection. Owner/lineage registration (I-6 hard-deny) is **uac-r2**'s call; storedfile lookups are **ebilling-r1**'s. | Task 303 constraint |
+| Q11 Terminology | Agree on "docketing Action" / "Action type code" and "manual value (with reason)". New collision: D-240 uses "release" for an onboarding import batch, so say **"rules release" / "release bundle"**, never bare "release", in shared docs. The §3 edit is a PR to the component model, reviewed by ontology-r1. | Terminology rule for all shared docs |
+
+Also raised:
+- data-onboarding's MigrationGuard (D-240) must exclude only `sprk_source` = 4, so Engine (5) Tasks surface in the Do lane. ontology-r1 will check its PR.
+- `AssignTaskNotifier` skips only Migration, so engine-created Tasks with an assignee will send the assign email. **Owner decision (new U-21).**
+
+Still needed for sign-off: the owner's decision on U-06, plus ebilling-r1 (Q2, Q3, Q7 L-1, Q10 storedfile) and uac-r2 (Q10 I-6).
+
 ## 11. Questions for the ontology owner (exact wording to relay)
 
 1. **Q1 Domain.** May we add `RuleDomain.Docketing` and the constant `PolicyDomainDocketing = 100000002` to `Services/Signals/RuleDomain.cs` and to the control-plane port `PolicyRuleDomains.cs`, and add it to `PolicyRuleDomainsParityTests.SharedConstants`, leaving `AddOntologyPolicyAllowlist` / `IsOntologyPolicy` exactly as they are?
