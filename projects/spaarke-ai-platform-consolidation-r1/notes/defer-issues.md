@@ -36,7 +36,16 @@ Concrete failure: a run whose start principal carries no `tid` claim (the defaul
 
 Make the run's tenant knowable at cancel time from any instance: either refuse a detached start whose principal has no `tid` (an MCP start behaviour change — mcp-r2 agrees first), or record the run's tenant with the durable run (task 030's run-row write, or a cache entry keyed by run id) and have the cancel compare it as the local path does.
 
-**Estimated effort**: 2–4 hours, plus mcp-r2 agreement if the start is refused
+**mcp-r2 position (2026-12-08)**: prefers refusing a detached start that has no `tid`. Every Entra token reaching `/mcp/legal-operations` carries one, and the refusal fails closed (ADR-028). It would rather not add a run-row column. Conditions:
+1. `spaarke_run_playbook` answers isError with the existing `PlaybookRunReasonCodes.AuthUnavailable` (`RunPlaybookTool.cs` ~:322): no new code and no transport error (ADR-019).
+2. Nothing is persisted and no run row is written for the refused start.
+3. One contract test in `PlaybookRunToolsContractTests`: a tid-less principal gets isError with that reasonCode.
+4. The REST start route is refused the same way: one rule in the facade, not in the tool.
+5. Log only the outcome code (NFR-05).
+
+mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
+
+**Estimated effort**: 2–4 hours
 **Blockers**: none; natural fit alongside task 030 (run rows for every run kind)
 **Related**: FR-04, #3658, task 013, task 030, ADR-009, ADR-008
 
