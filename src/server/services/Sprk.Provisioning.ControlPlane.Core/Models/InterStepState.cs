@@ -521,6 +521,28 @@ public sealed class InterStepState
     public IList<string>? ExternalFlagWrittenSystemUserIds { get; set; }
 
     /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborators business unit H7b CREATED in this run. A resume after
+    /// a partial write finishes that unit (removes the roles Dataverse gave its new default team) instead of quarantining
+    /// it; a unit H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedUnitId { get; set; }
+
+    /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborator role H7b CREATED in this run. A resume after a partial
+    /// write finishes that role (adds the missing declared privileges, removes the injected extras) instead of quarantining
+    /// it; a role H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedRoleId { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.

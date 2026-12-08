@@ -18,6 +18,11 @@
 //   ROLE HOLDER        a team holds the role, or a user homed outside the unit does
 //   NEVER-TABLE PRIVILEGE / WRITE USER   a privilege on a never table, or prvWriteUser
 //   PRIVILEGE MISSING / DEPTH / OUTSIDE THE FILE   a role H7b did not create in this run differs from the file
+// RESUME AFTER A PARTIAL WRITE. The ids of the unit and the role H7b CREATED in this run are recorded
+// (ExternalCollaboratorsRunRecord, kept in InterStepState across resumes). On a resume, the role whose id is the recorded
+// one is FINISHED (missing declared privileges added, wrong depths re-set, everything outside the file taken off) instead
+// of refused, and the default team of the recorded unit has its roles taken off. A unit or role this run did not create
+// keeps the refusal. Every other check (place, inheritance, holders) applies to H7b's own objects too.
 // The unit's parent, its being the customer's unit, two units of the name and the default team's field-security profiles
 // are SecureRecordSetupProcedure's S24 checks, which run first.
 // Not ported (no unit/role shape): BU OWNS ROWS and BU CONTAINER (the script's -Verify still names them).
@@ -47,6 +52,20 @@ internal sealed record ExternalCollaboratorsShape(
 
 /// <summary>The unit, its default team and the role after the write step (null on a dry run when they do not exist yet).</summary>
 internal sealed record ExternalCollaboratorsWritten(Guid? UnitId, Guid? DefaultTeamId, Guid? RoleId, ExternalCollaboratorsRefusal? Refusal);
+
+/// <summary>
+/// The External Collaborators unit and role H7b CREATED in this run (S30), recorded the moment each create returns and kept
+/// across resumes (InterStepState.ExternalCollaboratorsCreatedUnitId / RoleId), so a resume after a partial write finishes
+/// its own objects instead of refusing them. Null = this run created none.
+/// </summary>
+public sealed class ExternalCollaboratorsRunRecord
+{
+    /// <summary>The unit H7b created in this run.</summary>
+    public Guid? CreatedUnitId { get; set; }
+
+    /// <summary>The role H7b created in this run.</summary>
+    public Guid? CreatedRoleId { get; set; }
+}
 
 /// <summary>H7b S30: reads, refuses and creates the External Collaborators unit, team and role.</summary>
 internal static class ExternalCollaboratorsSetup
@@ -167,11 +186,14 @@ internal static class ExternalCollaboratorsSetup
     /// <summary>
     /// Reads the role of the name (in the unit, and anywhere else), the unit's default team's roles, the role's isinherited,
     /// holders and privileges, and lists every wrong shape. <paramref name="unit"/> null = the unit does not exist (every role
-    /// of the name is then misplaced). Reads only.
+    /// of the name is then misplaced). Reads only. <paramref name="created"/> (the read before the writes, on a resume): the
+    /// default team of the unit this run created, and the privileges of the role this run created, are left to
+    /// <see cref="WriteAsync"/> to finish — never reported as a wrong shape. The check after the writes passes null.
     /// </summary>
     internal static async Task<ExternalCollaboratorsShape> ReadShapeAsync(
         ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ExternalCollaboratorRoleDefinition definition,
-        ExternalCollaboratorWanted wanted, SecureSetupBusinessUnit? unit, SecureSetupTeam? defaultTeam, CancellationToken ct)
+        ExternalCollaboratorWanted wanted, SecureSetupBusinessUnit? unit, SecureSetupTeam? defaultTeam, CancellationToken ct,
+        ExternalCollaboratorsRunRecord? created = null)
     {
         var findings = new List<ExternalCollaboratorsFinding>();
         var roles = await dv.FindRoleCopiesAsync(t, definition.RoleName, ct).ConfigureAwait(false);
@@ -207,7 +229,8 @@ internal static class ExternalCollaboratorsSetup
                 $"role: [{string.Join(", ", others.Take(SecureRecordSetupProcedure.NamedPrincipalLimit).Select(r => $"{r.Id} in unit {r.BusinessUnitId}"))}]"));
         }
 
-        if (defaultTeam is not null)
+        var ownUnit = unit is not null && created?.CreatedUnitId == unit.Id;
+        if (defaultTeam is not null && !ownUnit)
         {
             var teamRoles = await dv.ListTeamRolesAsync(t, defaultTeam.Id, ct).ConfigureAwait(false);
             if (teamRoles.Count > 0)
@@ -250,7 +273,10 @@ internal static class ExternalCollaboratorsSetup
             }
 
             held = await dv.GetRolePrivilegesAsync(t, role.Id, ct).ConfigureAwait(false);
-            findings.AddRange(PrivilegeFindings(definition, wanted, held));
+            if (created?.CreatedRoleId != role.Id)
+            {
+                findings.AddRange(PrivilegeFindings(definition, wanted, held));
+            }
         }
 
         return new ExternalCollaboratorsShape(role, held, findings);
@@ -293,20 +319,35 @@ internal static class ExternalCollaboratorsSetup
     /// <summary>
     /// Writes what is missing: the unit (then takes off any role its new default team arrived holding), the role in the unit
     /// with isinherited 1, its declared privileges by depth, then everything else the platform injected. Only a role created
-    /// in this run gets privileges here: an existing role was checked whole at the read.
+    /// in this run gets privileges here — now, or on a resume after a partial write (<paramref name="created"/>, where each
+    /// create is recorded the moment it returns): an existing role this run did not create was checked whole at the read.
     /// </summary>
     internal static async Task<ExternalCollaboratorsWritten> WriteAsync(
         ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ExternalCollaboratorRoleDefinition definition,
         ExternalCollaboratorWanted wanted, SecureSetupBusinessUnit root, SecureSetupBusinessUnit? unit, SecureSetupTeam? defaultTeam,
-        SecureSetupRole? role, Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CancellationToken ct)
+        SecureSetupRole? role, Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CancellationToken ct,
+        ExternalCollaboratorsRunRecord? created = null)
     {
+        created ??= new ExternalCollaboratorsRunRecord();
         var unitId = unit?.Id;
         var teamId = defaultTeam?.Id;
+        if (unitId is not null && defaultTeam is not null && created.CreatedUnitId == unitId)
+        {
+            // A resume: this run created the unit, and may have stopped before taking the new team's roles off.
+            foreach (var teamRole in await dv.ListTeamRolesAsync(t, defaultTeam.Id, ct).ConfigureAwait(false))
+            {
+                await write($"remove '{teamRole.Name}' from the '{definition.BusinessUnitName}' unit's default team (this run created " +
+                            "the unit; the team holds no role)",
+                    () => dv.DisassociateTeamRoleAsync(t, defaultTeam.Id, teamRole.Id, ct)).ConfigureAwait(false);
+            }
+        }
         if (unitId is null)
         {
             await write($"create business unit '{definition.BusinessUnitName}' under the root unit {root.Id} (S30)", async () =>
-                unitId = await dv.CreateBusinessUnitAsync(t, definition.BusinessUnitName, root.Id, ct).ConfigureAwait(false))
-                .ConfigureAwait(false);
+            {
+                unitId = await dv.CreateBusinessUnitAsync(t, definition.BusinessUnitName, root.Id, ct).ConfigureAwait(false);
+                created.CreatedUnitId = unitId;
+            }).ConfigureAwait(false);
             if (dryRun)
             {
                 actions.Add($"remove any role the new '{definition.BusinessUnitName}' default team arrives holding (it holds none)");
@@ -332,15 +373,25 @@ internal static class ExternalCollaboratorsSetup
         }
 
         var roleId = role?.Id;
-        if (roleId is not null)
+        if (roleId is not null && created.CreatedRoleId != roleId)
         {
             return new(unitId, teamId, roleId, null);
         }
 
-        await write($"create the role '{definition.RoleName}' in '{definition.BusinessUnitName}' (isinherited 1)", async () =>
-            roleId = await dv.CreateRoleWithIsInheritedAsync(t, unitId!.Value, definition.RoleName, RoleDescription,
-                ExternalCollaboratorRoleDefinition.RequiredIsInherited, ct).ConfigureAwait(false))
-            .ConfigureAwait(false);
+        if (roleId is null)
+        {
+            await write($"create the role '{definition.RoleName}' in '{definition.BusinessUnitName}' (isinherited 1)", async () =>
+            {
+                roleId = await dv.CreateRoleWithIsInheritedAsync(t, unitId!.Value, definition.RoleName, RoleDescription,
+                    ExternalCollaboratorRoleDefinition.RequiredIsInherited, ct).ConfigureAwait(false);
+                created.CreatedRoleId = roleId;
+            }).ConfigureAwait(false);
+        }
+        else
+        {
+            actions.Add($"finish '{definition.RoleName}' ({roleId}), created by this run before it stopped: its privileges are set to the file");
+        }
+        // What the role holds now: what the create injected, or (a resume) what an interrupted earlier attempt left.
         IReadOnlyList<SecureSetupHeldPrivilege> injected = dryRun ? [] : await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false);
 
         // A declared privilege the create injected at another depth comes off first, then everything is added at its depth.

@@ -87,6 +87,13 @@ public sealed record SecureRecordSetupRequest(
 {
     /// <summary>S30: the External Collaborators unit and role (embedded <c>config/external-collaborator-role.json</c>).</summary>
     public ExternalCollaboratorRoleDefinition ExternalCollaboratorRole { get; init; } = ExternalCollaboratorRoleDefinition.Embedded;
+
+    /// <summary>
+    /// S30: the External Collaborators unit and role this RUN created (seeded from InterStepState by H7b, updated by the
+    /// procedure the moment each create returns, copied back by H7b on every exit) — a resume finishes them instead of
+    /// refusing them.
+    /// </summary>
+    public ExternalCollaboratorsRunRecord ExternalCollaboratorsCreated { get; init; } = new();
 }
 
 /// <summary>
@@ -1037,8 +1044,8 @@ public sealed class SecureRecordSetupProcedure
         }
         var ecWanted = ecWantedOrNull!;
         notes.AddRange(ecWanted.Notes);
-        var ecShape = await ExternalCollaboratorsSetup.ReadShapeAsync(dv, t, ecDefinition, ecWanted, externalUnit, externalDefaultTeam, ct)
-            .ConfigureAwait(false);
+        var ecShape = await ExternalCollaboratorsSetup.ReadShapeAsync(dv, t, ecDefinition, ecWanted, externalUnit, externalDefaultTeam, ct,
+            request.ExternalCollaboratorsCreated).ConfigureAwait(false);
         if (ecShape.Findings.Count > 0)
         {
             return Refuse(FailureClass.QuarantineRequired, ecShape.Findings[0].Code,
@@ -1779,7 +1786,7 @@ public sealed class SecureRecordSetupProcedure
         // S30 — the External Collaborators unit (and its default team), the role and its privileges: only what is missing.
         // BEFORE S11/S16, so the unit created here is known and its default team is left out of every profile.
         var ecWritten = await ExternalCollaboratorsSetup.WriteAsync(dv, t, ecDefinition, ecWanted, root, externalUnit,
-            externalDefaultTeam, ecShape.Role, Write, dryRun, actions, ct).ConfigureAwait(false);
+            externalDefaultTeam, ecShape.Role, Write, dryRun, actions, ct, request.ExternalCollaboratorsCreated).ConfigureAwait(false);
         if (ecWritten.Refusal is { } ecWriteRefusal)
         {
             return Refuse(ecWriteRefusal.Class, ecWriteRefusal.Code, ecWriteRefusal.Diagnostic);

@@ -888,6 +888,115 @@ public sealed class H7bSecureRecordSetupHandlerTests
         abc.Should().NotBe(ab, "extending the codified set re-applies on the next run (INCOMING-145 §2.3)");
     }
 
+    // ------------------------------------------------------------ S30: resume after a partial write
+
+    private const string EcUnitName = "External Collaborators";
+    private const string EcRoleName = "Spaarke External Collaborator";
+
+    /// <summary>Faults the first <paramref name="member"/> write after the S30 write that starts with <paramref name="after"/>.</summary>
+    private static void FaultOnceAfter(FakeSecureRecordSetupDataverse dv, string after, string member)
+    {
+        var armed = false;
+        var fired = false;
+        dv.OnWrite = w => armed |= w.StartsWith(after, StringComparison.Ordinal);
+        dv.Fault = m =>
+        {
+            if (!armed || fired || m != member)
+            {
+                return null;
+            }
+            fired = true;
+            return new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "503 Service Unavailable");
+        };
+    }
+
+    [Fact]
+    public async Task S30_ARoleThisRunCreated_LeftPartWritten_IsFinishedOnResume_NotQuarantined()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        FaultOnceAfter(dv, $"CreateRoleWithIsInherited {EcRoleName}", "AddPrivileges");
+        var repo = new FakeRepository(BuildRun(dv));
+        var handler = BuildHandler(repo, dv);
+
+        var first = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        first.Should().BeOfType<HandlerResult.Failure>().Which.Class.Should().Be(FailureClass.Resumable);
+        var unit = dv.Unit(EcUnitName)!;
+        var role = dv.Role(unit.Id, EcRoleName)!;
+        repo.LastWrittenRun!.InterStepState.ExternalCollaboratorsCreatedRoleId.Should().Be(role.Id.ToString("D"));
+        repo.LastWrittenRun.InterStepState.ExternalCollaboratorsCreatedUnitId.Should().Be(unit.Id.ToString("D"));
+        dv.RolePrivileges[role.Id].Should().NotContainKey(dv.Privilege("prvReadsprk_matter").Id,
+            "the run stopped before any declared privilege was added");
+
+        var second = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        second.Should().BeOfType<HandlerResult.Success>();
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().NotBe(RunStatus.Quarantined);
+        run.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7b");
+        dv.Roles.Count(r => r.Name == EcRoleName && r.BusinessUnitId == unit.Id).Should().Be(1, "the resume finishes the role, never a second one");
+        dv.RolePrivileges[role.Id].Values.Should().NotContain(v => v.Name == "prvCreateSharePointData" || v.Name == "prvWriteSharePointData",
+            "everything outside the file comes off");
+        dv.RolePrivileges[role.Id][dv.Privilege("prvReadsprk_matter").Id].Depth.Should().Be("Basic");
+    }
+
+    [Fact]
+    public async Task S30_AUnitThisRunCreated_WhoseTeamStillHoldsARole_IsFinishedOnResume_NotQuarantined()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        FaultOnceAfter(dv, $"CreateBusinessUnit {EcUnitName}", "DisassociateTeamRole");
+        var repo = new FakeRepository(BuildRun(dv));
+        var handler = BuildHandler(repo, dv);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.Class.Should().Be(FailureClass.Resumable);
+        var unit = dv.Unit(EcUnitName)!;
+        var team = dv.DefaultTeamOf(unit.Id);
+        dv.TeamRoles[team.Id].Should().NotBeEmpty("the new team still holds the role it arrived with");
+        repo.LastWrittenRun!.InterStepState.ExternalCollaboratorsCreatedUnitId.Should().Be(unit.Id.ToString("D"));
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        dv.TeamRoles[team.Id].Should().BeEmpty();
+        dv.Role(unit.Id, EcRoleName).Should().NotBeNull();
+        repo.LastWrittenRun!.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7b");
+    }
+
+    [Fact]
+    public async Task S30_ARoleThisRunDidNotCreate_WithExtraPrivileges_StillQuarantines()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var (unitId, teamId, roleId) = dv.AddExternalCollaboratorsSetup();
+        var share = dv.Privilege("prvSharesprk_matter");
+        dv.RolePrivileges[roleId][share.Id] = (share.Name, "Basic");
+        var run = BuildRun(dv);
+        run.InterStepState.ExternalCollaboratorsCreatedRoleId = Guid.NewGuid().ToString("D");   // another role, not this one
+        run.InterStepState.ExternalCollaboratorsCreatedUnitId = Guid.NewGuid().ToString("D");
+        var repo = new FakeRepository(run);
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorRolePrivilegesDiffer);
+        dv.RolePrivileges[roleId].Should().ContainKey(share.Id, "a role this run did not create is never repaired");
+        dv.Writes.Should().NotContain(w => w.Contains(teamId.ToString(), StringComparison.Ordinal) || w.Contains(unitId.ToString(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task S30_AUnitThisRunDidNotCreate_WhoseTeamHoldsARole_StillQuarantines()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var (_, teamId, _) = dv.AddExternalCollaboratorsSetup();
+        dv.TeamRoles[teamId].Add(dv.CoreUserRoleId);
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode
+            .Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsRole);
+        dv.TeamRoles[teamId].Should().Contain(dv.CoreUserRoleId);
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static H7bSecureRecordSetupHandler BuildHandler(IProvisioningRunRepository repo, ISecureRecordSetupDataverse dv)

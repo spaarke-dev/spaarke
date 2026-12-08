@@ -42,7 +42,9 @@
 //
 // ROLLBACK CLASSIFICATION (§4C): Resumable everywhere except the owner-decision refusals listed in
 //   SecureRecordSetupRejectionCodes (QuarantineRequired). No RetryableWithCleanup path: every write is guarded by a read,
-//   so re-running after a mid-way failure resumes where it stopped.
+//   so re-running after a mid-way failure resumes where it stopped. S30: the ids of the External Collaborators unit and
+//   role this run created are kept in InterStepState (ExternalCollaboratorsCreatedUnitId / RoleId) on every exit, so a
+//   resume finishes them instead of quarantining them as a wrong shape.
 // -----------------------------------------------------------------------------
 
 using System.Diagnostics;
@@ -262,7 +264,15 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
             writerAppUser,
             customerUnitId,
             writerUnit,
-            dryRun);
+            dryRun)
+        {
+            // S30: what this run already created (an earlier attempt that stopped part-way); copied back on every exit below.
+            ExternalCollaboratorsCreated = new ExternalCollaboratorsRunRecord
+            {
+                CreatedUnitId = ParseCreatedId(state.ExternalCollaboratorsCreatedUnitId),
+                CreatedRoleId = ParseCreatedId(state.ExternalCollaboratorsCreatedRoleId),
+            },
+        };
         SecureRecordSetupOutcome outcome;
         try
         {
@@ -274,6 +284,7 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         }
         catch (SecureRecordSetupDataverseException ex)
         {
+            RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
             _logger.LogWarning(ex, "H7b Dataverse fault: runId={RunId} kind={Kind}", envelope.RunId, ex.Kind);
             var code = ex.Kind switch
             {
@@ -287,12 +298,14 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         }
         catch (Exception ex)
         {
+            RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
             _logger.LogError(ex, "H7b infrastructure fault: runId={RunId}", envelope.RunId);
             return await FailAsync(run, etag, FailureClass.Resumable, SecureRecordSetupRejectionCodes.DataverseInvocationFailed,
                 $"Secure Record setup infrastructure error: {ex.GetType().Name}: {ex.Message}. Resuming re-runs H7b safely.",
                 null, cancellationToken).ConfigureAwait(false);
         }
 
+        RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
         switch (outcome)
         {
             case SecureRecordSetupOutcome.Refused refused:
@@ -326,6 +339,23 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
 
             default:
                 throw new InvalidOperationException($"Unknown Secure Record setup outcome {outcome.GetType().Name}.");
+        }
+    }
+
+    /// <summary>A recorded created id (GUID "D"), or null when absent or not a non-empty GUID.</summary>
+    private static Guid? ParseCreatedId(string? value)
+        => Guid.TryParse(value, out var id) && id != Guid.Empty ? id : null;
+
+    /// <summary>S30: keeps the ids of the External Collaborators unit and role this run created, for a resume (never cleared).</summary>
+    private static void RecordExternalCollaboratorsCreated(ProvisioningRun run, ExternalCollaboratorsRunRecord created)
+    {
+        if (created.CreatedUnitId is { } unitId)
+        {
+            run.InterStepState.ExternalCollaboratorsCreatedUnitId = unitId.ToString("D");
+        }
+        if (created.CreatedRoleId is { } roleId)
+        {
+            run.InterStepState.ExternalCollaboratorsCreatedRoleId = roleId.ToString("D");
         }
     }
 
