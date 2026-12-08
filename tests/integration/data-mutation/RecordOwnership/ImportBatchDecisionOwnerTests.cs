@@ -11,6 +11,7 @@
 // Doubles are module boundaries only (ADR-038 §4): the REAL resolver over OwnershipDirectory.
 
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
@@ -535,5 +536,178 @@ public sealed class ImportBatchDecisionOwnerTests
             existingAnswer.OwningTeamId.Should().Be(ApproverTeam);
         else
             existingAnswer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved);
+    }
+
+    // ── 6. A landed row's batch lookup is a citation, never a filing (uac-r2 gate review) ─────────────────────────────────
+    //
+    // BulkRecordWriter stamps sprk_importbatch on every row of every landing table. The batch is an ownership parent ONLY for its
+    // approval Decision Record (sprk_regardingimportbatch), its stage runs and its report StoredFile (sprk_importbatch on each). On
+    // every other table the stamp must leave the owner answer exactly as it is without the stamp.
+
+    /// <summary>A landed row as BulkRecordWriter writes it: the batch stamp and nothing else that files it.</summary>
+    private static Entity Landed(string table, bool withBatch = true)
+    {
+        var row = new Entity(table, Guid.NewGuid());
+        if (withBatch)
+            row["sprk_importbatch"] = new EntityReference(ImportBatch, Batch);
+        return row;
+    }
+
+    [Theory(DisplayName = "036a must-fire: a landed row stamped with its batch keeps the answer it has without the stamp (never the approver team)")]
+    [InlineData("sprk_document")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    public async Task ALandedRow_TheBatchStampDoesNotDecideItsOwner(string table)
+    {
+        ConfigureByName();
+        TheApproverTeamExists();
+        var resolver = Resolver();
+
+        var stamped = RecordOwnershipContext.ForChild(Landed(table)) with { CallerSystemUserId = Directory.CallerUserId };
+        var unstamped = RecordOwnershipContext.ForChild(Landed(table, withBatch: false)) with { CallerSystemUserId = Directory.CallerUserId };
+        var answer = await Ask(resolver, stamped);
+        var control = await Ask(resolver, unstamped);
+
+        stamped.Parents.Should().BeEmpty("the batch stamp files the row under nothing");
+        answer.OwningTeamId.Should().NotBe(ApproverTeam, answer.Reason);
+        answer.Should().BeEquivalentTo(control, "the stamp changes nothing in the owner answer");
+    }
+
+    [Fact(DisplayName = "036a must-fire: a landed contact stamped with its batch is owned as any contact, not refused when the approver team is unset")]
+    public async Task ALandedContact_IsTheCustomerTeams_EvenWithNoApproverTeam()
+    {
+        // No approver team is configured: before the fix the stamp made the batch the contact's parent and every landed contact was refused.
+        var store = new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore();
+        store.DefaultTeams[CustomerContactOwnerTests.CustomerBu] = [CustomerContactOwnerTests.CustomerTeam];
+        var resolver = _directory.Resolver(customerContactOwner:
+            Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.IdentityBindingTestKit.OwnerAwareBinder(store, CustomerContactOwnerTests.CustomerBu));
+
+        var answer = await Ask(resolver, RecordOwnershipContext.ForChild(Landed("contact")));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.OwningTeamId.Should().Be(CustomerContactOwnerTests.CustomerTeam);
+    }
+
+    [Fact(DisplayName = "036a must-fire: the reconciler's question about a landed document names no parent (the batch stamp is a citation)")]
+    public async Task ALandedDocument_TheExistingRowQuestion_NamesNoParent()
+    {
+        ConfigureByName();
+        TheApproverTeamExists();
+
+        var existing = await ExistingRowQuestion(Landed("sprk_document"));
+        var answer = await Ask(Resolver(), existing.Context with { CallerSystemUserId = Directory.CallerUserId });
+
+        existing.Context.Parents.Should().BeEmpty();
+        answer.OwningTeamId.Should().NotBe(ApproverTeam, answer.Reason);
+    }
+
+    [Fact(DisplayName = "036a must-fire: setting or clearing a landed document's batch stamp is no re-file (it moves no parent)")]
+    public void ALandedDocument_TheBatchStampIsNoParentOfAReFile()
+    {
+        RecordOwnershipResolver.OwnershipParentColumnsOf(Landed("sprk_document")).Should().BeEmpty();
+        RecordReparent.ParentChangesWithClearsIn("sprk_document", new Dictionary<string, object?>
+        {
+            ["sprk_importbatch"] = new EntityReference(ImportBatch, Batch),
+        }).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "036a must-fire: a question that names the batch as a parent of any other table drops it (the table-level fence)")]
+    public async Task AQuestionNamingTheBatchForAnotherTable_DropsIt()
+    {
+        ConfigureByName();
+        TheApproverTeamExists();
+        var resolver = Resolver();
+
+        var batchOnly = RecordOwnershipContext.ForParents([new RecordOwnershipParent(ImportBatch, Batch)], callerSystemUserId: Directory.CallerUserId);
+        var forDocument = batchOnly with { ChildEntityLogicalName = "sprk_document" };
+        var forStageRun = batchOnly with { ChildEntityLogicalName = "sprk_processingjob" };
+
+        (await Ask(resolver, forDocument)).OwningTeamId.Should().NotBe(ApproverTeam);
+        (await Ask(resolver, forStageRun)).OwningTeamId.Should().Be(ApproverTeam, "a stage run is filed under its batch");
+    }
+
+    [Theory(DisplayName = "036a: a lookup to a batch files a row only on the three filing pairs (case-insensitive)")]
+    [InlineData("sprk_decisionrecord", "sprk_regardingimportbatch", true)]
+    [InlineData("sprk_processingjob", "sprk_importbatch", true)]
+    [InlineData("sprk_storedfile", "sprk_importbatch", true)]
+    [InlineData("SPRK_StoredFile", "SPRK_ImportBatch", true)]
+    [InlineData("sprk_document", "sprk_importbatch", false)]
+    [InlineData("contact", "sprk_importbatch", false)]
+    [InlineData("sprk_decisionrecord", "sprk_importbatch", false)]
+    [InlineData("sprk_processingjob", "sprk_regardingimportbatch", false)]
+    [InlineData(null, "sprk_importbatch", false)]
+    public void TheBatchFilesOnlyOnTheThreePairs(string? table, string column, bool files)
+    {
+        RecordOwnershipResolver.IsCitation(table, column, ImportBatch).Should().Be(!files);
+        // A lookup to any other table is unchanged by the batch rule.
+        RecordOwnershipResolver.IsCitation(table, column, "sprk_matter").Should().BeFalse();
+    }
+
+    // ── 7. The approver team is never in or below the Secure Record unit (uac-r2 gate review) ─────────────────────────────
+
+    private static readonly Guid NestedSecureBu = Guid.Parse("0036a000-0000-4000-8000-0000000000e1");
+    private static readonly Guid BelowNestedSecureBu = Guid.Parse("0036a000-0000-4000-8000-0000000000e2");
+    private const string NestedSecureBuName = "Nested Secure Record";
+
+    /// <summary>
+    /// The resolution itself, over this directory, with the Secure Record unit named <paramref name="secureUnitName"/>: a unit placed
+    /// INSIDE the customer's main subtree (below <see cref="Directory.ChildBu"/>), so the top-unit comparison alone cannot see it.
+    /// </summary>
+    private Task<ConfiguredOwnerTeamResolution> ResolveApproverAsync(string secureUnitName)
+    {
+        _directory
+            .WithBusinessUnit(NestedSecureBu, NestedSecureBuName, parent: Directory.ChildBu)
+            .WithBusinessUnit(BelowNestedSecureBu, "Below nested secure", parent: NestedSecureBu);
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => Task.FromResult(_directory.Answer(query)));
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["SecureRecord:BusinessUnitName"] = secureUnitName })
+            .Build();
+        return ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(
+            entities.Object, configuration, new ConfiguredOwnerTeamReference(ApproverTeam, null, null), Directory.ChildBu, CancellationToken.None);
+    }
+
+    public enum ApproverUnit
+    {
+        TheSecureRecordUnit,
+        BelowTheSecureRecordUnit,
+    }
+
+    [Theory(DisplayName = "036a must-fire: an approver team in the Secure Record unit, or in a unit below it, is refused")]
+    [InlineData(ApproverUnit.TheSecureRecordUnit)]
+    [InlineData(ApproverUnit.BelowTheSecureRecordUnit)]
+    public async Task AnApproverTeamInOrBelowTheSecureRecordUnit_IsRefused(ApproverUnit unit)
+    {
+        TheApproverTeamExists(unit == ApproverUnit.TheSecureRecordUnit ? NestedSecureBu : BelowNestedSecureBu);
+
+        var team = await ResolveApproverAsync(NestedSecureBuName);
+
+        team.IsResolved.Should().BeFalse(team.Reason);
+        team.Status.Should().Be(ConfiguredOwnerTeamStatus.OutsideCustomerUnit);
+        team.TeamId.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "036a must-fire: a Secure Record unit name that matches no unit refuses, never 'nothing is secure'")]
+    public async Task TheSecureRecordUnitCannotBeResolved_IsRefused()
+    {
+        TheApproverTeamExists();
+
+        var team = await ResolveApproverAsync("No Such Secure Unit");
+
+        team.IsResolved.Should().BeFalse(team.Reason);
+        team.Status.Should().Be(ConfiguredOwnerTeamStatus.CustomerUnitUnresolved);
+    }
+
+    [Fact(DisplayName = "036a must-not-fire: an approver team in the customer's unit, outside the Secure Record unit, resolves")]
+    public async Task AnApproverTeamOutsideTheSecureRecordUnit_Resolves()
+    {
+        TheApproverTeamExists();
+
+        var team = await ResolveApproverAsync(NestedSecureBuName);
+
+        team.IsResolved.Should().BeTrue(team.Reason);
+        team.TeamId.Should().Be(ApproverTeam);
     }
 }

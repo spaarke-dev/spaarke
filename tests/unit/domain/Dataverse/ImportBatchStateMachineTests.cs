@@ -50,8 +50,9 @@ public class ImportBatchStateMachineTests
     [
         "Draft>Staged",
         "Staged>Staged", "Staged>Validated",
-        "Validated>Staged", "Validated>Validated", "Validated>Approved",
-        "Approved>Staged", "Approved>Loading",
+        // uac-r2 gate review: Validated>Approved and Approved>Loading are conditional on the approval (not listed here).
+        "Validated>Staged", "Validated>Validated",
+        "Approved>Staged",
         "Loading>Loaded",
         "Loaded>Verified",
         "Verified>Baselining",
@@ -227,10 +228,10 @@ public class ImportBatchStateMachineTests
     }
 
     [Fact]
-    public void Matrix_HasAll121Pairs_And22AreAllowed_FailedToLoadingAndBaseliningToReleasedAreTheConditionalElements()
+    public void Matrix_HasAll121Pairs_And20AreAllowed_TheApprovalMovesAndBaseliningToReleasedAreTheConditionalElements()
     {
         Matrix().Count().Should().Be(121);
-        ExpectedAllowed.Count.Should().Be(22);
+        ExpectedAllowed.Count.Should().Be(20);
         ImportBatchStateMachine.AllowedMoves.Select(m => $"{m.From}>{m.To}").Should().BeEquivalentTo(ExpectedAllowed);
     }
 
@@ -504,7 +505,7 @@ public class ImportBatchStateMachineTests
             UpdateFault = () => new DBConcurrencyException("row changed"),
         };
 
-        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, null, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Changed);
         result.Code.Should().Be("ONBOARDING_BATCH_CHANGED");
@@ -528,7 +529,7 @@ public class ImportBatchStateMachineTests
         var rig = new Rig(Row(ImportBatchStatus.Validated, rowVersion: "9100"));
         var snapshot = (await rig.Store.ReadAsync(BatchId, null, CancellationToken.None))!;
 
-        var result = await rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Approved, null, null, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         rig.Updates.Single().RowVersion.Should().Be("9100");
@@ -539,7 +540,7 @@ public class ImportBatchStateMachineTests
     {
         var rig = new Rig(Row(ImportBatchStatus.Validated, rowVersion: null));
 
-        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, null, CancellationToken.None);
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         rig.Updates.Should().BeEmpty();
@@ -672,8 +673,7 @@ public class ImportBatchStateMachineTests
     {
         var rig = new Rig(Row(ImportBatchStatus.Validated));
 
-        await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null,
-            new Dictionary<string, object> { ["sprk_triggerpolicyhash"] = PolicyHash }, CancellationToken.None);
+        await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
 
         var write = rig.Updates.Single().Fields;
         write["sprk_triggerpolicyhash"].Should().Be(PolicyHash);
@@ -691,12 +691,228 @@ public class ImportBatchStateMachineTests
             ["sprk_approvedmappingversion"] = 4,
             ["sprk_approvedreporthash"] = "aaaa",
             ["sprk_approval"] = new EntityReference("sprk_decisionrecord", approval),
+            ["sprk_triggerpolicyhash"] = PolicyHash,
         }, CancellationToken.None);
 
         var write = rig.Updates.Single().Fields;
         write["sprk_approvedmappingversion"].Should().Be(4);
         write["sprk_approvedreporthash"].Should().Be("aaaa");
         write["sprk_batchstatus"].Should().BeEquivalentTo(new OptionSetValue((int)ImportBatchStatus.Approved));
+    }
+
+    // ── uac-r2 gate review: the approval must hold to approve and to load ───────────────────────────────────────
+
+    /// <summary>A whole approval of <see cref="Row"/>'s defaults (mapping 4, report hash "aaaa", <see cref="Policy"/>).</summary>
+    private static Dictionary<string, object> FullApproval() => new()
+    {
+        ["sprk_approvedmappingversion"] = 4,
+        ["sprk_approvedreporthash"] = "aaaa",
+        ["sprk_approval"] = new EntityReference("sprk_decisionrecord", ApprovalRecord),
+        ["sprk_triggerpolicyhash"] = PolicyHash,
+    };
+
+    [Theory]
+    [InlineData(null, null, null, null)] // no approval fields at all
+    [InlineData(null, 4, "aaaa", "<policy>")] // no approval link
+    [InlineData("<approval>", null, "aaaa", "<policy>")] // no approved mapping version
+    [InlineData("<approval>", 4, null, "<policy>")] // no approved report hash
+    [InlineData("<approval>", 4, "aaaa", null)] // no approved policy hash
+    public async Task Store_ApprovedToLoading_WithoutAWholeApproval_IsRefused_AndNothingIsWritten(
+        string? approval, int? approvedMapping, string? approvedHash, string? policyHash)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: approvedMapping, approvedHash: approvedHash,
+            approval: approval is null ? null : ApprovalRecord, policyHash: policyHash is null ? null : PolicyHash));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+        result.Code.Should().Be("ONBOARDING_BATCH_WRONG_STATE");
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(5, "aaaa")] // the mapping changed after approval
+    [InlineData(4, "bbbb")] // the report changed after approval
+    public async Task Store_ApprovedToLoading_WhenTheBatchNoLongerMatchesItsApproval_IsRefused(int mapping, string hash)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Approved, mapping: mapping, hash: hash, approvedMapping: 4, approvedHash: "aaaa",
+            approval: ApprovalRecord, policyHash: PolicyHash));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_ApprovedToLoading_WithAWholeMatchingApproval_IsApplied()
+    {
+        // Must not fire.
+        var rig = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: ApprovalRecord));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+    }
+
+    public static IEnumerable<object[]> BrokenApprovals()
+    {
+        yield return ["the report hash differs from the batch's", (Action<Dictionary<string, object>>)(f => f["sprk_approvedreporthash"] = "bbbb")];
+        yield return ["the mapping version differs from the batch's", (Action<Dictionary<string, object>>)(f => f["sprk_approvedmappingversion"] = 5)];
+        yield return ["the policy hash differs from the stored policy's", (Action<Dictionary<string, object>>)(f => f["sprk_triggerpolicyhash"] = "ffff")];
+        yield return ["no approval link", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approval"))];
+        yield return ["an empty approval link", (Action<Dictionary<string, object>>)(f => f["sprk_approval"] = new EntityReference("sprk_decisionrecord", Guid.Empty))];
+        yield return ["no approved mapping version", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approvedmappingversion"))];
+        yield return ["no approved report hash", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approvedreporthash"))];
+        yield return ["no approved policy hash", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_triggerpolicyhash"))];
+    }
+
+    [Theory]
+    [MemberData(nameof(BrokenApprovals))]
+    public async Task Store_ValidatedToApproved_WithAnApprovalThatDoesNotMatchTheBatch_IsRefused(string why, Action<Dictionary<string, object>> breakIt)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Validated));
+        var fields = FullApproval();
+        breakIt(fields);
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, fields, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState, why);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_ValidatedToApproved_WithAWholeMatchingApproval_IsApplied()
+    {
+        // Must not fire.
+        var rig = new Rig(Row(ImportBatchStatus.Validated));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        rig.Updates.Single().Fields.Keys.Should().Contain(FullApproval().Keys);
+    }
+
+    // ── uac-r2 gate review: fields is a per-move allow-list; persons come only from the typed acting person ──────
+
+    public static IEnumerable<object[]> PersonColumnSpellings() =>
+    [
+        ["sprk_releasedby"], ["SPRK_ReleasedBy"], ["sprk_stagedby"], ["sprk_rolledbackby"], ["sprk_createdbyperson"], ["Sprk_CreatedByPerson"],
+        ["OwnerId"], ["SPRK_BATCHSTATUS"],
+    ];
+
+    [Theory]
+    [MemberData(nameof(PersonColumnSpellings))]
+    public async Task Store_APersonOrReservedColumnInFields_IsRefused_InAnyCasing_BeforeAnyIo(string column)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Baselining, baselinePassCompletedOn: Now.UtcDateTime, baselined: 10, willRaise: 2));
+        var fields = Counts(10, 2);
+        fields[column] = new EntityReference("systemuser", Person);
+
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Released, null, fields, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        rig.Entities.Verify(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_AnyColumnNoMoveAccepts_IsRefused()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Loading));
+
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loaded, null,
+            new Dictionary<string, object> { ["sprk_name"] = "renamed" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_AnAllowedColumnOnAMoveThatDoesNotOwnIt_IsRefused_InAnyCasing()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Loaded));
+
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Verified, null,
+            new Dictionary<string, object> { ["SPRK_ReportHash"] = "bbbb" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_AMovesAllowedColumns_InAnyCasing_AreWrittenUnderTheirOwnName()
+    {
+        // Must not fire: the validate move's columns, supplied in odd casing, are written under the column's logical name.
+        var rig = new Rig(Row(ImportBatchStatus.Staged));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null, new Dictionary<string, object>
+        {
+            ["SPRK_MappingVersion"] = 5,
+            ["sprk_reporthash"] = "bbbb",
+            ["Sprk_TriggerPolicy"] = Policy,
+        }, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        rig.Updates.Single().Fields.Keys.Should().Contain(new[] { "sprk_mappingversion", "sprk_reporthash", "sprk_triggerpolicy" })
+            .And.NotContain(new[] { "SPRK_MappingVersion", "Sprk_TriggerPolicy" });
+    }
+
+    [Fact]
+    public async Task Store_ACaseVariantDuplicate_IsRefused()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Staged));
+
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null,
+            new Dictionary<string, object> { ["sprk_reporthash"] = "bbbb", ["SPRK_REPORTHASH"] = "cccc" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Draft, ImportBatchStatus.Staged, "sprk_stagedby")]
+    [InlineData(ImportBatchStatus.Loaded, ImportBatchStatus.RolledBack, "sprk_rolledbackby")]
+    public async Task Store_TheActingPerson_IsWrittenToTheMovesOwnPersonColumn(ImportBatchStatus from, ImportBatchStatus to, string column)
+    {
+        var rig = new Rig(Row(from));
+
+        var result = await rig.Store.TransitionAsync(BatchId, to, null, null, Person, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        var write = rig.Updates.Single().Fields;
+        write[column].Should().BeEquivalentTo(new EntityReference("systemuser", Person));
+        write.Keys.Where(k => k.EndsWith("by", StringComparison.Ordinal) || k.EndsWith("person", StringComparison.Ordinal))
+            .Should().Equal(column);
+    }
+
+    [Fact]
+    public async Task Store_TheReleasingPerson_IsWrittenWithTheRelease()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Baselining, baselinePassCompletedOn: Now.UtcDateTime, baselined: 10, willRaise: 2));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Released, null, Counts(10, 2), Person, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        rig.Updates.Single().Fields["sprk_releasedby"].Should().BeEquivalentTo(new EntityReference("systemuser", Person));
+    }
+
+    [Fact]
+    public async Task Store_AnActingPerson_OnAMoveThatRecordsNone_OrEmpty_IsRefused_BeforeAnyIo()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Loading));
+
+        foreach (var act in new Func<Task>[]
+                 {
+                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loaded, null, null, Person, CancellationToken.None),
+                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Guid.Empty, CancellationToken.None),
+                 })
+        {
+            await act.Should().ThrowAsync<ArgumentException>();
+        }
+
+        rig.Entities.Verify(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        rig.Updates.Should().BeEmpty();
     }
 
     // ── Repeats ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -772,12 +988,11 @@ public class ImportBatchStateMachineTests
     [Fact]
     public async Task Store_DraftToDraft_WithMatchingInputs_IsStillRefused_NothingMovesABatchIntoDraft()
     {
-        var row = Row(ImportBatchStatus.Draft);
-        row["sprk_name"] = "batch";
-        var rig = new Rig(row);
+        // The row holds mapping version 4 (Row's default): the input equals what is stored.
+        var rig = new Rig(Row(ImportBatchStatus.Draft));
 
         var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Draft, null,
-            new Dictionary<string, object> { ["sprk_name"] = "batch" }, CancellationToken.None);
+            new Dictionary<string, object> { ["sprk_mappingversion"] = 4 }, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
         rig.Updates.Should().BeEmpty();
@@ -1043,7 +1258,7 @@ public class ImportBatchStateMachineTests
         ["sprk_approvedmappingversion", 4],
         ["sprk_approvedreporthash", "aaaa"],
         ["sprk_approval", new EntityReference("sprk_decisionrecord", Guid.Parse("03600000-0000-4000-8000-0000000000aa"))],
-        ["sprk_triggerpolicyhash", "ffff"],
+        ["sprk_triggerpolicyhash", PolicyHash],
     ];
 
     [Theory]
@@ -1063,11 +1278,12 @@ public class ImportBatchStateMachineTests
     [MemberData(nameof(ApprovalColumnValues))]
     public async Task Store_ValidatedToApproved_CarryingAnApprovalColumn_IsWritten(string column, object value)
     {
-        // Must not fire: the approval columns belong to the move that writes them.
+        // Must not fire: the approval columns belong to the move that writes them (a whole, matching approval: the gate review).
         var rig = new Rig(Row(ImportBatchStatus.Validated));
+        var fields = FullApproval();
+        fields[column] = value;
 
-        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null,
-            new Dictionary<string, object> { [column] = value }, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, fields, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         rig.Updates.Single().Fields.Should().ContainKey(column);
@@ -1150,12 +1366,11 @@ public class ImportBatchStateMachineTests
     [Fact]
     public async Task Store_ARepeatedLoadingClaim_IsRefused_EvenWithEqualInputs()
     {
-        var row = Row(ImportBatchStatus.Loading);
-        row["sprk_flaggedrowcount"] = 0;
-        var rig = new Rig(row);
+        // The row holds mapping version 4 (Row's default): the input equals what is stored.
+        var rig = new Rig(Row(ImportBatchStatus.Loading));
 
         var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null,
-            new Dictionary<string, object> { ["sprk_flaggedrowcount"] = 0 }, CancellationToken.None);
+            new Dictionary<string, object> { ["sprk_mappingversion"] = 4 }, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState, "a claim is never a no-op: two runners must not both own the load");
         rig.Updates.Should().BeEmpty();
@@ -1850,15 +2065,60 @@ public class ImportBatchStateMachineTests
     [Fact]
     public async Task Create_ARowAtTheRunsIdOwnedByTheResolvedTeam_IsReused()
     {
-        // Must not fire: the row this creator wrote earlier (same team) is the repeated create.
+        // Must not fire: the row this creator wrote earlier (same team, same person) is the repeated create.
         var rig = new CreatorRig();
         var runId = rig.Table.Seed(BatchId, "load", 1);
         rig.Table.Rows[runId]["ownerid"] = new EntityReference("team", ApproverTeam);
+        rig.Table.Rows[runId]["sprk_createdbyperson"] = new EntityReference("systemuser", Person);
 
         var start = await rig.Creator.CreateRunAsync(BatchId, "load", 1, Person, CancellationToken.None);
 
         start.Created.Should().BeFalse();
         start.RunId.Should().Be(runId);
+    }
+
+    // uac-r2 gate review: a run is reused only by the person it records (four-eyes reads sprk_createdbyperson of every run).
+    private static readonly Guid OtherPerson = Guid.Parse("03600000-0000-4000-8000-0000000000c2");
+
+    [Fact]
+    public async Task Create_TheSamePersonRepeatingTheCreate_ReusesTheRun()
+    {
+        // Must not fire.
+        var rig = new CreatorRig();
+
+        var first = await rig.Creator.CreateRunAsync(BatchId, "load", 1, Person, CancellationToken.None);
+        var again = await rig.Creator.CreateRunAsync(BatchId, "load", 1, Person, CancellationToken.None);
+
+        again.Created.Should().BeFalse();
+        again.RunId.Should().Be(first.RunId);
+    }
+
+    [Fact]
+    public async Task Create_AnotherPersonAskingForTheSameRun_IsRefused_TheRunKeepsItsPerson()
+    {
+        // Must fire: the run of this batch, stage and attempt was started by Person; OtherPerson is not handed it.
+        var rig = new CreatorRig();
+        var first = await rig.Creator.CreateRunAsync(BatchId, "load", 1, Person, CancellationToken.None);
+
+        var act = () => rig.Creator.CreateRunAsync(BatchId, "load", 1, OtherPerson, CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<OnboardingStageRunStartedByAnotherPersonException>()).Which;
+        thrown.RunId.Should().Be(first.RunId);
+        rig.Table.Creates.Should().Be(1);
+        rig.Table.Rows[first.RunId].GetAttributeValue<EntityReference>("sprk_createdbyperson").Id.Should().Be(Person);
+    }
+
+    [Fact]
+    public async Task Create_ARunThatRecordsNoPerson_IsNotReused()
+    {
+        // Must fire: the run's team, batch, stage and key match, but it names nobody, so the caller would be recorded on no run.
+        var rig = new CreatorRig();
+        var runId = rig.Table.Seed(BatchId, "load", 1);
+        rig.Table.Rows[runId]["ownerid"] = new EntityReference("team", ApproverTeam);
+
+        var act = () => rig.Creator.CreateRunAsync(BatchId, "load", 1, Person, CancellationToken.None);
+
+        await act.Should().ThrowAsync<OnboardingStageRunStartedByAnotherPersonException>();
     }
 
     [Fact]

@@ -176,12 +176,13 @@ public static class ConfiguredOwnerTeam
     /// <summary>
     /// uac-r2 (2026-12-08): <see cref="ResolveAsync"/>, and then the team must sit inside the CUSTOMER's main business-unit subtree —
     /// the same customer top business unit (the direct child of the root, <c>RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync</c>)
-    /// as <paramref name="customerBusinessUnitId"/> — and that top unit must not be the Secure Record unit (the check
-    /// <c>RestrictedContentOwnerTeam.IsSecureRecordUnit</c>, over <c>SecureRecord:BusinessUnitName</c>). A team elsewhere (the root,
-    /// another customer's unit), or any team when the configured customer unit resolves to the Secure Record unit, is
+    /// as <paramref name="customerBusinessUnitId"/> — and neither that top unit, nor the team's own business unit, nor any unit above the
+    /// team's may be the Secure Record unit (the check <c>RestrictedContentOwnerTeam.IsSecureRecordUnit</c>, over
+    /// <c>SecureRecord:BusinessUnitName</c>). A team elsewhere (the root, another customer's unit, in or below the Secure Record unit),
+    /// or any team when the configured customer unit resolves to the Secure Record unit, or a team whose chain cannot be read, is
     /// <see cref="ConfiguredOwnerTeamStatus.OutsideCustomerUnit"/>: refused here, so a write owned by it fails at classification and
-    /// not later with a privilege fault. No customer unit, a chain that cannot be read, or a Secure Record unit name that matches
-    /// more than one unit is <see cref="ConfiguredOwnerTeamStatus.CustomerUnitUnresolved"/>. A Dataverse fault propagates.
+    /// not later with a privilege fault. No customer unit, a customer chain that cannot be read, or a Secure Record unit name that
+    /// matches no unit or more than one is <see cref="ConfiguredOwnerTeamStatus.CustomerUnitUnresolved"/>. A Dataverse fault propagates.
     /// </summary>
     public static async Task<ConfiguredOwnerTeamResolution> ResolveInCustomerUnitAsync(
         IGenericEntityService dataverse, IConfiguration configuration, ConfiguredOwnerTeamReference reference,
@@ -209,14 +210,18 @@ public static class ConfiguredOwnerTeam
 
         var secure = await Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam
             .ResolveSecureBusinessUnitAsync(dataverse, configuration, ct).ConfigureAwait(false);
-        if (secure.Ambiguous)
+        if (secure.Ambiguous || secure.Id is not { } secureUnit || secureUnit == Guid.Empty)
         {
+            // uac-r2 gate review: a Secure Record unit that cannot be identified (ambiguous, or no unit has the name) refuses; it is
+            // never read as "there is no Secure Record unit, so nothing is in it".
             return new ConfiguredOwnerTeamResolution(
                 ConfiguredOwnerTeamStatus.CustomerUnitUnresolved, null,
-                "the Secure Record business unit name matches more than one unit, so the customer's unit cannot be classified");
+                secure.Ambiguous
+                    ? "the Secure Record business unit name matches more than one unit, so the team's placement cannot be classified"
+                    : "no business unit has the Secure Record business unit name, so the team's placement cannot be classified");
         }
 
-        if (Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.IsSecureRecordUnit(customerTop.Value, secure.Id))
+        if (Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.IsSecureRecordUnit(customerTop.Value, secureUnit))
         {
             return new ConfiguredOwnerTeamResolution(
                 ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null,
@@ -229,12 +234,58 @@ public static class ConfiguredOwnerTeam
                 ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business unit was not returned, so its placement is unknown");
         }
 
+        // uac-r2 gate review: the team's OWN business unit and every unit above it, up to the root, must not be the Secure Record unit
+        // (wherever that unit sits in the tree). A chain that cannot be read refuses.
+        var chain = await ChainToRootAsync(dataverse, teamUnit, ct).ConfigureAwait(false);
+        if (chain is null)
+        {
+            return new ConfiguredOwnerTeamResolution(
+                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business-unit chain cannot be read, so its placement is unknown");
+        }
+
+        if (chain.Any(unit => Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.IsSecureRecordUnit(unit, secureUnit)))
+        {
+            return new ConfiguredOwnerTeamResolution(
+                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team sits in or below the Secure Record business unit");
+        }
+
         var (teamTop, _) = await Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam
             .CustomerTopBusinessUnitAsync(dataverse, teamUnit, ct).ConfigureAwait(false);
         return teamTop == customerTop
             ? team
             : new ConfiguredOwnerTeamResolution(
                 ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team sits outside the customer's main business-unit subtree");
+    }
+
+    /// <summary>
+    /// <paramref name="businessUnitId"/> and every business unit above it, up to and including the root; <c>null</c> when a unit on the
+    /// way cannot be read, or the chain loops or is longer than <c>RestrictedContentOwnerTeam.MaxParentWalk</c>. A Dataverse fault
+    /// propagates. The same walk as <c>RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync</c>, keeping every unit it passes.
+    /// </summary>
+    private static async Task<IReadOnlyList<Guid>?> ChainToRootAsync(IGenericEntityService dataverse, Guid businessUnitId, CancellationToken ct)
+    {
+        var chain = new List<Guid>();
+        var current = businessUnitId;
+        for (var step = 0; step <= Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.MaxParentWalk; step++)
+        {
+            if (current == Guid.Empty || chain.Contains(current))
+                return null;
+
+            var query = new QueryExpression("businessunit") { ColumnSet = new ColumnSet("parentbusinessunitid"), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition("businessunitid", ConditionOperator.Equal, current);
+            var row = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+            if (row is null)
+                return null;
+
+            chain.Add(current);
+            var parent = row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("parentbusinessunitid")?.Id;
+            if (parent is null || parent == Guid.Empty)
+                return chain;
+
+            current = parent.Value;
+        }
+
+        return null;
     }
 
     /// <summary>Dataverse <c>teamtype</c> Owner (0): the only kind that can own a record (<c>SecureRecordOwnerTeam.OwnerTeamType</c>).</summary>

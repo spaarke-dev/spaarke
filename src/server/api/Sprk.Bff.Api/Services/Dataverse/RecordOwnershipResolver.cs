@@ -592,7 +592,9 @@ public sealed record RecordOwnershipContext
 
             if (value is EntityReference reference
                 && reference.Id != Guid.Empty
-                && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName))
+                && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
+                // An import batch named by any column but a batch filing lookup is a citation (IsCitation with its target).
+                && !RecordOwnershipResolver.IsCitation(table, column, reference.LogicalName))
             {
                 parents.Add(new RecordOwnershipParent(reference.LogicalName, reference.Id));
             }
@@ -671,7 +673,7 @@ public sealed record RecordOwnershipContext
         var filed = lookups
             .Where(l => l.Value is { IsSpecified: true } parent
                         && RecordOwnershipResolver.IsOwnershipParent(parent.EntityLogicalName)
-                        && !RecordOwnershipResolver.IsCitation(table, l.Key)
+                        && !RecordOwnershipResolver.IsCitation(table, l.Key, parent.EntityLogicalName)
                         // V-fix 3: a Secure-only parent is never in the primary order (SecureOnlyParents carries it).
                         && !RecordOwnershipResolver.IsSecureOnlyParent(table, l.Key))
             .Select(l => new KeyValuePair<string, RecordOwnershipParent>(l.Key, l.Value!))
@@ -1539,7 +1541,8 @@ public sealed record RecordReparent
                 : raw;
             if (value is EntityReference reference)
             {
-                if (RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName))
+                if (RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
+                    && !RecordOwnershipResolver.IsCitation(table, column, reference.LogicalName))
                     changes[column] = reference.Id == Guid.Empty ? null : reference;
             }
             else if (value is null)
@@ -2315,6 +2318,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // Record, its report StoredFile and its stage runs. UserOwned (task 011's script). Its answer is the configured batch approver
         // team, not its business unit's (ResolveFromParentsAsync, ImportBatchApproverTeamAsync). A non-secure core of its own family,
         // like the service request (NonSecureCoreRoots): not a reparentable child, no SecureChildLineage entry or target.
+        // A parent ONLY through ImportBatchFilingLookups: every other lookup to a batch (a landed row's stamp) is a citation.
         "sprk_importbatch",
     ];
 
@@ -2358,6 +2362,46 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>
         table is not null && column is not null && CitationLookups.Contains((table, column));
+
+    /// <summary>
+    /// <see cref="IsCitation(string?, string?)"/> for a lookup whose TARGET is known: also true for a lookup to an import batch
+    /// (<c>sprk_importbatch</c>) that is not one of <see cref="ImportBatchFilingLookups"/>. The batch is an ownership parent only
+    /// for the rows filed under it; every other row that names a batch (a landed row's <c>sprk_importbatch</c> stamp, written by
+    /// <c>BulkRecordWriter</c> on every landing table) cites it, and that lookup never decides the row's owner. Every derivation
+    /// that reads a row's lookups with their targets asks this overload: <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>,
+    /// the primary order (<see cref="RecordOwnershipContext.ForRow"/>, <see cref="RecordOwnershipContext.ForExistingRowAsync"/>), the
+    /// re-file's (<see cref="OwnershipParentColumnsOf"/>, <see cref="ReparentAsync"/>) and the family reader.
+    /// </summary>
+    public static bool IsCitation(string? table, string? column, string? target) =>
+        IsCitation(table, column)
+        || (IsImportBatch(target) && !IsImportBatchFiling(table, column));
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 gate review): the ONLY (child table, lookup column) pairs that file a row under an
+    /// import batch — its approval Decision Record, its stage runs and its report StoredFile. Any other lookup to a batch is a
+    /// citation (<see cref="IsCitation(string?, string?, string?)"/>), and the resolver drops a batch parent from the question of
+    /// any other child table (<see cref="ImportBatchFilingTables"/>).
+    /// </summary>
+    private static readonly HashSet<(string Table, string Column)> ImportBatchFilingLookups = new(
+        [("sprk_decisionrecord", "sprk_regardingimportbatch"),
+         ("sprk_processingjob", "sprk_importbatch"),
+         ("sprk_storedfile", "sprk_importbatch")], CitationComparer.Instance);
+
+    /// <summary>The child tables of <see cref="ImportBatchFilingLookups"/>.</summary>
+    private static readonly HashSet<string> ImportBatchFilingTables = new(
+        ImportBatchFilingLookups.Select(l => l.Table), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when <paramref name="column"/> of <paramref name="table"/> files the row under an import batch
+    /// (<see cref="ImportBatchFilingLookups"/>).</summary>
+    public static bool IsImportBatchFiling(string? table, string? column) =>
+        table is not null && column is not null && ImportBatchFilingLookups.Contains((table.Trim(), column.Trim()));
+
+    /// <summary>True when <paramref name="table"/> may have an import batch as an ownership parent (<see cref="ImportBatchFilingTables"/>).</summary>
+    internal static bool MayBeFiledUnderImportBatch(string? table) =>
+        !string.IsNullOrWhiteSpace(table) && ImportBatchFilingTables.Contains(table.Trim());
+
+    private static bool IsImportBatch(string? table) =>
+        string.Equals(table?.Trim(), ImportBatchEntity, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// UAC task 194b V-fix 3 (coordinator ruling, 2026-10-28): lookups to an ownership-parent table that count for
@@ -2979,7 +3023,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                     Remember(column);
                 }
             }
-            else if (IsOwnershipParent(value.LogicalName) && !IsCitation(request.EntityLogicalName, column))
+            else if (IsOwnershipParent(value.LogicalName) && !IsCitation(request.EntityLogicalName, column, value.LogicalName))
             {
                 // 095a review K2: a citation column (it names a record, it files nothing) is never a parent, on a change as on the row read.
                 // #2091 round 4: re-binding the parent the column already holds moves nothing (a push from the parent it
@@ -3545,7 +3589,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             if (value is EntityReference reference && reference.Id != Guid.Empty
                 && IsOwnershipParent(reference.LogicalName)
-                && !IsCitation(row.LogicalName, column))
+                && !IsCitation(row.LogicalName, column, reference.LogicalName))
             {
                 byColumn[column] = new RecordOwnershipParent(reference.LogicalName, reference.Id);
             }
@@ -4750,7 +4794,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private static List<RecordOwnershipParent> CollectParents(RecordOwnershipContext context)
     {
         var parents = new List<RecordOwnershipParent>();
-        if (context.HasTarget)
+        if (context.HasTarget && !CitesImportBatchOnly(context, context.TargetEntityLogicalName))
         {
             parents.Add(new RecordOwnershipParent(
                 ToTargetLogicalName(context.TargetEntityLogicalName!), context.TargetRecordId!.Value));
@@ -4758,7 +4802,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         foreach (var parent in context.Parents)
         {
-            if (!parent.IsSpecified || !IsOwnershipParent(parent.EntityLogicalName))
+            if (!parent.IsSpecified || !IsOwnershipParent(parent.EntityLogicalName)
+                || CitesImportBatchOnly(context, parent.EntityLogicalName))
                 continue;
 
             var normalized = parent with { EntityLogicalName = parent.EntityLogicalName.Trim().ToLowerInvariant() };
@@ -4768,6 +4813,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return parents;
     }
+
+    /// <summary>
+    /// The table-level fence behind <see cref="IsCitation(string?, string?, string?)"/>: a question about a row of a named child
+    /// table that is not one of <see cref="ImportBatchFilingTables"/> never takes an import batch as a parent, however the question
+    /// was built (a writer's own parent list included). A question that names no child table (a content row of the batch,
+    /// <see cref="RecordOwnershipContext.ContentOf"/>) is unchanged.
+    /// </summary>
+    private static bool CitesImportBatchOnly(RecordOwnershipContext context, string? parentTable) =>
+        IsImportBatch(parentTable)
+        && !string.IsNullOrWhiteSpace(context.ChildEntityLogicalName)
+        && !MayBeFiledUnderImportBatch(context.ChildEntityLogicalName);
 
     /// <summary>One parent's ownership facts.</summary>
     private sealed record ParentFacts(

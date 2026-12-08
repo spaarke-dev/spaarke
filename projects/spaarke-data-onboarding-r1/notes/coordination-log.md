@@ -545,3 +545,10 @@ They are ordinary secure-if-any children. Our 046 PR adds the lineage rows and u
 - (3) its existing pattern.
 
 The master merge is gated on this answer.
+
+## 2026-12-08 — uac-r2 gate on 9efde5cd1c, the edge-column probe, and the ACME hold
+
+- **uac-r2 gate on 036a+036b: CHANGES REQUESTED.** Six fix-now findings: the batch was a parent for every table; Loading without a valid approval; person columns accepted from any caller; stage-run reuse across people; the approver team inside the Secure Record unit; a self-checking test. All six are fixed in the gate-fix commit, which goes to uac-r2 for a scoped re-check and a second full pass, since this is authorization work. Deferred: 036c (e)–(g) in `tasks/036-BLOCKED.md`, and the row-version-conditional baseline-pass write in task 045.
+- **Condition 9 ("edge present ⇒ column live"):** PR #3963 (`fix/bff-deploy-edge-column-probe`) adds a pre-deploy probe to `Deploy-BffApi.ps1`. uac-r2 APPROVED it at 4e8ca365e5; the merge waits on the owner. The read-only check on DEV with a master build found 162/162 columns present.
+- **ACME hold (agreed with uac-r2, accepted by provisioning-r1):** no BFF build carrying the import-batch edge goes to ACME until (a) SpaarkeMaster with the batch columns is imported there and (b) `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes against ACME. uac-r2 holds it at its ACME gate. Issue #3965 (provisioning-r1, ISS-080) covers the two deploy paths without the probe: the control plane's H9 and `deploy-bff-api.yml`.
+- **SpaarkeMaster version:** provisioning-r1's 1.3.8.0 (PR #3966) does NOT carry the batch columns. Our DEV export lands in a later version; line up the version with provisioning-r1 before the export.

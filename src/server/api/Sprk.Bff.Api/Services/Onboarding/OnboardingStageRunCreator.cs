@@ -57,6 +57,8 @@ public class OnboardingStageRunCreator
     /// <exception cref="InvalidOperationException">A row with the run's id exists but is not this batch's stage run, or is not owned by
     /// the team the resolver gives now: it is never reused.</exception>
     /// <exception cref="OnboardingStageRunOwnerRefusedException">No owner team resolves for the batch; no row was written.</exception>
+    /// <exception cref="OnboardingStageRunStartedByAnotherPersonException">The run exists and records another person (or none); it is
+    /// not handed to this caller.</exception>
     public virtual async Task<ImportBatchStageRunStart> CreateRunAsync(
         Guid batchId, string stage, int attempt, Guid callingPerson, CancellationToken ct)
     {
@@ -120,6 +122,20 @@ public class OnboardingStageRunCreator
                     $"Row {runId} is stage run {stage} #{attempt} of batch {batchId} but is not owned by the batch's resolved owner team; it is not reused.");
             }
 
+            // uac-r2 gate review: the existing run is reused only by the person it records. The four-eyes check at approval compares the
+            // approver with sprk_createdbyperson of every run of the batch, so handing another person's run to this caller would leave
+            // this caller recorded on no run. A run that records nobody is not reused either (fail closed).
+            var existingPerson = existing.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column);
+            if (existingPerson is null
+                || !string.Equals(existingPerson.LogicalName, RecordCreatorPerson.TargetEntity, StringComparison.OrdinalIgnoreCase)
+                || existingPerson.Id != callingPerson)
+            {
+                _logger.LogWarning(
+                    "Import batch {BatchId}: stage {Stage} attempt {Attempt} already has run {RunId}, started by another person; not reused",
+                    batchId, stage, attempt, runId);
+                throw new OnboardingStageRunStartedByAnotherPersonException(runId);
+            }
+
             _logger.LogInformation("Import batch {BatchId}: stage {Stage} attempt {Attempt} already has run {RunId}", batchId, stage, attempt, runId);
             return new ImportBatchStageRunStart(runId, Created: false);
         }
@@ -129,7 +145,8 @@ public class OnboardingStageRunCreator
     {
         try
         {
-            return await _entities.RetrieveAsync(RunEntity, runId, [.. ImportBatchStageRuns.IdentityColumns, OwnerColumn], ct).ConfigureAwait(false);
+            return await _entities.RetrieveAsync(
+                RunEntity, runId, [.. ImportBatchStageRuns.IdentityColumns, OwnerColumn, RecordCreatorPerson.Column], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -148,4 +165,18 @@ public sealed class OnboardingStageRunOwnerRefusedException(Guid runId, string r
 
     /// <summary>The resolver's stable refusal code (<see cref="RecordOwnerRefusal"/>).</summary>
     public string RefusalCode { get; } = refusalCode;
+}
+
+/// <summary>
+/// The run of this batch, stage and attempt already exists and records another person (or none) as the person who started it; it is
+/// not handed to this caller, and nothing was written. The caller starts the stage under a new attempt.
+/// </summary>
+/// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="OnboardingStageRunOwnerRefusedException"/> and the
+/// <see cref="InvalidOperationException"/> of a row that is not this run, neither of which a caller can tell apart as "retry under a new
+/// attempt". (2) Extension — a sibling type of the creator's existing refusal. (3) Cost of doing nothing — the second person would be
+/// told the run was theirs while the run records the first, so the four-eyes check at approval would not see the second person.</remarks>
+public sealed class OnboardingStageRunStartedByAnotherPersonException(Guid runId)
+    : InvalidOperationException($"Onboarding stage run {runId} was started by another person; it is not reused for this caller.")
+{
+    public Guid RunId { get; } = runId;
 }

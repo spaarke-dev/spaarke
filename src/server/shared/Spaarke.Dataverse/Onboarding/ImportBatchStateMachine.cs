@@ -16,13 +16,14 @@ public readonly record struct ImportBatchTransitionCheck(bool Allowed, string? C
 /// </summary>
 /// <remarks>
 /// <para>Allowed moves (task 036 step 2, amended by D-ON-23):
-/// Draft to Staged; Staged to Staged or Validated; Validated to Staged, Validated or Approved; Approved to Staged (a re-map voids
-/// the approval) or Loading; Loading to Loaded; Loaded to Verified; Verified to Baselining; every state from Staged through
-/// Baselining to Failed; Loaded, Verified, Baselining and Released to Rolled back. Two moves are conditional: Failed to Loading,
-/// only while the approval is linked and the approved mapping version, report hash and trigger policy still equal the batch's own
-/// (<see cref="ApprovedFieldsMatch"/>), and Baselining to Released, only after the baseline pass completed and the counts the person
-/// confirmed equal the stored ones (<see cref="BaselineConfirmed"/>). Baselining to Baselining is a repeat, handled by the store
-/// (a no-op for equal inputs). Every other pair is refused.</para>
+/// Draft to Staged; Staged to Staged or Validated; Validated to Staged or Validated; Approved to Staged (a re-map voids the
+/// approval); Loading to Loaded; Loaded to Verified; Verified to Baselining; every state from Staged through Baselining to Failed;
+/// Loaded, Verified, Baselining and Released to Rolled back. Four moves are conditional. Validated to Approved, Approved to Loading
+/// and Failed to Loading need the approval to hold (<see cref="ApprovedFieldsMatch"/>: the approval is linked and the approved
+/// mapping version, report hash and trigger policy hash equal the batch's own); for Validated to Approved the store asks it of the
+/// row as the move writes it, for the two moves into Loading of the row as stored. Baselining to Released needs the baseline pass to
+/// have completed and the counts the person confirmed to equal the stored ones (<see cref="BaselineConfirmed"/>). Baselining to
+/// Baselining is a repeat, handled by the store (a no-op for equal inputs). Every other pair is refused.</para>
 /// <para>Draft to Loading and Validated to Loading are refused on purpose: a load needs an approval. Verified to Released is refused
 /// on purpose: Released is reachable only from Baselining (D-ON-23).</para>
 /// </remarks>
@@ -39,9 +40,7 @@ public static class ImportBatchStateMachine
         (ImportBatchStatus.Staged, ImportBatchStatus.Validated),
         (ImportBatchStatus.Validated, ImportBatchStatus.Staged),
         (ImportBatchStatus.Validated, ImportBatchStatus.Validated),
-        (ImportBatchStatus.Validated, ImportBatchStatus.Approved),
         (ImportBatchStatus.Approved, ImportBatchStatus.Staged),
-        (ImportBatchStatus.Approved, ImportBatchStatus.Loading),
         (ImportBatchStatus.Loading, ImportBatchStatus.Loaded),
         (ImportBatchStatus.Loaded, ImportBatchStatus.Verified),
         (ImportBatchStatus.Verified, ImportBatchStatus.Baselining),
@@ -60,17 +59,25 @@ public static class ImportBatchStateMachine
 
     private static readonly HashSet<(ImportBatchStatus, ImportBatchStatus)> Unconditional = [.. UnconditionalMoves];
 
-    /// <summary>The move allowed only on a condition: a failed load resumes only while the approval still holds.</summary>
-    private static readonly (ImportBatchStatus From, ImportBatchStatus To) ApprovalConditionedMove =
-        (ImportBatchStatus.Failed, ImportBatchStatus.Loading);
+    /// <summary>
+    /// The moves allowed only while the approval holds (<see cref="ApprovedFieldsMatch"/>): the approval itself (Validated to
+    /// Approved, judged on the row as the move writes it), the load (Approved to Loading) and a failed load resuming (Failed to
+    /// Loading), both judged on the row as stored. A load never starts on an approval that is missing or no longer matches.
+    /// </summary>
+    private static readonly (ImportBatchStatus From, ImportBatchStatus To)[] ApprovalConditionedMoves =
+    [
+        (ImportBatchStatus.Validated, ImportBatchStatus.Approved),
+        (ImportBatchStatus.Approved, ImportBatchStatus.Loading),
+        (ImportBatchStatus.Failed, ImportBatchStatus.Loading),
+    ];
 
     /// <summary>The move allowed only on a condition: a batch is released only after the baseline pass, with its counts confirmed.</summary>
     private static readonly (ImportBatchStatus From, ImportBatchStatus To) BaselineConditionedMove =
         (ImportBatchStatus.Baselining, ImportBatchStatus.Released);
 
     /// <summary>
-    /// The unconditional allowed moves, for tests and docs. Failed to Loading and Baselining to Released are not in it: they are
-    /// conditional.
+    /// The unconditional allowed moves, for tests and docs. Validated to Approved, Approved to Loading, Failed to Loading and
+    /// Baselining to Released are not in it: they are conditional.
     /// </summary>
     public static IReadOnlyList<(ImportBatchStatus From, ImportBatchStatus To)> AllowedMoves => UnconditionalMoves;
 
@@ -79,8 +86,8 @@ public static class ImportBatchStateMachine
     /// </summary>
     /// <param name="from">The batch's current status.</param>
     /// <param name="to">The status asked for.</param>
-    /// <param name="approvedFieldsMatch">Whether the approved mapping version, report hash and trigger policy still equal the batch's
-    /// own (<see cref="ApprovedFieldsMatch"/>). Read only for Failed to Loading.</param>
+    /// <param name="approvedFieldsMatch">Whether the approval holds (<see cref="ApprovedFieldsMatch"/>): for Validated to Approved over
+    /// the row as the move writes it, for Approved to Loading and Failed to Loading over the row as stored. Read only for those three.</param>
     /// <param name="baselineConfirmed">Whether the baseline pass completed and the confirmed counts equal the stored ones
     /// (<see cref="BaselineConfirmed"/>). Read only for Baselining to Released.</param>
     /// <returns>Allowed, or refused with <see cref="WrongStateCode"/>. A value outside the enum is refused.</returns>
@@ -97,7 +104,7 @@ public static class ImportBatchStateMachine
             return Allowed;
         }
 
-        if ((from, to) == ApprovalConditionedMove && approvedFieldsMatch)
+        if (approvedFieldsMatch && ApprovalConditionedMoves.Contains((from, to)))
         {
             return Allowed;
         }
@@ -115,7 +122,9 @@ public static class ImportBatchStateMachine
     /// only recognised for a status that can be entered at all (nothing enters Draft).
     /// </summary>
     public static bool IsEnterable(ImportBatchStatus target) =>
-        UnconditionalMoves.Any(move => move.To == target) || ApprovalConditionedMove.To == target || BaselineConditionedMove.To == target;
+        UnconditionalMoves.Any(move => move.To == target)
+        || ApprovalConditionedMoves.Any(move => move.To == target)
+        || BaselineConditionedMove.To == target;
 
     /// <summary>
     /// True when entering <paramref name="target"/> CLAIMS work that only one runner may own: Loading (the load). A repeat of a claim is

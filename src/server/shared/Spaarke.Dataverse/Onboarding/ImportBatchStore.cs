@@ -138,12 +138,19 @@ public sealed record ImportBatchSnapshot
 /// also after a failed load re-ran) clears the pass time and both counts in the same write, so a release can never confirm against
 /// an earlier pass.</para>
 /// <para><b>Writer split (task 011, D-ON-23).</b> The status and its time are the only columns this store writes by itself. The caller adds
-/// the columns its own role writes through <c>fields</c>, each only on the move that writes it (<see cref="ValidateColumnsForMove"/>):
-/// the mapping version, the report hash and the stored trigger policy only on a move into Validated (the job at validate); the
-/// approved mapping version, the approved report hash, the approval link and the approved policy hash only on Validated to Approved
-/// and its repeat (the BFF at approve). The status, its time, the failure code, <c>ownerid</c> and the policy request (written by its
-/// own route, task 048, never with a status move) are never accepted. A column supplied on a move it does not belong to throws, and
-/// nothing is written. No content: only ids, codes, hashes and counts reach a column (ADR-015).</para>
+/// the columns its own role writes through <c>fields</c>, each only on the move whose ALLOW-list names it (<see cref="AllowedColumnsFor"/>,
+/// compared case-insensitively): the mapping version, the report hash and the stored trigger policy only on a move into Validated (the
+/// job at validate); the approved mapping version, the approved report hash, the approval link and the approved policy hash only on
+/// Validated to Approved and its repeat (the BFF at approve); the confirmed counts only on a release. Every other column — the status,
+/// its time, the failure code, <c>ownerid</c>, the policy request (written by its own route, task 048) and every person column — is
+/// refused before any I/O. A column supplied on a move it does not belong to throws, and nothing is written. No content: only ids,
+/// codes, hashes and counts reach a column (ADR-015).</para>
+/// <para><b>Approval (uac-r2 gate review).</b> Validated to Approved is written only when the row as written carries the approval link and
+/// an approved mapping version, report hash and policy hash equal to the batch's own; Approved to Loading only while that still holds
+/// on the stored row (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>).</para>
+/// <para><b>Persons.</b> <c>sprk_stagedby</c>, <c>sprk_releasedby</c> and <c>sprk_rolledbackby</c> are written only from the typed acting
+/// person of the move that owns them (the <c>actingPersonId</c> overloads, the id the BFF resolved from the authenticated caller); never
+/// from <c>fields</c>. <c>sprk_createdbyperson</c> is not written by any status move.</para>
 /// </remarks>
 public class ImportBatchStore
 {
@@ -216,12 +223,20 @@ public class ImportBatchStore
         BaselinePassCompletedOnColumn, BaselinedCountColumn, WillRaiseCountColumn, RowVersionColumn,
     ];
 
-    /// <summary>
-    /// The columns a caller can never supply on any move: the status, its time and the failure code (the store writes them), the
-    /// owner (the resolver's, set at create) and the policy request (task 048's route writes it, never with a status move).
-    /// </summary>
-    private static readonly HashSet<string> ReservedColumns =
-        new([StatusColumn, StatusChangedOnColumn, FailureCodeColumn, OwnerColumn, TriggerPolicyRequestColumn], StringComparer.Ordinal);
+    /// <summary><c>sprk_createdbyperson</c>: the person who asked for the batch. Never accepted in <c>fields</c>; no status move writes it.</summary>
+    public const string CreatedByPersonColumn = "sprk_createdbyperson";
+
+    /// <summary><c>sprk_stagedby</c>: written only from the acting person of a move into Staged.</summary>
+    public const string StagedByColumn = "sprk_stagedby";
+
+    /// <summary><c>sprk_releasedby</c>: written only from the acting person of a move into Released.</summary>
+    public const string ReleasedByColumn = "sprk_releasedby";
+
+    /// <summary><c>sprk_rolledbackby</c>: written only from the acting person of a move into Rolled back.</summary>
+    public const string RolledBackByColumn = "sprk_rolledbackby";
+
+    /// <summary>The table a person column points at.</summary>
+    private const string PersonTable = "systemuser";
 
     /// <summary>The columns a re-map clears (Approved to Staged): the approved fields, the approval link and the approved policy hash.</summary>
     private static readonly string[] ApprovalColumns =
@@ -235,6 +250,44 @@ public class ImportBatchStore
 
     /// <summary>The whole-number count columns: written as <see cref="int"/>, refused outside 0 to <see cref="int.MaxValue"/>.</summary>
     private static readonly string[] CountColumns = [BaselinedCountColumn, WillRaiseCountColumn];
+
+    private static readonly HashSet<string> ValidateColumnSet = new(ValidateColumns, StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> ApprovalColumnSet = new(ApprovalColumns, StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> CountColumnSet = new(CountColumns, StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> NoColumns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every column a caller may ever pass in <c>fields</c>: the union of the per-move allow-lists (<see cref="AllowedColumnsFor"/>),
+    /// compared case-insensitively. Anything else (the status, its time, the failure code, <c>ownerid</c>, the policy request, every
+    /// person column, any other column) is refused before anything is read. Holds each column's canonical (lowercase) name.
+    /// </summary>
+    private static readonly HashSet<string> CallerColumns =
+        new([.. ValidateColumns, .. ApprovalColumns, .. CountColumns], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The ALLOW-list of one move: the columns a caller may pass in <c>fields</c> on it, each only on the move that writes it. The
+    /// validate columns on a move into Validated (from Staged or Validated, the job at validate); the approval columns on Validated to
+    /// Approved and its repeat (the BFF at approve); the confirmed counts on Baselining to Released and its repeat, and on a repeated
+    /// Baselining (compared, never written). Every other move accepts none.
+    /// </summary>
+    private static HashSet<string> AllowedColumnsFor(ImportBatchStatus from, ImportBatchStatus target) =>
+        target == ImportBatchStatus.Validated && from is ImportBatchStatus.Staged or ImportBatchStatus.Validated ? ValidateColumnSet
+        : target == ImportBatchStatus.Approved && from is ImportBatchStatus.Validated or ImportBatchStatus.Approved ? ApprovalColumnSet
+        : target == ImportBatchStatus.Released && from is ImportBatchStatus.Baselining or ImportBatchStatus.Released ? CountColumnSet
+        : target == ImportBatchStatus.Baselining && from == ImportBatchStatus.Baselining ? CountColumnSet
+        : NoColumns;
+
+    /// <summary>
+    /// The person column a move into <paramref name="target"/> writes from its acting person: Staged (<see cref="StagedByColumn"/>),
+    /// Released (<see cref="ReleasedByColumn"/>), Rolled back (<see cref="RolledBackByColumn"/>); null for every other target.
+    /// </summary>
+    public static string? PersonColumnFor(ImportBatchStatus target) => target switch
+    {
+        ImportBatchStatus.Staged => StagedByColumn,
+        ImportBatchStatus.Released => ReleasedByColumn,
+        ImportBatchStatus.RolledBack => RolledBackByColumn,
+        _ => null,
+    };
 
     private readonly IGenericEntityService _entities;
     private readonly TimeProvider _time;
@@ -310,14 +363,26 @@ public class ImportBatchStore
     /// <param name="fields">Further columns written in the same update, each only on the move it belongs to (see the class remarks);
     /// never the status, its time, the failure code, the owner or the policy request.</param>
     /// <param name="ct">Cancellation.</param>
+    public virtual Task<ImportBatchTransitionResult> TransitionAsync(
+        Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct) =>
+        TransitionAsync(batchId, target, failureCode, fields, actingPersonId: null, ct);
+
+    /// <summary>
+    /// <see cref="TransitionAsync(Guid, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, CancellationToken)"/> with the
+    /// acting person: the <c>systemuserid</c> the BFF resolved from the authenticated caller. It is written to the person column of the
+    /// move (<see cref="PersonColumnFor"/>) in the same update as the status, and is the only way a person column is written.
+    /// </summary>
+    /// <param name="actingPersonId">The resolved caller; null writes no person. Refused (before any I/O) when it is empty or when the
+    /// move writes no person column.</param>
     public virtual async Task<ImportBatchTransitionResult> TransitionAsync(
-        Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct)
+        Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, Guid? actingPersonId,
+        CancellationToken ct)
     {
-        ValidateInputs(target, failureCode, fields);
-        var snapshot = await ReadAsync(batchId, fields?.Keys, ct).ConfigureAwait(false);
+        ValidateInputs(target, failureCode, fields, actingPersonId);
+        var snapshot = await ReadAsync(batchId, fields?.Keys.Select(Canonical), ct).ConfigureAwait(false);
         return snapshot is null
             ? new ImportBatchTransitionResult(ImportBatchTransitionOutcome.NotFound, null, target)
-            : await TransitionAsync(snapshot, target, failureCode, fields, ct).ConfigureAwait(false);
+            : await TransitionAsync(snapshot, target, failureCode, fields, actingPersonId, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -326,11 +391,21 @@ public class ImportBatchStore
     /// completed transition be recognised.
     /// </summary>
     /// <exception cref="InvalidOperationException">The snapshot carries no row version: the write cannot be conditional, and is never made unconditionally.</exception>
+    public virtual Task<ImportBatchTransitionResult> TransitionAsync(
+        ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct) =>
+        TransitionAsync(snapshot, target, failureCode, fields, actingPersonId: null, ct);
+
+    /// <summary>
+    /// <see cref="TransitionAsync(ImportBatchSnapshot, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, CancellationToken)"/>
+    /// with the acting person (see <see cref="TransitionAsync(Guid, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, Guid?, CancellationToken)"/>).
+    /// A repeated, completed transition (a no-op) writes no person.
+    /// </summary>
     public virtual async Task<ImportBatchTransitionResult> TransitionAsync(
-        ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct)
+        ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields,
+        Guid? actingPersonId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        ValidateInputs(target, failureCode, fields);
+        ValidateInputs(target, failureCode, fields, actingPersonId);
 
         if (snapshot.Status is not { } from)
         {
@@ -338,7 +413,11 @@ public class ImportBatchStore
             return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, null, target);
         }
 
-        var check = ImportBatchStateMachine.Check(from, target, snapshot.ApprovedFieldsMatch, BaselineConfirmed(snapshot, fields));
+        // The approval must hold: for the approval itself on the row as this move writes it, for a load on the row as stored.
+        var approvalHolds = target == ImportBatchStatus.Approved
+            ? ApprovalAsWrittenMatches(snapshot, fields)
+            : snapshot.ApprovedFieldsMatch;
+        var check = ImportBatchStateMachine.Check(from, target, approvalHolds, BaselineConfirmed(snapshot, fields));
         var isRepeat = from == target && !check.Allowed;
         if (!check.Allowed && !isRepeat)
         {
@@ -346,7 +425,14 @@ public class ImportBatchStore
             return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, target);
         }
 
-        // A column that belongs to another move is refused before anything is decided on it, a repeat's no-op included.
+        if (isRepeat && (!ImportBatchStateMachine.IsEnterable(target) || ImportBatchStateMachine.IsClaim(target)))
+        {
+            // Nothing moves a batch into this status (Draft), or it is a claim (Loading): there is no completed transition to repeat,
+            // whatever the inputs.
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, target);
+        }
+
+        // A column that is not on this move's allow-list is refused before anything is decided on it, a repeat's no-op included.
         ValidateColumnsForMove(from, target, fields);
 
         if (isRepeat)
@@ -364,7 +450,7 @@ public class ImportBatchStore
                 $"Import batch {snapshot.Id}: no row version was read; the status is never written unconditionally.");
         }
 
-        var write = BuildWrite(from, target, failureCode, fields);
+        var write = BuildWrite(from, target, failureCode, fields, actingPersonId);
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion, write, ct).ConfigureAwait(false);
@@ -380,7 +466,8 @@ public class ImportBatchStore
     }
 
     private Dictionary<string, object> BuildWrite(
-        ImportBatchStatus from, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields)
+        ImportBatchStatus from, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields,
+        Guid? actingPersonId)
     {
         var write = new Dictionary<string, object>(StringComparer.Ordinal)
         {
@@ -417,19 +504,24 @@ public class ImportBatchStore
 
         if (fields is not null)
         {
-            foreach (var (column, value) in fields)
+            foreach (var (supplied, value) in fields)
             {
+                var column = Canonical(supplied);
                 write[column] = CountColumns.Contains(column, StringComparer.Ordinal) ? WholeNumberCount(column, value) : value;
             }
+        }
+
+        if (actingPersonId is { } person && PersonColumnFor(target) is { } personColumn)
+        {
+            write[personColumn] = new EntityReference(PersonTable, person);
         }
 
         return write;
     }
 
     /// <summary>
-    /// Refuses (throws) a column supplied on a move it does not belong to: the validate columns outside a move into Validated, the
-    /// approval columns outside Validated to Approved and its repeat, and the baseline pass's columns on Verified to Baselining (that move
-    /// clears them). Nothing is written then.
+    /// Refuses (throws) a column that is not on the move's allow-list (<see cref="AllowedColumnsFor"/>), compared case-insensitively.
+    /// Nothing is written then.
     /// </summary>
     private static void ValidateColumnsForMove(ImportBatchStatus from, ImportBatchStatus target, IReadOnlyDictionary<string, object>? fields)
     {
@@ -438,22 +530,47 @@ public class ImportBatchStore
             return;
         }
 
-        var validates = target == ImportBatchStatus.Validated && from is ImportBatchStatus.Staged or ImportBatchStatus.Validated;
-        var approves = target == ImportBatchStatus.Approved && from is ImportBatchStatus.Validated or ImportBatchStatus.Approved;
-        var startsPass = from == ImportBatchStatus.Verified && target == ImportBatchStatus.Baselining;
-
+        var allowed = AllowedColumnsFor(from, target);
         foreach (var column in fields.Keys)
         {
-            var refused =
-                (!validates && ValidateColumns.Contains(column, StringComparer.Ordinal))
-                || (!approves && ApprovalColumns.Contains(column, StringComparer.Ordinal))
-                || (startsPass && BaselinePassColumns.Contains(column, StringComparer.Ordinal));
-            if (refused)
+            if (!allowed.Contains(column))
             {
                 throw new ArgumentException(
                     $"The column {column} is not written by a move from {from} to {target}; it cannot be supplied there.", nameof(fields));
             }
         }
+    }
+
+    /// <summary>The canonical (lowercase) name of a column a caller may pass (<see cref="CallerColumns"/>); any other name as given.</summary>
+    private static string Canonical(string column) => CallerColumns.TryGetValue(column, out var canonical) ? canonical : column;
+
+    /// <summary>
+    /// For Validated to Approved: whether the approval holds on the row as this move writes it — each approval column as supplied in
+    /// <paramref name="fields"/>, else as stored — against the batch's current mapping version, report hash and stored trigger
+    /// policy (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). The approval link, the approved mapping version, the
+    /// approved report hash and the approved policy hash must all be present and equal; anything missing is false (fail closed).
+    /// </summary>
+    private static bool ApprovalAsWrittenMatches(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
+    {
+        var supplied = (fields ?? new Dictionary<string, object>())
+            .ToDictionary(f => Canonical(f.Key), f => Normalize(f.Value), StringComparer.Ordinal);
+
+        Guid? approvalId = supplied.TryGetValue(ApprovalColumn, out var approval)
+            ? approval as Guid?
+            : snapshot.ApprovalId;
+        int? approvedMappingVersion = supplied.TryGetValue(ApprovedMappingVersionColumn, out var version)
+            ? (version is long number and >= int.MinValue and <= int.MaxValue ? (int?)number : null)
+            : snapshot.ApprovedMappingVersion;
+        var approvedReportHash = supplied.TryGetValue(ApprovedReportHashColumn, out var hash)
+            ? hash as string
+            : snapshot.ApprovedReportHash;
+        var approvedPolicyHash = supplied.TryGetValue(TriggerPolicyHashColumn, out var policyHash)
+            ? policyHash as string
+            : snapshot.TriggerPolicyHash;
+
+        return ImportBatchStateMachine.ApprovedFieldsMatch(
+            snapshot.MappingVersion, approvedMappingVersion, snapshot.ReportHash, approvedReportHash,
+            snapshot.TriggerPolicy, approvedPolicyHash, approvalId);
     }
 
     /// <summary>A count as the whole-number column holds it (<see cref="int"/>); anything else, or a value outside 0 to int.MaxValue, throws.</summary>
@@ -473,7 +590,8 @@ public class ImportBatchStore
             SuppliedCount(fields, BaselinedCountColumn), SuppliedCount(fields, WillRaiseCountColumn));
 
     private static int? SuppliedCount(IReadOnlyDictionary<string, object>? fields, string column) =>
-        fields is not null && fields.TryGetValue(column, out var value) && Normalize(value) is long count and >= 0 and <= int.MaxValue
+        fields?.FirstOrDefault(f => string.Equals(f.Key, column, StringComparison.OrdinalIgnoreCase)) is { Key: not null } supplied
+        && Normalize(supplied.Value) is long count and >= 0 and <= int.MaxValue
             ? (int)count
             : null;
 
@@ -505,7 +623,7 @@ public class ImportBatchStore
 
         foreach (var (column, value) in fields)
         {
-            var stored = StoredValue(snapshot, column, out var known);
+            var stored = StoredValue(snapshot, Canonical(column), out var known);
             if (!known || !Equals(stored, Normalize(value)))
             {
                 return false;
@@ -550,7 +668,8 @@ public class ImportBatchStore
         _ => value,
     };
 
-    private static void ValidateInputs(ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields)
+    private static void ValidateInputs(
+        ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, Guid? actingPersonId)
     {
         if (!Enum.IsDefined(target))
         {
@@ -570,9 +689,32 @@ public class ImportBatchStore
             throw new ArgumentException("A failure code goes only with a move to Failed.", nameof(failureCode));
         }
 
-        if (fields is not null && fields.Keys.FirstOrDefault(ReservedColumns.Contains) is { } reserved)
+        if (fields is not null)
         {
-            throw new ArgumentException($"The column {reserved} is never written by a status move; it cannot be supplied.", nameof(fields));
+            // An allow-list, not a deny-list: only a column some move accepts from a caller passes here (case-insensitive), so the
+            // status, its time, the failure code, the owner, the policy request and every person column are refused before any I/O.
+            if (fields.Keys.FirstOrDefault(column => !CallerColumns.Contains(column)) is { } refused)
+            {
+                throw new ArgumentException($"The column {refused} is never supplied to a status move.", nameof(fields));
+            }
+
+            if (fields.Keys.Count() != fields.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            {
+                throw new ArgumentException("A column is supplied twice, in different casings.", nameof(fields));
+            }
+        }
+
+        if (actingPersonId is { } person)
+        {
+            if (person == Guid.Empty)
+            {
+                throw new ArgumentException("The acting person is the empty id.", nameof(actingPersonId));
+            }
+
+            if (PersonColumnFor(target) is null)
+            {
+                throw new ArgumentException($"A move to {target} records no person.", nameof(actingPersonId));
+            }
         }
     }
 

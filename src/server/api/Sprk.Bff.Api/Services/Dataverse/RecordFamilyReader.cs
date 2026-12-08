@@ -903,7 +903,7 @@ internal sealed class RecordFamilyReader
                 .Where(e => e.EdgeKind != EdgeKind.Pair && IdOf(node.Entity, e.LookupColumn) is not null
                             && (IsThreadEdge(e)
                                 || (RecordOwnershipResolver.IsOwnershipParent(e.ParentTable)
-                                    && !RecordOwnershipResolver.IsCitation(node.Table, e.LookupColumn)
+                                    && !RecordOwnershipResolver.IsCitation(node.Table, e.LookupColumn, e.ParentTable)
                                     && !RecordOwnershipResolver.IsSecureOnlyParent(node.Table, e.LookupColumn))))
                 .Select(e => KeyValuePair.Create(e.LookupColumn, e));
             foreach (var (_, edge) in RecordOwnershipContext.InPrimaryOrder(node.Table, held, subject))
