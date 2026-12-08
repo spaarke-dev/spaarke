@@ -76,4 +76,45 @@ Please reply with agreement or changes. Intake: A, B and the queue question. acc
 
 **Alternative we rejected:** one `segment` operation, with the completion processor routing by looking up whether the run id is a `sprk_playbookrun` or a `sprk_processingjob`. That costs a Dataverse read on every completion and makes routing depend on data.
 
-**Effect on us:** task 020 becomes start-then-status (NFR-04; CAPABILITY-INDEX row 40). The review checks the profile, practice, type and side, writes the run row, stages the source and dispatches `review-segment`. The completion handler then calls `IAgreementAi.BuildPositionPlanAsync` with the clauses and records the outcomes. 020 now depends on this task.
+## B, revised after intake-r1 and consolidation-r1 replied: interface draft for review (no code yet)
+
+Both agreed A, B and queue option (1) in principle. This replaces B's "ContractEngineDispatcher plus ContractEngineCompletionHandler beside yours" with one routing map and one dispatcher, so consolidation's task 063 can lift them rather than merge two paths. Every change in an intake file is additive; intake decides.
+
+**1. Completion routing: one operation → handler map (intake file, additive).**
+```csharp
+// Services/Intake/Engine/IEngineCompletionHandler.cs (new, intake folder)
+public interface IEngineCompletionHandler
+{
+    /// The operations this handler owns. Startup fails if an operation is claimed twice or is not in the union allowlist.
+    IReadOnlyCollection<string> Operations { get; }
+
+    /// Must confirm the run id is its own run kind and the dispatch key matches what it recorded, and otherwise
+    /// fail closed (the operation field is untrusted input).
+    Task HandleAsync(IntakeEngineCompletion completion, CancellationToken ct);
+}
+```
+- `IntakeEngineCompletionProcessor` builds the map from `IEnumerable<IEngineCompletionHandler>` and dispatches by operation. An unknown operation stays poisoned, as today.
+- `IntakeEngineCompletionJobHandler` implements it and claims `segment` and `redline`. Its behaviour is unchanged.
+- Our `ContractEngineCompletionHandler` (our folder) claims `review-segment`, `markup`, `library-grid` and `export-playbook`. It writes `sprk_playbookrun` only through `PlaybookRunRecordStore`.
+
+**2. Dispatch: reuse `IntakeEngineDispatcher` with two additive seams (intake's call).**
+- `IntakeEngineDispatchRequest.TimeoutJobType`: optional, with default `IntakeEngineJobTypes.Timeout`. We pass `ContractEngineTimeout`, handled by our own `ContractEngineTimeoutJobHandler` on the BFF jobs queue. Your timeout handler never sees our runs.
+- `OpenSource` becomes optional for operations with no source document (`library-grid`, `export-playbook`). For those we stage `in/{operation}/{attempt}/` through `IntakeEngineStaging` before calling `DispatchAsync`.
+- No `ContractEngineDispatcher`. Our call site is our kill-switch check (ADR-032, our own flag, which never stops intake), then one `DispatchAsync` call.
+
+**3. Run kind and trigger source.** Contract runs are `sprk_playbookrun` rows written by `ReviewIdentityService` (task 012). Trigger source is **Person** for all four operations: every Phase 1 contract run starts from an attorney's MCP call, and Phase 1 has no scheduled contract runs.
+
+**4. Intake's conditions, and how B meets each.**
+
+| Condition | How B meets it |
+|---|---|
+| Fail closed and negative tests both ways | A contract operation carrying a processingjob id is refused by our handler. `segment`/`redline` carrying a playbookrun id is refused by yours. Tests run on both sides. |
+| DLQ | A test proves `IntakeRunsAdminEndpoints` refuses to re-drive a contract message. We surface our own dead letters ourselves, with no change to your route. |
+| Kill switch | Our own switch, checked at dispatch and in our completion handler. It is independent of the NDA harness switch. |
+| Capacity | Proposed bounds for `library-grid`: at most 25 reviews and 10 MB of inputs (open to your numbers). We'll measure the expected run time and report it with volume. |
+| Engine image | python-docx is hash-pinned and imported only by the `export-playbook` child process. Trivy shows no new HIGH or CRITICAL. We report the image-size delta. |
+| Identity and messages | The engine identity is unchanged. Completions stay ids-only, and stdout and stderr go to staging only. |
+
+**Sequencing.** Code lands on our branch only. Nothing under `Services/Intake/**` merges before intake's Phase 1 closes. Whichever lands first, this routing map or task 063, the other adapts. Intake gets the diff before any PR.
+
+**Effect on task 020 (from the addendum):** it becomes start-then-status (NFR-04; CAPABILITY-INDEX row 40). The review checks the profile, practice, type and side, writes the run row, stages the source and dispatches `review-segment`. The completion handler then calls `IAgreementAi.BuildPositionPlanAsync` with the clauses and records the outcomes. 020 now depends on this task.
