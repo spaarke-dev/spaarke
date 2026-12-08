@@ -35,7 +35,7 @@
 | consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | 014: accepted "B, revised" 2026-12-08. Owed to them: the commit when B becomes code, for review of the map and dispatcher seams | 2026-12-08 |
 | Owner | Key Vault secret `Agent-Run-Header-Hash-Key` and app setting `AgentRuns__HeaderHashKey` (Key Vault reference); go for task 040 (DEV columns incl. `sprk_profilehash`, plus the `agreement-position-plan` Action and Binding rows) | 2026-12-08 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Answered 2026-12-08: schema location agreed (001), renderer moves to `core/engines/` with a CLI after their side-list PR (014). Seed fixes (FR-12) and doc-check engines (024) unscheduled; they take them to the owner | 2026-12-06 |
-| acclerator-r1 | PR (B) widening `review_basis.side` in both `edit-plan.schema.json` copies (intake reviews); they notify on open and merge | 2026-12-08 |
+| acclerator-r1 | PR (B) = #3945 (opened 2026-12-08): `review_basis.side` widened to all ten sides in both `edit-plan.schema.json` copies plus an enum-equality test; intake reviewing; merge needs the owner's go; they notify on merge. On merge: widen `ReviewBasisSides` and update the seam test | 2026-12-08 |
 
 mcp-r2 and consolidation-r1 approved the #1576 run-store condition (2026-12-08). consolidation-r1's task 013 (cancel as caller; PR #3944, open 2026-12-08, methods next to `IsSameOid`) also edits `PlaybookRunRecordStore.cs`; our 014-B complete method will too; they check overlap when it lands, and whichever PR merges second rebases.
 
