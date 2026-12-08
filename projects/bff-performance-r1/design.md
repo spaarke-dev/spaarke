@@ -1,8 +1,8 @@
 # bff-performance-r1 — design
 
-> **Status:** design draft (2026-12-07). Next: owner rulings R1–R2 (below), then `/design-to-spec`.
+> **Status:** design final (2026-12-08). Owner rulings R1–R3 recorded (§3). Next: `/design-to-spec`.
 > **Evidence base:** [`docs/assessments/bff-performance-2026-12.md`](../../docs/assessments/bff-performance-2026-12.md) (PR #3914), plus an
-> independent top-tier verification of that assessment (`notes/assessment-verification.md`, when written).
+> independent top-tier verification of that assessment (`notes/assessment-verification.md`; its corrections are binding).
 > **Worktree:** `C:\code_files\spaarke-wt-bff-performance-r1`, branch `work/bff-performance-r1`.
 
 ## 1. Goal
@@ -25,8 +25,6 @@ exists (code-quality-program-r3); this project must not become a second one.
 
 ### 2.1 In scope (closed list — adding an item needs the owner's OK)
 
-| Id | Item | Assessment § |
-|---|---|---|
 Each item carries the constraints the verification found (`notes/assessment-verification.md`).
 
 | Id | Item | Assessment § | Binding constraints |
@@ -65,13 +63,13 @@ Each item carries the constraints the verification found (`notes/assessment-veri
 - **Scope gate:** any new item is proposed to the owner with measured evidence and a saving; without a yes it goes to the
   backlog.
 
-## 3. Owner rulings needed before design-to-spec
+## 3. Owner rulings (recorded 2026-12-08)
 
-| # | Ruling | Why it is the owner's |
-|---|---|---|
-| R1 | May interactive sends (including with attachments and into threads) finish their post-send work in the queued job? The archived `.eml`/documents and AI suggestions then appear a few seconds after the send returns. | Changes what the user sees right after a send; communications owner. |
-| R2 | May wizard indexing move to the app-only background job? Files become searchable a few seconds after Finish instead of at Finish, and an indexing failure is reported later rather than in the Finish result. | Changes search freshness and failure visibility. (The identity question is settled in code: the inline route already reads app-only when a document id is sent.) |
-| R3 | P4: may the 5 s poll back off when idle (e.g. to 30 s) and pause under a modal? | Changes NFR-07's polling cadence. |
+| # | Question | Ruling | Effect on scope |
+|---|---|---|---|
+| R1 | May interactive sends (including with attachments and into threads) finish their post-send work in the queued job? The archived `.eml`/documents and AI suggestions then appear a few seconds after the send returns. | **Yes, all interactive sends**, including sends with attachments and into existing threads, under P1's four binding constraints (thread step inline; enqueue after the attachment rows; archive behaviour matches the inline `ArchiveToSpe` rule; an archive failure stays visible to the sender). | P1 in scope as written. The fallback (enrichment concurrency) is not built. |
+| R2 | May wizard indexing move to the app-only background job? Files become searchable a few seconds after Finish instead of at Finish, and an indexing failure is reported later rather than in the Finish result. | **Yes.** The attach endpoint enqueues the existing app-only `RagIndexing` job with the document id. A failed index must reach the user afterwards and must not be silent; the spec defines the mechanism, using an existing surface. | P2 in scope as written. |
+| R3 | P4: may the 5 s poll back off when idle (e.g. to 30 s) and pause under a modal? | **Yes, back off and pause under a modal.** Idle backoff to ~30 s after several unchanged polls; reset on a change, on focus or on a user action; pause while a modal owns the screen. NFR-07 is amended to this cadence. | P4 in scope, including change detection and the modal signal. Still sequenced after P1. |
 
 ## 4. Workstreams and order
 
@@ -103,7 +101,10 @@ ADR-009 (caching), ADR-010 (DI), ADR-028 (auth), ADR-052 (placement). Publish-si
 
 ## 7. Coordination
 
-- **field-mapping-server-write-path-r1:** owns the create pipeline; its 2026-12-07 latency fix is the baseline for §1.
+- **field-mapping-server-write-path-r1:** owns the create pipeline; its 2026-12-07 latency fix is the baseline for §1. DEV BFF
+  candidate 66 (`5e9f2c610c`: create fix `8489a2081b` + Service Bus sender cache `3c611e76a2`) was being deployed by uac-r2 at
+  ~02:48Z 2026-12-08; field-mapping-r1's re-timed create on dev after that deploy is this project's measured starting point.
+- **DEV deploys:** only through uac-r2's gate, from a master SHA the owner names there.
 - **unified-access-control-r2:** DEV deploy gate; reviews anything near access (R2's indexing identity, P6's team lookups).
 - **email/communication owners:** P1 touches the send path every channel uses.
 - **word-add-in-r1 task 158** changes create-time filing; check overlap before P3.
