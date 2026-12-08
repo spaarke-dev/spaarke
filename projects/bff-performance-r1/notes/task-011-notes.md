@@ -82,3 +82,30 @@ Caller-token-looking `EntityDefinitions(` reads in `Services/Ai` outside `Handle
 `Services/Ai/Insights/RecordTopicReader.cs:266`, `Services/Ai/WorkProductRecordPersister.cs:424`. Helpers the handlers call with
 their raw client also read metadata (`OwnedChildWrite`, `ParentLineage`, `CallerWriteAuthorization`) — left on the raw client so their
 own type gates still see the `DataverseUserClient`.
+
+## Review fixes (review-011: F4, F2, F2)
+
+1. **Sharing test proved nothing (F4).** The delete tool's pre-change read was `?$select=EntitySetName` and the describe tool's was
+   `?$select=EntitySetName,PrimaryIdAttribute`, so counting one exact path passed on the parent commit (28c0498a90). The sharing
+   tests now count every GET whose path starts with `EntityDefinitions(LogicalName='account')` (`CountingWire.MetadataReads`) and
+   expect exactly one per table. Added: two creates on one table in one request (one entity-set read, one relationships read, two
+   POSTs) and two `read_query` calls on one table (one metadata read, two list queries). Every call asserted as the caller's token.
+   - Fail-before proof: `ChatToolMetadataReads.For` temporarily returned `CallerMetadataReadMemo.For(caller, null)` (a memo per call,
+     i.e. no sharing, the per-read cost of the parent) — see the result line below; restored afterwards.
+2. **Guard weakened (F2).** `ChatToolMetadataReads.For` is `internal static`, so any BFF file could open the request's store through it
+   without the `RequestScope.Of` scan firing. `RequestMetadataScopeCallerGuardTests` now also fails on `ChatToolMetadataReads.For(`
+   in any `src/server` file outside `src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/` (the handlers live there and one level
+   below it), with a must-fire and a must-not-fire control, and a lost-signal check (at least one caller exists).
+3. **Stale docs (F2).** `CallerMetadataReadMemo.RequestScope` remarks no longer say a chat client in a request never touches the store;
+   they list the two callers that open it (the child-records route's creates, the chat tool handlers' metadata reads). The guard
+   class remarks no longer say "every create". Comment-only changes; no production behaviour change.
+
+### Review-fix results
+
+- Fail-before (sharing disabled via `CallerMetadataReadMemo.For(caller, null)`, tests `ChatToolMetadataReadsTests`): 3 failed / 2 passed.
+  describe + 2 deletes: expected 1 metadata GET of `account`, found 3; two creates: expected 1 entity-set read, found 2; two
+  read_query calls: expected 1 metadata GET, found 2. The two negative tests (404 stops before the write; a failure is not kept) pass either way, as they should. Restored; with sharing, 5/5 pass.
+- Guard fail-before: a temporary `Services/Jobs/ZzTempProbe.cs` calling `ChatToolMetadataReads.For(` made
+  `OnlyTheChatToolHandlers_CallChatToolMetadataReads` fail ("1 call(s) ... outside .../Services/Ai/Handlers/"); file removed; 6/6 pass.
+- After: unit scoped run (ChatToolMetadataReadsTests + create/update/delete/describe/read_query/email-draft/grid/memo suites)
+  549 passed / 0 failed; `RequestMetadataScopeCallerGuardTests` 6/6 passed (3 existing + 3 new). BFF and test projects build with no errors.
