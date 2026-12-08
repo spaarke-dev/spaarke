@@ -1092,6 +1092,13 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 DateTimeOffset nodeStartedAt;
                 try
                 {
+                    // FR-04 (task 013, #3658): a node queued behind the throttle reads the starter's stop once it holds a slot, so a
+                    // batch wider than the throttle starts no further node after a cancel (null = not started; no node row).
+                    if (await StarterCancelledAsync(context).ConfigureAwait(false))
+                    {
+                        return (NodeOutput?)null;
+                    }
+
                     context.CurrentNodeId = node.Id;
                     nodeSequence = context.NextNodeSequence();
                     nodeStartedAt = DateTimeOffset.UtcNow;
@@ -1104,14 +1111,16 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
                 // FR-13 (task 005): one durable row per node the run reached. Never throws.
                 await PersistNodeRunAsync(context, node, output, nodeSequence, nodeStartedAt, DateTimeOffset.UtcNow);
-                return output;
+                return (NodeOutput?)output;
             });
 
             // Wait for all nodes in batch to complete
             var results = await Task.WhenAll(batchTasks);
 
-            // Check for failures in this batch
+            // Check for failures in this batch (a node the starter's stop kept from starting is not a failure)
             var failedNode = batch.Zip(results, (node, result) => new { node, result })
+                .Where(x => x.result is not null)
+                .Select(x => new { x.node, result = x.result! })
                 .FirstOrDefault(x => !x.result.Success);
 
             if (failedNode != null)
@@ -1132,6 +1141,13 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                     failureCode: context.FailureCode), cancellationToken);
 
                 return;
+            }
+
+            // FR-04: the stop kept a queued node of this batch from starting; no later batch starts either.
+            if (results.Any(r => r is null))
+            {
+                stoppedByStarter = true;
+                break;
             }
         }
 

@@ -491,6 +491,50 @@ public sealed class PlaybookRunPersistenceTests
             .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled), "the run row ends Cancelled");
     }
 
+    [Fact(DisplayName = "013 cancel: in a batch wider than the throttle, nodes queued for a slot read the stop and never start; the run row ends Cancelled (PR #3944 review)")]
+    public async Task ExecuteAsync_StarterCancelsDuringAWideBatch_QueuedNodesNeverStart()
+    {
+        var nodes = Enumerable.Range(1, 5).Select(i => Node($"Parallel{i}")).ToArray();
+        _nodeService.Setup(x => x.GetNodesAsync(_playbookId, It.IsAny<CancellationToken>())).ReturnsAsync(nodes);
+        foreach (var node in nodes)
+        {
+            SetUpAction(node);
+        }
+
+        var cache = new Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache();
+        var calls = 0;
+        var stopWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _executor.Setup(x => x.ExecuteAsync(It.IsAny<NodeExecutionContext>(), It.IsAny<CancellationToken>()))
+            .Returns(async (NodeExecutionContext ctx, CancellationToken ct) =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                if (call == 3)
+                {
+                    // All three slots are taken: another instance records the stop while they are in flight.
+                    await cache.SetStringAsync(TenantId, PlaybookRunRecordStore.CancelRequestResource, ctx.RunId.ToString("D"),
+                        PlaybookRunRecordStore.CancelRequestVersion, "1", ttl: PlaybookRunRecordStore.CancelRequestTtl);
+                    stopWritten.TrySetResult();
+                }
+
+                if (call <= 3)
+                {
+                    // No slot is released before the stop exists, so the queued nodes can only read it after.
+                    await stopWritten.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                }
+
+                return NodeOutput.Ok(ctx.Node.Id, ctx.Node.OutputVariable, data: null, confidence: 0.87);
+            });
+
+        var (runId, events) = await RunCollectingAsync(NewService(_dataverse), CancellableCallerContext(cache));
+
+        calls.Should().Be(3, "the three nodes holding a slot finish; the two queued behind the throttle never start");
+        events.Last().Type.Should().Be(PlaybookEventType.RunCancelled);
+        events.Should().NotContain(e => e.Type == PlaybookEventType.RunCompleted || e.Type == PlaybookEventType.RunFailed);
+        _dataverse.Rows("sprk_playbooknoderun").Should().HaveCount(3, "a node that never started writes no node row");
+        _dataverse.Row("sprk_playbookrun", runId).GetAttributeValue<OptionSetValue>("sprk_status").Value
+            .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled));
+    }
+
     [Fact]
     public async Task ExecuteAsync_AStopForAnotherRun_DoesNotStopThisOne()
     {
