@@ -735,3 +735,28 @@ Asked: a new `Registry` census disposition (A), a Pending waiver (B), or the wri
 - a changed Assigned * column is rejected (the create-grant job does not revoke).
 
 The batch lease plus landing-key ownership makes read-then-send safe.
+
+## 2026-12-08 — data-onboarding-r1 reviews: task 014 code, task 036 approval, task 021 migration role
+
+**Task 014 (dbca49b552) — CHANGES REQUESTED.** The send logic is sound (independent Opus review plus mine): no Update→Create path, no ownerid on Update, row-version check always sent, registry always before send. Fixes required:
+1. Reject rows whose caller columns or derived values name owningbusinessunit / owningteam / owninguser / sprk_securitybu (Create and Update).
+2. Capture the owner as an immutable (table, id) at classification; bind a new reference at each build; the registry gets a copy (closes in-place re-owning).
+3. Send guard: every `_entities.*Async` except Retrieve*/Get*; members without modifiers; every Entity construction only in the two builders; at least 3 sends found. Preferably a private-constructor token.
+4. A contact/account owner test.
+Nits: tighten the two census owner regexes; add two scanner KNOWN LIMITS lines (bare-name global fallback; a qualified table in a named file drops silently).
+Accepted: ComputedTableBaseline (InvoiceLifecycleService; its only caller is the UnscannedWriter InvoiceSubmissionPersister), provided an ebilling issue is filed and cited.
+
+**Task 036 — batch approval.**
+- A Decision Record whose subject is an import batch is owned by the configured batch approver team. The rule is a no-core owner rule inside RecordOwnershipResolver, the same answer on create and in ForExistingRowAsync. It refuses when the team is missing or ambiguous, and secure-if-any still applies.
+- No new OwnerSeam (it goes through DecisionRecordWriter), but the resolver needs must-fire and must-not-fire tests.
+- The report and the Decision Record name no secure records (an aggregate count at most; that is their owner's call). The StoredFile copy is Routed with the same team.
+- The BFF gets Storage Blob Data Reader at container scope on onboarding-staging. It is keyless and pinned in CustomerStampKeylessTemplateTests. The path is built server-side from the batch id, the hash is checked before the copy, and no other blob is read.
+- Approvers: one owner team (by id, or by name + business unit); membership read server-side on every approval; four-eyes recommended (their owner's call).
+
+**Task 021 — migration app user and role.**
+- The app user sits in the customer main business unit (DEV: Spaarke Business Unit 1).
+- R1 tables and processingjob: C/R/W/Append/AppendTo at Deep, plus Assign at Deep. Assign on processingjob only if those rows are owned by a team.
+- `_ref` tables: Read + AppendTo, Global. sprk_recordtype_ref only if 015 derives the pair.
+- systemuser: Read + AppendTo, Deep, AppendTo only once a person lookup is mapped. businessunit and team: Read, Global.
+- BINDING for task 015: the registry refuses before the send any row whose resolved owner is outside the app user's business-unit subtree (root, Direct Messages, Secure Record). An unreadable parent is refused, so R1 cannot load under secure records.
+- A preflight checks that the default team holds Read on each R1 table.
