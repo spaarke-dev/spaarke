@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -89,6 +90,9 @@ public static class ChildRecordEndpoints
         // assignment; a matter is owned record-first (FR-09). Field mapping is the server's (FR-02, FR-03): see
         // InferMappingSourceTables.
         "sprk_matter", "sprk_project",
+        // spaarke-ip-module-r1 task 021 (FR-07): the IP data tables are created only through the BFF, here; a right with no family
+        // gets a one-member family (RecordCreationService). The IP reference tables are not created here (FR-04).
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
     };
 
     /// <summary>
@@ -426,6 +430,9 @@ public static class ChildRecordEndpoints
         var noun = Noun(entity);
         return refusal switch
         {
+            // spaarke-ip-module-r1 task 021 (FR-07, ADR-019): an IP refusal carries its stable ip_ code as errorCode (and
+            // reasonCode) with the correlation id, through the shared map: 400 for a rule, 409 for a duplicate identity, 500 undecided.
+            { Code: var ipCode } when IpErrorCodes.IsIpCode(ipCode) => RecordCreationProblemMap.ToResult(refusal, entity, traceId),
             { Kind: RecordCreationRefusalKind.PrincipalUnresolved } => Problem(StatusCodes.Status403Forbidden,
                 CallerUnresolvedReasonCode, $"You could not be identified in Dataverse, so the {noun} was not created."),
             { Kind: RecordCreationRefusalKind.Upstream, ClientFailure: { } failure } => CallerFailure(failure, entity),
@@ -1036,6 +1043,12 @@ public static class ChildRecordEndpoints
         "sprk_workassignment" => "work assignment",
         "sprk_project" => "project",
         "sprk_matter" => "matter",
+        "sprk_ipfamily" => "IP family",
+        "sprk_ipright" => "IP right",
+        "sprk_iprightlink" => "IP right link",
+        "sprk_ipinventor" => "inventor",
+        "sprk_ipinventorlink" => "inventor link",
+        "sprk_ipownership" => "IP ownership record",
         _ => "record",
     };
 

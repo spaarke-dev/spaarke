@@ -99,6 +99,7 @@
     <criterion testable="true">The same rules run on update (changing a right's office to one where its filing type is invalid is refused).</criterion>
     <criterion testable="true">Test scope: one positive and the negatives above per rule; anything beyond needs a one-line justification in task notes.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Key-field change (task 021 notes): when a classification check needs columns beyond the key fields (stage, parent, filing type rows), IpKeyFieldChange selects them; test a key-field change that the classification rules refuse.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -623,6 +623,13 @@ public partial class RouteAuthorizationGuardTests
             + "isolation by the secure-create plan) and the optional mappingSourceEntity/mappingSourceId query, which authorizes "
             + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning."),
 
+        // ---- IP module: added by spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1) ----
+        new GovernedFile("Api/Ip/IpEndpoints.cs", Scope.RouteLevelGate,
+            "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
+            + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
+            + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
+            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route."),
+
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -1382,7 +1389,10 @@ public partial class RouteAuthorizationGuardTests
     // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
     // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
     // chat session). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 162;
+    // 162 -> 163 (2026-12-08, spaarke-ip-module-r1 task 021; owner E1). Net +1: Api/Ip/IpEndpoints.cs ADDED -- PATCH
+    // /api/ip/{table}/{id:guid}/key-fields (RouteLevelGate, its own /api/ip group; the decision is in the handler, AS THE CALLER:
+    // HandlerDecisions below). Classified by GovernedFiles. Rebase note: other branches move this count too; recount at merge.
+    private const int ExpectedEndpointFileCount = 163;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2779,6 +2789,13 @@ public partial class RouteAuthorizationGuardTests
             + "IDataverseUserClient conditional on the row version it read (WriteAsync, :350, :410-411; a concurrent change is a 412, returned as a 409 "
             + "with no closure, :427; a Console User is refused by Dataverse, 403), and ONLY THEN calls task 033's PolicyRetired closure "
             + "(CloseOpenSignalsAsync, :361): a refused write returns before the closure (:351-358)."),
+        new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/key-fields", "ChangeKeyFieldsAsync", "IDataverseUserClient",
+            new[] { "IpKeyFieldChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:143 ParseChange, a closed set of key "
+            + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:154; a 403 or 404 is the one 404); the IP "
+            + "checks read the records the change names as the caller (:175, OwnedChildWrite.CallerDisplayRecords); the one write is the "
+            + "caller's own PATCH through IDataverseUserClient (:234), conditional on the version read, so Dataverse decides Write, Append "
+            + "and AppendTo on the row and on every record it binds."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "

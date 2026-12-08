@@ -106,6 +106,9 @@ builder.Services.AddWorkspaceServices(builder.Configuration);
 // Finance Intelligence module
 builder.Services.AddFinanceModule(builder.Configuration);
 
+// spaarke-ip-module-r1 task 021: the IP module (its rules are static; the IP creates use RecordCreationService).
+builder.Services.AddIpModule();
+
 // Communication module (email sending via Graph API)
 builder.Services.AddCommunicationModule(builder.Configuration);
 

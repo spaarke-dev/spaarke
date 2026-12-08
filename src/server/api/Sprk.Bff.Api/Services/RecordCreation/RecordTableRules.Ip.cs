@@ -1,0 +1,153 @@
+using Sprk.Bff.Api.Services.Ip;
+
+namespace Sprk.Bff.Api.Services.RecordCreation;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 021 (FR-07, FR-09, FR-10, FR-04): the IP tables' entries in the ONE create-rules registry, in their
+/// own declaration of the same static class so the IP module's tables sit together and the main file stays unchanged apart from
+/// the one line that takes them in (<see cref="All"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Built by a method, not a field.</b> The order in which static fields of a partial class are initialised across its
+/// files is not defined, so <see cref="All"/> calls <see cref="IpTableRules"/> rather than reading a field of this file. Every
+/// value it uses is a constant or a field of another class (each rule seam initialises on first use).</para>
+/// <para><b>Children, not roots (task 021).</b> The family is the IP module's core record (D-IP-05, FR-16), but a root entry
+/// turns on the secure-root behaviour (the secure-root columns, the isolated-root completion) that task 030 wires with
+/// unified-access-control-r2. Until then every IP table is a child here; task 030 changes the family's kind with its census
+/// and secure lists (merge-order rule: no IP write path reaches master or the dev BFF before task 030).</para>
+/// <para><b>Edits (owner 2026-12-08, E1).</b> The key fields of a right — office, IP type, filing type, the application,
+/// international and identity numbers, and the family — are <see cref="RecordTableRule.FixedAfterCreateColumns"/>: the create
+/// takes them (the family-less create, the identity derive) and every generic update path refuses them
+/// (<see cref="RefuseFixedAfterCreateColumns"/>, ArchTest <c>CoreRecordPairUpdateCheckGuardTests</c>), which also makes the family
+/// not clearable there. The lifecycle and the reference number are <see cref="RecordTableRule.WriterOnlyColumns"/>: no caller
+/// or generic writer sets them on create or update. The typed key-field change (<see cref="IpKeyFieldChange"/>, in
+/// <c>IpEndpoints</c>) changes the key fields and runs the IP checks. The owner's "writer-only columns" wording for the key
+/// fields is met by the fixed-after-create set: a writer-only column is refused on create too, which would make a right's
+/// office or number impossible to set at all (task 021 notes).</para>
+/// <para><b>Reference tables (FR-04).</b> Filing types, link types, stages and closed reasons are Spaarke reference data: a
+/// create through the write path is refused with <see cref="IpErrorCodes.ReferenceRowProtected"/>, and every column a firm may
+/// not change is fixed after create (a firm may rename, hide or re-suffix a filing type only). Repair never touches them
+/// (<c>RecordCreationService.NotCreatedHereTables</c>).</para>
+/// <para><b>System principals (owner 2026-12-08).</b> Every IP table carries pre-write rules, so a system-principal create is
+/// refused (<c>record_creation.system_principal_unsupported</c>): every BFF create of an IP row in R1 is a user request.
+/// Onboarding's bulk path calls the same caller-independent cores (<see cref="IpRuleRow"/>).</para>
+/// </remarks>
+internal static partial class RecordTableRules
+{
+    /// <summary>The IP reference tables (FR-04): created only by Spaarke's seed, never through this registry's write path.</summary>
+    internal static IReadOnlyList<string> IpReferenceTables => IpRuleHolder.ReferenceTables;
+
+    /// <summary>
+    /// FR-04: an IP reference row is never created through the write path (Spaarke's seed writes them). Caller-independent and
+    /// reads nothing.
+    /// </summary>
+    internal static PreWriteRule IpReferenceRowProtected => IpRuleHolder.ReferenceRowProtected;
+
+    /// <summary>
+    /// The IP tables' entries, built on each call (see the remarks: never a field of this file). Each entry spells its table as a
+    /// string literal: the registry parsers (the census ArchTest and <c>noClientRegistryCreate.test.ts</c>) read that text.
+    /// </summary>
+    private static IEnumerable<RecordTableRule> IpTableRules()
+    {
+        // The reference number trio (design 5.7): assigned in the create write by the allocator seam (task 024), never by a caller.
+        string[] referenceNumber = ["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"];
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipfamily",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(referenceNumber),
+            MappingProtectedColumns = Columns(referenceNumber),
+            FixedAfterCreateColumns = Columns(IpIdentity.IpTypeColumn),
+            PreWriteRules = [IpReferenceNumberAllocator.Rule],
+        };
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipright",
+            Kind = RecordTableKind.Child,
+            // FR-14: the lifecycle is derived from the stage (task 023), never written directly.
+            WriterOnlyColumns = Columns(["sprk_lifecycle", .. referenceNumber]),
+            MappingProtectedColumns = Columns(["sprk_lifecycle", .. referenceNumber, .. IpIdentity.DerivedColumns]),
+            FixedAfterCreateColumns = Columns(
+            [
+                IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
+                IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
+                IpFamilyInvariant.FamilyColumn,
+            ]),
+            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the allocator.
+            PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpReferenceNumberAllocator.Rule],
+        };
+
+        yield return new RecordTableRule { Table = "sprk_iprightlink", Kind = RecordTableKind.Child, PreWriteRules = [IpLinkRules.Rule] };
+        yield return new RecordTableRule { Table = "sprk_ipinventor", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
+        yield return new RecordTableRule { Table = "sprk_ipinventorlink", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
+        yield return new RecordTableRule { Table = "sprk_ipownership", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
+
+        // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────
+        // The Spaarke-maintained columns of each (docs/data-model/<table>.md). A filing type's firm columns
+        // (sprk_firmnameoverride, sprk_ishidden, sprk_firmsuffixoverride) stay editable.
+        string[] content = ["sprk_contentversion", "sprk_sourcenote"];
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipfilingtype_ref",
+            Kind = RecordTableKind.Child,
+            FixedAfterCreateColumns = Columns(
+            [
+                "sprk_name", "sprk_code", "sprk_iptype", "sprk_officecodes", "sprk_treatygroup", "sprk_route", "sprk_filingkind",
+                "sprk_subtype", "sprk_parentrule", "sprk_allowedparentcodes", "sprk_parentsameoffice", "sprk_requiredlinktypes",
+                "sprk_requiredfacts", "sprk_expectedchildrows", "sprk_formsections", "sprk_numbersuffix",
+                "sprk_identitydiscriminator", .. content,
+            ]),
+            PreWriteRules = [IpReferenceRowProtected],
+        };
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_iplinktype_ref",
+            Kind = RecordTableKind.Child,
+            FixedAfterCreateColumns = Columns(
+            [
+                "sprk_name", "sprk_code", "sprk_affectsterm", "sprk_affectsfilingdeadline", "sprk_inheritsdatesfromparent",
+                "sprk_renewalhandledatparent", "sprk_applicablerighttypes", .. content,
+            ]),
+            PreWriteRules = [IpReferenceRowProtected],
+        };
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipstage_ref",
+            Kind = RecordTableKind.Child,
+            FixedAfterCreateColumns = Columns(
+                ["sprk_name", "sprk_code", "sprk_iptype", "sprk_lifecycle", "sprk_st27state", "sprk_st27stage", "sprk_order", .. content]),
+            PreWriteRules = [IpReferenceRowProtected],
+        };
+
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipclosedreason_ref",
+            Kind = RecordTableKind.Child,
+            FixedAfterCreateColumns = Columns(
+                ["sprk_name", "sprk_code", "sprk_nonroutine", "sprk_st27state", "sprk_continuedinlaterfilings", .. content]),
+            PreWriteRules = [IpReferenceRowProtected],
+        };
+    }
+
+    /// <summary>
+    /// The IP values the registry reads, in a nested class so they initialise on first use: a static field of this partial file
+    /// could still be unset when <see cref="All"/> (another file) is built.
+    /// </summary>
+    private static class IpRuleHolder
+    {
+        internal static readonly IReadOnlyList<string> ReferenceTables =
+            ["sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref"];
+
+        internal static readonly PreWriteRule ReferenceRowProtected = new(
+            new NamedRule("IpReferenceRowProtected",
+                "spaarke-ip-module-r1 FR-04: filing types, link types, stages and closed reasons are Spaarke reference data, created " +
+                "only by Spaarke's seed; a create through the write path is refused."),
+            (_, _) => Task.FromResult(PreWriteResult.Refuse(PreWriteRefusal.Refused(IpErrorCodes.ReferenceRowProtected,
+                "IP reference data (filing types, link types, stages and closed reasons) is maintained by Spaarke and is not created here"))));
+    }
+}

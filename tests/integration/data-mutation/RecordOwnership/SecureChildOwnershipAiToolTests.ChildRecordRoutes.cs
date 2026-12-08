@@ -472,15 +472,29 @@ public sealed partial class SecureChildOwnershipAiToolTests
         // ChildCreate_OfATableOutsideTheCensus_IsRefused400).
     };
 
+    /// <summary>
+    /// KNOWN LIMIT owned by spaarke-ip-module-r1 task 030 (merge-order rule: no IP write path reaches master or the dev BFF
+    /// before it). The IP data tables are on the route from task 021, but none is filed under a matter: the family is the IP
+    /// module's own core record, and its secure-root wiring (SecureChildLineage, the secure owner role, CoreAncestorLookups, the
+    /// family as a Root) is task 030's, which adds their secure/ordinary/refusal cases and removes this list. Until then their
+    /// create cases are RecordCreationServiceIpRightSeamTests' (tests/integration/seam/RecordCreation).
+    /// </summary>
+    private static readonly string[] IpTablesAwaitingTask030Census =
+        ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"];
+
     [Fact]
     public void TheCensusTheory_CoversEveryCreateTable()
     {
+        // The exemption names only tables the route really creates (a stale entry fails here, not silently).
+        ChildRecordEndpoints.CreateTables.Should().Contain(IpTablesAwaitingTask030Census);
+
         // Ontology task 046: a work assignment is a ROOT on this route — under a secure matter it is created INTO isolation
         // (not owned by the named team as a child), so its secure/ordinary/refusal cases are its own
         // (SecureChildOwnershipAiToolTests.WorkAssignmentCreate.cs, SecureRootInheritanceWriterTests.ChildRecordRoute.cs).
         CensusCreateTablesUnderAMatter.Select(row => (string)row[0]).Should()
             // Field-mapping task 020: a top root (a parent that inherits from nothing: sprk_matter) is not a secure child; its cases are ChildRecordMatterProjectCreateSeamTests'.
-            .BeEquivalentTo(ChildRecordEndpoints.CreateTables.Where(t => !SecureRootInheritance.Inherits(t) && !SecureRootInheritance.IsParent(t)),
+            .BeEquivalentTo(ChildRecordEndpoints.CreateTables.Where(t => !SecureRootInheritance.Inherits(t) && !SecureRootInheritance.IsParent(t))
+                    .Except(IpTablesAwaitingTask030Census, StringComparer.OrdinalIgnoreCase),
                 "a table added to the route gets its secure/ordinary/refusal cases");
     }
 

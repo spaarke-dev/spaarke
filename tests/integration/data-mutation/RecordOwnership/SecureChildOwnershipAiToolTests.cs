@@ -793,6 +793,11 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_analysisplaybook"] = "sprk_analysisplaybooks",
             // Task 031 fix round 1 (F3): the typed event route's event-type lookup target (user-owned live: Deep Read grants).
             ["sprk_eventtype_ref"] = "sprk_eventtype_refs",
+            // spaarke-ip-module-r1 task 021: an IP right, its family, and the organization-owned office and filing type it names.
+            ["sprk_ipfamily"] = "sprk_ipfamilies",
+            ["sprk_ipright"] = "sprk_iprights",
+            ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
+            ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
         };
 
         /// <summary>
@@ -800,7 +805,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// 2026-10-07: the ADR-024 record-type catalog and the matter-type / practice-area reference tables. Dataverse
         /// refuses RetrievePrincipalAccess on these (400 0x80040800); appending to one costs the table's AppendTo PRIVILEGE.
         /// </summary>
-        private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency" };
+        private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency",
+            "sprk_countryregion_ref", "sprk_ipfilingtype_ref" }; // IP task 021: docs/data-model (organization-owned)
 
         /// <summary>
         /// Ontology task 126 (#1399): the tables whose metadata declares BUSINESS ownership — live, spaarkedev1 2026-10-08 and
@@ -834,6 +840,14 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// <summary>table → (lookup column, target table, navigation property).</summary>
         private static readonly Dictionary<string, (string Column, string Target, string Navigation)[]> Lookups = new()
         {
+            // spaarke-ip-module-r1 task 021: a right's family, office and filing type (navigation properties as
+            // scripts/Set-IpRecordSchema.ps1 creates them).
+            ["sprk_ipright"] = new[]
+            {
+                ("sprk_familyid", "sprk_ipfamily", "sprk_FamilyId"),
+                ("sprk_officeid", "sprk_countryregion_ref", "sprk_OfficeId"),
+                ("sprk_filingtypeid", "sprk_ipfilingtype_ref", "sprk_FilingTypeId"),
+            },
             ["sprk_todo"] = new[]
             {
                 ("sprk_regardingmatter", "sprk_matter", "sprk_RegardingMatter"),

@@ -3099,6 +3099,13 @@ public class RecordOwnerAssignmentCensusTests
     /// are <see cref="UnscannedWriters"/>; so is the update tool, whose re-file the r1 census never saw (verifier item 2).</remarks>
     private static readonly IReadOnlyDictionary<string, string> RunAsUserWritesThatFileNothing = new Dictionary<string, string>
     {
+        ["IpKeyFieldChange.cs"] = "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the typed key-field change PATCHes, as the caller "
+                                  + "and version-conditional, an IP right's office, filing type and family lookups (and text and choice "
+                                  + "key fields). In R1 before task 030 no IP table is in the ownership lineage (RecordTableRules.Ip.cs: "
+                                  + "every IP table a Child with no lineage parent; SecureChildLineage names none), so none of these "
+                                  + "lookups files the row. KNOWN LIMIT owned by task 030: once the family is a secure root, a family "
+                                  + "move re-files the right and this entry moves to UnscannedWriters with the owner re-derivation "
+                                  + "(merge-order rule: this path does not reach master before task 030).",
         ["ProjectMatterFiling.cs"] = "uac-r2 task 195: the chat update tool's other columns of a project, PATCHed as the caller after "
                                      + "the regarding pair is stripped from the body. They are the general update tool's columns, governed "
                                      + "by the caller's own Dataverse rights (Assign included), as on any update. The pair, a project's only "
@@ -3420,11 +3427,17 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "Task 061 (FR-27): the table list the client guard parses from RecordTableRules.cs equals the registry")]
     public void RegistryTableListParsedFromSource_MatchesTheRegistry()
     {
-        var source = File.ReadAllText(Path.Combine(
-            SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation", "RecordTableRules.cs"));
+        // The registry and its partial declarations beside it (RecordTableRules.{Area}.cs: the IP tables live in
+        // RecordTableRules.Ip.cs, spaarke-ip-module-r1 task 021), read as the client guard reads them (REGISTRY_PARTIAL_PATTERN).
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
+        var partials = Directory.EnumerateFiles(folder, "RecordTableRules.*.cs")
+            .Where(p => Regex.IsMatch(Path.GetFileName(p), @"^RecordTableRules\.[A-Za-z0-9]+\.cs$"))
+            .OrderBy(p => p, StringComparer.Ordinal);
+        var source = string.Join("\n", new[] { Path.Combine(folder, "RecordTableRules.cs") }.Concat(partials).Select(File.ReadAllText));
 
         var parsed = RegistryTablesParsedFrom(source);
         var registry = RegistryRules().Select(r => r.Table.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+        Assert.Contains("sprk_ipright", parsed); // declared only in RecordTableRules.Ip.cs: the partials are read
 
         // Set equality: the client reads a set of tables, so the declaration order of RecordTableRules.All does not matter.
         Assert.True(
@@ -3432,7 +3445,7 @@ public class RecordOwnerAssignmentCensusTests
             "The client guard (src/client/shared/Spaarke.UI.Components/src/__tests__/architecture/noClientRegistryCreate.test.ts) "
             + "reads the registry's tables from RecordTableRules.cs with the pattern Table = \"name\". That text no longer yields the live "
             + "registry's tables, so the client guard would scan the wrong list. Keep every registry entry in the form "
-            + "`Table = \"name\"`, or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
+            + "`Table = \"name\"` (in RecordTableRules.cs or a RecordTableRules.{Area}.cs partial beside it), or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
     }
 
     [Fact(DisplayName = "Task 061 (FR-27): the service's file list is exactly the folder's partial declarations of RecordCreationService")]

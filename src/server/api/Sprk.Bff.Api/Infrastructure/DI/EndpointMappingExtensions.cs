@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Api.Insights;
 using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
 using Sprk.Bff.Api.Api.Platform;
@@ -261,6 +262,9 @@ public static class EndpointMappingExtensions
         // re-filed in the browser (G5). UNCONDITIONAL (bff-extensions.md §F.1): IDataverseUserClient, IRecordOwnershipResolver,
         // IFieldMappingDataverseService and CoreAncestorRestamper are all registered unconditionally.
         app.MapChildRecordEndpoints();
+        // spaarke-ip-module-r1 task 021: /api/ip (the typed key-field change). UNCONDITIONAL: IDataverseUserClient and
+        // IGenericEntityService are registered unconditionally; the IP module registers nothing it maps.
+        app.MapIpEndpoints();
         // Ontology task 071 (D-111): a person records how a budget inquiry turned out (write as the caller, record-level filter).
         app.MapInquiryEndpoints();
         // spaarke-intake-pipeline-r1 task 025: MapIntakeApprovalEndpoints() REMOVED; the intake claim is POST /api/v1/signals/{signalId}/claim

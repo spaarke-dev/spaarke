@@ -519,6 +519,9 @@ internal static partial class RecordTableRules
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── spaarke-ip-module-r1 task 021: the IP tables (RecordTableRules.Ip.cs; built by a method, see its remarks) ──────
+        .. IpTableRules(),
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

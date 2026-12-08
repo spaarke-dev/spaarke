@@ -1,0 +1,134 @@
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 021 (FR-07, ADR-019): the ONE list of stable refusal and warning codes the IP write path returns.
+/// Every IP refusal is ProblemDetails with one of these as its <c>errorCode</c>. The values are a client contract: they never
+/// change, and a code is never reused for another meaning.
+/// </summary>
+/// <remarks>
+/// <para><b>Owned by task 021 only.</b> Tasks 022 to 026 and later use these codes and never edit this file, so tasks that run
+/// in parallel never touch it. A task that needs a new code escalates (task 021 step 2).</para>
+/// <para>Test fixtures name them too: <c>tests/fixtures/ip-module/negative-cases.json</c>.</para>
+/// <para>ADR-010: constants only; no DI registration.</para>
+/// </remarks>
+public static class IpErrorCodes
+{
+    /// <summary>The prefix every IP code carries.</summary>
+    public const string Prefix = "ip_";
+
+    // ── Identity and duplicates (FR-10; design §5.3, §8) ───────────────────────────────────────────────────────────────
+
+    /// <summary>Another right holds the same office, IP type, identity number and identity discriminator. 409.</summary>
+    public const string IdentityDuplicate = "ip_identity_duplicate";
+
+    /// <summary>A family-member create matches an open member of the same family (design §8). Refused.</summary>
+    public const string MemberDuplicateOpen = "ip_member_duplicate_open";
+
+    /// <summary>A family-member create may duplicate a member (design §8 v0.4.2). A WARNING: the create stands.</summary>
+    public const string MemberPossibleDuplicate = "ip_member_possible_duplicate";
+
+    // ── Family (FR-09) ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A right names no family (or a write would clear it). Every right belongs to exactly one family.</summary>
+    public const string FamilyMissing = "ip_family_missing";
+
+    // ── Filing type (FR-08) ───────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The filing type is not valid at the right's office.</summary>
+    public const string FilingTypeInvalidAtOffice = "ip_filingtype_office_invalid";
+
+    /// <summary>The filing type belongs to another IP type than the right's.</summary>
+    public const string IpTypeMismatch = "ip_filingtype_iptype_mismatch";
+
+    /// <summary>The filing type needs a procedural parent and the right names none.</summary>
+    public const string ParentMissing = "ip_parent_missing";
+
+    /// <summary>The procedural parent's filing type or IP type is not one the filing type allows.</summary>
+    public const string ParentNotAllowed = "ip_parent_not_allowed";
+
+    /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
+    public const string SecondParent = "ip_second_parent";
+
+    /// <summary>A link type the filing type requires is missing (unless the right is Planned).</summary>
+    public const string RequiredLinkMissing = "ip_required_link_missing";
+
+    /// <summary>A fact the filing type requires is missing (unless the right is Planned).</summary>
+    public const string RequiredFactMissing = "ip_required_fact_missing";
+
+    // ── Links (FR-11) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The link type does not apply to the right's IP type.</summary>
+    public const string LinkTypeNotApplicable = "ip_link_type_not_applicable";
+
+    /// <summary>A link names neither a target right nor a complete outside reference.</summary>
+    public const string LinkTargetIncomplete = "ip_link_target_incomplete";
+
+    /// <summary>A link from a right to itself.</summary>
+    public const string SelfLink = "ip_self_link";
+
+    // ── Parties (FR-13) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A party row names a target that is not a right or family of the module, or names both or neither.</summary>
+    public const string PartyRowTargetInvalid = "ip_party_row_target_invalid";
+
+    /// <summary>Two inventors of one right hold the same order.</summary>
+    public const string InventorOrderDuplicate = "ip_inventor_order_duplicate";
+
+    /// <summary>An ownership share outside 0 to 100, or shares that exceed 100 together.</summary>
+    public const string ShareOutOfRange = "ip_share_out_of_range";
+
+    /// <summary>An end date before its start date.</summary>
+    public const string DateRangeInvalid = "ip_date_range_invalid";
+
+    // ── Status (FR-14, FR-06) ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A write names the lifecycle, which is derived from the stage and never written directly.</summary>
+    public const string LifecycleWrittenDirectly = "ip_lifecycle_written_directly";
+
+    /// <summary>A close with no closed reason.</summary>
+    public const string CloseWithoutReason = "ip_close_without_reason";
+
+    // ── Reference data (FR-04) ────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A create of an IP reference row (filing type, link type, stage, closed reason), or a change to a column of one
+    /// that only Spaarke maintains.</summary>
+    public const string ReferenceRowProtected = "ip_reference_row_protected";
+
+    // ── Classes and designs (FR-12) ───────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A second class row on a right at a one-class-per-application office.</summary>
+    public const string SingleClassExceeded = "ip_single_class_exceeded";
+
+    /// <summary>A second design item on a right at a one-design-per-application office.</summary>
+    public const string SingleDesignExceeded = "ip_single_design_exceeded";
+
+    // ── Numbers (FR-15) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A reference number another family or right already holds.</summary>
+    public const string NumberCollision = "ip_number_collision";
+
+    // ── Renewals (FR-21) ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A renewal column that only the rules engine's schedule writes.</summary>
+    public const string RenewalColumnNotUserEditable = "ip_renewal_column_not_user_editable";
+
+    /// <summary>A renewal decision on a period that is not open.</summary>
+    public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
+
+    // ── The write path's own (task 021) ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
+    public const string CheckFailed = "ip_check_failed";
+
+    /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
+    public const string KeyChangeInvalid = "ip_key_change_invalid";
+
+    /// <summary>The record changed between the key-field change's read and its write: nothing was written. 409.</summary>
+    public const string ChangeConflict = "ip_change_conflict";
+
+    /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
+    public const string RecordNotFound = "ip_record_not_found";
+
+    /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
+    public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);
+}

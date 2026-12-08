@@ -44,6 +44,9 @@ public class WriterOnlyTablesDeleteGuardTests
             + "when the start did not end Started and nothing will ever fill it (spaarkeai-mcp-bff-api-r2 task 037d, D-037-cleanup)."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "CreateReport",
             "Rolls back the sprk_report row this create just wrote; a fixed table."),
+        (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "RemoveOneMemberFamilyAsync",
+            "Compensates a family-less IP right create (spaarke-ip-module-r1 task 021; owner 2026-12-08, E2): removes the sprk_ipfamily row "
+            + "(IpFamilyInvariant.FamilyTable) THIS request just created when the right was not created; a fixed table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "DeleteReport",
             "Removes a sprk_report row by its own route; the path is built from the fixed set name sprk_reports."),
         (typeof(Sprk.Bff.Api.Api.SpeAdmin.ConfigEndpoints), "DeleteConfigAsync",

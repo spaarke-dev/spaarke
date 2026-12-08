@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Services.Ai.Membership.Events;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
@@ -174,6 +175,18 @@ internal sealed partial class RecordCreationService
 
         var table = request.Table.Trim().ToLowerInvariant();
         var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
+
+        // spaarke-ip-module-r1 task 021 (FR-09; owner 2026-12-08, E2): a caller's IP right that names no family gets a one-member
+        // family first, through this same pipeline; the family is removed again if the right is not created. A system principal
+        // is refused by the right's pre-write rules (caller only), so it never reaches here with a family made.
+        if (string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
+            && principal is RecordCreationPrincipal.CallerPrincipal
+            && TableRules(table) is { GenericCreateRefused: false }
+            && IpFamilyInvariant.NamesNoFamily(request.Payload))
+        {
+            return await CreateRightWithOneMemberFamilyAsync(request, principal, correlationId, ct).ConfigureAwait(false);
+        }
+
         var trace = new StepTrace(table, correlationId, _logger);
         var noun = NounOf(table);
 
@@ -249,6 +262,22 @@ internal sealed partial class RecordCreationService
                     "[RECORD-CREATE] The {Noun}'s number was already held by another row (attempt {Attempt} of {Max}); retrying " +
                     "with the next number (correlationId={CorrelationId}).", noun, attempt, MaxNumberAttempts, correlationId);
             }
+            catch (Exception ex) when (!retriesTheNumber && IsAlternateKeyDuplicate(ex)
+                                       && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal))
+            {
+                // spaarke-ip-module-r1 task 021 (FR-10): the right's identity key refused the create (Dataverse rejects it whole,
+                // so nothing landed). The right has other alternate keys, so the identity is confirmed before the refusal names it.
+                if (await IpIdentityDuplicateAsync(decision.Item!, noun, correlationId, ct).ConfigureAwait(false) is { } duplicate)
+                {
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the identity key is held by another right");
+                    return trace.Refused(duplicate);
+                }
+
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
+                _logger.LogError(ex, "[RECORD-CREATE] the app-only create of {Table} faulted on an alternate key other than the identity " +
+                    "(correlationId={CorrelationId})", table, correlationId);
+                throw;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before.
@@ -286,6 +315,131 @@ internal sealed partial class RecordCreationService
             [.. decision.MappingWarnings.Select(w => w.Detail), .. warnings], decision.MappingWarnings,
             writtenColumns) with
         { IsolatedCompletion = isolatedCompletion };
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 021 (FR-09; owner 2026-12-08, E2): a caller's right with no family. The one-member family is
+    /// created first, as the same caller through this pipeline (every check applies to it), then the right naming it. When the
+    /// right is refused or its create faults, the family is deleted again (compensation) and the right's answer is returned or
+    /// its fault rethrown; a fault of the family's own create (which may still have landed) deletes it under its pre-chosen id. Two creates, not one transaction: task 030 makes the pair atomic once the family is a secure root.
+    /// </summary>
+    /// <remarks>
+    /// The delete is app-only and needs no caller check: the family was created moments ago by this request and nothing else
+    /// names it. If the right did land despite a fault (NFR-03), the family's delete is refused by the platform (a family with
+    /// rights cannot be deleted: the relationship is restrict-delete), so no right is ever left without its family; the failed
+    /// delete is logged with the family id.
+    /// </remarks>
+    private async Task<RecordCreationOutcome> CreateRightWithOneMemberFamilyAsync(
+        RecordCreationRequest request, RecordCreationPrincipal principal, string correlationId, CancellationToken ct)
+    {
+        // The family's id is chosen first (DI-183): a family create that faults may still have landed (NFR-03), and only a known
+        // id lets the compensation remove it.
+        var chosenFamilyId = FreshRecordId.Create();
+        RecordCreationOutcome family;
+        try
+        {
+            family = await CreateAsync(
+                    new RecordCreationRequest(IpFamilyInvariant.FamilyTable, IpFamilyInvariant.OneMemberFamilyPayload(request.Payload))
+                    {
+                        // The per-request owner lookup cache is not handed on (ArchTest RequestOwnerLookupCacheCallerGuardTests: only
+                        // the child-records route sets it); the family's create reads its owner configuration itself.
+                        CorrelationId = correlationId,
+                        MetadataReads = request.MetadataReads,
+                        PreChosenId = chosenFamilyId,
+                    },
+                    principal, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await RemoveOneMemberFamilyAsync(chosenFamilyId.Value, "the family's create faulted (it may not have been written)", correlationId)
+                .ConfigureAwait(false);
+            throw;
+        }
+
+        if (family.Refusal is not null || family.CreatedId is not { } familyId)
+            return family;
+
+        RecordCreationOutcome right;
+        try
+        {
+            right = await CreateAsync(
+                    request with { Payload = IpFamilyInvariant.WithFamily(request.Payload, familyId), CorrelationId = correlationId },
+                    principal, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await RemoveOneMemberFamilyAsync(familyId, "the right's create faulted", correlationId).ConfigureAwait(false);
+            throw;
+        }
+
+        if (right.Refusal is not null || right.CreatedId is null)
+        {
+            await RemoveOneMemberFamilyAsync(familyId, right.Refusal?.Code ?? "the right's create ended without a decision", correlationId)
+                .ConfigureAwait(false);
+            return right;
+        }
+
+        _logger.LogInformation(
+            "[RECORD-CREATE] created sprk_ipright {RightId} with its one-member sprk_ipfamily {FamilyId} (correlationId={CorrelationId})",
+            right.CreatedId, familyId, correlationId);
+        return family.Warnings.Count == 0 ? right : right with { Warnings = [.. family.Warnings, .. right.Warnings] };
+    }
+
+    /// <summary>The compensation of <see cref="CreateRightWithOneMemberFamilyAsync"/>: deletes the family it made. Never throws.</summary>
+    private async Task RemoveOneMemberFamilyAsync(Guid familyId, string reason, string correlationId)
+    {
+        try
+        {
+            // CancellationToken.None: the caller's cancellation must not leave the empty family behind.
+            await _entities.DeleteAsync(IpFamilyInvariant.FamilyTable, familyId, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogWarning(
+                "[RECORD-CREATE] removed the one-member sprk_ipfamily {FamilyId}: the right was not created ({Reason}) (correlationId={CorrelationId})",
+                familyId, reason, correlationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[RECORD-CREATE] the one-member sprk_ipfamily {FamilyId} could not be removed after the right was not created ({Reason}); " +
+                "if it was written, it is left with no right (correlationId={CorrelationId})", familyId, reason, correlationId);
+        }
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 021 (FR-10): whether the alternate-key refusal of a right create was its IDENTITY key — the
+    /// refusal to return (<see cref="IpErrorCodes.IdentityDuplicate"/>, 409), or <c>null</c> when it was another key (the right
+    /// carries no complete identity, or no right holds it) or the confirmation could not be made (the fault is then rethrown).
+    /// The confirmation reads one id app-only (<see cref="IpIdentity.DuplicateQuery"/>); no other right's value reaches the caller.
+    /// </summary>
+    private async Task<RecordCreationRefusal?> IpIdentityDuplicateAsync(
+        DataverseWriteItemMapper.MappedItem item, string noun, string correlationId, CancellationToken ct)
+    {
+        var row = IpRuleRow.FromMapped(IpFamilyInvariant.RightTable, item);
+        if (row.Lookup(IpIdentity.OfficeColumn) is not { } office
+            || row.Number(IpIdentity.IpTypeColumn) is not { } ipType
+            || row.Text(IpIdentity.IdentityNumberColumn) is not { } number
+            || row.Text(IpIdentity.DiscriminatorColumn) is not { } discriminator)
+        {
+            return null;
+        }
+
+        try
+        {
+            var held = await _entities.RetrieveMultipleAsync(IpIdentity.DuplicateQuery(office, ipType, number, discriminator), ct)
+                .ConfigureAwait(false);
+            if (held.Entities.Count == 0)
+                return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[RECORD-CREATE] the identity duplicate of a sprk_ipright create could not be confirmed (correlationId={CorrelationId})",
+                correlationId);
+            return null;
+        }
+
+        return new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, IpErrorCodes.IdentityDuplicate,
+            $"Another IP right already has this office, IP type, number and identity discriminator, so this {noun} was not created.");
     }
 
     /// <summary>What steps 1 to 10 decided: a refusal, or the fields to create and the facts step 12 needs.</summary>

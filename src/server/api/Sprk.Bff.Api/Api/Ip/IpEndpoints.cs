@@ -1,0 +1,58 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
+
+namespace Sprk.Bff.Api.Api.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 021: the IP module's route group, <c>/api/ip</c> (ADR-001), behind authorization on every route
+/// (ADR-008; root CLAUDE.md §9). IP records are CREATED through the shared child-records route
+/// (<c>POST /api/v1/child-records/{table}</c>, <c>RecordCreationService</c> with the IP table rules), not here.
+/// </summary>
+/// <remarks>
+/// <para><b>Routes.</b> <c>PATCH /api/ip/{table}/{id}/key-fields</c>: the typed key-field change (owner 2026-12-08, E1;
+/// <see cref="IpKeyFieldChange"/>). Later IP tasks add their routes to this group.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
+/// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
+/// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
+/// changes a right's office, number or family after create.</para>
+/// </remarks>
+public static class IpEndpoints
+{
+    public static void MapIpEndpoints(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/ip")
+            .WithTags("IP")
+            .RequireRateLimiting("dataverse-query")
+            .RequireAuthorization();
+
+        group.MapPatch("/{table}/{id:guid}/key-fields", ChangeKeyFieldsAsync)
+            .WithName("ChangeIpKeyFields")
+            .WithSummary("Change the key fields of an IP right or family")
+            .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
+                "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
+                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; " +
+                "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
+                "ip_identity_duplicate.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+    }
+
+    internal static Task<IResult> ChangeKeyFieldsAsync(
+        string table,
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct);
+}
+

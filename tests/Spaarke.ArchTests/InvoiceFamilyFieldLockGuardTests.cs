@@ -403,6 +403,11 @@ public class InvoiceFamilyFieldLockGuardTests
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "CreateAsync",
             "The unified create's one app-only write (no impersonation argument) after CallerWriteAuthorization asks Create/Append and AppendTo as the caller (C7)."),
 
+        // Not a family table: the IP module's typed key-field change (spaarke-ip-module-r1 task 021).
+        (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
+            "PATCHes, as the caller, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
+            + "(ParseChange refuses any other column): no invoice-family table, so no locked column."),
+
         // A configured column written as a JSON string: a lookup is set only through its navigation (<nav>@odata.bind).
         (typeof(Sprk.Bff.Api.Services.Ai.TopicRegistryWorkProductPersister), "PersistAsync",
             "Writes one registry-declared column of the host record as a JSON envelope STRING; a locked column is a lookup, which Dataverse sets only from a reference (<nav>@odata.bind), never from a string."),

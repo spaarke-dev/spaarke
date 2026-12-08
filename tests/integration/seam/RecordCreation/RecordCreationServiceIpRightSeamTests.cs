@@ -1,0 +1,322 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 021 (FR-09, FR-10; owner 2026-12-08, E2): the IP right's create through the REAL service, with the
+/// REAL IP table rules (<c>RecordTableRules.Ip.cs</c>) and their caller-independent cores. A PARTIAL of the pipeline seam
+/// fixture: the same service, doubles and journal.
+/// </summary>
+/// <remarks>
+/// <para><b>Rollback semantics (tests/CLAUDE.md: every new write path).</b> A family-less right makes its one-member family first,
+/// then the right; when the right is refused (at step 5½, or by the identity key at step 11) or its create faults, the family is
+/// deleted again (<see cref="IGenericEntityService.DeleteAsync"/>, app-only) and nothing else is left. Two creates, not one
+/// transaction: task 030 makes the pair atomic.</para>
+/// </remarks>
+public sealed partial class RecordCreationServicePipelineSeamTests
+{
+    private static readonly Guid IpOffice = Guid.Parse("a0210000-0000-4000-8000-0000000000e1");
+    private static readonly Guid IpFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000e2");
+    private static readonly Guid IpMissingFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000e3");
+    private static readonly Guid IpExistingFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000e4");
+    private const long Patent = 100000000;
+
+    /// <summary>The families the compensation deleted (app-only).</summary>
+    private readonly List<Guid> _deletedFamilies = [];
+
+    /// <summary>The caller may create IP rights and families and append to the organization-owned office and filing type; the
+    /// filing type reads as <c>UP</c>; a filing type that does not exist reads 404 as the caller and app-only.</summary>
+    private void IpWorld()
+    {
+        foreach (var privilege in new[]
+                 {
+                     "prvCreatesprk_ipright", "prvAppendsprk_ipright", "prvCreatesprk_ipfamily", "prvAppendsprk_ipfamily",
+                     "prvAppendTosprk_countryregion_ref", "prvAppendTosprk_ipfilingtype_ref",
+                 })
+        {
+            _scripted.Held.Add(privilege);
+        }
+
+        _scripted.RowValues[IpFilingType] = new Dictionary<string, object?> { [IpIdentity.FilingTypeDiscriminatorColumn] = "UP" };
+        _scripted.MissingRows.Add(IpMissingFilingType);
+        _readBack
+            .Setup(e => e.RetrieveAsync(IpIdentity.FilingTypeTable, IpMissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<Entity>(null!));
+        _readBack
+            .Setup(e => e.DeleteAsync(IpFamilyInvariant.FamilyTable, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, CancellationToken _) =>
+            {
+                _journal.Add("delete-family");
+                _deletedFamilies.Add(id);
+            })
+            .Returns(Task.CompletedTask);
+    }
+
+    private static RecordCreationRequest RightRequest(Guid filingType, string number, Guid? family = null)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["sprk_name"] = "Widget",
+            ["sprk_iptype"] = Patent,
+            ["sprk_applicationnumber"] = number,
+            ["sprk_OfficeId_bind"] = $"/sprk_countryregion_refs({IpOffice:D})",
+            ["sprk_FilingTypeId_bind"] = $"/sprk_ipfilingtype_refs({filingType:D})",
+        };
+        if (family is { } named)
+            body["sprk_FamilyId_bind"] = $"/sprk_ipfamilies({named:D})";
+        return WebApiRequest(IpFamilyInvariant.RightTable, body);
+    }
+
+    private static string? Text(IReadOnlyDictionary<string, object?> fields, string column) =>
+        fields.TryGetValue(column, out var value)
+            ? value switch
+            {
+                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+                JsonElement { ValueKind: JsonValueKind.Null } => null,
+                _ => value?.ToString(),
+            }
+            : null;
+
+    // =====================================================================================
+    // E2: a family-less right gets a one-member family first
+    // =====================================================================================
+
+    [Fact]
+    public async Task CreateAsync_ARightNamingNoFamily_CreatesItsOneMemberFamilyFirst_ThenTheRightBoundToIt_WithTheIdentityDerived()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "EP 23 123 456.7"), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        _creates.Select(c => c.Table).Should().Equal(IpFamilyInvariant.FamilyTable, IpFamilyInvariant.RightTable);
+        var (_, familyId, familyFields) = _creates[0];
+        Text(familyFields, "sprk_name").Should().Be("Widget", "the family takes the right's title");
+        var (_, rightId, rightFields) = _creates[1];
+        outcome.CreatedId.Should().Be(rightId);
+        Text(rightFields, "sprk_FamilyId@odata.bind").Should().Be($"/sprk_ipfamilies({familyId:D})");
+        Text(rightFields, IpIdentity.IdentityNumberColumn).Should().Be("EP231234567");
+        Text(rightFields, IpIdentity.ApplicationNumberNormColumn).Should().Be("EP231234567");
+        Text(rightFields, IpIdentity.DiscriminatorColumn).Should().Be("UP", "the filing type's discriminator part");
+        _deletedFamilies.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightNamingItsFamily_CreatesOnlyTheRight()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456", IpExistingFamily), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        Text(_creates.Should().ContainSingle().Subject.Fields, "sprk_FamilyId@odata.bind").Should().Be($"/sprk_ipfamilies({IpExistingFamily:D})");
+    }
+
+    // =====================================================================================
+    // E2 compensation: refused at step 5½, refused by the identity key, or faulted → the family is deleted
+    // =====================================================================================
+
+    [Fact]
+    public async Task CreateAsync_AFamilyLessRightRefusedByItsChecks_DeletesTheFamilyItMade_AndReturnsTheRefusal()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(RightRequest(IpMissingFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal.Should().NotBeNull();
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.NotFoundOrDenied, "a filing type that does not exist");
+        Problem(outcome, IpFamilyInvariant.RightTable).Status.Should().Be(StatusCodes.Status404NotFound);
+        var family = _creates.Should().ContainSingle("only the family was written").Subject;
+        family.Table.Should().Be(IpFamilyInvariant.FamilyTable);
+        _deletedFamilies.Should().Equal(family.Id);
+        _createAttempts.Should().ContainSingle("the right never reached step 11");
+    }
+
+    [Fact]
+    public async Task CreateAsync_AFamilyLessRightWhoseIdentityIsHeld_Is409IdentityDuplicate_AndDeletesTheFamily()
+    {
+        IpWorld();
+        _appOnly
+            .Setup(a => a.UpdateRecordFieldsAsync(IpFamilyInvariant.RightTable, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(),
+                It.IsAny<CancellationToken>(), null))
+            .ThrowsAsync(NumberTaken());
+        QueryExpression? asked = null;
+        _readBack
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryExpression q, CancellationToken _) => asked = q)
+            .ReturnsAsync(new EntityCollection([new Entity(IpFamilyInvariant.RightTable, Guid.NewGuid())]));
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "EP 23 123 456.7"), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.IdentityDuplicate);
+        var problem = Problem(outcome, IpFamilyInvariant.RightTable);
+        problem.Status.Should().Be(StatusCodes.Status409Conflict);
+        problem.Extensions["errorCode"].Should().Be(IpErrorCodes.IdentityDuplicate);
+        asked!.Criteria.Conditions.Select(c => c.Values.Single()).Should().Equal(IpOffice, (int)Patent, "EP231234567", "UP");
+        _deletedFamilies.Should().Equal(_creates.Single().Id);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenTheKeyRefusalIsNotTheIdentity_TheFaultPropagates_AndTheFamilyIsDeleted()
+    {
+        IpWorld();
+        _appOnly
+            .Setup(a => a.UpdateRecordFieldsAsync(IpFamilyInvariant.RightTable, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(),
+                It.IsAny<CancellationToken>(), null))
+            .ThrowsAsync(NumberTaken());
+        _readBack
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+
+        var create = () => Service().CreateAsync(RightRequest(IpFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<HttpRequestException>("another alternate key refused it: never named as a duplicate identity");
+        _deletedFamilies.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenTheRightsCreateFaults_DeletesTheFamily_AndRethrows()
+    {
+        IpWorld();
+        _appOnly
+            .Setup(a => a.UpdateRecordFieldsAsync(IpFamilyInvariant.RightTable, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(),
+                It.IsAny<CancellationToken>(), null))
+            .ThrowsAsync(new TimeoutException("Dataverse did not answer"));
+
+        var create = () => Service().CreateAsync(RightRequest(IpFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<TimeoutException>();
+        var family = _creates.Should().ContainSingle().Subject;
+        family.Table.Should().Be(IpFamilyInvariant.FamilyTable);
+        _deletedFamilies.Should().Equal(family.Id);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenTheFamilysOwnCreateFaults_DeletesItUnderTheIdItSent_AndRethrows_WithNoRightAttempted()
+    {
+        // NFR-03: a family create that faulted may still have landed; its id was chosen first, so the compensation can name it.
+        IpWorld();
+        _createFaults.Enqueue(new HttpRequestException("Dataverse answered 500", null, System.Net.HttpStatusCode.InternalServerError));
+
+        var create = () => Service().CreateAsync(RightRequest(IpFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<HttpRequestException>();
+        var attempt = _createAttempts.Should().ContainSingle("the right is never attempted").Subject;
+        attempt.Table.Should().Be(IpFamilyInvariant.FamilyTable);
+        _deletedFamilies.Should().Equal(attempt.Id);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenTheCompensatingDeleteFails_TheRefusalIsStillReturned()
+    {
+        IpWorld();
+        _readBack
+            .Setup(e => e.DeleteAsync(IpFamilyInvariant.FamilyTable, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Dataverse did not answer"));
+
+        var outcome = await Service().CreateAsync(RightRequest(IpMissingFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.NotFoundOrDenied, "the right's answer, not the delete's fault");
+    }
+
+    // =====================================================================================
+    // System principals and protected rows
+    // =====================================================================================
+
+    [Fact]
+    public async Task CreateAsync_AsTheSystem_ARight_IsRefusedSystemPrincipalUnsupported_AndNoFamilyIsMade()
+    {
+        IpWorld();
+        var request = await MappedRequest(IpFamilyInvariant.RightTable, new { sprk_name = "Widget" });
+        _journal.Clear();
+
+        var outcome = await Service().CreateAsync(
+            request, RecordCreationPrincipal.ForSystem(RecordRequester.Of(Caller, CallerOid)), CancellationToken.None);
+
+        outcome.Refusal!.Code.Should().Be(RecordCreationRefusal.SystemPrincipalUnsupportedCode);
+        _createAttempts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_AnIdentitySentByTheCaller_IsReplacedByTheBffsValue()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(WebApiRequest(IpFamilyInvariant.RightTable, new
+        {
+            sprk_name = "Widget",
+            sprk_iptype = Patent,
+            sprk_applicationnumber = "17/123,456",
+            sprk_identitynumbernorm = "CALLER",
+            sprk_identitydiscriminator = "C09",
+            sprk_FamilyId_bind = $"/sprk_ipfamilies({IpExistingFamily:D})",
+            sprk_OfficeId_bind = $"/sprk_countryregion_refs({IpOffice:D})",
+        }), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        Text(fields, IpIdentity.IdentityNumberColumn).Should().Be("17123456");
+        Text(fields, IpIdentity.DiscriminatorColumn).Should().Be(IpIdentity.BaseDiscriminator, "no filing type: BASE, never the caller's");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ACallerWithoutCreateOnRights_IsRefused_AndTheFamilyItMadeIsDeleted()
+    {
+        IpWorld();
+        _scripted.Held.Remove("prvCreatesprk_ipright");
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal.Should().NotBeNull("the caller's own Create privilege is asked as the caller");
+        var family = _creates.Should().ContainSingle().Subject;
+        family.Table.Should().Be(IpFamilyInvariant.FamilyTable);
+        _deletedFamilies.Should().Equal(family.Id);
+    }
+
+    [Fact]
+    public async Task CreateAsync_AFilingTypeRow_IsRefusedReferenceRowProtected_AndNothingIsWritten()
+    {
+        IpWorld();
+        _scripted.Held.Add("prvCreatesprk_ipfilingtype_ref");
+        _scripted.Held.Add("prvAppendsprk_ipfilingtype_ref");
+
+        var outcome = await Service().CreateAsync(
+            WebApiRequest(IpIdentity.FilingTypeTable, new { sprk_name = "Firm's own type", sprk_code = "XX-PAT-OWN" }), AsCaller(),
+            CancellationToken.None);
+
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.ReferenceRowProtected);
+        Problem(outcome, IpIdentity.FilingTypeTable).Status.Should().Be(StatusCodes.Status400BadRequest);
+        _createAttempts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightNamingItsLifecycle_IsRefusedBeforeAnythingIsWritten()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(
+            WebApiRequest(IpFamilyInvariant.RightTable, new
+            {
+                sprk_name = "Widget",
+                sprk_lifecycle = 100000001,
+                sprk_FamilyId_bind = $"/sprk_ipfamilies({IpExistingFamily:D})",
+            }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Refusal.Should().NotBeNull("FR-14: the lifecycle follows the stage and is never written directly");
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        outcome.Refusal.Code.Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode);
+        outcome.Refusal.Detail.Should().Contain("sprk_lifecycle");
+        _createAttempts.Should().BeEmpty();
+    }
+}

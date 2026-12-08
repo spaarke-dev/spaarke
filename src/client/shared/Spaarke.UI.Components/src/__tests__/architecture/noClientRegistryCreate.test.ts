@@ -48,6 +48,23 @@ export const ALLOWED_ADAPTER = 'client/shared/Spaarke.UI.Components/src/utils/ad
 /** The registry's source, relative to the repository `src/`. */
 export const REGISTRY_SOURCE = 'server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs';
 
+/**
+ * The registry's other declarations: `RecordTableRules.{Area}.cs` beside `REGISTRY_SOURCE` (a partial class; the IP module's
+ * tables live in `RecordTableRules.Ip.cs`, spaarke-ip-module-r1 task 021). Their `Table = "..."` entries are registry tables too.
+ */
+export const REGISTRY_PARTIAL_PATTERN = /^RecordTableRules\.[A-Za-z0-9]+\.cs$/;
+
+/** The registry's full source: `REGISTRY_SOURCE` and every partial declaration beside it, joined. */
+export function readRegistrySource(repoSrc: string): string {
+  const main = path.join(repoSrc, ...REGISTRY_SOURCE.split('/'));
+  const folder = path.dirname(main);
+  const partials = fs
+    .readdirSync(folder)
+    .filter(name => REGISTRY_PARTIAL_PATTERN.test(name))
+    .sort();
+  return [main, ...partials.map(name => path.join(folder, name))].map(file => fs.readFileSync(file, 'utf8')).join('\n');
+}
+
 /** A scan that reads fewer files than this walked the wrong place. The repository's `src/` holds several thousand. */
 const MIN_FILES = 500;
 
@@ -76,6 +93,8 @@ const MIN_REGISTRY_TABLES = 20;
 
 /** Tables the registry has always held: a parse that misses one of them is broken, whatever it returned. */
 const KNOWN_REGISTRY_TABLES = [
+  // Declared in RecordTableRules.Ip.cs: proves the partial declarations are read (spaarke-ip-module-r1 task 021).
+  'sprk_ipright',
   'sprk_matter',
   'sprk_project',
   'sprk_workassignment',
@@ -451,7 +470,7 @@ describe('noClientRegistryCreate (FR-27): no client creates a registry table out
     beforeAll(() => {
       repoSrc = resolveRepoSrc();
       files = readSourceFiles(repoSrc);
-      registryTables = parseRegistryTables(fs.readFileSync(path.join(repoSrc, ...REGISTRY_SOURCE.split('/')), 'utf8'));
+      registryTables = parseRegistryTables(readRegistrySource(repoSrc));
     }, SCAN_TIMEOUT_MS);
 
     it('resolves the repository src/ and fails loudly when it cannot', () => {

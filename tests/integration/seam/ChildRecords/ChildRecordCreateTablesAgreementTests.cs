@@ -23,9 +23,16 @@ public sealed partial class ChildRecordCreateTablesAgreementTests
     /// post to the route from their own ribbon script, not through <c>withBffChildWrites</c>. Whether they should join the
     /// client set is a separate decision (task 020 notes, deferred item). ebilling-r1 task 164a-1 (uac-r2 Q6): "New Billing
     /// Event" is gone, and the route no longer creates an invoice line.
+    /// <para>spaarke-ip-module-r1 task 021: the IP data tables are in the same position. Product code never writes them through
+    /// <c>Xrm.WebApi</c> (FR-07); the IP wizards (tasks 042, 043) post to the route from their own services, not through
+    /// <c>withBffChildWrites</c>. Whether they also join the client set is task 042's decision (task 021 notes).</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> RibbonOnlyCreateTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_budget", "sprk_kpiassessment" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "sprk_budget", "sprk_kpiassessment",
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+        };
 
     private static readonly string AdapterFile = Path.Combine(
         RepoRoot(), "src", "client", "shared", "Spaarke.UI.Components", "src", "utils", "adapters", "bffChildWriteAdapter.ts");

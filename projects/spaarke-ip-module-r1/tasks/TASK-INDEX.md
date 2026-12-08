@@ -22,7 +22,7 @@
 | 016 | Seed the 47 filing types as reference data (FR-04, NFR-08) | 1 | ✅ [done] | 010, 011 | W3 |
 | 017 | Seed link types, stages and closed reasons (FR-05, FR-06, NFR-08) | 1 | 🔲 [open] | 010, 013 | W5 |
 | 020 | One shared office-number normaliser with unit tests (FR-10) | 1 | ✅ [done] | 001 | W2 |
-| 021 | IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10) | 1 | 🔲 [open] | 012, 020 | W4 |
+| 021 | IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10) | 1 | ✅ [done] (on branch; merges after 030) | 012, 020 | W4 |
 | 022 | Classification validation on create and update (FR-08) | 1 | 🔲 [open] | 021, 016, 002 | W5 |
 | 023 | Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14) | 1 | 🔲 [open] | 021, 017 | W6 |
 | 024 | Reference-number allocator for families and rights (FR-15, NFR-01) | 1 | 🔲 [open] | 021 | W5 |

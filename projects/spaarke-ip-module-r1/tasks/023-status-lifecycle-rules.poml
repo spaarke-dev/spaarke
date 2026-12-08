@@ -88,6 +88,7 @@
     <criterion testable="true">Negative: if the stage row cannot be read, the write is refused (fail closed).</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives above; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Key-field change (task 021 notes): status checks on the typed key-field change read the stored stage and lifecycle (select them in IpKeyFieldChange); a generic update still cannot write lifecycle.</criterion>
   </acceptance-criteria>
 
   <execution>

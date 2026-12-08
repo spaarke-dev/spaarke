@@ -4,7 +4,7 @@
     <title>IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>012 and 020 complete</gate>
-    <status>not-started</status>
+    <status>done</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the BFF write path (.cs) and adds the IP rule seams every later IP task builds on.</rigor-reason>
     <model-tier>opus</model-tier>

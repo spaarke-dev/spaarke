@@ -77,6 +77,7 @@
     <criterion testable="true">The import into dev succeeds.</criterion>
     <criterion testable="true">Negative: no plugin, no solution ZIP in git, no non-IP drift committed.</criterion>
     <criterion testable="true">Provisioning carries the IP reference seed (found by task 011, 2026-12-08): each IP seed file (sprk_countryregion_ref.json from 011, the filing-type, stage, closed-reason and link-type files from 010/016/017) is an EmbeddedResource in src/server/services/Sprk.Provisioning.ControlPlane.Core/Sprk.Provisioning.ControlPlane.Core.csproj and listed in ReferenceDataSet; the seeder creates a row's self-referenced target (sprk_regionaloffice) before the row, with a test. This is customer-provisioning-orchestration-r1 code: agree the change with that session before editing, and run /conflict-check first.</criterion>
+    <criterion testable="true">DEF-4 (#3954): SpaarkeMaster gains entity folders for every IP table, and ReferenceSeedColumnsExistTests passes for every IP reference seed with no exemption added to the guard; close #3954.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08 (wave 3 complete)
+> **Last Updated**: 2026-12-08 (wave 4 complete)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Standing directives and gotchas are in the project `CLAUDE.md`.
 
@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 4: 013, 014, 015 (dev schema) and 021 (BFF write-path foundation), running in background agents `ip-task-013/014/015/021` (owner OK "Yes, run wave 4", 2026-12-08) |
-| **Step** | Waiting for the four agents' reports |
-| **Status** | in progress |
-| **Next Action** | As each agent reports: review its diff and dev writes; file GitHub issues for any new defer entries; add data-model INDEX rows; update TASK-INDEX; commit its files only (explicit paths); push. For 021: confirm build, tests, review results and publish-size delta; 021 stays on the branch until task 030 (merge-order rule). Then ask the owner about wave 5 (017, 022, 024, 026, 030, 034). |
+| **Task** | Wave 4 is complete: 013, 014, 015 (dev schema) and 021 (BFF write-path foundation, on the branch only) |
+| **Step** | Waiting for the owner's go on wave 5 |
+| **Status** | waiting on owner |
+| **Next Action** | Ask the owner to approve wave 5: 017 (seed link types, stages, closed reasons in dev), 022 (classification), 024 (number allocator), 026 (inventor/ownership rules; its column-masking proof needs a non-admin test user added in dev, owner OK at the time), 030 (family as secure root: uac-r2 reviews the diff before merge), 034 (field-mapping purpose key). On a yes, launch the task-execute agents (watch file overlap: 022/024/026/030 all touch RecordCreation and Services/Ip). When 017 lands, send the rules engine its stage, closed-reason and link-type codes. |
 
 ### Open owner questions
 1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
@@ -25,13 +25,11 @@
 
 ### Critical Context
 - **Done:**
-  - wave 1: 001, 002, 003;
-  - wave 2: 010 and 020 (`e402f0ff05`), 011 (`b0cad5350a`); publish delta +0.002 MB;
-  - 016 (`ce84261759`);
-  - 012: both tables, 6 alternate keys and 2 new global choices in dev. The `sprk_importbatchid` lookup is deferred (DEF-1, #3938) until onboarding creates `sprk_importbatch`.
-- **From task 012** (criteria added to the POMLs):
-  - 030: field-secure the three access columns on family and right;
-  - 021 and 033: key URLs spell the office `_sprk_officeid_value`; a duplicate returns 412 / `0x80060892`.
+  - waves 1-3: 001-003, 010, 011, 012, 016, 020;
+  - wave 4: 013 (`2bafd190ea`), 015 (`b827f563ac`), 014 (`69eac82765`), 021 (this checkpoint's commit; 84 tests; publish delta -0.094 MB; stays on the branch until 030).
+- **Deferred:** DEF-1 #3938 (import-batch lookup, waits for onboarding); DEF-4 #3954 (IP seeds fail ReferenceSeedColumnsExistTests until task 046 ships the IP tables in SpaarkeMaster; must land before the branch merges).
+- **Wave 4 decisions (owner, `notes/decisions.md`):** IP key fields locked on generic updates, typed change route `PATCH /api/ip/{table}/{id}/key-fields`; family then right with compensation (atomic in 030); records fileable under IP = events, communications, documents (`sprk_related*`), To Do, memo, analysis; roles 'Spaarke IP User'/'Spaarke IP Administrator', team 'Spaarke IP Users' holds role + inventor-data profile, BFF app users on the profile.
+- **Fact contract 1.4.0** (2026-12-08): adds `dates.allowance`, `dates.nationalPhaseEntry` (columns in task 050); task 061 implements the rules engine's `IIpFactSource` port (one adapter).
 - **Decisions of 2026-12-08** (all in `notes/decisions.md`):
   - R-07 standing renewal instruction (design v0.4.3 §9.4);
   - OQ-5: the renewal-completion raise (contract §2.4);
@@ -39,7 +37,6 @@
   - ownership split with the rules engine (`notes/ownership-split-rules-engine-2026-12.md`);
   - uac-r2 conditions (`notes/engine-identity-uac-r2-conditions-2026-12.md`): the secure-root plumbing is in task 030, and the merge-order rule is in the project CLAUDE.md §2.
 - **Owner 2026-12-08:** walled records are treated like any other record (engine runs on all, outputs show each person only what they can access, no count); filing-type subtype stays empty for trademarks and designs.
-- **Fact contract 1.3.0** is agreed by both sessions (rules engine `8d14e254ad`).
 - **Owed to the rules engine:**
   - (sent) the 47 filing-type codes;
   - later, task 017's stage, closed-reason and link-type lists.

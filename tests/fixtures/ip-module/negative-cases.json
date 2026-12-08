@@ -1,15 +1,9 @@
 {
   "fixture": "negative-cases",
-  "serves": [
-    "FR-08",
-    "FR-10",
-    "FR-11",
-    "FR-12",
-    "FR-05"
-  ],
-  "description": "Each case is a refusal the BFF must return. expectedErrorCode values are PLACEHOLDER-until-task-021 and are replaced by task 021. A case with expect \"accepted\" is the positive control for its rule. input.rights lists the right under test plus any context rights; \"uses\" names a rights file whose rows are context (key must exist there).",
+  "serves": ["FR-08", "FR-10", "FR-11", "FR-12", "FR-05"],
+  "description": "Each case is a refusal the BFF must return. expectedErrorCode values are the BFF's ip_ codes (IpErrorCodes, task 021); each is the errorCode and reasonCode of the refusal's ProblemDetails. A case with expect \"accepted\" is the positive control for its rule. input.rights lists the right under test plus any context rights; \"uses\" names a rights file whose rows are context (key must exist there).",
   "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
-  "errorCodeStatus": "PLACEHOLDER-until-task-021",
+  "errorCodeStatus": "final (task 021): the codes are IpErrorCodes in src/server/api/Sprk.Bff.Api/Services/Ip/IpErrorCodes.cs",
   "cases": [
     {
       "key": "neg-office-invalid",
@@ -42,7 +36,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-FILINGTYPE-OFFICE-INVALID"
+      "expectedErrorCode": "ip_filingtype_office_invalid"
     },
     {
       "key": "neg-iptype-mismatch",
@@ -73,7 +67,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-FILINGTYPE-IPTYPE-MISMATCH"
+      "expectedErrorCode": "ip_filingtype_iptype_mismatch"
     },
     {
       "key": "neg-parent-missing",
@@ -106,7 +100,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-PARENT-REQUIRED"
+      "expectedErrorCode": "ip_parent_missing"
     },
     {
       "key": "neg-parent-wrong-filing-type",
@@ -159,7 +153,7 @@
         "under": "x"
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-PARENT-TYPE-NOT-ALLOWED"
+      "expectedErrorCode": "ip_parent_not_allowed"
     },
     {
       "key": "neg-parent-wrong-iptype",
@@ -212,7 +206,7 @@
         "under": "x"
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-PARENT-TYPE-NOT-ALLOWED"
+      "expectedErrorCode": "ip_parent_not_allowed"
     },
     {
       "key": "neg-required-link-missing",
@@ -247,7 +241,7 @@
         "links": []
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-REQUIRED-LINK-MISSING"
+      "expectedErrorCode": "ip_required_link_missing"
     },
     {
       "key": "neg-required-fact-missing",
@@ -278,7 +272,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-REQUIRED-FACT-MISSING"
+      "expectedErrorCode": "ip_required_fact_missing"
     },
     {
       "key": "pos-required-fact-planned",
@@ -364,7 +358,7 @@
         "under": "x"
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-DUPLICATE-IDENTITY"
+      "expectedErrorCode": "ip_identity_duplicate"
     },
     {
       "key": "pos-same-number-other-type",
@@ -481,16 +475,13 @@
             "expectedLifecycle": "Pending",
             "facts": {},
             "title": null,
-            "parents": [
-              "p1",
-              "p2"
-            ]
+            "parents": ["p1", "p2"]
           }
         ],
         "under": "x"
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-SECOND-PARENT"
+      "expectedErrorCode": "ip_second_parent"
     },
     {
       "key": "neg-second-class-single-class-office",
@@ -499,9 +490,7 @@
       "description": "Two class rows on one right at a one-class-per-application office",
       "input": {
         "uses": "single-class-office.json",
-        "testOffices": [
-          "XT"
-        ],
+        "testOffices": ["XT"],
         "rights": [
           {
             "key": "x",
@@ -537,7 +526,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-SINGLE-CLASS-OFFICE"
+      "expectedErrorCode": "ip_single_class_exceeded"
     },
     {
       "key": "neg-second-design-single-design-office",
@@ -546,9 +535,7 @@
       "description": "Two design items on one right at a one-design-per-application office",
       "input": {
         "uses": "single-class-office.json",
-        "testOffices": [
-          "XU"
-        ],
+        "testOffices": ["XU"],
         "rights": [
           {
             "key": "x",
@@ -584,7 +571,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-SINGLE-CLASS-OFFICE"
+      "expectedErrorCode": "ip_single_design_exceeded"
     },
     {
       "key": "neg-link-type-not-applicable-tm",
@@ -643,7 +630,7 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-LINK-TYPE-NOT-APPLICABLE"
+      "expectedErrorCode": "ip_link_type_not_applicable"
     },
     {
       "key": "neg-link-type-not-applicable-patent",
@@ -706,13 +693,13 @@
         ]
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-LINK-TYPE-NOT-APPLICABLE"
+      "expectedErrorCode": "ip_link_type_not_applicable"
     },
     {
       "key": "neg-no-family",
       "rule": "noFamily",
       "fr": "FR-09",
-      "description": "Right with no family given and creation path that forbids implicit creation (direct table write)",
+      "description": "Right with no family on a path that makes no one-member family: the family core check (IpFamilyInvariant.CheckAsync, which onboarding's bulk path calls) or a key-field change clearing the family. A caller's create through the child-records route instead gets a one-member family (owner 2026-12-08, E2), and a generic update of the family is refused as fixed after create",
       "input": {
         "rights": [
           {
@@ -737,10 +724,10 @@
             "title": null
           }
         ],
-        "via": "direct-write"
+        "via": "family-core-check"
       },
       "expect": "refused",
-      "expectedErrorCode": "TBD-FAMILY-REQUIRED"
+      "expectedErrorCode": "ip_family_missing"
     }
   ]
 }

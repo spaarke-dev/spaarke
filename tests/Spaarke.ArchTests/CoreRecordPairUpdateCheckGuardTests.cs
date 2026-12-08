@@ -84,6 +84,11 @@ public class CoreRecordPairUpdateCheckGuardTests
         (typeof(Sprk.Bff.Api.Services.Signals.Actions.InquiryDispositionService), "RecordDispositionAsync",
             "Writes a sprk_servicerequest's disposition columns; a fixed column set."),
 
+        // The typed writer of fixed-after-create columns (spaarke-ip-module-r1 task 021; owner 2026-12-08, E1).
+        (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
+            "The ONE typed change of an IP right's or family's key fields, which every generic update refuses: a closed column set " +
+            "(ParseChange refuses any other column), written as the caller after the IP checks, version-conditional. Not a generic update."),
+
         // A create, not an update.
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "CreateAsync",
             "The unified create (a fresh id): a create takes the pair; the fixed-after-create rule is update-only."),
