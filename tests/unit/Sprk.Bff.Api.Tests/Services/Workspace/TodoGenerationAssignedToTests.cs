@@ -31,6 +31,8 @@ public class TodoGenerationAssignedToTests
     private static readonly Guid AttorneyContact = Guid.Parse("55555555-0000-0000-0000-000000000005");
     private static readonly Guid TriggeringContact = Guid.Parse("66666666-0000-0000-0000-000000000006");
     private static readonly Guid SuppliedContact = Guid.Parse("77777777-0000-0000-0000-000000000007");
+    private static readonly Guid JobIdentity = Guid.Parse("eeeeeeee-0000-0000-0000-00000000000e");
+    private static readonly Guid PersonUser = Guid.Parse("eeeeeeee-0000-0000-0000-0000000000f1");
 
     private readonly Mock<IDataverseService> _dataverse = new(MockBehavior.Loose);
     private readonly Mock<IEventDataverseService> _events = new(MockBehavior.Loose);
@@ -52,6 +54,8 @@ public class TodoGenerationAssignedToTests
                 It.IsAny<int?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<int?>(), It.IsAny<int?>(),
                 It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<IReadOnlyCollection<int>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Array.Empty<EventEntity>(), 0));
+        // Task 202b: the identity the job runs as (WhoAmI), which Dataverse stamps in createdby of the rows it creates.
+        _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(JobIdentity);
         // Rules 2 and 5 find nothing unless a test says so, so a pass's failure count is the rule under test's (task 202b).
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_matter" || q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
@@ -415,13 +419,14 @@ public class TodoGenerationAssignedToTests
                         .Select(r => new Entity("sprk_invoice", r.Id) { ["sprk_name"] = "INV-" + r.Id.ToString()[^4..] }).ToList()));
 
     /// <summary>An open "Invoice Pending" to-do on <paramref name="invoiceId"/>; <paramref name="madeBy"/> marks a person-made one.</summary>
-    private static Entity OpenInvoiceTodo(Guid invoiceId, Guid? madeBy = null)
+    private static Entity OpenInvoiceTodo(Guid invoiceId, Guid? madeBy = null, Guid? createdBy = null)
     {
         var todo = new Entity("sprk_todo", Guid.NewGuid())
         {
             ["sprk_name"] = "Invoice Pending: INV-1",
             ["sprk_regardinginvoice"] = new EntityReference("sprk_invoice", invoiceId),
             ["statecode"] = new OptionSetValue(0),
+            ["createdby"] = new EntityReference("systemuser", createdBy ?? JobIdentity),
         };
         if (madeBy is { } person)
             todo["sprk_createdbyperson"] = new EntityReference("contact", person);
@@ -505,6 +510,34 @@ public class TodoGenerationAssignedToTests
         await CreateService().RunGenerationPassAsync(CancellationToken.None);
 
         _updates.Select(u => u.Id).Should().Equal(new[] { generated.Id }, "a to-do with a maker is that person's own, never Rule 4's");
+    }
+
+    [Fact]
+    public async Task Rule4Close_NativeFormTodoWithNoPersonColumn_CreatedByAPerson_StaysOpen()
+    {
+        // A to-do a person made in the model-driven form: the person column is empty, createdby is the person (uac-r2 gate on #3958).
+        var generated = OpenInvoiceTodo(ApprovedInvoiceId);
+        var nativeForm = OpenInvoiceTodo(ApprovedInvoiceId, createdBy: PersonUser);
+        Invoices((ApprovedInvoiceId, 0, 659490000));
+        TodoTable(generated, nativeForm);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Select(u => u.Id).Should().Equal(new[] { generated.Id }, "only rows the job itself created are Rule 4's");
+    }
+
+    [Fact]
+    public async Task Rule4Close_JobIdentityCannotBeRead_ClosesNothingAndCountsOneFailure()
+    {
+        Invoices((ApprovedInvoiceId, 0, 659490000));
+        TodoTable(OpenInvoiceTodo(ApprovedInvoiceId));
+        _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("WhoAmI failed"));
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _updates.Should().BeEmpty();
+        failed.Should().Be(1);
     }
 
     [Fact]

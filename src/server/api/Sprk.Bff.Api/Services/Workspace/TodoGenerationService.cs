@@ -915,9 +915,11 @@ public sealed class TodoGenerationService : IScheduledJob
     /// </summary>
     /// <remarks>
     /// <para><b>Which rows.</b> <c>sprk_todo</c> with statecode Active, a regarding invoice, a name starting
-    /// <see cref="PendingInvoiceTitlePrefix"/> and NO <see cref="FieldTodoCreatedByPerson"/>: Rule 4's shape. A person-made
-    /// "Invoice Pending: …" to-do carries its maker and is never touched. No assignee condition: the approver set may have
-    /// changed since the to-do was made.</para>
+    /// <see cref="PendingInvoiceTitlePrefix"/>, NO <see cref="FieldTodoCreatedByPerson"/>, and <c>createdby</c> = the identity this
+    /// job runs as (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>, read once per run): Rule 4's shape. A person-made
+    /// "Invoice Pending: …" to-do is never touched: one made through the BFF carries its maker in the person column, one made in
+    /// the native form has the person as <c>createdby</c> (uac-r2 gate on #3958). If the identity cannot be read, nothing is
+    /// closed this run. No assignee condition: the approver set may have changed since the to-do was made.</para>
     /// <para><b>The write.</b> An Update of statecode and statuscode only, as system work: no owner, regarding or person
     /// column, so nobody's access changes.</para>
     /// <para><b>Fail closed.</b> The invoices are read in batches of <see cref="ApproverReadBatchSize"/> by one unpaged
@@ -927,6 +929,24 @@ public sealed class TodoGenerationService : IScheduledJob
     private async Task<(int Closed, int Failed)> CloseSettledInvoiceTodosAsync(CancellationToken ct)
     {
         var regardingInvoice = TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"];
+
+        // The identity Dataverse stamps in createdby of every row this job creates (Rule 4's to-dos are created app-only).
+        Guid jobIdentity;
+        try
+        {
+            jobIdentity = await _dataverse!.GetCurrentIdentityIdAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: could not read the job's own identity; no to-do is closed this run");
+            return (0, 1);
+        }
+
+        if (jobIdentity == Guid.Empty)
+        {
+            _logger.LogError("TodoGeneration Rule 4: the job's own identity came back empty; no to-do is closed this run");
+            return (0, 1);
+        }
 
         IReadOnlyList<(Guid TodoId, Guid InvoiceId)> open;
         try
@@ -942,6 +962,7 @@ public sealed class TodoGenerationService : IScheduledJob
                     query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
                     query.Criteria.AddCondition(regardingInvoice, ConditionOperator.NotNull);
                     query.Criteria.AddCondition(FieldTodoCreatedByPerson, ConditionOperator.Null);
+                    query.Criteria.AddCondition("createdby", ConditionOperator.Equal, jobIdentity);
                     query.AddOrder("createdon", OrderType.Ascending);
                     query.AddOrder("sprk_todoid", OrderType.Ascending);
                     return query;
