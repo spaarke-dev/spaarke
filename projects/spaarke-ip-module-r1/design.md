@@ -1,4 +1,4 @@
-# Spaarke IP Module R1 — Design (v0.4.2, Helios record review R-01 to R-04 folded in)
+# Spaarke IP Module R1 — Design (v0.4.3, Helios record review R-01 to R-04 and R-07 folded in)
 
 > **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-14). Next: `/design-to-spec`.
 > **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12). · v0.3 (2026-12-07, owner decisions):
@@ -20,6 +20,7 @@
 >   - **Wizard idempotency** is keyed on the **wizard run**, and a separate **duplicate check** refuses or warns on the same parent, office and filing type (R-02, §8).
 >   - **Route-completed closed reasons** (National phase filed, PCT filed, Non-provisional filed, Validations filed), Not filed, Stop prosecution and No request for examination, and a Pending stage **National phase** (R-03, §5.5.5).
 >   - **Planned rights carry filing-plan facts**: approver, approval date, filing batch, target filing date; "Not filed" is their closing outcome. No filing-plan table in R1 (R-04, §5.2, §8).
+> · v0.4.3 (2026-12-08, Helios review R-07 plus the rules engine's docketing-review reconciliation, adopted by the owner; `notes/r07-renewal-instruction-proposal.md`): a **standing renewal instruction** on family and right, with a first period and a service start date, resolved right → procedural parent → family; the renewal gains a wider outcome list, periods covered, original due date, manually pinned, agent confirmation and "due with the grant fee" (§9.2, §9.4).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -576,7 +577,10 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 |---|---|
 | What | Right; design item (where renewal is per design); classes renewed (trademarks); period (annuity year or renewal term number); basis date and its kind (filing, grant, registration, IR date) |
 | When | Due date; grace-period end; **instruction deadline** (the date the client must decide by, before the payer's cut-off) |
-| Decision | Pay / abandon / hold / undecided; who decided, when, why (a Decision Record for abandon) |
+| Decision | Pay / abandon / hold / undecided; who decided, when, why (a Decision Record for abandon); actor = **standing instruction** when the instruction decided it (§9.4) |
+| Outcome | Paid · Paid by another channel · Not payable · Abandoned · Cancelled · On hold (v0.4.3, R-07, owner 2026-12-08) |
+| Engine bookkeeping | **Periods covered** (a payment covering several periods); **original due date** (before any recalculation); **manually pinned** (a user-fixed date the engine does not move); **due with the grant fee** (no calendar date until grant) |
+| Agent confirmation | Value, by, date: the agent's confirmation, separate from the client's instruction |
 | Payer | Provider, agent or in-house; payer's reference |
 | Money | Official fee, agent or service fee, surcharge, currency, estimate vs actual; quote, order and invoice links |
 | Pipeline | Unprocessed → reminder → instructed (pay / abandon) → paid, awaiting receipt → receipt received → closed; or abandoned → lapsed `[Research §4.4]` |
@@ -588,6 +592,22 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 - Each renewal's dates also appear as **tasks** in `sprk_event` (the instruction deadline and the due date), written by the same BFF operation, so the consolidated docket is complete and there is one owner of the dates.
 - The **pay / abandon decision** is a `decision` closure (rules engine §8.7) on the renewal's instruction task, recorded in the Decision Record. Abandoning closes the right's renewal block and, when the office confirms, moves the right to Closed.
 - **Administrator scope** (rules engine §14.1): a client whose renewals an annuity provider handles can have renewal creation switched off or set to "monitor only".
+
+### 9.4 Standing renewal instruction (v0.4.3, R-07, owner 2026-12-08)
+
+Only the next period is a row (§9.3), so an instruction about future periods cannot sit on a renewal row. Helios kept a standing instruction per family and right and applied it to the whole pre-generated schedule `[Helios]`. Here the family (default) and the right (override) carry:
+
+| Field | Meaning |
+|---|---|
+| Standing renewal instruction | Pay automatically · Ask each time · Do not renew · Paid by another channel |
+| Applies from period | Optional first period (annuity year or term number) it governs; earlier periods fall back to the next level up. "Do not renew from year 8" |
+| Service start date | Optional: periods due before it are paid by another channel; from it, the instruction applies (a provider taking over) |
+| Set by, set on | Audit |
+
+- **Resolution** when a period becomes the next row: the right's own instruction → its procedural parent's (EP → validation, WO → national phase) → the family default → Ask each time.
+- **Pay automatically** records the pay decision with actor = standing instruction and creates no instruction task (FR-22). **Do not renew** records abandon through the same Decision Record path.
+- **No per-period exception table.** A one-off exception is made when that period becomes the next row, as a decision on a real record. Forecast views show, per projected period, the instruction that would apply.
+- **Inherited paid terms** (pre-grant EP years, PCT) are a computation and stay in the engine's `CycleSchedule` rules. The fact read exposes the resolved instruction and the parent's last paid period (fact contract 1.2.0).
 
 ---
 

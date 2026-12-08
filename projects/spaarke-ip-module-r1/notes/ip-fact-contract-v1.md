@@ -1,6 +1,6 @@
-# IP fact contract — v1.1.0 (IP module ↔ rules engine)
+# IP fact contract — v1.2.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.1.0` · **Status**: draft for agreement · **Date**: 2026-12-07
+> **Contract version**: `1.2.0` · **Status**: draft for agreement · **Date**: 2026-12-08
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.1.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.2.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -210,11 +210,21 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 | `planning.filingBatchId` | string or null | `sprk_ipright.sprk_filingbatchid` *(proposed)*: the wizard run id; null for rights created outside a wizard or `CreateFamilyMembers` run | §8 run key |
 | `planning.targetFilingDate` | date or null | `sprk_ipright.sprk_targetfilingdate` *(proposed)* | §8 |
 
+**Renewal instruction (1.2.0; design §9.4 v0.4.3, Helios review R-07).** Resolved by the BFF; the engine applies it when it writes the next period and when it projects later ones.
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `renewalInstruction.code` | code: `PAY_AUTO` · `ASK` · `DO_NOT_RENEW` · `PAID_OTHER_CHANNEL` | right → procedural parent → family → `ASK` *(proposed: `sprk_renewalinstruction`)* | §9.4 |
+| `renewalInstruction.source` | code: `RIGHT` · `PARENT` · `FAMILY` · `DEFAULT` | which level supplied it | §9.4 |
+| `renewalInstruction.fromPeriod` | int or null | `sprk_renewalinstructionfromperiod` *(proposed)* on the supplying level; earlier periods resolve from the next level up | §9.4 |
+| `renewalInstruction.serviceStartDate` | date or null | `sprk_renewalservicestartdate` *(proposed)*; periods due before it resolve to `PAID_OTHER_CHANNEL` | §9.4 |
+| `parent.lastPaidPeriod`, `parent.lastPaidOn` | int or null, date or null | the procedural parent's latest recorded renewal with outcome paid | §9.4: inherited paid terms are computed by `CycleSchedule` |
+
 ### 1.13 Example (structure only)
 
 ```json
 {
-  "contractVersion": "1.1.0",
+  "contractVersion": "1.2.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -266,7 +276,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.1.0` |
+| `contractVersion` | string | `1.2.0` |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -376,6 +386,8 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 |---|---|---|---|
 | 1.0.0 | 2026-12-07 | First version, from IP design v0.4.1 §11 / §11.1 and rules engine v0.5.2 (§8.8, D-DK-27 revised: next period only, completion Action, asset-date anchor) | ☐ rules engine session (open) |
 | 1.1.0 | 2026-12-07 | IP design v0.4.2 (Helios record review R-01 to R-04, owner-adopted 2026-12-07). MINOR, optional facts only: `numbers.identityNumber` and `numbers.identityDiscriminator` (§1.12; identity = office + IP type + identity number + discriminator); `status.closedReasonContinued`, and `st27State` from the closed-reason row when Closed (§1.4); stage code `NATIONAL_PHASE` and closed-reason codes `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION`, `NO_EXAM_REQUEST` (reference release, listed in §1.4); filing-plan facts `planning.*` (§1.12); `CreateFamilyMembers` run key and duplicate check (§4) | ☐ rules engine session (open) |
+
+| 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task | ☐ rules engine session (open) |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

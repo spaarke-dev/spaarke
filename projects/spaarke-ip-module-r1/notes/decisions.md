@@ -19,3 +19,5 @@
 | 2026-12-07 | Pipeline | Merge master; push + register under Epic #535; stop after task creation | owner answers to project-pipeline |
 | 2026-12-07 | FR-01(c) | Accept the family stamp in one hop as covered by tasks 015 (family column on sprk_event) + 030 (resolver entries, end-to-end proof); no second spike; family stays the access anchor | notes/phase0-spike.md Escalation, owner |
 | 2026-12-07 | Helios R-01..R-04 | Adopt all four: identity discriminator (FR-10), wizard idempotency on the wizard run + duplicate check (FR-19), route-completed closed reasons + National phase stage, Planned-right approval facts (no filing-plan table) | rules engine notes/review-helios-records-for-ip-module-2026-12.md, owner |
+| 2026-12-08 | Helios R-07 | Adopt the standing renewal instruction (family default, right override, applies-from period, service start date; right → parent → family) and the wider renewal outcome fields; inherited paid terms stay in the engine | notes/r07-renewal-instruction-proposal.md, rules engine docketing review, owner |
+| 2026-12-08 | Wave 2 | Tasks 010 and 011 may write schema and seed rows to dev; 020 code only | owner |

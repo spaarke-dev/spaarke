@@ -1,6 +1,6 @@
-# R-07 standing renewal instruction — proposal (owner decision pending)
+# R-07 standing renewal instruction — adopted 2026-12-08
 
-> Status: **proposal, not adopted.** Helios records review R-07 (rules engine `notes/review-helios-records-for-ip-module-2026-12.md`) plus the docketing review reconciliation from rules-engine-r1 (2026-12-08, its `notes/review-helios-docketing-2026-12.md`). Affects task 060 (`sprk_iprenewal`, Phase 3) and task 012 (family and right columns). Does not affect wave 2.
+> Status: **adopted by the owner 2026-12-08** (design v0.4.3 §9.2, §9.4; spec FR-21, FR-22; tasks 012, 060; fact contract 1.2.0). Helios records review R-07 (rules engine `notes/review-helios-records-for-ip-module-2026-12.md`) plus the docketing review reconciliation from rules-engine-r1 (2026-12-08, its `notes/review-helios-docketing-2026-12.md`). Affects task 060 (`sprk_iprenewal`, Phase 3) and task 012 (family and right columns). Does not affect wave 2.
 
 ## The problem
 

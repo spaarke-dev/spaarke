@@ -2,7 +2,7 @@
 
 > **Status**: Ready for Implementation
 > **Created**: 2026-12-07
-> **Source**: design.md (v0.4.2)
+> **Source**: design.md (v0.4.3)
 
 ## Executive Summary
 
@@ -238,8 +238,10 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - the module contains **no renewal or annuity rule columns or tables** (checked by schema review);
     - each renewal's instruction deadline and due date exist as `sprk_event` tasks written in the same operation;
     - the right's next renewal date is the engine's output;
-    - **only the next period exists as a row** (rules engine §8.8, D-DK-27 revised, 2026-12-07). Later periods are projected (computed on read, no row) until the current renewal is recorded; recording it runs the renewal task's completion Action (e.g. `TM.RENEWAL` → `TM.RENEWAL.FILED`), and the engine then writes the next period through the same endpoint, anchored on the asset date (term expiry), not the completion date. Tested with the stub engine: one row after creation, a second only after the first is recorded.
-22. **FR-22**: Pay/abandon is a `decision` closure on the renewal's instruction task, recorded through `DecisionRecordWriter`. Abandon moves the renewal to abandoned, and the right to Closed (lapsed) once the office confirms. Provider-managed scope uses the right's annuity-provider lookup, so renewal creation can be "off" or "monitor only" per client (rules engine §14.1). Acceptance: tested with the stub engine.
+    - **only the next period exists as a row** (rules engine §8.8, D-DK-27 revised, 2026-12-07). Later periods are projected (computed on read, no row) until the current renewal is recorded; recording it runs the renewal task's completion Action (e.g. `TM.RENEWAL` → `TM.RENEWAL.FILED`), and the engine then writes the next period through the same endpoint, anchored on the asset date (term expiry), not the completion date. Tested with the stub engine: one row after creation, a second only after the first is recorded;
+    - **standing renewal instruction** (design §9.4, v0.4.3, Helios review R-07, owner 2026-12-08): family (default) and right (override) carry instruction (Pay automatically / Ask each time / Do not renew / Paid by another channel), applies-from period, service start date, set by and set on. The BFF resolves right → procedural parent → family → Ask each time; tested for each level and for a period before the service start date (resolves to Paid by another channel);
+    - the renewal carries outcome (paid, paid by another channel, not payable, abandoned, cancelled, on hold), periods covered, original due date, manually pinned, agent confirmation (value, by, date) and "due with the grant fee" (no calendar date). Negative: no per-period instruction table exists.
+22. **FR-22**: Pay/abandon is a `decision` closure on the renewal's instruction task, recorded through `DecisionRecordWriter`. Abandon moves the renewal to abandoned, and the right to Closed (lapsed) once the office confirms. Provider-managed scope uses the right's annuity-provider lookup, so renewal creation can be "off" or "monitor only" per client (rules engine §14.1). A resolved instruction of **Pay automatically** records the pay decision with actor = standing instruction and creates no instruction task; **Do not renew** records abandon the same way (design §9.4). Acceptance: tested with the stub engine, including both standing-instruction cases (no instruction task created; Decision Record actor is the instruction).
 
 **Rules engine seam**
 
@@ -455,6 +457,7 @@ Notes:
 | Counsel review | Counsel review of seed content before customer release? | **Proceed without counsel review** | NFR-08 relaxed: seed content ships without a counsel gate; it stays correctable reference data with a source note per row |
 | Office status mapping | Where does per-office status mapping come from? | **Run a Fable-level research for recommendations; owner reviews** | Unresolved Questions; FR-14 |
 | Helios review R-01..R-04 | Adopt the rules engine session's Helios record-review findings R-01 (identity discriminator), R-02 (wizard idempotency on the run + duplicate check), R-03 (route-completed closed reasons + National phase stage) and R-04 (filing-plan facts on Planned rights, no filing-plan table)? | **Yes, all four (2026-12-07)** | FR-02, FR-06, FR-10, FR-14, FR-18, FR-19; design v0.4.2 §5.3, §5.5.5, §8 |
+| Helios review R-07 | Add a standing renewal instruction (family default, right override, applies-from period, service start date, resolved right → parent → family) and widen the renewal outcome fields? | **Yes, as proposed (2026-12-08)** | FR-21, FR-22; design §9.2, §9.4 v0.4.3; tasks 012, 060 |
 
 ## Assumptions
 
