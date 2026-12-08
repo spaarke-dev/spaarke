@@ -127,3 +127,41 @@ The owner approved building all three pieces ("Yes, build all three"). Mapping m
    `upgradeOfProvisionedOn` switches no handler.
 7. **P1 is in build** (an implementer agent on branch `feat/billing-admin-role-grants-file`): the file is
    `config/billing-admin-role-grants.json`, read by the script and the ArchTests, with a new guard test.
+
+## uac-r2 gate rulings (2026-12-08)
+
+uac-r2 points out that defaults changing what every customer stamp gets remain the owner's decision.
+
+1. **External Collaborators unit, team and role: create them on EVERY stamp.**
+   - Why: placement belongs to 191 (any flagged user), not to eBilling. On a stamp without the unit the placement job
+     fails closed; on a stamp with no flagged users the unit is inert.
+   - Port from `scripts/Set-ExternalCollaboratorRole.ps1` with its must-fire guards.
+   - The role's privileges are read from `config/external-collaborator-role.json` as the single source, never a copy
+     (OQ-2, the 28 MDA privileges, is still open with the owner).
+   - Idempotent: create what is missing; refuse a wrong shape at a manual gate, never repair it in place.
+   - The unit is never the Secure Record business unit or under it, and is never the customer business unit.
+   - The same must-fire and must-not-fire tests as the script.
+2. **Model 1 flag step: OK to port.**
+   - Same classification (customer / other / unresolved).
+   - Same refusals: empty GUID, the stamp's own tenant, and `-Apply` with zero customer matches.
+   - Never clears a stored true. Unresolved guests stop the run at a manual gate.
+   - Added: when the domain from `internalemailaddress` and the domain from the UPN disagree, or either is missing, the
+     guest is UNRESOLVED (manual gate), never "customer". A resolved tenant that is not in `CustomerTenantIds` is
+     "other" (flagged).
+   - The Worker's `CrossTenantInformation.ReadBasic.All` is acceptable as least privilege. It is an Entra grant, so it
+     needs the owner's OK as a live step, with an evidence row.
+   - Two adversarial passes.
+3. **The 191 counts: no census endpoint.**
+   - A re-run of an existing stamp never turns the switches on. It stops at a named manual gate (read the report-only
+     heartbeats from the 191i list, then the owner's go per switch).
+   - "Fresh" must be PROVEN: no `provisionedOn` AND no existing business records in the environment. If either is
+     unclear, the stamp is treated as existing.
+4. `ExternalAccess__CustomerBusinessUnitId` is agreed; no change.
+5. **"The BFF contains #3786" is an ANCESTRY check:** `e92d589816` must be an ancestor of the commit the BFF was built
+   from. The SHA in the publish manifest is acceptable, recorded in H9's InterStepState. A missing or unknown SHA fails
+   closed to a manual gate.
+   - Implementation note: the Worker cannot run git, so CI computes the ancestry at publish time and writes it into the
+     artifact manifest (the commit SHA plus a `requiredAncestors` map). L2 reads that.
+
+**Owner decision pending:** create the External Collaborators unit, team and role on every stamp. Approved so far:
+automatic guest flagging and switches on for fresh stamps ("Yes, build all three").
