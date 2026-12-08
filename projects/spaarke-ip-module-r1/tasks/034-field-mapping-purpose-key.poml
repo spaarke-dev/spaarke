@@ -4,7 +4,7 @@
     <title>Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23)</title>
     <phase>1 Patents end to end (wizard)</phase>
     <gate>021 complete; purpose key agreed with Field Mapping owners and the rules engine</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the shared Field Mapping Framework (.cs) and its schema.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -109,6 +109,10 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    2026-12-08: Step 1 done: notes/drafts/purpose-key-proposal.md. Stopped under the first escalation trigger. notes/decisions.md records no agreement from the Field Mapping owners and the rules engine, and README lists the Field Mapping owners as "Pending". Rules engine design D-DK-23 says "purpose key on the mapping profile, selected by the rule; agree with the framework's owners", which is consistent with the proposal. No framework code, schema or dev change was made. Open decisions are in proposal §3 (value list, continuation-in-part) and §6 (deployment order).
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
