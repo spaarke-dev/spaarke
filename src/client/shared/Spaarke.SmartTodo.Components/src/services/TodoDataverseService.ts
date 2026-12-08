@@ -15,14 +15,20 @@
  *     (`PATCH /api/v1/child-records/sprk_todo/{id}`, ontology task 234, D-233), which refuses closing the "Record the
  *     outcome" To Do of an open budget inquiry (409 `inquiry.disposition_required`, #1984). Never Xrm.WebApi.
  *
- * Methods never throw; they return `ITodoServiceResult<T>`.
+ * Methods never throw; they return `IResult<T>`.
  */
 
-import { INQUIRY_DISPOSITION_REQUIRED_REASON, INQUIRY_TODO_CLOSE_MESSAGE } from '@spaarke/ui-components';
+import {
+  INQUIRY_DISPOSITION_REQUIRED_REASON,
+  INQUIRY_TODO_CLOSE_MESSAGE,
+  fail,
+  ok,
+  tryCatch,
+  type IResult,
+} from '@spaarke/ui-components';
 import type { ITodo, IUserPreferenceRecord } from '../types/entities';
 import type { IKanbanDataverseService } from '../types/kanban';
 import { buildActiveTodosQuery, type TodoListScope } from './todoQueries';
-import { todoFail, todoOk, todoTryCatch, type ITodoServiceResult } from './todoServiceResult';
 
 /** The Xrm.WebApi members this service uses. `Xrm.WebApi` satisfies it. */
 export interface ITodoWebApi {
@@ -96,9 +102,9 @@ export class TodoDataverseService implements IKanbanDataverseService {
   // ---------------------------------------------------------------------------
 
   /** Active (Open / In Progress) to-dos in `scope`, sorted by priority score desc, due date asc. */
-  async getActiveTodos(scope: TodoListScope): Promise<ITodoServiceResult<ITodo[]>> {
+  async getActiveTodos(scope: TodoListScope): Promise<IResult<ITodo[]>> {
     const query = buildActiveTodosQuery(scope);
-    return todoTryCatch(async () => {
+    return tryCatch(async () => {
       const result = await this.todoWebApi.retrieveMultipleRecords('sprk_todo', query);
       return mapTodoFormattedValues(result.entities);
     }, 'TODOS_FETCH_ERROR');
@@ -108,36 +114,36 @@ export class TodoDataverseService implements IKanbanDataverseService {
    * Creates an Open to-do titled `title` and resolves with its id. Sets no owner: the BFF decides it (UAC-r2 task 147
    * r1 — the client never sets the owner).
    */
-  async createTodo(title: string): Promise<ITodoServiceResult<string>> {
+  async createTodo(title: string): Promise<IResult<string>> {
     if (!title || title.trim().length === 0) {
-      return todoFail('VALIDATION_ERROR', 'To-do title cannot be empty.');
+      return fail('VALIDATION_ERROR', 'To-do title cannot be empty.');
     }
     const record = {
       sprk_name: title.trim(),
       statecode: STATECODE_ACTIVE,
       statuscode: TODO_STATUSCODE.Open,
     };
-    return todoTryCatch(() => this.createTodoRecord(record), 'TODO_CREATE_ERROR');
+    return tryCatch(() => this.createTodoRecord(record), 'TODO_CREATE_ERROR');
   }
 
   /**
    * Sets a to-do's status (statecode follows: Open → Active, otherwise Inactive) through the BFF (task 234). An open
    * inquiry's outcome To Do is refused with `INQUIRY_TODO_CLOSE_MESSAGE`; any other failure keeps its message.
    */
-  async updateTodoStatus(todoId: string, status: TodoStatus): Promise<ITodoServiceResult<void>> {
+  async updateTodoStatus(todoId: string, status: TodoStatus): Promise<IResult<void>> {
     const record = {
       statecode: status === 'Open' ? STATECODE_ACTIVE : STATECODE_INACTIVE,
       statuscode: TODO_STATUSCODE[status],
     };
-    const result = await todoTryCatch(() => this.updateTodoRecord(todoId, record), 'TODO_STATUS_UPDATE_ERROR');
+    const result = await tryCatch(() => this.updateTodoRecord(todoId, record), 'TODO_STATUS_UPDATE_ERROR');
     if (!result.success && reasonCodeOf(result.error.raw) === INQUIRY_DISPOSITION_REQUIRED_REASON) {
-      return todoFail('TODO_INQUIRY_DISPOSITION_REQUIRED', INQUIRY_TODO_CLOSE_MESSAGE, result.error.raw);
+      return fail('TODO_INQUIRY_DISPOSITION_REQUIRED', INQUIRY_TODO_CLOSE_MESSAGE, result.error.raw);
     }
     return result;
   }
 
   /** Dismisses a to-do; `updateTodoStatus(id, 'Open')` restores it. */
-  async dismissTodo(todoId: string): Promise<ITodoServiceResult<void>> {
+  async dismissTodo(todoId: string): Promise<IResult<void>> {
     return this.updateTodoStatus(todoId, 'Dismissed');
   }
 
@@ -147,15 +153,15 @@ export class TodoDataverseService implements IKanbanDataverseService {
   // ---------------------------------------------------------------------------
 
   /** Sets a to-do's Kanban column (sprk_todocolumn: 100000000 Today / 100000001 Tomorrow / 100000002 Future). */
-  async updateEventColumn(todoId: string, column: number): Promise<ITodoServiceResult<void>> {
-    return todoTryCatch(async () => {
+  async updateEventColumn(todoId: string, column: number): Promise<IResult<void>> {
+    return tryCatch(async () => {
       await this.todoWebApi.updateRecord('sprk_todo', todoId, { sprk_todocolumn: column });
     }, 'TODO_COLUMN_UPDATE_ERROR');
   }
 
   /** Pins (locks in its column) or unpins a to-do. */
-  async updateEventPinned(todoId: string, pinned: boolean): Promise<ITodoServiceResult<void>> {
-    return todoTryCatch(async () => {
+  async updateEventPinned(todoId: string, pinned: boolean): Promise<IResult<void>> {
+    return tryCatch(async () => {
       await this.todoWebApi.updateRecord('sprk_todo', todoId, { sprk_todopinned: pinned });
     }, 'TODO_PIN_UPDATE_ERROR');
   }
@@ -163,7 +169,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
   /** Sets many to-dos' columns one by one (Xrm.WebApi has no $batch) and counts successes and failures. */
   async batchUpdateEventColumns(
     updates: Array<{ eventId: string; column: number }>
-  ): Promise<ITodoServiceResult<{ succeeded: number; failed: number }>> {
+  ): Promise<IResult<{ succeeded: number; failed: number }>> {
     let succeeded = 0;
     let failed = 0;
     for (const update of updates) {
@@ -174,7 +180,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
         failed++;
       }
     }
-    return todoOk({ succeeded, failed });
+    return ok({ succeeded, failed });
   }
 
   // ---------------------------------------------------------------------------
@@ -182,10 +188,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
   // ---------------------------------------------------------------------------
 
   /** The user's preference records of `preferenceType` (at most one). */
-  async getUserPreferences(
-    userId: string,
-    preferenceType: number
-  ): Promise<ITodoServiceResult<IUserPreferenceRecord[]>> {
+  async getUserPreferences(userId: string, preferenceType: number): Promise<IResult<IUserPreferenceRecord[]>> {
     const select = [
       'sprk_userpreferencesid',
       'sprk_preferencetype',
@@ -196,7 +199,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
     ].join(',');
     const filter = `_sprk_userid_value eq ${userId} and sprk_preferencetype eq ${preferenceType}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
-    return todoTryCatch(async () => {
+    return tryCatch(async () => {
       const result = await this.todoWebApi.retrieveMultipleRecords('sprk_userpreferences', query, 1);
       return result.entities as unknown as IUserPreferenceRecord[];
     }, 'USER_PREFERENCES_FETCH_ERROR');
@@ -211,7 +214,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
     preferenceType: number,
     value: string,
     existingId?: string
-  ): Promise<ITodoServiceResult<string>> {
+  ): Promise<IResult<string>> {
     let id = existingId;
     if (!id) {
       const existing = await this.getUserPreferences(userId, preferenceType);
@@ -221,12 +224,12 @@ export class TodoDataverseService implements IKanbanDataverseService {
     }
     if (id) {
       const recordId = id;
-      return todoTryCatch(async () => {
+      return tryCatch(async () => {
         await this.todoWebApi.updateRecord('sprk_userpreferences', recordId, { sprk_preferencevalue: value });
         return recordId;
       }, 'USER_PREFERENCES_SAVE_ERROR');
     }
-    return todoTryCatch(async () => {
+    return tryCatch(async () => {
       const result = await this.todoWebApi.createRecord('sprk_userpreferences', {
         sprk_preferencetype: preferenceType,
         sprk_preferencevalue: value,
