@@ -15,7 +15,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization reviews; two adversarial passes for auth or security work. |
 | **Live** | Dev BFF `5e9f2c610c` (candidate 66 = live b841ac0897 + master 84a331bb24, C:/wtdep66) since 2026-12-08 ~03:01:40Z, owner go in this session; GATE PASS (only the known failures: catalog 503, secure census; the deploy-swap logger BadImageFormatException as on earlier deploys). LIVE/GATE notices sent to the whole list (specialist-legal-agents-r1 and mcp-r2 now run on this machine; the owner confirmed they are theirs). Rollback `b841ac0897` (C:/wtdep65). |
 | **Next candidate (67)** | Carries task 158 (#3907) once it merges, ebilling task 199 #3906 (3b22ef8c0d, finance rollup refresh; ebilling-r1 checklist AL waits on it), and #3874 (person names in document search; auto-merge on, take its merge commit with `gh pr view 3874 --json mergeCommit`; send the gate result to the shared-document-UI session local_31d5d378). Building earlier than 158 is the owner's choice: build = live 5e9f2c610c + origin/master in a fresh short worktree, Release build, owner go on the exact SHA. After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
-| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. 191: merge PR #3919 when green, then 191j. field-mapping-r1 re-times the matter create on 66, then asks for the Console sprk_spaarkeai deploy (its session). |
+| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. 191: run 191j. field-mapping-r1 re-times the matter create on 66, then asks for the Console sprk_spaarkeai deploy (its session). |
 
 ## Gates in flight
 
@@ -42,7 +42,7 @@
 ## 191 close-out
 - 191i step 11 is done (parts A and B). AC-8 = #3861; the owner's browser checks (Word edit, the Dataverse MCP tools as a flagged user) wait on it.
 - The 24-hour search re-check (F3) PASSED 2026-12-08 03:25Z (answers unchanged; the deleted gate rows are gone from search).
-- The 191i notes are PR #3919 (branch `docs/uac-191i-dev-migration`, head 5d2251feeb, docs only); merge it on Router + Client lint green.
+- The 191i notes are MERGED: PR #3919 = fcc17a41bb (owner go 2026-12-08). Next: 191j (docs and issues), via task-execute.
 - Then 191j, then close 191.
 
 ## My fix round (wrap-up rule)
