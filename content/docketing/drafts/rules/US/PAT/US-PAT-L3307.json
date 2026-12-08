@@ -7,45 +7,27 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    208,
-    3307
-  ],
+  "migratedFrom": [208, 3307],
   "migrationConfidence": "low",
-  "gaps": [
-    "MG-03",
-    "MG-04",
-    "MG-07",
-    "MG-08",
-    "MG-12",
-    "MS-07",
-    "MS-15"
-  ],
+  "gaps": ["MG-03", "MG-07", "MG-08", "MG-12", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
   "governingDate": {
     "kind": "assetDate",
-    "fact": "asset.dates.nationalFiling"
+    "fact": "asset.dates.nationalPhaseEntry"
   },
   "scope": {
-    "offices": [
-      "US"
-    ],
-    "ipTypes": [
-      "PATENT",
-      "DESIGN"
-    ]
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
   },
   "match": {
-    "trigger": "ASSET.NATIONAL_FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "US-PAT-NS"
-        ]
+        "values": ["US-PAT-NS"]
       },
       {
         "attr": "asset.filingType.code",
@@ -81,7 +63,7 @@
         {
           "op": "anchor",
           "kind": "assetDate",
-          "fact": "asset.dates.nationalFiling"
+          "fact": "asset.dates.nationalPhaseEntry"
         },
         {
           "op": "plus",

@@ -139,6 +139,9 @@ public sealed class FullCoverageReport
             ["notConvertedReasons"] = Counts(active.Where(e => e.Disposition is Dispositions.NotConverted or Dispositions.U14Listed).GroupBy(e => Reason(e.Detail))),
             ["notConverted"] = new JsonArray(active.Where(e => e.Disposition is Dispositions.NotConverted or Dispositions.U14Listed)
                 .Select(e => (JsonNode?)new JsonArray(e.RuleId, e.Kind, e.Detail)).ToArray()),
+            ["notConvertedOffices"] = NotConvertedOffices(
+                active.Where(e => e.Disposition is Dispositions.NotConverted or Dispositions.U14Listed).ToArray(),
+                NonSt3Of),
             ["review"] = new JsonObject
             {
                 ["codeConflicts"] = DraftJson.Array(_output.Stats.CodeConflicts.Order(StringComparer.Ordinal)),
@@ -149,6 +152,103 @@ public sealed class FullCoverageReport
         };
 
         return DraftJson.Serialize(report);
+    }
+
+    public const string UtilityModelGroup = "utilityModelNoFilingType";
+
+    public const string ProvisionalGroup = "provisionalOutsideUs";
+
+    private const string NoFilingTypePrefix = "no IP filing-type code for its legacy subtypes: ";
+
+    private const string ProvisionalReason = "provisional flag outside the US";
+
+    /// <summary>
+    /// For two groups of unconverted rules, the ST.3 offices they cover, so the IP module can widen its filing-type codes: rules with no
+    /// filing-type code for a utility-model subtype, and rules with a provisional flag outside the US. Offices are those the ledger already
+    /// holds (non-ST.3 jurisdictions are dropped there, MG-10); the dropped ones are listed under <c>nonSt3</c>.
+    /// </summary>
+    /// <param name="notConverted">Ledger entries of the <c>notConverted</c> list.</param>
+    /// <param name="nonSt3Of">The legacy jurisdiction codes of a rule that are not ST.3 offices.</param>
+    public static JsonObject NotConvertedOffices(IReadOnlyList<LedgerEntry> notConverted, Func<long, IEnumerable<string>> nonSt3Of)
+    {
+        var utility = new List<(LedgerEntry Entry, string[] Subtypes)>();
+        var provisional = new List<(LedgerEntry Entry, string[] Subtypes)>();
+        foreach (var entry in notConverted)
+        {
+            if (entry.Detail == ProvisionalReason)
+            {
+                provisional.Add((entry, []));
+            }
+            else if (entry.Detail.StartsWith(NoFilingTypePrefix, StringComparison.Ordinal))
+            {
+                var rest = entry.Detail[NoFilingTypePrefix.Length..];
+                var split = rest.LastIndexOf(" / ", StringComparison.Ordinal);
+                if (split >= 0 && rest[(split + 3)..].Split('|').Contains("UTILITY_MODEL", StringComparer.Ordinal))
+                {
+                    utility.Add((entry, rest[..split].Split('|')));
+                }
+            }
+        }
+
+        return new JsonObject
+        {
+            [ProvisionalGroup] = OfficeGroup(provisional, nonSt3Of),
+            [UtilityModelGroup] = OfficeGroup(utility, nonSt3Of),
+        };
+    }
+
+    private static JsonObject OfficeGroup(IReadOnlyList<(LedgerEntry Entry, string[] Subtypes)> group, Func<long, IEnumerable<string>> nonSt3Of)
+    {
+        var offices = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (entry, _) in group)
+        {
+            foreach (var office in entry.Offices.Distinct(StringComparer.Ordinal))
+            {
+                offices[office] = offices.GetValueOrDefault(office) + 1;
+            }
+        }
+
+        var result = new JsonObject
+        {
+            ["rules"] = group.Count,
+            ["offices"] = new JsonObject(offices.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))),
+        };
+
+        var nonSt3 = group.SelectMany(g => nonSt3Of(g.Entry.RuleId)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (nonSt3.Length > 0)
+        {
+            result["nonSt3"] = DraftJson.Array(nonSt3);
+        }
+
+        var subtypes = group.SelectMany(g => g.Subtypes).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (subtypes.Length > 0)
+        {
+            result["subtypes"] = DraftJson.Array(subtypes);
+        }
+
+        return result;
+    }
+
+    /// <summary>The legacy jurisdiction codes of a rule that are not two-letter ST.3 offices (same test as <see cref="NonSt3"/>).</summary>
+    private IEnumerable<string> NonSt3Of(long ruleId)
+    {
+        var rule = _data.Rules.FirstOrDefault(r => r.Id == ruleId);
+        if (rule is null)
+        {
+            yield break;
+        }
+
+        foreach (var id in rule.JurisdictionIds)
+        {
+            if (_data.Lookups.Countries.TryGetValue(id, out var country))
+            {
+                var code = Text.Clean(country.Abbreviation).ToUpperInvariant();
+                if (code.Length != 2 || !code.All(char.IsAsciiLetterUpper))
+                {
+                    yield return code;
+                }
+            }
+        }
     }
 
     /// <summary>The reason of a ledger detail without the field or value after the colon, for counting.</summary>

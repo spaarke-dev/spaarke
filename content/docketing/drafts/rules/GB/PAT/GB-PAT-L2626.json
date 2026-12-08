@@ -7,19 +7,9 @@
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
-  "migratedFrom": [
-    2626
-  ],
+  "migratedFrom": [2626],
   "migrationConfidence": "low",
-  "gaps": [
-    "MG-01",
-    "MG-03",
-    "MG-04",
-    "MG-07",
-    "MG-08",
-    "MS-07",
-    "MS-15"
-  ],
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -28,12 +18,8 @@
     "fact": "asset.dates.allowance"
   },
   "scope": {
-    "offices": [
-      "GB"
-    ],
-    "ipTypes": [
-      "PATENT"
-    ]
+    "offices": ["GB"],
+    "ipTypes": ["PATENT"]
   },
   "match": {
     "trigger": "ASSET.ALLOWANCE.RECORDED",
@@ -41,11 +27,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": [
-          "XX-PAT-APP",
-          "XX-PAT-DIV",
-          "XX-PAT-NP"
-        ]
+        "values": ["XX-PAT-APP", "XX-PAT-DIV", "XX-PAT-NP"]
       }
     ]
   },

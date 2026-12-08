@@ -813,7 +813,7 @@ public static class FullMigration
         /// <summary>The legacy IPRight fields a derivation may write, to their asset facts (review Q1: 62 of 77 set the standard expiration date).</summary>
         private static readonly Dictionary<string, string> DerivedFields = new(StringComparer.Ordinal)
         {
-            ["IPRight.Standard Expiration Date"] = "asset.dates.expiry",
+            ["IPRight.Standard Expiration Date"] = FactTaxonomy.Expiry,
         };
 
         private void Derivations()

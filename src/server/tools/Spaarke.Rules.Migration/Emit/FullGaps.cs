@@ -43,7 +43,7 @@ public static class FullGaps
         [NoCalendar] = "The office has no calendar yet (only USPTO, EPO and WIPO exist): the date does not roll (roll none). Every roll is new content.",
         [SeveralOffices] = "The legacy rule covers several offices with no shared calendar: the draft does not roll (roll none) and lists every office.",
         [FilingTypeNarrowed] = "A legacy subtype has no IP filing-type code for an office (or is a U-14 proceeding type); the filing-type test leaves it out.",
-        [FactProposed] = "An asset fact name not yet in the IP fact contract is proposed (publication, allowance, national filing, divisional filing, regulatory approval, order, parent office).",
+        [FactProposed] = "An asset fact name not yet in the IP fact contract is proposed (parent office, expiry).",
         [TextMatchEnumerated] = "A legacy text match on the Action type was enumerated as the Action names that match it today.",
         [ProxyTest] = "'Claims priority' and 'first priority number is set' are tested as 'the earliest priority date is set'.",
         [MilestoneProposed] = "The trigger is a proposed milestone Action type recording an asset date (R5); the write path must record it.",

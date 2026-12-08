@@ -236,6 +236,38 @@ public class FullMigrationTests
     }
 
     [Fact]
+    public void NotConvertedOffices_CountsTheOfficesOfTheUtilityModelAndProvisionalGroups_AndSkipsOtherReasons()
+    {
+        static LedgerEntry NotConv(long id, string detail, params string[] offices) =>
+            new(id, "DEADLINE", Dispositions.NotConverted, detail, offices, false);
+
+        var entries = new[]
+        {
+            NotConv(1, "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL", "JP", "CN"),
+            NotConv(2, "no IP filing-type code for its legacy subtypes: divisional|original / PATENT|UTILITY_MODEL", "JP"),
+            NotConv(3, "no IP filing-type code for its legacy subtypes: priority / PATENT", "JP", "US"),
+            NotConv(4, "provisional flag outside the US", "GB", "JP"),
+            NotConv(5, "procedure test with no filing-type code", "JP"),
+            NotConv(6, "provisional flag outside the US", "GB"),
+        };
+
+        var json = Spaarke.Rules.Migration.Reports.FullCoverageReport.NotConvertedOffices(
+            entries, id => id == 2 ? ["XX"] : []);
+
+        var utility = json["utilityModelNoFilingType"]!;
+        utility["rules"]!.GetValue<int>().Should().Be(2);
+        utility["offices"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<int>())).Should().Equal(("CN", 1), ("JP", 2));
+        utility["subtypes"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("divisional", "original");
+        utility["nonSt3"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("XX");
+
+        var provisional = json["provisionalOutsideUs"]!;
+        provisional["rules"]!.GetValue<int>().Should().Be(2);
+        provisional["offices"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<int>())).Should().Equal(("GB", 2), ("JP", 1));
+        provisional.AsObject().ContainsKey("nonSt3").Should().BeFalse();
+        provisional.AsObject().ContainsKey("subtypes").Should().BeFalse();
+    }
+
+    [Fact]
     public void EveryRule_IsAccountedForInTheLedger()
     {
         var output = Run(ActTask(800), ActTask(801, jurisdiction: "1,2"), ActTask(802, extra: [(ProcedureField, "Cautionary Notice")]));

@@ -9,96 +9,13 @@
     "deferredDraftRules": 19,
     "listedOnly": 69,
     "deferredRules": [
-      100,
-      101,
-      102,
-      103,
-      212,
-      548,
-      1414,
-      1748,
-      1908,
-      2097,
-      2240,
-      2368,
-      2388,
-      2435,
-      3191,
-      3192,
-      3406,
-      4035,
-      4038
+      100, 101, 102, 103, 212, 548, 1414, 1748, 1908, 2097, 2240, 2368, 2388, 2435, 3191, 3192, 3406, 4035, 4038
     ],
     "listedRules": [
-      2692,
-      2780,
-      2788,
-      2793,
-      3201,
-      3202,
-      3203,
-      3204,
-      3205,
-      3207,
-      3208,
-      3209,
-      3210,
-      3211,
-      3212,
-      3213,
-      3214,
-      3215,
-      3216,
-      3217,
-      3218,
-      3219,
-      3220,
-      3221,
-      3222,
-      3223,
-      3224,
-      3225,
-      3226,
-      3227,
-      3228,
-      3229,
-      3230,
-      3231,
-      3232,
-      3233,
-      3234,
-      3235,
-      3236,
-      3237,
-      3238,
-      3239,
-      3240,
-      3241,
-      3242,
-      3244,
-      3245,
-      3246,
-      3247,
-      3248,
-      3249,
-      3250,
-      3251,
-      3252,
-      3253,
-      3254,
-      3255,
-      3256,
-      3257,
-      3258,
-      3259,
-      3260,
-      3261,
-      4036,
-      4037,
-      4040,
-      4041,
-      4042,
-      4043
+      2692, 2780, 2788, 2793, 3201, 3202, 3203, 3204, 3205, 3207, 3208, 3209, 3210, 3211, 3212, 3213, 3214, 3215, 3216,
+      3217, 3218, 3219, 3220, 3221, 3222, 3223, 3224, 3225, 3226, 3227, 3228, 3229, 3230, 3231, 3232, 3233, 3234, 3235,
+      3236, 3237, 3238, 3239, 3240, 3241, 3242, 3244, 3245, 3246, 3247, 3248, 3249, 3250, 3251, 3252, 3253, 3254, 3255,
+      3256, 3257, 3258, 3259, 3260, 3261, 4036, 4037, 4040, 4041, 4042, 4043
     ]
   },
   "targets": [
@@ -5346,1352 +5263,276 @@
     "untranslated condition": 4
   },
   "officesBelowAutomatic": [
-    [
-      "US",
-      450,
-      17
-    ],
-    [
-      "CL",
-      258,
-      16
-    ],
-    [
-      "AL",
-      271,
-      15
-    ],
-    [
-      "CN",
-      289,
-      15
-    ],
-    [
-      "DE",
-      272,
-      15
-    ],
-    [
-      "KR",
-      276,
-      15
-    ],
-    [
-      "TW",
-      270,
-      15
-    ],
-    [
-      "BY",
-      256,
-      14
-    ],
-    [
-      "GE",
-      260,
-      14
-    ],
-    [
-      "KG",
-      260,
-      14
-    ],
-    [
-      "LA",
-      249,
-      14
-    ],
-    [
-      "RO",
-      268,
-      14
-    ],
-    [
-      "TR",
-      264,
-      14
-    ],
-    [
-      "UY",
-      244,
-      14
-    ],
-    [
-      "AZ",
-      257,
-      13
-    ],
-    [
-      "CO",
-      249,
-      13
-    ],
-    [
-      "DK",
-      279,
-      13
-    ],
-    [
-      "DO",
-      246,
-      13
-    ],
-    [
-      "KZ",
-      204,
-      13
-    ],
-    [
-      "MD",
-      265,
-      13
-    ],
-    [
-      "OA",
-      222,
-      13
-    ],
-    [
-      "PH",
-      252,
-      13
-    ],
-    [
-      "PL",
-      264,
-      13
-    ],
-    [
-      "RU",
-      261,
-      13
-    ],
-    [
-      "SY",
-      254,
-      13
-    ],
-    [
-      "TZ",
-      244,
-      13
-    ],
-    [
-      "UA",
-      260,
-      13
-    ],
-    [
-      "AM",
-      264,
-      12
-    ],
-    [
-      "AR",
-      243,
-      12
-    ],
-    [
-      "BG",
-      277,
-      12
-    ],
-    [
-      "BN",
-      202,
-      12
-    ],
-    [
-      "BO",
-      241,
-      12
-    ],
-    [
-      "CR",
-      246,
-      12
-    ],
-    [
-      "DM",
-      244,
-      12
-    ],
-    [
-      "EE",
-      267,
-      12
-    ],
-    [
-      "EG",
-      252,
-      12
-    ],
-    [
-      "ES",
-      261,
-      12
-    ],
-    [
-      "FR",
-      261,
-      12
-    ],
-    [
-      "HR",
-      273,
-      12
-    ],
-    [
-      "LT",
-      202,
-      12
-    ],
-    [
-      "MN",
-      252,
-      12
-    ],
-    [
-      "MY",
-      250,
-      12
-    ],
-    [
-      "MZ",
-      246,
-      12
-    ],
-    [
-      "NI",
-      245,
-      12
-    ],
-    [
-      "OM",
-      252,
-      12
-    ],
-    [
-      "PA",
-      246,
-      12
-    ],
-    [
-      "SV",
-      239,
-      12
-    ],
-    [
-      "YE",
-      241,
-      12
-    ],
-    [
-      "AE",
-      250,
-      11
-    ],
-    [
-      "AP",
-      230,
-      11
-    ],
-    [
-      "AT",
-      261,
-      11
-    ],
-    [
-      "BD",
-      183,
-      11
-    ],
-    [
-      "BI",
-      240,
-      11
-    ],
-    [
-      "CA",
-      220,
-      11
-    ],
-    [
-      "CU",
-      249,
-      11
-    ],
-    [
-      "EC",
-      243,
-      11
-    ],
-    [
-      "FI",
-      270,
-      11
-    ],
-    [
-      "GR",
-      254,
-      11
-    ],
-    [
-      "GT",
-      242,
-      11
-    ],
-    [
-      "IE",
-      199,
-      11
-    ],
-    [
-      "JP",
-      280,
-      11
-    ],
-    [
-      "KH",
-      257,
-      11
-    ],
-    [
-      "KN",
-      211,
-      11
-    ],
-    [
-      "KP",
-      251,
-      11
-    ],
-    [
-      "LU",
-      201,
-      11
-    ],
-    [
-      "LV",
-      202,
-      11
-    ],
-    [
-      "ME",
-      199,
-      11
-    ],
-    [
-      "MT",
-      190,
-      11
-    ],
-    [
-      "PY",
-      239,
-      11
-    ],
-    [
-      "SG",
-      216,
-      11
-    ],
-    [
-      "SK",
-      256,
-      11
-    ],
-    [
-      "UZ",
-      251,
-      11
-    ],
-    [
-      "VC",
-      239,
-      11
-    ],
-    [
-      "VE",
-      241,
-      11
-    ],
-    [
-      "VN",
-      256,
-      11
-    ],
-    [
-      "ZN",
-      236,
-      11
-    ],
-    [
-      "BH",
-      188,
-      10
-    ],
-    [
-      "BR",
-      257,
-      10
-    ],
-    [
-      "BW",
-      249,
-      10
-    ],
-    [
-      "CH",
-      207,
-      10
-    ],
-    [
-      "CV",
-      246,
-      10
-    ],
-    [
-      "DJ",
-      185,
-      10
-    ],
-    [
-      "HK",
-      188,
-      10
-    ],
-    [
-      "HN",
-      240,
-      10
-    ],
-    [
-      "HU",
-      261,
-      10
-    ],
-    [
-      "IN",
-      198,
-      10
-    ],
-    [
-      "IT",
-      259,
-      10
-    ],
-    [
-      "KW",
-      242,
-      10
-    ],
-    [
-      "LS",
-      244,
-      10
-    ],
-    [
-      "MX",
-      253,
-      10
-    ],
-    [
-      "PE",
-      241,
-      10
-    ],
-    [
-      "ST",
-      246,
-      10
-    ],
-    [
-      "TH",
-      249,
-      10
-    ],
-    [
-      "TJ",
-      197,
-      10
-    ],
-    [
-      "TM",
-      197,
-      10
-    ],
-    [
-      "TT",
-      243,
-      10
-    ],
-    [
-      "UG",
-      243,
-      10
-    ],
-    [
-      "ZA",
-      185,
-      10
-    ],
-    [
-      "AD",
-      153,
-      9
-    ],
-    [
-      "AO",
-      240,
-      9
-    ],
-    [
-      "BA",
-      196,
-      9
-    ],
-    [
-      "BE",
-      204,
-      9
-    ],
-    [
-      "BT",
-      189,
-      9
-    ],
-    [
-      "BZ",
-      247,
-      9
-    ],
-    [
-      "CY",
-      197,
-      9
-    ],
-    [
-      "DZ",
-      189,
-      9
-    ],
-    [
-      "ET",
-      238,
-      9
-    ],
-    [
-      "GH",
-      246,
-      9
-    ],
-    [
-      "GM",
-      243,
-      9
-    ],
-    [
-      "ID",
-      190,
-      9
-    ],
-    [
-      "IL",
-      198,
-      9
-    ],
-    [
-      "IS",
-      205,
-      9
-    ],
-    [
-      "JO",
-      186,
-      9
-    ],
-    [
-      "KE",
-      240,
-      9
-    ],
-    [
-      "LB",
-      183,
-      9
-    ],
-    [
-      "LY",
-      184,
-      9
-    ],
-    [
-      "MA",
-      200,
-      9
-    ],
-    [
-      "MO",
-      237,
-      9
-    ],
-    [
-      "NP",
-      182,
-      9
-    ],
-    [
-      "PT",
-      256,
-      9
-    ],
-    [
-      "SA",
-      190,
-      9
-    ],
-    [
-      "SC",
-      236,
-      9
-    ],
-    [
-      "SM",
-      252,
-      9
-    ],
-    [
-      "TN",
-      196,
-      9
-    ],
-    [
-      "TO",
-      236,
-      9
-    ],
-    [
-      "WO",
-      312,
-      9
-    ],
-    [
-      "WS",
-      244,
-      9
-    ],
-    [
-      "ZW",
-      187,
-      9
-    ],
-    [
-      "AG",
-      243,
-      8
-    ],
-    [
-      "BB",
-      182,
-      8
-    ],
-    [
-      "BS",
-      181,
-      8
-    ],
-    [
-      "CD",
-      180,
-      8
-    ],
-    [
-      "CZ",
-      258,
-      8
-    ],
-    [
-      "EP",
-      224,
-      8
-    ],
-    [
-      "GB",
-      208,
-      8
-    ],
-    [
-      "GD",
-      153,
-      8
-    ],
-    [
-      "HT",
-      180,
-      8
-    ],
-    [
-      "IQ",
-      234,
-      8
-    ],
-    [
-      "IR",
-      189,
-      8
-    ],
-    [
-      "JM",
-      188,
-      8
-    ],
-    [
-      "KS",
-      180,
-      8
-    ],
-    [
-      "LC",
-      183,
-      8
-    ],
-    [
-      "LI",
-      194,
-      8
-    ],
-    [
-      "LK",
-      183,
-      8
-    ],
-    [
-      "MC",
-      194,
-      8
-    ],
-    [
-      "MG",
-      188,
-      8
-    ],
-    [
-      "MK",
-      202,
-      8
-    ],
-    [
-      "MU",
-      237,
-      8
-    ],
-    [
-      "MW",
-      187,
-      8
-    ],
-    [
-      "NG",
-      182,
-      8
-    ],
-    [
-      "NL",
-      203,
-      8
-    ],
-    [
-      "PK",
-      186,
-      8
-    ],
-    [
-      "QA",
-      156,
-      8
-    ],
-    [
-      "RS",
-      208,
-      8
-    ],
-    [
-      "RW",
-      245,
-      8
-    ],
-    [
-      "SD",
-      186,
-      8
-    ],
-    [
-      "SE",
-      200,
-      8
-    ],
-    [
-      "SI",
-      200,
-      8
-    ],
-    [
-      "SL",
-      244,
-      8
-    ],
-    [
-      "SZ",
-      185,
-      8
-    ],
-    [
-      "ZM",
-      186,
-      8
-    ],
-    [
-      "AF",
-      123,
-      7
-    ],
-    [
-      "AI",
-      179,
-      7
-    ],
-    [
-      "AU",
-      201,
-      7
-    ],
-    [
-      "AW",
-      150,
-      7
-    ],
-    [
-      "BF",
-      233,
-      7
-    ],
-    [
-      "BJ",
-      236,
-      7
-    ],
-    [
-      "BM",
-      177,
-      7
-    ],
-    [
-      "CF",
-      233,
-      7
-    ],
-    [
-      "CG",
-      234,
-      7
-    ],
-    [
-      "CI",
-      237,
-      7
-    ],
-    [
-      "CM",
-      233,
-      7
-    ],
-    [
-      "CW",
-      145,
-      7
-    ],
-    [
-      "GA",
-      237,
-      7
-    ],
-    [
-      "GN",
-      233,
-      7
-    ],
-    [
-      "GQ",
-      233,
-      7
-    ],
-    [
-      "GW",
-      233,
-      7
-    ],
-    [
-      "GY",
-      178,
-      7
-    ],
-    [
-      "KI",
-      181,
-      7
-    ],
-    [
-      "KM",
-      233,
-      7
-    ],
-    [
-      "LR",
-      188,
-      7
-    ],
-    [
-      "ML",
-      237,
-      7
-    ],
-    [
-      "MR",
-      233,
-      7
-    ],
-    [
-      "MS",
-      147,
-      7
-    ],
-    [
-      "NE",
-      237,
-      7
-    ],
-    [
-      "NO",
-      200,
-      7
-    ],
-    [
-      "NZ",
-      193,
-      7
-    ],
-    [
-      "SN",
-      237,
-      7
-    ],
-    [
-      "SR",
-      152,
-      7
-    ],
-    [
-      "TG",
-      233,
-      7
-    ],
-    [
-      "AS",
-      229,
-      6
-    ],
-    [
-      "AX",
-      175,
-      6
-    ],
-    [
-      "EM",
-      138,
-      6
-    ],
-    [
-      "GZ",
-      175,
-      6
-    ],
-    [
-      "JE",
-      176,
-      6
-    ],
-    [
-      "MV",
-      230,
-      6
-    ],
-    [
-      "NA",
-      187,
-      6
-    ],
-    [
-      "PG",
-      180,
-      6
-    ],
-    [
-      "TC",
-      146,
-      6
-    ],
-    [
-      "TD",
-      230,
-      6
-    ],
-    [
-      "AN",
-      174,
-      5
-    ],
-    [
-      "AQ",
-      174,
-      5
-    ],
-    [
-      "BV",
-      174,
-      5
-    ],
-    [
-      "CC",
-      174,
-      5
-    ],
-    [
-      "CK",
-      143,
-      5
-    ],
-    [
-      "CX",
-      174,
-      5
-    ],
-    [
-      "ER",
-      115,
-      5
-    ],
-    [
-      "FJ",
-      147,
-      5
-    ],
-    [
-      "FM",
-      114,
-      5
-    ],
-    [
-      "FO",
-      228,
-      5
-    ],
-    [
-      "GC",
-      78,
-      5
-    ],
-    [
-      "GF",
-      174,
-      5
-    ],
-    [
-      "GI",
-      177,
-      5
-    ],
-    [
-      "GP",
-      174,
-      5
-    ],
-    [
-      "GU",
-      174,
-      5
-    ],
-    [
-      "HM",
-      174,
-      5
-    ],
-    [
-      "IO",
-      174,
-      5
-    ],
-    [
-      "KY",
-      174,
-      5
-    ],
-    [
-      "MM",
-      179,
-      5
-    ],
-    [
-      "NR",
-      179,
-      5
-    ],
-    [
-      "SX",
-      141,
-      5
-    ],
-    [
-      "TA",
-      171,
-      5
-    ],
-    [
-      "TF",
-      174,
-      5
-    ],
-    [
-      "TV",
-      178,
-      5
-    ],
-    [
-      "VA",
-      115,
-      5
-    ],
-    [
-      "BQ",
-      140,
-      4
-    ],
-    [
-      "CT",
-      136,
-      4
-    ],
-    [
-      "EA",
-      99,
-      4
-    ],
-    [
-      "EH",
-      227,
-      4
-    ],
-    [
-      "FK",
-      173,
-      4
-    ],
-    [
-      "GG",
-      174,
-      4
-    ],
-    [
-      "GL",
-      228,
-      4
-    ],
-    [
-      "GS",
-      173,
-      4
-    ],
-    [
-      "IM",
-      173,
-      4
-    ],
-    [
-      "MH",
-      113,
-      4
-    ],
-    [
-      "MP",
-      173,
-      4
-    ],
-    [
-      "MQ",
-      173,
-      4
-    ],
-    [
-      "NC",
-      173,
-      4
-    ],
-    [
-      "NF",
-      173,
-      4
-    ],
-    [
-      "NU",
-      174,
-      4
-    ],
-    [
-      "PF",
-      173,
-      4
-    ],
-    [
-      "PM",
-      173,
-      4
-    ],
-    [
-      "PN",
-      173,
-      4
-    ],
-    [
-      "PR",
-      173,
-      4
-    ],
-    [
-      "PW",
-      116,
-      4
-    ],
-    [
-      "RE",
-      173,
-      4
-    ],
-    [
-      "SB",
-      177,
-      4
-    ],
-    [
-      "SH",
-      174,
-      4
-    ],
-    [
-      "SJ",
-      173,
-      4
-    ],
-    [
-      "SO",
-      113,
-      4
-    ],
-    [
-      "SS",
-      112,
-      4
-    ],
-    [
-      "TK",
-      174,
-      4
-    ],
-    [
-      "VG",
-      144,
-      4
-    ],
-    [
-      "VI",
-      173,
-      4
-    ],
-    [
-      "WE",
-      169,
-      4
-    ],
-    [
-      "YT",
-      173,
-      4
-    ],
-    [
-      "DD",
-      167,
-      3
-    ],
-    [
-      "PS",
-      125,
-      3
-    ],
-    [
-      "TL",
-      99,
-      3
-    ],
-    [
-      "TY",
-      68,
-      3
-    ],
-    [
-      "VU",
-      176,
-      3
-    ],
-    [
-      "WF",
-      172,
-      3
-    ],
-    [
-      "XT",
-      68,
-      3
-    ],
-    [
-      "BX",
-      128,
-      2
-    ],
-    [
-      "UM",
-      151,
-      2
-    ],
-    [
-      "EU",
-      89,
-      1
-    ],
-    [
-      "UP",
-      7,
-      1
-    ],
-    [
-      "XZ",
-      3,
-      1
-    ]
+    ["US", 450, 17],
+    ["CL", 258, 16],
+    ["AL", 271, 15],
+    ["CN", 289, 15],
+    ["DE", 272, 15],
+    ["KR", 276, 15],
+    ["TW", 270, 15],
+    ["BY", 256, 14],
+    ["GE", 260, 14],
+    ["KG", 260, 14],
+    ["LA", 249, 14],
+    ["RO", 268, 14],
+    ["TR", 264, 14],
+    ["UY", 244, 14],
+    ["AZ", 257, 13],
+    ["CO", 249, 13],
+    ["DK", 279, 13],
+    ["DO", 246, 13],
+    ["KZ", 204, 13],
+    ["MD", 265, 13],
+    ["OA", 222, 13],
+    ["PH", 252, 13],
+    ["PL", 264, 13],
+    ["RU", 261, 13],
+    ["SY", 254, 13],
+    ["TZ", 244, 13],
+    ["UA", 260, 13],
+    ["AM", 264, 12],
+    ["AR", 243, 12],
+    ["BG", 277, 12],
+    ["BN", 202, 12],
+    ["BO", 241, 12],
+    ["CR", 246, 12],
+    ["DM", 244, 12],
+    ["EE", 267, 12],
+    ["EG", 252, 12],
+    ["ES", 261, 12],
+    ["FR", 261, 12],
+    ["HR", 273, 12],
+    ["LT", 202, 12],
+    ["MN", 252, 12],
+    ["MY", 250, 12],
+    ["MZ", 246, 12],
+    ["NI", 245, 12],
+    ["OM", 252, 12],
+    ["PA", 246, 12],
+    ["SV", 239, 12],
+    ["YE", 241, 12],
+    ["AE", 250, 11],
+    ["AP", 230, 11],
+    ["AT", 261, 11],
+    ["BD", 183, 11],
+    ["BI", 240, 11],
+    ["CA", 220, 11],
+    ["CU", 249, 11],
+    ["EC", 243, 11],
+    ["FI", 270, 11],
+    ["GR", 254, 11],
+    ["GT", 242, 11],
+    ["IE", 199, 11],
+    ["JP", 280, 11],
+    ["KH", 257, 11],
+    ["KN", 211, 11],
+    ["KP", 251, 11],
+    ["LU", 201, 11],
+    ["LV", 202, 11],
+    ["ME", 199, 11],
+    ["MT", 190, 11],
+    ["PY", 239, 11],
+    ["SG", 216, 11],
+    ["SK", 256, 11],
+    ["UZ", 251, 11],
+    ["VC", 239, 11],
+    ["VE", 241, 11],
+    ["VN", 256, 11],
+    ["ZN", 236, 11],
+    ["BH", 188, 10],
+    ["BR", 257, 10],
+    ["BW", 249, 10],
+    ["CH", 207, 10],
+    ["CV", 246, 10],
+    ["DJ", 185, 10],
+    ["HK", 188, 10],
+    ["HN", 240, 10],
+    ["HU", 261, 10],
+    ["IN", 198, 10],
+    ["IT", 259, 10],
+    ["KW", 242, 10],
+    ["LS", 244, 10],
+    ["MX", 253, 10],
+    ["PE", 241, 10],
+    ["ST", 246, 10],
+    ["TH", 249, 10],
+    ["TJ", 197, 10],
+    ["TM", 197, 10],
+    ["TT", 243, 10],
+    ["UG", 243, 10],
+    ["ZA", 185, 10],
+    ["AD", 153, 9],
+    ["AO", 240, 9],
+    ["BA", 196, 9],
+    ["BE", 204, 9],
+    ["BT", 189, 9],
+    ["BZ", 247, 9],
+    ["CY", 197, 9],
+    ["DZ", 189, 9],
+    ["ET", 238, 9],
+    ["GH", 246, 9],
+    ["GM", 243, 9],
+    ["ID", 190, 9],
+    ["IL", 198, 9],
+    ["IS", 205, 9],
+    ["JO", 186, 9],
+    ["KE", 240, 9],
+    ["LB", 183, 9],
+    ["LY", 184, 9],
+    ["MA", 200, 9],
+    ["MO", 237, 9],
+    ["NP", 182, 9],
+    ["PT", 256, 9],
+    ["SA", 190, 9],
+    ["SC", 236, 9],
+    ["SM", 252, 9],
+    ["TN", 196, 9],
+    ["TO", 236, 9],
+    ["WO", 312, 9],
+    ["WS", 244, 9],
+    ["ZW", 187, 9],
+    ["AG", 243, 8],
+    ["BB", 182, 8],
+    ["BS", 181, 8],
+    ["CD", 180, 8],
+    ["CZ", 258, 8],
+    ["EP", 224, 8],
+    ["GB", 208, 8],
+    ["GD", 153, 8],
+    ["HT", 180, 8],
+    ["IQ", 234, 8],
+    ["IR", 189, 8],
+    ["JM", 188, 8],
+    ["KS", 180, 8],
+    ["LC", 183, 8],
+    ["LI", 194, 8],
+    ["LK", 183, 8],
+    ["MC", 194, 8],
+    ["MG", 188, 8],
+    ["MK", 202, 8],
+    ["MU", 237, 8],
+    ["MW", 187, 8],
+    ["NG", 182, 8],
+    ["NL", 203, 8],
+    ["PK", 186, 8],
+    ["QA", 156, 8],
+    ["RS", 208, 8],
+    ["RW", 245, 8],
+    ["SD", 186, 8],
+    ["SE", 200, 8],
+    ["SI", 200, 8],
+    ["SL", 244, 8],
+    ["SZ", 185, 8],
+    ["ZM", 186, 8],
+    ["AF", 123, 7],
+    ["AI", 179, 7],
+    ["AU", 201, 7],
+    ["AW", 150, 7],
+    ["BF", 233, 7],
+    ["BJ", 236, 7],
+    ["BM", 177, 7],
+    ["CF", 233, 7],
+    ["CG", 234, 7],
+    ["CI", 237, 7],
+    ["CM", 233, 7],
+    ["CW", 145, 7],
+    ["GA", 237, 7],
+    ["GN", 233, 7],
+    ["GQ", 233, 7],
+    ["GW", 233, 7],
+    ["GY", 178, 7],
+    ["KI", 181, 7],
+    ["KM", 233, 7],
+    ["LR", 188, 7],
+    ["ML", 237, 7],
+    ["MR", 233, 7],
+    ["MS", 147, 7],
+    ["NE", 237, 7],
+    ["NO", 200, 7],
+    ["NZ", 193, 7],
+    ["SN", 237, 7],
+    ["SR", 152, 7],
+    ["TG", 233, 7],
+    ["AS", 229, 6],
+    ["AX", 175, 6],
+    ["EM", 138, 6],
+    ["GZ", 175, 6],
+    ["JE", 176, 6],
+    ["MV", 230, 6],
+    ["NA", 187, 6],
+    ["PG", 180, 6],
+    ["TC", 146, 6],
+    ["TD", 230, 6],
+    ["AN", 174, 5],
+    ["AQ", 174, 5],
+    ["BV", 174, 5],
+    ["CC", 174, 5],
+    ["CK", 143, 5],
+    ["CX", 174, 5],
+    ["ER", 115, 5],
+    ["FJ", 147, 5],
+    ["FM", 114, 5],
+    ["FO", 228, 5],
+    ["GC", 78, 5],
+    ["GF", 174, 5],
+    ["GI", 177, 5],
+    ["GP", 174, 5],
+    ["GU", 174, 5],
+    ["HM", 174, 5],
+    ["IO", 174, 5],
+    ["KY", 174, 5],
+    ["MM", 179, 5],
+    ["NR", 179, 5],
+    ["SX", 141, 5],
+    ["TA", 171, 5],
+    ["TF", 174, 5],
+    ["TV", 178, 5],
+    ["VA", 115, 5],
+    ["BQ", 140, 4],
+    ["CT", 136, 4],
+    ["EA", 99, 4],
+    ["EH", 227, 4],
+    ["FK", 173, 4],
+    ["GG", 174, 4],
+    ["GL", 228, 4],
+    ["GS", 173, 4],
+    ["IM", 173, 4],
+    ["MH", 113, 4],
+    ["MP", 173, 4],
+    ["MQ", 173, 4],
+    ["NC", 173, 4],
+    ["NF", 173, 4],
+    ["NU", 174, 4],
+    ["PF", 173, 4],
+    ["PM", 173, 4],
+    ["PN", 173, 4],
+    ["PR", 173, 4],
+    ["PW", 116, 4],
+    ["RE", 173, 4],
+    ["SB", 177, 4],
+    ["SH", 174, 4],
+    ["SJ", 173, 4],
+    ["SO", 113, 4],
+    ["SS", 112, 4],
+    ["TK", 174, 4],
+    ["VG", 144, 4],
+    ["VI", 173, 4],
+    ["WE", 169, 4],
+    ["YT", 173, 4],
+    ["DD", 167, 3],
+    ["PS", 125, 3],
+    ["TL", 99, 3],
+    ["TY", 68, 3],
+    ["VU", 176, 3],
+    ["WF", 172, 3],
+    ["XT", 68, 3],
+    ["BX", 128, 2],
+    ["UM", 151, 2],
+    ["EU", 89, 1],
+    ["UP", 7, 1],
+    ["XZ", 3, 1]
   ],
-  "officesBelowAutomaticColumns": [
-    "office",
-    "automaticInScope",
-    "automaticNotConverted"
-  ],
+  "officesBelowAutomaticColumns": ["office", "automaticInScope", "automaticNotConverted"],
   "notConvertedReasons": {
     "Action type test EqualTo": 1,
     "OR across fields or operators (G13)": 59,
@@ -6714,7 +5555,7 @@
     "kind T-DONE-ACTION is not migrated as a rule": 1,
     "kind T-DONE-CLOSE is not migrated as a rule": 6,
     "kind T-DONE-TASK is not migrated as a rule": 12,
-    "no IP filing-type code for its legacy subtypes": 259,
+    "no IP filing-type code for its legacy subtypes": 257,
     "no ST.3 office among its jurisdictions": 5,
     "no due date offset": 2,
     "no trigger": 39,
@@ -6733,854 +5574,178 @@
     "text match on the Action type matches 9 Action names (1 to 5 are enumerated)": 1,
     "tier dated from an unsupported base": 3,
     "tier has conditions beyond its Task chain": 2,
-    "untranslated condition": 37
+    "untranslated condition": 39
   },
   "notConverted": [
-    [
-      7,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      35,
-      "IP-TASK",
-      "untranslated condition: IPRight.Expedited Examination Program"
-    ],
-    [
-      50,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      51,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      94,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      112,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      113,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      114,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      115,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      116,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      131,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: from provisional"
-    ],
-    [
-      135,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      137,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      151,
-      "T-DONE-ACTION",
-      "kind T-DONE-ACTION is not migrated as a rule"
-    ],
-    [
-      153,
-      "ACT-TASK",
-      "test against today's date (G5): IPRight.Priority Else Filing Date"
-    ],
-    [
-      158,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      161,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      169,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      170,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      183,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      192,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      197,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      198,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      244,
-      "ACT-TASK",
-      "text match on the Action type matches 6 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      318,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      332,
-      "ACT-ACTION",
-      "kind ACT-ACTION is not migrated as a rule"
-    ],
-    [
-      398,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      403,
-      "ACT-TASK",
-      "test against today's date (G5): IPRight.Priority Else Filing Date"
-    ],
-    [
-      488,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: inter parties reexamination"
-    ],
-    [
-      489,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      490,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      524,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      532,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      550,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      569,
-      "DOC-TASK",
-      "dated from an unsupported base: Document.Document Date"
-    ],
-    [
-      594,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      598,
-      "T-EXT",
-      "tier has conditions beyond its Task chain"
-    ],
-    [
-      599,
-      "T-EXT",
-      "tier has conditions beyond its Task chain"
-    ],
-    [
-      600,
-      "T-EXT",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      613,
-      "ACT-TASK",
-      "test against today's date (G5): IPRight.Priority Else Filing Date"
-    ],
-    [
-      643,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      645,
-      "CLOSE",
-      "closing rule sets no closing status or has no trigger"
-    ],
-    [
-      648,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      658,
-      "DOC-TASK",
-      "dated from an unsupported base: Document.Document Date"
-    ],
-    [
-      707,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      749,
-      "T-MISS",
-      "tier dated from an unsupported base: Action.Base Date"
-    ],
-    [
-      750,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      751,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      758,
-      "DOC-TASK",
-      "dated from an unsupported base: Document.Document Date"
-    ],
-    [
-      768,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      803,
-      "DOC-TASK",
-      "dated from an unsupported base: Document.Document Date"
-    ],
-    [
-      814,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      817,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      823,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      844,
-      "IP-DERIVE",
-      "field derivation tests a Task or a document"
-    ],
-    [
-      847,
-      "ACT-ACTION",
-      "kind ACT-ACTION is not migrated as a rule"
-    ],
-    [
-      868,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      877,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      879,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      880,
-      "CLOSE",
-      "closing rule has conditions beyond its trigger"
-    ],
-    [
-      895,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      896,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      902,
-      "DOC-ACTION",
-      "document test NotEqualTo"
-    ],
-    [
-      911,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      915,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      920,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      921,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      927,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      947,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|euipo"
-    ],
-    [
-      951,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|eaeu"
-    ],
-    [
-      952,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      957,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|eaeu"
-    ],
-    [
-      962,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      976,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|eaeu"
-    ],
-    [
-      979,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|eaeu"
-    ],
-    [
-      986,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      989,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1000,
-      "IP-CYCLE1",
-      "cycle first period not triggered by an asset date"
-    ],
-    [
-      1008,
-      "IP-CYCLE1",
-      "recurrence condition: procedure test with no filing-type code: european community trademark"
-    ],
-    [
-      1013,
-      "IP-CYCLE1",
-      "recurrence tests differ from the first period's (G8)"
-    ],
-    [
-      1026,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1035,
-      "IP-CYCLE1",
-      "cycle first period not triggered by an asset date"
-    ],
-    [
-      1057,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1061,
-      "IP-CYCLE1",
-      "cycle first period not triggered by an asset date"
-    ],
-    [
-      1063,
-      "IP-CYCLE1",
-      "cycle first period not triggered by an asset date"
-    ],
-    [
-      1073,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      1125,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|eaeu"
-    ],
-    [
-      1136,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1138,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1146,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1156,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1163,
-      "IP-CYCLE1",
-      "cycle first period not triggered by an asset date"
-    ],
-    [
-      1179,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1181,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1184,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1206,
-      "IP-CYCLE1",
-      "condition format not an AND of OR groups over its conditions"
-    ],
-    [
-      1222,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1226,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: oapi|national"
-    ],
-    [
-      1231,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1239,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1342,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      1343,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      1365,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1366,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1367,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1368,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1371,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1372,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1377,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1380,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1428,
-      "IP-CYCLE1",
-      "recurrence condition: procedure test with no filing-type code: european community trademark"
-    ],
-    [
-      1429,
-      "IP-CYCLE1",
-      "recurrence condition: procedure test with no filing-type code: european community trademark"
-    ],
-    [
-      1431,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1432,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1439,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1449,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1452,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1472,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1481,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1491,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|provisional / PATENT|DESIGN"
-    ],
-    [
-      1494,
-      "ACT-TASK",
-      "text match on the Action type matches 9 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      1496,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1503,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.Renewal Year"
-    ],
-    [
-      1511,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1514,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1516,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1517,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1538,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1559,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1560,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1561,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1562,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1568,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      1569,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1571,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      1586,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1587,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1588,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1589,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1590,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1591,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1592,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1593,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1594,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1595,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1598,
-      "IP-CYCLE1",
-      "recurrence tests differ from the first period's (G8)"
-    ],
-    [
-      1599,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1600,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1601,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1620,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / DESIGN"
-    ],
-    [
-      1653,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"
-    ],
-    [
-      1655,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1656,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1660,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1661,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1662,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1663,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1664,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1665,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1668,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1669,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1675,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1681,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1686,
-      "IP-CYCLE1",
-      "no ST.3 office among its jurisdictions"
-    ],
-    [
-      1688,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1690,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      1691,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1694,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1695,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
+    [7, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [35, "IP-TASK", "untranslated condition: IPRight.Expedited Examination Program"],
+    [50, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [51, "IP-TASK", "OR across fields or operators (G13)"],
+    [94, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [112, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [113, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [114, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [115, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [116, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [131, "IP-TASK", "relationship to parent with no filing-type code: from provisional"],
+    [135, "CLOSE", "closes no drafted block in its offices"],
+    [137, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [151, "T-DONE-ACTION", "kind T-DONE-ACTION is not migrated as a rule"],
+    [153, "ACT-TASK", "test against today's date (G5): IPRight.Priority Else Filing Date"],
+    [158, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [161, "IP-TASK", "OR across fields or operators (G13)"],
+    [169, "IP-TASK", "provisional flag outside the US"],
+    [170, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [183, "IP-TASK", "OR across fields or operators (G13)"],
+    [192, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [197, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [198, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [244, "ACT-TASK", "text match on the Action type matches 6 Action names (1 to 5 are enumerated)"],
+    [318, "CLOSE", "closes no drafted block in its offices"],
+    [332, "ACT-ACTION", "kind ACT-ACTION is not migrated as a rule"],
+    [398, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [403, "ACT-TASK", "test against today's date (G5): IPRight.Priority Else Filing Date"],
+    [488, "IP-TASK", "relationship to parent with no filing-type code: inter parties reexamination"],
+    [489, "CLOSE", "closes no drafted block in its offices"],
+    [490, "CLOSE", "closes no drafted block in its offices"],
+    [524, "CLOSE", "closes no drafted block in its offices"],
+    [532, "CLOSE", "closes no drafted block in its offices"],
+    [550, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [569, "DOC-TASK", "dated from an unsupported base: Document.Document Date"],
+    [594, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [598, "T-EXT", "tier has conditions beyond its Task chain"],
+    [599, "T-EXT", "tier has conditions beyond its Task chain"],
+    [600, "T-EXT", "its Task label is created by no drafted block in its offices"],
+    [613, "ACT-TASK", "test against today's date (G5): IPRight.Priority Else Filing Date"],
+    [643, "CLOSE", "closes no drafted block in its offices"],
+    [645, "CLOSE", "closing rule sets no closing status or has no trigger"],
+    [648, "CLOSE", "closes no drafted block in its offices"],
+    [658, "DOC-TASK", "dated from an unsupported base: Document.Document Date"],
+    [707, "CLOSE", "closes no drafted block in its offices"],
+    [749, "T-MISS", "tier dated from an unsupported base: Action.Base Date"],
+    [750, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [751, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [758, "DOC-TASK", "dated from an unsupported base: Document.Document Date"],
+    [768, "CLOSE", "closes no drafted block in its offices"],
+    [803, "DOC-TASK", "dated from an unsupported base: Document.Document Date"],
+    [814, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [817, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [823, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [844, "IP-DERIVE", "field derivation tests a Task or a document"],
+    [847, "ACT-ACTION", "kind ACT-ACTION is not migrated as a rule"],
+    [868, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [877, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [879, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [880, "CLOSE", "closing rule has conditions beyond its trigger"],
+    [895, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [896, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [902, "DOC-ACTION", "document test NotEqualTo"],
+    [911, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [915, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [920, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [921, "ACT-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [927, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [947, "IP-CYCLE1", "procedure test with no filing-type code: national|euipo"],
+    [951, "IP-CYCLE1", "procedure test with no filing-type code: national|eaeu"],
+    [952, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [957, "IP-CYCLE1", "procedure test with no filing-type code: national|eaeu"],
+    [962, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [976, "IP-CYCLE1", "procedure test with no filing-type code: national|eaeu"],
+    [979, "IP-CYCLE1", "procedure test with no filing-type code: national|eaeu"],
+    [986, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [989, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [1000, "IP-CYCLE1", "cycle first period not triggered by an asset date"],
+    [1008, "IP-CYCLE1", "recurrence condition: procedure test with no filing-type code: european community trademark"],
+    [1013, "IP-CYCLE1", "recurrence tests differ from the first period's (G8)"],
+    [1026, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1035, "IP-CYCLE1", "cycle first period not triggered by an asset date"],
+    [1057, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1061, "IP-CYCLE1", "cycle first period not triggered by an asset date"],
+    [1063, "IP-CYCLE1", "cycle first period not triggered by an asset date"],
+    [1073, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [1125, "IP-CYCLE1", "procedure test with no filing-type code: national|eaeu"],
+    [1136, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1138, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1146, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [1156, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1163, "IP-CYCLE1", "cycle first period not triggered by an asset date"],
+    [1179, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [1181, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [1184, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1206, "IP-CYCLE1", "condition format not an AND of OR groups over its conditions"],
+    [1222, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1226, "IP-CYCLE1", "procedure test with no filing-type code: oapi|national"],
+    [1231, "T-RECUR", "recurrence with no drafted first period"],
+    [1239, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1342, "IP-TASK", "provisional flag outside the US"],
+    [1343, "IP-TASK", "provisional flag outside the US"],
+    [1365, "T-RECUR", "recurrence with no drafted first period"],
+    [1366, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1367, "T-RECUR", "recurrence with no drafted first period"],
+    [1368, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1371, "T-RECUR", "recurrence with no drafted first period"],
+    [1372, "T-RECUR", "recurrence with no drafted first period"],
+    [1377, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1380, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1428, "IP-CYCLE1", "recurrence condition: procedure test with no filing-type code: european community trademark"],
+    [1429, "IP-CYCLE1", "recurrence condition: procedure test with no filing-type code: european community trademark"],
+    [1431, "T-RECUR", "recurrence with no drafted first period"],
+    [1432, "T-RECUR", "recurrence with no drafted first period"],
+    [1439, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1449, "T-RECUR", "recurrence with no drafted first period"],
+    [1452, "T-RECUR", "recurrence with no drafted first period"],
+    [1472, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1481, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [1491, "ACT-TASK", "no IP filing-type code for its legacy subtypes: priority|provisional / PATENT|DESIGN"],
+    [1494, "ACT-TASK", "text match on the Action type matches 9 Action names (1 to 5 are enumerated)"],
+    [1496, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1503, "IP-CYCLE1", "untranslated condition: IPRight.Renewal Year"],
+    [1511, "T-RECUR", "recurrence with no drafted first period"],
+    [1514, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1516, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1517, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1538, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1559, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1560, "T-RECUR", "recurrence with no drafted first period"],
+    [1561, "T-RECUR", "recurrence with no drafted first period"],
+    [1562, "T-RECUR", "recurrence with no drafted first period"],
+    [1568, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [1569, "T-RECUR", "recurrence with no drafted first period"],
+    [1571, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [1586, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1587, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1588, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1589, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1590, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1591, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1592, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1593, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1594, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1595, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1598, "IP-CYCLE1", "recurrence tests differ from the first period's (G8)"],
+    [1599, "T-RECUR", "recurrence with no drafted first period"],
+    [1600, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1601, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1620, "ACT-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / DESIGN"],
+    [1653, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / TRADEMARK"],
+    [1655, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1656, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1660, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1661, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1662, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1663, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1664, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1665, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1668, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1669, "T-RECUR", "recurrence with no drafted first period"],
+    [1675, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1681, "T-RECUR", "recurrence with no drafted first period"],
+    [1686, "IP-CYCLE1", "no ST.3 office among its jurisdictions"],
+    [1688, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1690, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [1691, "T-RECUR", "recurrence with no drafted first period"],
+    [1694, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1695, "T-RECUR", "recurrence with no drafted first period"],
     [
       1705,
       "IP-TASK",
@@ -7591,826 +5756,174 @@
       "IP-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|priority / DESIGN"
     ],
-    [
-      1739,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1741,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      1743,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1755,
-      "IP-CYCLE1",
-      "no ST.3 office among its jurisdictions"
-    ],
-    [
-      1756,
-      "T-RECUR",
-      "no ST.3 office among its jurisdictions"
-    ],
-    [
-      1757,
-      "IP-CYCLE1",
-      "no ST.3 office among its jurisdictions"
-    ],
-    [
-      1758,
-      "T-RECUR",
-      "no ST.3 office among its jurisdictions"
-    ],
-    [
-      1762,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      1800,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      1801,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      1802,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      1804,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      1806,
-      "ACT-TASK",
-      "text match on the Action type matches 34 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      1816,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1817,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      1831,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      1843,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1844,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1845,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1846,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1847,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1848,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1849,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1850,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1851,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1852,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1853,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1854,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1855,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      1856,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      1857,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      1861,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      1870,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      1871,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      1878,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      1889,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: confirmation of a foreign registration"
-    ],
-    [
-      1893,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      1894,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      1896,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1897,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1898,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1899,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1901,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1902,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1904,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1905,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1916,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      1917,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      1924,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2013,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2035,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2041,
-      "IP-CYCLE1",
-      "recurrence tests differ from the first period's (G8)"
-    ],
-    [
-      2046,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2050,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2056,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2070,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
+    [1739, "T-RECUR", "recurrence with no drafted first period"],
+    [1741, "IP-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [1743, "T-RECUR", "recurrence with no drafted first period"],
+    [1755, "IP-CYCLE1", "no ST.3 office among its jurisdictions"],
+    [1756, "T-RECUR", "no ST.3 office among its jurisdictions"],
+    [1757, "IP-CYCLE1", "no ST.3 office among its jurisdictions"],
+    [1758, "T-RECUR", "no ST.3 office among its jurisdictions"],
+    [1762, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [1800, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [1801, "IP-TASK", "provisional flag outside the US"],
+    [1802, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [1804, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [1806, "ACT-TASK", "text match on the Action type matches 34 Action names (1 to 5 are enumerated)"],
+    [1816, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1817, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [1831, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [1843, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1844, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1845, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1846, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1847, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1848, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1849, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1850, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1851, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1852, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1853, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1854, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1855, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [1856, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [1857, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [1861, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [1870, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [1871, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [1878, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [1889, "IP-TASK", "relationship to parent with no filing-type code: confirmation of a foreign registration"],
+    [1893, "IP-TASK", "provisional flag outside the US"],
+    [1894, "IP-TASK", "provisional flag outside the US"],
+    [1896, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1897, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1898, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1899, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1901, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1902, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1904, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1905, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1916, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [1917, "T-RECUR", "recurrence with no drafted first period"],
+    [1924, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2013, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2035, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2041, "IP-CYCLE1", "recurrence tests differ from the first period's (G8)"],
+    [2046, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2050, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2056, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2070, "CLOSE", "closes no drafted block in its offices"],
     [
       2079,
       "IP-TASK",
       "procedure test with no filing-type code: base extension (extension of marks)|common law|cautionary notice|national|eaeu"
     ],
-    [
-      2108,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2118,
-      "ACT-ACTION",
-      "kind ACT-ACTION is not migrated as a rule"
-    ],
-    [
-      2122,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2143,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2153,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2173,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2175,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2177,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2178,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2179,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: industrial design"
-    ],
-    [
-      2199,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2200,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2201,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2202,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2203,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2204,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2205,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2206,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2231,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2277,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2296,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      2307,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2308,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / DESIGN"
-    ],
-    [
-      2318,
-      "IP-TASK",
-      "procedure test with no filing-type code: gcc"
-    ],
-    [
-      2319,
-      "IP-TASK",
-      "procedure test with no filing-type code: gcc"
-    ],
-    [
-      2320,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: gcc"
-    ],
-    [
-      2322,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      2331,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2334,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2335,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2337,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2339,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"
-    ],
-    [
-      2341,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2342,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2344,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2345,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.Maximum Term"
-    ],
-    [
-      2350,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      2351,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2352,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2354,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2355,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2358,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2359,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2360,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2361,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2372,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2377,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2386,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      2395,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2420,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      2421,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      2437,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2443,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      2444,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      2445,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2450,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2457,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2459,
-      "ACT-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2461,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      2462,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2467,
-      "ACT-TASK",
-      "text match on the Action type matches 0 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      2471,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2473,
-      "T-EXT",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      2474,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2479,
-      "IP-TASK",
-      "relationship to parent tested against null (no parent): no fact yet (G11)"
-    ],
-    [
-      2488,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2515,
-      "IP-TASK",
-      "provisional flag outside the US"
-    ],
-    [
-      2516,
-      "CLOSE",
-      "closing rule has conditions beyond its trigger"
-    ],
-    [
-      2517,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      2518,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2519,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2523,
-      "CLOSE",
-      "closes no drafted block in its offices"
-    ],
-    [
-      2524,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2526,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2530,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2533,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      2537,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      2544,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2548,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2552,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2562,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2565,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2566,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2567,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2568,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      2569,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      2573,
-      "IP-TASK",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2587,
-      "ACT-TASK",
-      "text match on the Action type matches 0 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      2593,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: european community trademark"
-    ],
-    [
-      2594,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      2609,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2635,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2636,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2637,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2638,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2639,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2640,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2641,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2642,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2643,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      2660,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2661,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / UTILITY_MODEL"
-    ],
-    [
-      2663,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Publication Date"
-    ],
-    [
-      2664,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Publication Date"
-    ],
-    [
-      2665,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Publication Date"
-    ],
-    [
-      2681,
-      "IP-DERIVE",
-      "provisional flag outside the US"
-    ],
-    [
-      2682,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"
-    ],
+    [2108, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2118, "ACT-ACTION", "kind ACT-ACTION is not migrated as a rule"],
+    [2122, "ACT-TASK", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2143, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2153, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2173, "IP-CYCLE1", "relationship to parent with no filing-type code: claims priority"],
+    [2175, "IP-CYCLE1", "relationship to parent with no filing-type code: claims priority"],
+    [2177, "IP-CYCLE1", "relationship to parent with no filing-type code: claims priority"],
+    [2178, "IP-CYCLE1", "relationship to parent with no filing-type code: claims priority"],
+    [2179, "IP-CYCLE1", "relationship to parent with no filing-type code: industrial design"],
+    [2199, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2200, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2201, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2202, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2203, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2204, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2205, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2206, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2231, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2277, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2296, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [2307, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2308, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / DESIGN"],
+    [2318, "IP-TASK", "procedure test with no filing-type code: gcc"],
+    [2319, "IP-TASK", "procedure test with no filing-type code: gcc"],
+    [2320, "IP-CYCLE1", "procedure test with no filing-type code: gcc"],
+    [2322, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [2331, "IP-CYCLE1", "untranslated condition: IPRight.Regulatory Approval Date"],
+    [2334, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2335, "IP-CYCLE1", "untranslated condition: IPRight.Regulatory Approval Date"],
+    [2337, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2339, "ACT-TASK", "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"],
+    [2341, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2342, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2344, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2345, "IP-CYCLE1", "untranslated condition: IPRight.Maximum Term"],
+    [2350, "IP-TASK", "provisional flag outside the US"],
+    [2351, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2352, "ACT-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2354, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2355, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2358, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2359, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2360, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2361, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2372, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2377, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2386, "T-RECUR", "recurrence with no drafted first period"],
+    [2395, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2420, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [2421, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [2437, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2443, "IP-TASK", "provisional flag outside the US"],
+    [2444, "IP-TASK", "provisional flag outside the US"],
+    [2445, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2450, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2457, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2459, "ACT-TASK", "OR across fields or operators (G13)"],
+    [2461, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [2462, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2467, "ACT-TASK", "text match on the Action type matches 0 Action names (1 to 5 are enumerated)"],
+    [2471, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2473, "T-EXT", "its Task label is created by no drafted block in its offices"],
+    [2474, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2479, "IP-TASK", "relationship to parent tested against null (no parent): no fact yet (G11)"],
+    [2488, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2515, "IP-TASK", "provisional flag outside the US"],
+    [2516, "CLOSE", "closing rule has conditions beyond its trigger"],
+    [2517, "CLOSE", "closes no drafted block in its offices"],
+    [2518, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2519, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2523, "CLOSE", "closes no drafted block in its offices"],
+    [2524, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2526, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2530, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2533, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [2537, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [2544, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2548, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2552, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2562, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2565, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2566, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2567, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2568, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [2569, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [2573, "IP-TASK", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2587, "ACT-TASK", "text match on the Action type matches 0 Action names (1 to 5 are enumerated)"],
+    [2593, "IP-CYCLE1", "procedure test with no filing-type code: european community trademark"],
+    [2594, "T-RECUR", "recurrence with no drafted first period"],
+    [2609, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2635, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2636, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2637, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2638, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2639, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2640, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2641, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2642, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2643, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [2660, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2661, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / UTILITY_MODEL"],
+    [2663, "IP-DERIVE", "derives a field with no asset fact: IPRight.Publication Date"],
+    [2664, "IP-DERIVE", "derives a field with no asset fact: IPRight.Publication Date"],
+    [2665, "IP-DERIVE", "derives a field with no asset fact: IPRight.Publication Date"],
+    [2681, "IP-DERIVE", "provisional flag outside the US"],
+    [2682, "ACT-TASK", "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"],
     [
       2683,
       "IP-DERIVE",
@@ -8436,11 +5949,7 @@
       "IP-DERIVE",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2688,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
+    [2688, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
     [
       2689,
       "ACT-TASK",
@@ -8466,51 +5975,15 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2694,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      2695,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2696,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2697,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2699,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2700,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2701,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2702,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2704,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
+    [2694, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [2695, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2696, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2697, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2699, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2700, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2701, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2702, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2704, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
     [
       2705,
       "IP-TASK",
@@ -8571,11 +6044,7 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2720,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
+    [2720, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
     [
       2721,
       "IP-TASK",
@@ -8596,51 +6065,15 @@
       "IP-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2727,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2728,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2729,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2730,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2731,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2732,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2733,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2734,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
-    [
-      2735,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
+    [2727, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2728, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2729, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2730, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2731, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2732, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2733, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2734, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
+    [2735, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
     [
       2736,
       "ACT-TASK",
@@ -8666,11 +6099,7 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2741,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"
-    ],
+    [2741, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority / UTILITY_MODEL"],
     [
       2742,
       "IP-TASK",
@@ -8956,11 +6385,7 @@
       "IP-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2810,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"
-    ],
+    [2810, "ACT-TASK", "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"],
     [
       2811,
       "ACT-TASK",
@@ -9081,16 +6506,8 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2837,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"
-    ],
-    [
-      2838,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"
-    ],
+    [2837, "ACT-TASK", "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"],
+    [2838, "ACT-TASK", "no IP filing-type code for its legacy subtypes: original / UTILITY_MODEL"],
     [
       2839,
       "ACT-TASK",
@@ -9131,81 +6548,25 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      2870,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      2872,
-      "T-DONE-TASK",
-      "kind T-DONE-TASK is not migrated as a rule"
-    ],
-    [
-      2878,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      2899,
-      "CLOSE",
-      "closing rule has conditions beyond its trigger"
-    ],
-    [
-      2921,
-      "ACT-TASK",
-      "text match on the Action type matches 34 Action names (1 to 5 are enumerated)"
-    ],
-    [
-      2924,
-      "DOC-ACTION",
-      "document test NotEqualTo"
-    ],
-    [
-      2957,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      2959,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      2960,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      2961,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      2962,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      3004,
-      "EMPTY",
-      "kind EMPTY is not migrated as a rule"
-    ],
-    [
-      3038,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
+    [2870, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [2872, "T-DONE-TASK", "kind T-DONE-TASK is not migrated as a rule"],
+    [2878, "ACT-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [2899, "CLOSE", "closing rule has conditions beyond its trigger"],
+    [2921, "ACT-TASK", "text match on the Action type matches 34 Action names (1 to 5 are enumerated)"],
+    [2924, "DOC-ACTION", "document test NotEqualTo"],
+    [2957, "T-RECUR", "recurrence with no drafted first period"],
+    [2959, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [2960, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [2961, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [2962, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [3004, "EMPTY", "kind EMPTY is not migrated as a rule"],
+    [3038, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
     [
       3045,
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: continuation|continuation-in-part|divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      3046,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
+    [3046, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
     [
       3047,
       "ACT-TASK",
@@ -9221,606 +6582,130 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: continuation|continuation-in-part|divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      3053,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      3075,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      3076,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      3082,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3084,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3086,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3092,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3093,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3094,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: base extension (extension of marks)"
-    ],
-    [
-      3096,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3101,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3102,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3105,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3106,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: claims priority"
-    ],
-    [
-      3107,
-      "IP-TASK",
-      "test on the priority-else-filing date other than 'is set'"
-    ],
-    [
-      3111,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3112,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3122,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3123,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3124,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3125,
-      "IP-CYCLE1",
-      "no due date offset"
-    ],
-    [
-      3169,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3171,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      3172,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      3173,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      3174,
-      "T-DONE-CLOSE",
-      "kind T-DONE-CLOSE is not migrated as a rule"
-    ],
-    [
-      3176,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3180,
-      "T-EXT",
-      "tier dated from an unsupported base: IPRight.Publication Date"
-    ],
-    [
-      3181,
-      "T-EXT",
-      "tier dated from an unsupported base: IPRight.Publication Date"
-    ],
-    [
-      3201,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3202,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3203,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3204,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3205,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3207,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3208,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3209,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3210,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3211,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3212,
-      "MANUAL-ACTION",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3213,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3214,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3215,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3216,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3217,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3218,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3219,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3220,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3221,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3222,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3223,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3224,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3225,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3226,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3227,
-      "IP-CYCLE1",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3228,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3229,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3230,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3231,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3232,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3233,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3234,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3235,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3236,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3237,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3238,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3239,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3240,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3241,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3242,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3244,
-      "IP-CYCLE1",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3245,
-      "IP-CYCLE1",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3246,
-      "IP-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3247,
-      "T-DONE-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3248,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3249,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3250,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3251,
-      "IP-DERIVE",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3252,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3253,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3254,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3255,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3256,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3257,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3258,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3259,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3260,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3261,
-      "ACT-TASK",
-      "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"
-    ],
-    [
-      3302,
-      "ACT-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3319,
-      "IP-TASK",
-      "no due date offset"
-    ],
-    [
-      3324,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Allowance Date"
-    ],
-    [
-      3331,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Allowance Date"
-    ],
-    [
-      3335,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      3336,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: international design / DESIGN"
-    ],
-    [
-      3337,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3338,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3339,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3340,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3346,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      3347,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      3348,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      3350,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3351,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3361,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      3362,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3363,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3373,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
+    [3053, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [3075, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [3076, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [3082, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3084, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3086, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3092, "T-RECUR", "recurrence with no drafted first period"],
+    [3093, "T-RECUR", "recurrence with no drafted first period"],
+    [3094, "IP-CYCLE1", "procedure test with no filing-type code: base extension (extension of marks)"],
+    [3096, "T-RECUR", "recurrence with no drafted first period"],
+    [3101, "T-RECUR", "recurrence with no drafted first period"],
+    [3102, "T-RECUR", "recurrence with no drafted first period"],
+    [3105, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3106, "IP-TASK", "relationship to parent with no filing-type code: claims priority"],
+    [3107, "IP-TASK", "test on the priority-else-filing date other than 'is set'"],
+    [3111, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3112, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3122, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3123, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3124, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3125, "IP-CYCLE1", "no due date offset"],
+    [3169, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3171, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [3172, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [3173, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [3174, "T-DONE-CLOSE", "kind T-DONE-CLOSE is not migrated as a rule"],
+    [3176, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3180, "T-EXT", "tier dated from an unsupported base: IPRight.Publication Date"],
+    [3181, "T-EXT", "tier dated from an unsupported base: IPRight.Publication Date"],
+    [3201, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3202, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3203, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3204, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3205, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3207, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3208, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3209, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3210, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3211, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3212, "MANUAL-ACTION", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3213, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3214, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3215, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3216, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3217, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3218, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3219, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3220, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3221, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3222, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3223, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3224, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3225, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3226, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3227, "IP-CYCLE1", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3228, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3229, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3230, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3231, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3232, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3233, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3234, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3235, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3236, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3237, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3238, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3239, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3240, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3241, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3242, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3244, "IP-CYCLE1", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3245, "IP-CYCLE1", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3246, "IP-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3247, "T-DONE-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3248, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3249, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3250, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3251, "IP-DERIVE", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3252, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3253, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3254, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3255, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3256, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3257, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3258, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3259, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3260, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3261, "ACT-TASK", "U-14: no IP type in contract 1.2.0 (domain name or special proceeding)"],
+    [3302, "ACT-TASK", "OR across fields or operators (G13)"],
+    [3319, "IP-TASK", "no due date offset"],
+    [3324, "IP-DERIVE", "derives a field with no asset fact: IPRight.Allowance Date"],
+    [3331, "IP-DERIVE", "derives a field with no asset fact: IPRight.Allowance Date"],
+    [3335, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [3336, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: international design / DESIGN"],
+    [3337, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3338, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3339, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3340, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3346, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [3347, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [3348, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [3350, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3351, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3361, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [3362, "T-RECUR", "recurrence with no drafted first period"],
+    [3363, "T-RECUR", "recurrence with no drafted first period"],
+    [3373, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
     [
       3374,
       "IP-DERIVE",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      3376,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Allowance Date"
-    ],
-    [
-      3379,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      3380,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      3381,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      3382,
-      "IP-ACTION",
-      "kind IP-ACTION is not migrated as a rule"
-    ],
-    [
-      3388,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Allowance Date"
-    ],
-    [
-      3400,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3401,
-      "IP-CYCLE1",
-      "recurrence tests differ from the first period's (G8)"
-    ],
-    [
-      3402,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3405,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      3416,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3421,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
+    [3376, "IP-DERIVE", "derives a field with no asset fact: IPRight.Allowance Date"],
+    [3379, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [3380, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [3381, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [3382, "IP-ACTION", "kind IP-ACTION is not migrated as a rule"],
+    [3388, "IP-DERIVE", "derives a field with no asset fact: IPRight.Allowance Date"],
+    [3400, "T-RECUR", "recurrence with no drafted first period"],
+    [3401, "IP-CYCLE1", "recurrence tests differ from the first period's (G8)"],
+    [3402, "T-RECUR", "recurrence with no drafted first period"],
+    [3405, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3416, "T-RECUR", "recurrence with no drafted first period"],
+    [3421, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
     [
       3425,
       "ACT-TASK",
@@ -9836,689 +6721,528 @@
       "ACT-TASK",
       "no IP filing-type code for its legacy subtypes: divisional|national/regional phase|original|priority / UTILITY_MODEL"
     ],
-    [
-      3433,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3434,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3435,
-      "ACT-TASK",
-      "procedure test with no filing-type code: eaeu"
-    ],
-    [
-      3436,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3441,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3442,
-      "IP-TASK",
-      "relationship to parent tested against null (no parent): no fact yet (G11)"
-    ],
-    [
-      3444,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3445,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3446,
-      "IP-CYCLE1",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3447,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3449,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: eaeu / TRADEMARK"
-    ],
-    [
-      3450,
-      "IP-TASK",
-      "procedure test with no filing-type code: eaeu"
-    ],
-    [
-      3451,
-      "IP-TASK",
-      "procedure test with no filing-type code: eaeu"
-    ],
-    [
-      3452,
-      "ACT-TASK",
-      "procedure test with no filing-type code: eaeu"
-    ],
-    [
-      3453,
-      "IP-TASK",
-      "procedure test with no filing-type code: eaeu"
-    ],
-    [
-      3454,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"
-    ],
-    [
-      3455,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3459,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3460,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3466,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3467,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3473,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3492,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3496,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3503,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3505,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3507,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3510,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3522,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3531,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3532,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3549,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3554,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3555,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3560,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3561,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3568,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3578,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3584,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3590,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3592,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3596,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3597,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3615,
-      "ACT-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3642,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"
-    ],
-    [
-      3651,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3653,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Allowance Date"
-    ],
-    [
-      3655,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3656,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3657,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3658,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3660,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3662,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"
-    ],
-    [
-      3663,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3664,
-      "IP-DERIVE",
-      "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"
-    ],
-    [
-      3665,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3668,
-      "IP-TASK",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3672,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3673,
-      "IP-DERIVE",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3674,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3675,
-      "IP-CYCLE1",
-      "untranslated condition: IPRight.SPC/PTE Eligible"
-    ],
-    [
-      3676,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3677,
-      "IP-DERIVE",
-      "no trigger: no Action type or asset date to start the derivation"
-    ],
-    [
-      3678,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3681,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"
-    ],
-    [
-      3687,
-      "ACT-ACTION",
-      "kind ACT-ACTION is not migrated as a rule"
-    ],
-    [
-      3689,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      3693,
-      "IP-CYCLE1",
-      "procedure test with no filing-type code: national|re-registration of a foreign trademark"
-    ],
-    [
-      3694,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3702,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: divisional"
-    ],
-    [
-      3703,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3716,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: divisional"
-    ],
-    [
-      3717,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      3719,
-      "DOC-ACTION",
-      "Action type test EqualTo"
-    ],
-    [
-      3721,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3722,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3725,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3726,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: plant breeders' right / PATENT"
-    ],
-    [
-      3738,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      3739,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3740,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3741,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3742,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3746,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3747,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3748,
-      "IP-CYCLE1",
-      "no trigger: no Action type, document or asset date to start the block"
-    ],
-    [
-      3755,
-      "IP-DERIVE",
-      "provisional flag outside the US"
-    ],
-    [
-      3760,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3769,
-      "T-MISS",
-      "its Task label is created by no drafted block in its offices"
-    ],
-    [
-      3776,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3779,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3780,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3781,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3782,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3788,
-      "IP-TASK",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3789,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      3790,
-      "IP-CYCLE1",
-      "irregular series: recurrence periods differ (G10 instalments)"
-    ],
-    [
-      3793,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      3914,
-      "IP-DERIVE",
-      "derives a field with no asset fact: IPRight.Comments"
-    ],
-    [
-      3917,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3923,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3953,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      3968,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      3989,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3994,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      3995,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"
-    ],
-    [
-      3996,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      3997,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      3998,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      3999,
-      "IP-CYCLE1",
-      "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"
-    ],
-    [
-      4003,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      4004,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      4011,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      4012,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      4014,
-      "T-RECUR",
-      "recurrence with no drafted first period"
-    ],
-    [
-      4022,
-      "ACT-TASK",
-      "no IP filing-type code for its legacy subtypes: priority / PATENT"
-    ],
-    [
-      4024,
-      "CLOSE",
-      "closing rule has conditions beyond its trigger"
-    ],
-    [
-      4026,
-      "IP-TASK",
-      "relationship to parent with no filing-type code: null"
-    ],
-    [
-      4030,
-      "CLOSE",
-      "closing rule has conditions beyond its trigger"
-    ],
-    [
-      4036,
-      "T-CREATED",
-      "kind T-CREATED is not migrated as a rule"
-    ],
-    [
-      4037,
-      "T-CREATED",
-      "kind T-CREATED is not migrated as a rule"
-    ],
-    [
-      4040,
-      "DOC-ACTION",
-      "OR across fields or operators (G13)"
-    ],
-    [
-      4041,
-      "T-CREATED",
-      "kind T-CREATED is not migrated as a rule"
-    ],
-    [
-      4042,
-      "T-CREATED",
-      "kind T-CREATED is not migrated as a rule"
-    ],
-    [
-      4043,
-      "DOC-ACTION",
-      "condition format not an AND of OR groups over its conditions"
-    ],
-    [
-      4062,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional / PATENT"
-    ],
-    [
-      4064,
-      "IP-TASK",
-      "no IP filing-type code for its legacy subtypes: divisional / PATENT|UTILITY_MODEL"
-    ]
+    [3433, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3434, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3435, "ACT-TASK", "procedure test with no filing-type code: eaeu"],
+    [3436, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3441, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3442, "IP-TASK", "relationship to parent tested against null (no parent): no fact yet (G11)"],
+    [3444, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3445, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3446, "IP-CYCLE1", "relationship to parent with no filing-type code: null"],
+    [3447, "T-RECUR", "recurrence with no drafted first period"],
+    [3449, "ACT-TASK", "no IP filing-type code for its legacy subtypes: eaeu / TRADEMARK"],
+    [3450, "IP-TASK", "procedure test with no filing-type code: eaeu"],
+    [3451, "IP-TASK", "procedure test with no filing-type code: eaeu"],
+    [3452, "ACT-TASK", "procedure test with no filing-type code: eaeu"],
+    [3453, "IP-TASK", "procedure test with no filing-type code: eaeu"],
+    [3454, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
+    [3455, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3459, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3460, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3466, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3467, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3473, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3492, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3496, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3503, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3505, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3507, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3510, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3522, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3531, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3532, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3549, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3554, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3555, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3560, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3561, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3568, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3578, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3584, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3590, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3592, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3596, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3597, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3615, "ACT-TASK", "OR across fields or operators (G13)"],
+    [3642, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
+    [3651, "IP-TASK", "OR across fields or operators (G13)"],
+    [3653, "IP-DERIVE", "derives a field with no asset fact: IPRight.Allowance Date"],
+    [3655, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3656, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3657, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3658, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3660, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3662, "ACT-TASK", "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"],
+    [3663, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3664, "IP-DERIVE", "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"],
+    [3665, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3668, "IP-TASK", "no trigger: no Action type, document or asset date to start the block"],
+    [3672, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3673, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3674, "IP-CYCLE1", "untranslated condition: IPRight.SPC/PTE Eligible"],
+    [3675, "IP-CYCLE1", "untranslated condition: IPRight.Regulatory Approval Date"],
+    [3676, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3677, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
+    [3678, "T-RECUR", "recurrence with no drafted first period"],
+    [3681, "ACT-TASK", "no IP filing-type code for its legacy subtypes: spc/pte / PATENT"],
+    [3687, "ACT-ACTION", "kind ACT-ACTION is not migrated as a rule"],
+    [3689, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [3693, "IP-CYCLE1", "procedure test with no filing-type code: national|re-registration of a foreign trademark"],
+    [3694, "T-RECUR", "recurrence with no drafted first period"],
+    [3702, "IP-TASK", "relationship to parent with no filing-type code: divisional"],
+    [3703, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3716, "IP-TASK", "relationship to parent with no filing-type code: divisional"],
+    [3717, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [3719, "DOC-ACTION", "Action type test EqualTo"],
+    [3721, "T-RECUR", "recurrence with no drafted first period"],
+    [3722, "T-RECUR", "recurrence with no drafted first period"],
+    [3725, "T-RECUR", "recurrence with no drafted first period"],
+    [3726, "IP-TASK", "no IP filing-type code for its legacy subtypes: plant breeders' right / PATENT"],
+    [3738, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [3739, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3740, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3741, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3742, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3746, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3747, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3748, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
+    [3755, "IP-DERIVE", "provisional flag outside the US"],
+    [3760, "IP-TASK", "OR across fields or operators (G13)"],
+    [3769, "T-MISS", "its Task label is created by no drafted block in its offices"],
+    [3776, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3779, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3780, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3781, "T-RECUR", "recurrence with no drafted first period"],
+    [3782, "T-RECUR", "recurrence with no drafted first period"],
+    [3788, "IP-TASK", "OR across fields or operators (G13)"],
+    [3789, "T-RECUR", "recurrence with no drafted first period"],
+    [3790, "IP-CYCLE1", "irregular series: recurrence periods differ (G10 instalments)"],
+    [3793, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3914, "IP-DERIVE", "derives a field with no asset fact: IPRight.Comments"],
+    [3917, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3923, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3953, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3968, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3989, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3994, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [3995, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3996, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [3997, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [3998, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [3999, "IP-CYCLE1", "no IP filing-type code for its legacy subtypes: madrid protocol / TRADEMARK"],
+    [4003, "T-RECUR", "recurrence with no drafted first period"],
+    [4004, "T-RECUR", "recurrence with no drafted first period"],
+    [4011, "T-RECUR", "recurrence with no drafted first period"],
+    [4012, "T-RECUR", "recurrence with no drafted first period"],
+    [4014, "T-RECUR", "recurrence with no drafted first period"],
+    [4022, "ACT-TASK", "no IP filing-type code for its legacy subtypes: priority / PATENT"],
+    [4024, "CLOSE", "closing rule has conditions beyond its trigger"],
+    [4026, "IP-TASK", "relationship to parent with no filing-type code: null"],
+    [4030, "CLOSE", "closing rule has conditions beyond its trigger"],
+    [4036, "T-CREATED", "kind T-CREATED is not migrated as a rule"],
+    [4037, "T-CREATED", "kind T-CREATED is not migrated as a rule"],
+    [4040, "DOC-ACTION", "OR across fields or operators (G13)"],
+    [4041, "T-CREATED", "kind T-CREATED is not migrated as a rule"],
+    [4042, "T-CREATED", "kind T-CREATED is not migrated as a rule"],
+    [4043, "DOC-ACTION", "condition format not an AND of OR groups over its conditions"],
+    [4062, "IP-TASK", "untranslated condition: IPRight.Divisional Filing Date"],
+    [4064, "IP-TASK", "untranslated condition: IPRight.Divisional Filing Date"]
   ],
+  "notConvertedOffices": {
+    "provisionalOutsideUs": {
+      "rules": 12,
+      "offices": {
+        "AD": 1,
+        "AE": 2,
+        "AF": 1,
+        "AG": 1,
+        "AI": 1,
+        "AL": 2,
+        "AM": 2,
+        "AN": 1,
+        "AO": 1,
+        "AP": 2,
+        "AQ": 1,
+        "AR": 2,
+        "AS": 1,
+        "AT": 2,
+        "AU": 2,
+        "AW": 1,
+        "AX": 1,
+        "AZ": 2,
+        "BA": 1,
+        "BB": 1,
+        "BD": 2,
+        "BE": 1,
+        "BF": 1,
+        "BG": 2,
+        "BH": 1,
+        "BI": 1,
+        "BJ": 1,
+        "BM": 1,
+        "BN": 1,
+        "BO": 2,
+        "BQ": 1,
+        "BR": 1,
+        "BS": 1,
+        "BT": 1,
+        "BV": 1,
+        "BW": 1,
+        "BX": 1,
+        "BY": 2,
+        "BZ": 1,
+        "CA": 1,
+        "CC": 1,
+        "CD": 1,
+        "CF": 1,
+        "CG": 1,
+        "CH": 2,
+        "CI": 1,
+        "CK": 1,
+        "CL": 3,
+        "CM": 1,
+        "CN": 2,
+        "CO": 2,
+        "CR": 2,
+        "CU": 2,
+        "CV": 1,
+        "CW": 1,
+        "CX": 1,
+        "CY": 1,
+        "CZ": 2,
+        "DD": 1,
+        "DE": 2,
+        "DJ": 1,
+        "DK": 2,
+        "DM": 1,
+        "DO": 1,
+        "DZ": 1,
+        "EA": 1,
+        "EC": 2,
+        "EE": 2,
+        "EG": 1,
+        "EH": 1,
+        "EM": 1,
+        "EP": 2,
+        "ER": 1,
+        "ES": 2,
+        "ET": 1,
+        "EU": 1,
+        "FI": 2,
+        "FJ": 1,
+        "FK": 1,
+        "FM": 1,
+        "FO": 1,
+        "FR": 4,
+        "GA": 1,
+        "GB": 1,
+        "GC": 1,
+        "GD": 1,
+        "GE": 2,
+        "GF": 1,
+        "GG": 1,
+        "GH": 1,
+        "GI": 1,
+        "GL": 1,
+        "GM": 1,
+        "GN": 1,
+        "GP": 1,
+        "GQ": 1,
+        "GR": 1,
+        "GS": 1,
+        "GT": 2,
+        "GU": 1,
+        "GW": 1,
+        "GY": 1,
+        "GZ": 1,
+        "HK": 1,
+        "HM": 1,
+        "HN": 1,
+        "HR": 2,
+        "HT": 1,
+        "HU": 2,
+        "ID": 1,
+        "IE": 2,
+        "IL": 2,
+        "IM": 1,
+        "IN": 2,
+        "IO": 1,
+        "IQ": 1,
+        "IR": 1,
+        "IS": 1,
+        "IT": 2,
+        "JE": 1,
+        "JM": 1,
+        "JO": 1,
+        "JP": 2,
+        "KE": 1,
+        "KG": 1,
+        "KH": 1,
+        "KI": 1,
+        "KM": 1,
+        "KN": 1,
+        "KP": 2,
+        "KR": 2,
+        "KS": 1,
+        "KW": 1,
+        "KY": 1,
+        "KZ": 1,
+        "LA": 2,
+        "LB": 1,
+        "LC": 1,
+        "LI": 1,
+        "LK": 1,
+        "LR": 1,
+        "LS": 1,
+        "LT": 2,
+        "LU": 2,
+        "LV": 1,
+        "LY": 1,
+        "MA": 1,
+        "MC": 1,
+        "MD": 2,
+        "ME": 1,
+        "MG": 1,
+        "MH": 1,
+        "MK": 1,
+        "ML": 1,
+        "MM": 1,
+        "MN": 1,
+        "MO": 1,
+        "MP": 1,
+        "MQ": 1,
+        "MR": 1,
+        "MS": 2,
+        "MT": 1,
+        "MU": 2,
+        "MV": 1,
+        "MW": 1,
+        "MX": 1,
+        "MY": 1,
+        "MZ": 1,
+        "NA": 1,
+        "NC": 1,
+        "NE": 1,
+        "NF": 1,
+        "NG": 2,
+        "NI": 2,
+        "NL": 1,
+        "NO": 2,
+        "NP": 1,
+        "NR": 1,
+        "NU": 1,
+        "NZ": 1,
+        "OA": 2,
+        "OM": 2,
+        "PA": 2,
+        "PE": 2,
+        "PF": 1,
+        "PG": 1,
+        "PH": 1,
+        "PK": 1,
+        "PL": 2,
+        "PM": 1,
+        "PN": 1,
+        "PR": 1,
+        "PT": 3,
+        "PW": 1,
+        "PY": 1,
+        "QA": 1,
+        "RE": 1,
+        "RO": 2,
+        "RS": 1,
+        "RU": 2,
+        "RW": 2,
+        "SA": 1,
+        "SB": 1,
+        "SC": 2,
+        "SD": 1,
+        "SE": 1,
+        "SG": 5,
+        "SH": 1,
+        "SI": 1,
+        "SJ": 1,
+        "SK": 2,
+        "SL": 1,
+        "SM": 1,
+        "SN": 1,
+        "SO": 1,
+        "SR": 1,
+        "SS": 1,
+        "ST": 1,
+        "SV": 2,
+        "SX": 1,
+        "SY": 1,
+        "SZ": 1,
+        "TA": 1,
+        "TC": 1,
+        "TD": 1,
+        "TF": 1,
+        "TG": 1,
+        "TH": 2,
+        "TJ": 1,
+        "TK": 1,
+        "TM": 2,
+        "TN": 1,
+        "TO": 1,
+        "TR": 2,
+        "TT": 2,
+        "TV": 1,
+        "TW": 2,
+        "TZ": 1,
+        "UA": 2,
+        "UG": 1,
+        "US": 3,
+        "UY": 1,
+        "UZ": 1,
+        "VC": 2,
+        "VE": 1,
+        "VI": 1,
+        "VN": 2,
+        "WE": 1,
+        "WF": 1,
+        "WS": 1,
+        "YE": 1,
+        "YT": 1,
+        "ZA": 2,
+        "ZM": 1,
+        "ZN": 2,
+        "ZW": 2
+      },
+      "nonSt3": ["KRD"]
+    },
+    "utilityModelNoFilingType": {
+      "rules": 152,
+      "offices": {
+        "AE": 3,
+        "AG": 1,
+        "AL": 6,
+        "AM": 4,
+        "AO": 2,
+        "AP": 4,
+        "AR": 3,
+        "AT": 3,
+        "AZ": 7,
+        "BG": 3,
+        "BI": 1,
+        "BN": 1,
+        "BO": 5,
+        "BR": 5,
+        "BW": 3,
+        "BY": 2,
+        "BZ": 2,
+        "CL": 7,
+        "CN": 2,
+        "CO": 5,
+        "CR": 4,
+        "CU": 5,
+        "CV": 2,
+        "CZ": 2,
+        "DE": 1,
+        "DK": 1,
+        "DM": 3,
+        "DO": 5,
+        "EC": 3,
+        "EE": 3,
+        "EG": 5,
+        "ES": 3,
+        "ET": 5,
+        "FI": 2,
+        "GE": 6,
+        "GH": 1,
+        "GM": 1,
+        "GR": 3,
+        "GT": 2,
+        "HK": 2,
+        "HN": 2,
+        "HR": 2,
+        "HU": 2,
+        "IE": 1,
+        "IT": 3,
+        "KE": 2,
+        "KG": 2,
+        "KH": 6,
+        "KN": 3,
+        "KP": 4,
+        "KR": 2,
+        "KZ": 4,
+        "LA": 4,
+        "LS": 3,
+        "LT": 1,
+        "LU": 1,
+        "LV": 1,
+        "MD": 2,
+        "MN": 5,
+        "MO": 4,
+        "MT": 1,
+        "MX": 4,
+        "MY": 2,
+        "MZ": 4,
+        "NI": 3,
+        "OA": 5,
+        "OM": 3,
+        "PA": 4,
+        "PE": 4,
+        "PH": 3,
+        "PL": 5,
+        "PT": 1,
+        "PY": 3,
+        "RO": 3,
+        "RU": 2,
+        "SK": 3,
+        "SL": 1,
+        "ST": 1,
+        "SV": 4,
+        "SY": 1,
+        "TH": 3,
+        "TN": 1,
+        "TO": 2,
+        "TR": 3,
+        "TT": 1,
+        "TW": 4,
+        "TZ": 4,
+        "UA": 4,
+        "UG": 5,
+        "UY": 4,
+        "UZ": 3,
+        "VC": 1,
+        "VE": 4,
+        "VN": 1,
+        "WS": 2,
+        "YE": 6,
+        "ZN": 3
+      },
+      "subtypes": [
+        "continuation",
+        "continuation-in-part",
+        "divisional",
+        "national/regional phase",
+        "original",
+        "priority",
+        "spc/pte",
+        "utility model appeal",
+        "utility model opposition"
+      ]
+    }
+  },
   "review": {
     "codeConflicts": [
       "action ACTION.CAUTIONARY_NOTICE_FILED: filing / office",
       "action ACTION.NOTIFICATION_OF_FILED_OBSERVATIONS_AND_AMENDMENTS_RECEIVED: filing / office",
       "action ACTION.REQUEST_FOR_COVID_19_PATENT_APPLICATION_PROGRAM_FILED: filing / office"
     ],
-    "chainMergedIntoSeveralBlocks": [
-      208,
-      2068,
-      3696,
-      3705,
-      3732,
-      3733,
-      3737
-    ],
+    "chainMergedIntoSeveralBlocks": [208, 2068, 3696, 3705, 3732, 3733, 3737],
     "chainMatchedNoBlock": [
-      113,
-      114,
-      115,
-      116,
-      135,
-      170,
-      318,
-      489,
-      490,
-      524,
-      532,
-      550,
-      600,
-      643,
-      648,
-      707,
-      750,
-      751,
-      768,
-      2070,
-      2473,
-      2517,
-      2523,
-      3769
+      113, 114, 115, 116, 135, 170, 318, 489, 490, 524, 532, 550, 600, 643, 648, 707, 750, 751, 768, 2070, 2473, 2517,
+      2523, 3769
     ]
   },
   "gaps": {
     "MG-01": "The office has no calendar yet (only USPTO, EPO and WIPO exist): the date does not roll (roll none). Every roll is new content.",
     "MG-02": "The legacy rule covers several offices with no shared calendar: the draft does not roll (roll none) and lists every office.",
     "MG-03": "A legacy subtype has no IP filing-type code for an office (or is a U-14 proceeding type); the filing-type test leaves it out.",
-    "MG-04": "An asset fact name not yet in the IP fact contract is proposed (publication, allowance, national filing, divisional filing, regulatory approval, order, parent office).",
+    "MG-04": "An asset fact name not yet in the IP fact contract is proposed (parent office, expiry).",
     "MG-05": "A legacy text match on the Action type was enumerated as the Action names that match it today.",
     "MG-06": "'Claims priority' and 'first priority number is set' are tested as 'the earliest priority date is set'.",
     "MG-07": "The trigger is a proposed milestone Action type recording an asset date (R5); the write path must record it.",

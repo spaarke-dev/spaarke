@@ -11,9 +11,9 @@ public sealed record Milestone(string Code, string Label, string Fact);
 /// <summary>
 /// Legacy IPRight date fields to asset date facts and their milestone Action types (task 203). The fact names follow the IP fact
 /// contract where the repository already uses them (<c>asset.dates.filing</c>, <c>grant</c>, <c>registration</c>,
-/// <c>earliestPriority</c>); the others (<c>publication</c>, <c>allowance</c>, <c>nationalFiling</c>, <c>divisionalFiling</c>,
-/// <c>regulatoryApproval</c>, <c>order</c>) are proposals listed for the IP contract owner (gap MG-04). A legacy date field with no
-/// fact here (maximum term, expiry, annuity base, renewal year, search report) is not translated.
+/// <c>earliestPriority</c>, and since contract 1.4.0 <c>publication</c>, <c>allowance</c>, <c>nationalPhaseEntry</c>). A legacy date
+/// field with no fact here (maximum term, expiry, annuity base, renewal year, search report, and the divisional filing, regulatory
+/// approval and order dates, which the IP owner dropped from the contract) is not translated.
 /// </summary>
 public static class FactTaxonomy
 {
@@ -23,16 +23,14 @@ public static class FactTaxonomy
     public const string Registration = "asset.dates.registration";
     public const string EarliestPriority = "asset.dates.earliestPriority";
     public const string Allowance = "asset.dates.allowance";
-    public const string NationalFiling = "asset.dates.nationalFiling";
-    public const string DivisionalFiling = "asset.dates.divisionalFiling";
-    public const string RegulatoryApproval = "asset.dates.regulatoryApproval";
-    public const string Order = "asset.dates.order";
+    public const string NationalPhaseEntry = "asset.dates.nationalPhaseEntry";
+    public const string Expiry = "asset.dates.expiry";
 
     /// <summary>The "priority, else filing" legacy field: a firstNonEmpty reference.</summary>
     public const string PriorityElseFiling = "IPRight.Priority Else Filing Date";
 
-    /// <summary>Facts the repository already uses (the IP contract names); every other fact is a proposal (MG-04).</summary>
-    public static IReadOnlySet<string> ContractFacts { get; } = new HashSet<string>(StringComparer.Ordinal) { Filing, Grant, Registration, EarliestPriority };
+    /// <summary>Facts in the IP contract (1.4.0); every other fact is a proposal (MG-04).</summary>
+    public static IReadOnlySet<string> ContractFacts { get; } = new HashSet<string>(StringComparer.Ordinal) { Filing, Grant, Registration, EarliestPriority, Publication, Allowance, NationalPhaseEntry };
 
     /// <summary>The milestone Action type of each fact.</summary>
     public static IReadOnlyDictionary<string, Milestone> Milestones { get; } = new Dictionary<string, Milestone>(StringComparer.Ordinal)
@@ -43,10 +41,7 @@ public static class FactTaxonomy
         [Registration] = new("ASSET.REGISTRATION.RECORDED", "Registration date recorded", Registration),
         [EarliestPriority] = new("ASSET.PRIORITY.RECORDED", "Priority date recorded", EarliestPriority),
         [Allowance] = new("ASSET.ALLOWANCE.RECORDED", "Allowance date recorded", Allowance),
-        [NationalFiling] = new("ASSET.NATIONAL_FILING.RECORDED", "National or regional filing date recorded", NationalFiling),
-        [DivisionalFiling] = new("ASSET.DIVISIONAL_FILING.RECORDED", "Divisional filing date recorded", DivisionalFiling),
-        [RegulatoryApproval] = new("ASSET.REGULATORY_APPROVAL.RECORDED", "Regulatory approval date recorded", RegulatoryApproval),
-        [Order] = new("ASSET.ORDER.RECORDED", "Order date recorded", Order),
+        [NationalPhaseEntry] = new("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "National or regional phase entry date recorded", NationalPhaseEntry),
     };
 
     /// <summary>
@@ -61,10 +56,7 @@ public static class FactTaxonomy
         "IPRight.Local Registration Date" => Registration,
         "IPRight.Priority Date" => EarliestPriority,
         "IPRight.Allowance Date" or "IPRight.Notice of Allowance Date" => Allowance,
-        "IPRight.Local Filing Date" or "IPRight.National Filing Date" => NationalFiling,
-        "IPRight.Divisional Filing Date" => DivisionalFiling,
-        "IPRight.Regulatory Approval Date" => RegulatoryApproval,
-        "IPRight.Order Date" => Order,
+        "IPRight.Local Filing Date" or "IPRight.National Filing Date" => NationalPhaseEntry,
         PriorityElseFiling => Filing,
         _ => null,
     };
