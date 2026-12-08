@@ -218,3 +218,25 @@ Census proofs, each restored after:
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
 
 Noticed, not fixed (out of scope): other caller lookups (`EntityReference` values other than the owner) are still the same objects in the registry's target and in the sent target, so a registry that mutates one in place changes what is sent. Ownership columns are now refused, so this cannot move a row's owner or business unit; it could change a parent lookup. Candidate for task 015 (copy every `EntityReference` per build).
+
+## uac-r2 round 2 (2026-12-08)
+
+uac-r2's scoped re-check of 0af416cda0 confirmed every round 1 fix. Two should-fixes remained; both are fixed.
+
+| # | Finding | Fix (file:line) |
+|---|---|---|
+| A | `CopyPayload` copied mutable SDK values by reference, so a registry that changed a parent lookup or a choice in place changed what was sent | `BulkRecordWriter.cs:708` every payload value goes through `CopyValue` on EVERY build (Create and Update); `:730` `CopyValue` deep-copies `EntityReference` (with its alternate-key values, `:742`), `OptionSetValue`, `OptionSetValueCollection`, `Money` and `byte[]`, and passes the immutable types through. Any other type is refused before a build: caller values already by `Canonical` at planning; registry-derived values now too, `:842` (`row-value-unsupported`), so the throwing last arm of `CopyValue` cannot be reached. (`EntityCollection` is one such type, so it never reaches a target.) Tests `BulkRecordWriterTests.cs:192` (lookup Id and LogicalName, OptionSetValue, Money and OptionSetValueCollection changed in place, Create and Update; the send keeps the originals and shares no object with the registry or the caller), `:237` (unsupported derived type). |
+| B | Upsert was not forbidden outright, and a `CreateRequest` could carry any Target | `BulkRecordWriterSendGuardTests.cs:260` no `Upsert*Async(` call and no `UpsertRequest` anywhere in the writer; `:263`, `:267` every `new CreateRequest` initializer starts `Target = CreateTargetOf(`; `:271` no `.Target =` after construction and no target-typed `CreateRequest`. Seeds `:153`-`:168`: an `UpsertAsync` call, an `UpsertMultipleAsync` call, a `new UpsertRequest` in an ExecuteMultiple, a CreateRequest whose Target is `r`, a CreateRequest with no initializer, and a `request.Target =` assignment. All of these sit in a member that holds a token, so only the new rules can fire. |
+
+### Seed proofs (mutate, see it fail, restore)
+
+- A: `CopyValue(value)` → `value` (a shallow copy): both cases of the in-place test fail (Create, Update). Restored: 193/193 pass.
+- A: the derived-type check disabled: the unsupported-type test fails.
+- B: `Upsert` narrowed to `UpsertAsync(`: the UpsertMultipleAsync seed fails. Without `UpsertRequest`: that seed fails. Disabled: the UpsertAsync seed fails.
+- B: `CreateRequestFromTheSeam` accepting anything: the CreateRequest seeds fail. `TargetSetLater` disabled: the `.Target =` seed fails.
+
+### Verification (round 2)
+
+- Writer tests (`~Dataverse.Bulk`): 193 pass, 0 fail.
+- Domain.Dataverse: 2,747 pass, 0 fail (run after other agents' in-progress BFF edits compiled again).
+- Send guard plus census classes: 85 pass, 3 fail. None of the failures is in 014 files: `EveryChildCreateSiteIsCensused` (task 036b's uncommitted `ImportBatchStageRuns.cs`) and the two Secure Record Owner role-set tests (another session's in-progress role and ownership edits). The send guard and the owner-seam tests pass (4/4).

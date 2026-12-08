@@ -149,6 +149,22 @@ public class BulkRecordWriterSendGuardTests
         // (all in WellFormed, asserted empty above); a modifier-less member that holds a token.
         Assert.Empty(SendGuardProblems(WellFormed.Replace(Anchor,
             "    async Task Other(RegistryClearedChunk cleared, List<Entity> rows)\n    {\n        await _entities.CreateMultipleAsync(rows, ct);\n    }\n" + Anchor)));
+
+        // uac-r2 round 2 (B). Must fire, even in a member that holds a token: any Upsert call or UpsertRequest, and a
+        // CreateRequest whose Target is not CreateTargetOf(.
+        const string RowByRow = "        await _entities.ExecuteMultipleContinueOnErrorAsync(rows.Select(r => (OrganizationRequest)new CreateRequest { Target = CreateTargetOf(run, r) }).ToList(), ct);";
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(SendLine, SendLine + "\n        await _entities.UpsertAsync(rows[0], ct);")),
+            p => p.Contains("UpsertAsync") && p.Contains("forbidden"));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(SendLine, SendLine + "\n        await _entities.UpsertMultipleAsync(rows, ct);")),
+            p => p.Contains("UpsertMultipleAsync") && p.Contains("forbidden"));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(RowByRow, RowByRow.Replace("new CreateRequest { Target = CreateTargetOf(run, r) }", "new UpsertRequest { Target = r }"))),
+            p => p.Contains("UpsertRequest") && p.Contains("forbidden"));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(RowByRow, RowByRow.Replace("CreateTargetOf(run, r)", "r"))),
+            p => p.Contains("CreateRequest") && p.Contains("CreateTargetOf"));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(RowByRow, RowByRow.Replace("new CreateRequest { Target = CreateTargetOf(run, r) }", "new CreateRequest()"))),
+            p => p.Contains("CreateRequest") && p.Contains("CreateTargetOf"));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(SendLine, SendLine + "\n        request.Target = rows[0];")),
+            p => p.Contains(".Target ="));
     }
 
     private const string WellFormed =
@@ -164,6 +180,7 @@ public class BulkRecordWriterSendGuardTests
         + "    {\n"
         + "        await _entities.CreateMultipleAsync(rows, ct);\n"
         + "        await _entities.ExecuteMultipleContinueOnErrorAsync(rows.Select(r => new UpdateRequest { Target = r }).ToList(), ct);\n"
+        + "        await _entities.ExecuteMultipleContinueOnErrorAsync(rows.Select(r => (OrganizationRequest)new CreateRequest { Target = CreateTargetOf(run, r) }).ToList(), ct);\n"
         + "    }\n"
         + "    private async Task ReadAsync(ChunkPlan chunk)\n"
         + "    {\n"
@@ -238,6 +255,22 @@ public class BulkRecordWriterSendGuardTests
     /// <summary>A member header whose return type is <c>Entity</c> (its target-typed <c>return new(…)</c> builds one).</summary>
     private static readonly Regex ReturnsEntity = new(@"(?<![<\w.])Entity\??\s+\w+\s*(?:<[^>]*>)?\s*$", RegexOptions.Compiled);
 
+    /// <summary>uac-r2 round 2 (B): an upsert of any kind, forbidden anywhere in the writer (a keyed upsert creates on a missing
+    /// key without the owner seam, and updates without the row-version check).</summary>
+    private static readonly Regex Upsert = new(@"\b(?<what>Upsert\w*Async)\s*\(|\b(?<what>UpsertRequest)\b", RegexOptions.Compiled);
+
+    /// <summary>A <c>CreateRequest</c> construction and what follows it up to the end of the statement.</summary>
+    private static readonly Regex CreateRequestConstruction = new(
+        @"\bnew\s+(?:global::)?(?:Microsoft\.Xrm\.Sdk\.Messages\.)?CreateRequest\b(?<rest>[^;]*)", RegexOptions.Compiled);
+
+    /// <summary>The only CreateRequest shape allowed: its initializer's first member is <c>Target = CreateTargetOf(</c>.</summary>
+    private static readonly Regex CreateRequestFromTheSeam = new(
+        @"^\s*(?:\(\s*\))?\s*\{\s*Target\s*=\s*CreateTargetOf\s*\(", RegexOptions.Compiled);
+
+    /// <summary>A Target set after construction (<c>request.Target = …</c>), or a target-typed CreateRequest.</summary>
+    private static readonly Regex TargetSetLater = new(
+        @"\.\s*Target\s*=(?!=)|(?<![<\w.])CreateRequest\??\s+\w+\s*=\s*new\s*\(", RegexOptions.Compiled);
+
     /// <summary>The only members that may build an <c>Entity</c>: the owner seam and the Update builder (contract §2.8).</summary>
     private static readonly string[] EntityBuilders = { "BuildCreateTarget", "BuildUpdateTarget" };
 
@@ -284,6 +317,18 @@ public class BulkRecordWriterSendGuardTests
             .Concat(members
                 .Where(m => ReturnsEntity.IsMatch(m.Header))
                 .SelectMany(m => TargetTypedReturn.Matches(code[m.Start..m.End]).Select(r => m.Start + r.Index)));
+        foreach (Match upsert in Upsert.Matches(code))
+            problems.Add($"{upsert.Groups["what"].Value} (line {SourceScan.LineOf(code, upsert.Index)}): an upsert is forbidden in the writer; Create rows go through CreateTargetOf, Update rows through a row-version-checked UpdateRequest");
+
+        foreach (Match create in CreateRequestConstruction.Matches(code))
+        {
+            if (!CreateRequestFromTheSeam.IsMatch(create.Groups["rest"].Value))
+                problems.Add($"a CreateRequest (line {SourceScan.LineOf(code, create.Index)}) whose Target is not CreateTargetOf(: every create goes through the owner seam");
+        }
+
+        foreach (Match later in TargetSetLater.Matches(code))
+            problems.Add($"a request Target set outside its initializer (line {SourceScan.LineOf(code, later.Index)}, `.Target =` or a target-typed CreateRequest): use new CreateRequest {{ Target = CreateTargetOf(…) }}");
+
         foreach (var index in entities.Distinct().Order())
         {
             var member = At(index);

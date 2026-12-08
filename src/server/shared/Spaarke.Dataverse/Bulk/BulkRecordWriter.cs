@@ -693,7 +693,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         return target;
     }
 
-    /// <summary>The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>.</summary>
+    /// <summary>
+    /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. Every
+    /// value is a deep copy (<see cref="CopyValue"/>; uac-r2 round 2): each build gets its own SDK objects, so what is sent shares
+    /// no object with the target the registry saw, and a registry that changes a lookup or a choice in place changes nothing sent.
+    /// </summary>
     private static void CopyPayload(RunContext run, PreparedRow row, Entity target)
     {
         var request = run.Request;
@@ -701,7 +705,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             if (!string.Equals(name, OwnerColumn, StringComparison.OrdinalIgnoreCase) && RowSupply.IsSupplied(value))
             {
-                target.Attributes[name] = value;
+                target.Attributes[name] = CopyValue(value);
             }
         }
 
@@ -714,6 +718,36 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             target.Attributes[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
         }
+    }
+
+    /// <summary>
+    /// Pure: a deep copy of a payload value (uac-r2 round 2). The mutable SDK types (<see cref="EntityReference"/> with its alternate
+    /// key values, <see cref="OptionSetValue"/>, <see cref="OptionSetValueCollection"/>, <see cref="Money"/>) and <c>byte[]</c> are
+    /// copied; the immutable ones are returned as they are. Every other type is refused before a target is built (a caller value
+    /// at planning, a derived value in <see cref="ApplyDecision"/>, both by <see cref="Canonical"/>), so reaching the last arm is
+    /// a writer bug and fails the call with nothing sent.
+    /// </summary>
+    internal static object? CopyValue(object? value) => value switch
+    {
+        null or string or bool or int or long or short or decimal or double or float or DateTime or Guid => value,
+        EntityReference reference => CopyReference(reference),
+        OptionSetValue option => new OptionSetValue(option.Value),
+        OptionSetValueCollection options => new OptionSetValueCollection(options.Select(o => new OptionSetValue(o.Value)).ToList()),
+        Money money => new Money(money.Value),
+        byte[] bytes => (byte[])bytes.Clone(),
+        _ => throw new InvalidOperationException(
+            $"A payload value of type {value.GetType().Name} has no copy; nothing was sent."),
+    };
+
+    private static EntityReference CopyReference(EntityReference reference)
+    {
+        var copy = new EntityReference { LogicalName = reference.LogicalName, Id = reference.Id, Name = reference.Name, RowVersion = reference.RowVersion };
+        foreach (var key in reference.KeyAttributes)
+        {
+            copy.KeyAttributes[key.Key] = CopyValue(key.Value);
+        }
+
+        return copy;
     }
 
     /// <summary>The Create target of a row the seam already accepted (rows are classified before any send).</summary>
@@ -801,6 +835,15 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn,
                 Reason: "The invariant registry proposed a value for an ownership column a load never writes.");
+            return;
+        }
+
+        // The same value types a caller may supply (uac-r2 round 2): every one has a deep copy (CopyValue).
+        if (decision.DerivedValues.FirstOrDefault(d => RowSupply.IsSupplied(d.Value) && Canonical(d.Value) is null) is { Key: { } unsupported })
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: unsupported,
+                Reason: "The invariant registry proposed a value of a type the writer does not send.");
             return;
         }
 

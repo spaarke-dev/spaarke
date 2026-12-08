@@ -187,6 +187,66 @@ public class BulkRecordWriterTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_RegistryMutatesALookupAndAChoiceInPlace_SendStillCarriesTheOriginalValues(bool update)
+    {
+        // uac-r2 round 2 (A): every build deep-copies the payload, so what is sent shares no object with what the registry saw.
+        var fake = new FakeDataverse();
+        if (update)
+        {
+            fake.Existing("SRC-00000");
+        }
+
+        var matter = Guid.Parse("0f000000-0000-0000-0000-000000000001");
+        var hijack = Guid.Parse("0f000000-0000-0000-0000-0000000000cc");
+        var values = Values("x");
+        values["sprk_matter"] = new EntityReference("sprk_matter", matter);
+        values["sprk_status"] = new OptionSetValue(1);
+        values["sprk_fee"] = new Money(10m);
+        values["sprk_tags"] = new OptionSetValueCollection { new OptionSetValue(7) };
+        var registry = new FakeRegistry(fake)
+        {
+            OnEvaluate = row =>
+            {
+                ((EntityReference)row.Row["sprk_matter"]).Id = hijack;
+                ((EntityReference)row.Row["sprk_matter"]).LogicalName = "sprk_project";
+                ((OptionSetValue)row.Row["sprk_status"]).Value = 99;
+                ((Money)row.Row["sprk_fee"]).Value = 99m;
+                ((OptionSetValueCollection)row.Row["sprk_tags"])[0].Value = 99;
+            },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request([new BulkWriteRow("SRC-00000", values)]));
+
+        result.Rows.Single().Status.Should().Be(update ? BulkWriteRowStatus.Updated : BulkWriteRowStatus.Created);
+        ((EntityReference)registry.Rows.Single().Row["sprk_matter"]).Id.Should().Be(hijack, "the stub did mutate its copy");
+        var sent = fake.Calls.SelectMany(c => c.Targets).Single();
+        ((EntityReference)sent["sprk_matter"]).Should().BeEquivalentTo(new EntityReference("sprk_matter", matter));
+        ((OptionSetValue)sent["sprk_status"]).Value.Should().Be(1);
+        ((Money)sent["sprk_fee"]).Value.Should().Be(10m);
+        ((OptionSetValueCollection)sent["sprk_tags"]).Single().Value.Should().Be(7);
+        foreach (var column in new[] { "sprk_matter", "sprk_status", "sprk_fee", "sprk_tags" })
+        {
+            ReferenceEquals(sent[column], registry.Rows.Single().Row[column]).Should().BeFalse($"{column} is a copy, not the registry's object");
+            ReferenceEquals(sent[column], values[column]).Should().BeFalse($"{column} is a copy, not the caller's object");
+        }
+    }
+
+    [Fact]
+    public async Task WriteAsync_RegistryDerivesAValueOfAnUnsupportedType_RowRejectedNeverSent()
+    {
+        var fake = new FakeDataverse();
+        var registry = new FakeRegistry(fake) { Derive = new Dictionary<string, object?> { ["sprk_parties"] = new EntityCollection() } };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.ValueUnsupported);
+        result.Rows.Single().Column.Should().Be("sprk_parties");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData("owningbusinessunit", false)]
     [InlineData("owningbusinessunit", true)]
     [InlineData("OwningBusinessUnit", false)]
