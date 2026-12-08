@@ -230,6 +230,8 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 
 **Procedural ancestors (1.3.0; rules engine G-3).** `parentChain`: array from the immediate procedural parent up to the root, each `{ rightId, filingTypeCode, officeSt3Code, filingDate }`. Data only: which ancestor anchors a term or a deadline (e.g. the earliest US non-provisional of a continuation chain) is a rule, computed by the engine.
 
+**Clarifications agreed 2026-12-08 (no version change; rules engine Q-400-1 and MG-16).** A `linkDate` anchor for a priority or benefit claim (`PRIORITY`, `US_PROVISIONAL_BENEFIT`) reads OUTGOING links with `claimed: true` only; for every other link type `claimed` carries no meaning and the anchor filters on direction and `linkTypeCode`. "Has no procedural parent" is `parentChain` empty (and `parent` null). A right that is the priority basis of another carries no special filing type: it has an INCOMING `PRIORITY` or benefit link with `claimed: true`, and the family's first filing is `family.firstFilingRightId`. `filingType.routeCode`, `filingKindCode` and `subtypeCode` are Spaarke reference codes a firm cannot change (FR-04), so rules may test them.
+
 **Which priority date rules read (1.3.0; rules engine G-6).** Rules read the right's own `dates.earliestPriority` (from its claimed priority and benefit links). `family.earliestPriorityDate` is a summary for lists: the BFF keeps it equal to the earliest `dates.earliestPriority` of the family's rights, and no rule reads it.
 
 ### 1.13 Example (structure only)
