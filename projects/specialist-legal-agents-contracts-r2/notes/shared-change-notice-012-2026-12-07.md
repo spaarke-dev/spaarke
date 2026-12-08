@@ -14,6 +14,7 @@
    - `FindOwnedReviewRunsByRouteCodeAsync(routeCode, callerOid)` → the caller's rows with that `sprk_routecode`, newest first, top 10
    - `FindOwnedReviewRunsInConversationAsync(conversationHash, callerOid, notAfter)` → the caller's review runs in one chat (by keyed hash) started no later than `notAfter`, newest first, top 10 (tells the run a reply belongs to from an older run of the same chat)
    - `StoredReviewRun` = run id, route code, review ref, conversation hash, started-on, completed-on. Identifiers and hashes only (ADR-015).
+   - **After mcp-r2's review (fix commit below):** the owner rule runs inside each query (inner join to `systemuser` on the caller's oid, one call), `GetOwnedReviewRunAsync` requires a review ref, identity values over length are refused (not truncated), and the three reads are starter-only, outside consolidation-r1 task 031.
 3. No change to existing methods, enums, option values, staleness rules or the fail-safe convention (the store still throws; callers decide).
 
 ## Who writes the new columns

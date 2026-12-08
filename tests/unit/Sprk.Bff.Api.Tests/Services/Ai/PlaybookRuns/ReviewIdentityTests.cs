@@ -341,6 +341,121 @@ public class ReviewIdentityTests
     }
 
     [Fact]
+    public async Task Store_RouteCodeLookup_FindsTheCallersRowBehindTenNewerRowsOfOtherCallers_InOneCall()
+    {
+        var rig = new Rig();
+        var now = rig.Time.GetUtcNow().UtcDateTime;
+        var mine = Guid.NewGuid();
+        rig.Data.AddRun(ReviewRow(mine, CallerUser, "SPK-C-ABCD", now.AddMinutes(-30)));
+        for (var i = 0; i < 11; i++)
+        {
+            rig.Data.AddRun(ReviewRow(Guid.NewGuid(), OtherUser, "SPK-C-ABCD", now.AddMinutes(-i)));
+        }
+
+        var found = await rig.Store.FindOwnedReviewRunsByRouteCodeAsync("SPK-C-ABCD", CallerOid.ToString("D"), CancellationToken.None);
+
+        found.Select(r => r.RunId).Should().Equal(mine);
+        rig.Data.Queries.Should().ContainSingle("the owner rule runs inside the one query, with no per-row user read")
+            .Which.EntityName.Should().Be("sprk_playbookrun");
+    }
+
+    [Fact]
+    public async Task Store_ConversationLookup_FindsTheCallersRowBehindTenNewerRowsOfOtherCallers()
+    {
+        var rig = new Rig();
+        var now = rig.Time.GetUtcNow().UtcDateTime;
+        var mine = Guid.NewGuid();
+        rig.Data.AddRun(ReviewRow(mine, CallerUser, "SPK-C-AAAA", now.AddMinutes(-30), conversationHash: "h1:chat"));
+        for (var i = 0; i < 11; i++)
+        {
+            rig.Data.AddRun(ReviewRow(Guid.NewGuid(), OtherUser, "SPK-C-BBBB", now.AddMinutes(-i), conversationHash: "h1:chat"));
+        }
+
+        var found = await rig.Store.FindOwnedReviewRunsInConversationAsync(
+            "h1:chat", CallerOid.ToString("D"), rig.Time.GetUtcNow(), CancellationToken.None);
+
+        found.Select(r => r.RunId).Should().Equal(mine);
+    }
+
+    [Fact]
+    public async Task Store_GetOwnedReviewRun_OfAnOrdinaryRun_IsNull()
+    {
+        var rig = new Rig();
+        var ordinary = Guid.NewGuid();
+        rig.Data.AddRun(new Entity("sprk_playbookrun", ordinary)
+        {
+            ["sprk_triggeredby"] = new EntityReference("systemuser", CallerUser),
+            ["sprk_startedon"] = rig.Time.GetUtcNow().UtcDateTime,
+        });
+
+        var run = await rig.Store.GetOwnedReviewRunAsync(ordinary, CallerOid.ToString("D"), CancellationToken.None);
+
+        run.Should().BeNull("a run with no review ref is not a review run");
+    }
+
+    [Fact]
+    public async Task Store_ReviewReads_WithANonGuidCaller_ReadNothing()
+    {
+        var rig = new Rig();
+        var identity = (await rig.Service.IssueAsync(rig.Start(), CancellationToken.None)).Identity!;
+        rig.Data.Queries.Clear();
+
+        (await rig.Store.GetOwnedReviewRunAsync(identity.RunId, "not-a-guid", CancellationToken.None)).Should().BeNull();
+        (await rig.Store.FindOwnedReviewRunsByRouteCodeAsync(identity.RouteCode, "", CancellationToken.None)).Should().BeEmpty();
+        rig.Data.Queries.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(nameof(PlaybookRunRecord.RouteCode), 51)]
+    [InlineData(nameof(PlaybookRunRecord.ReviewRef), 101)]
+    [InlineData(nameof(PlaybookRunRecord.ConversationHash), 129)]
+    [InlineData(nameof(PlaybookRunRecord.AgentHash), 129)]
+    public async Task Store_OverLengthIdentityValue_IsRefusedNotTruncated(string member, int length)
+    {
+        var rig = new Rig();
+        var value = new string('x', length - 3) + "end";
+        var run = new PlaybookRunRecord
+        {
+            RunId = Guid.NewGuid(),
+            Kind = PlaybookRunKind.Prompted,
+            State = PlaybookRunState.Running,
+            StartedAt = rig.Time.GetUtcNow(),
+            TriggeredBy = CallerUser,
+            RouteCode = member == nameof(PlaybookRunRecord.RouteCode) ? value : null,
+            ReviewRef = member == nameof(PlaybookRunRecord.ReviewRef) ? value : null,
+            ConversationHash = member == nameof(PlaybookRunRecord.ConversationHash) ? value : null,
+            AgentHash = member == nameof(PlaybookRunRecord.AgentHash) ? value : null,
+        };
+
+        var write = () => rig.Store.WriteRunAsync(run, CancellationToken.None);
+
+        (await write.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().NotContain(value);
+        rig.Data.Runs.Should().BeEmpty("nothing is written when an identity value is too long");
+    }
+
+    [Fact]
+    public async Task Store_GateDecision_IsStillTruncated()
+    {
+        var rig = new Rig();
+        var identity = (await rig.Service.IssueAsync(rig.Start(), CancellationToken.None)).Identity!;
+        var run = identity.Record with { GateDecision = new string('g', 150) };
+
+        await rig.Store.WriteRunAsync(run, CancellationToken.None);
+
+        rig.Data.Runs.Single()["sprk_gatedecision"].Should().BeOfType<string>().Which.Length.Should().Be(100);
+    }
+
+    private static Entity ReviewRow(Guid runId, Guid startedBy, string routeCode, DateTime startedOn, string? conversationHash = null) =>
+        new("sprk_playbookrun", runId)
+        {
+            ["sprk_routecode"] = routeCode,
+            ["sprk_reviewref"] = "spk-rv-" + runId.ToString("N"),
+            ["sprk_conversationhash"] = conversationHash ?? "h1:other",
+            ["sprk_triggeredby"] = new EntityReference("systemuser", startedBy),
+            ["sprk_startedon"] = startedOn,
+        };
+
+    [Fact]
     public async Task VerifyAsync_CodeReplayedInAnotherConversation_IsAConversationMismatch()
     {
         var rig = new Rig();
@@ -532,11 +647,13 @@ public class ReviewIdentityTests
             Data.AddUser(CallerUser, CallerOid);
             Data.AddUser(OtherUser, OtherOid);
             Hasher = new HeaderHasher(noKey ? null : Key, hasherLogger ?? NullLogger<HeaderHasher>.Instance);
-            Service = new ReviewIdentityService(
-                new PlaybookRunRecordStore(Data.Service), logger ?? NullLogger<ReviewIdentityService>.Instance, Time);
+            Store = new PlaybookRunRecordStore(Data.Service);
+            Service = new ReviewIdentityService(Store, logger ?? NullLogger<ReviewIdentityService>.Instance, Time);
         }
 
         public RunDataverse Data { get; } = new();
+
+        public PlaybookRunRecordStore Store { get; }
 
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
 
@@ -623,6 +740,7 @@ public class ReviewIdentityTests
                 throw new InvalidOperationException("synthetic read failure");
             }
 
+            Queries.Add(query);
             if (query.EntityName == "systemuser")
             {
                 var id = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values[0];
@@ -631,7 +749,7 @@ public class ReviewIdentityTests
                     : []);
             }
 
-            var matches = _runs.Values.Where(r => query.Criteria.Conditions.All(c => Matches(r, c)));
+            var matches = _runs.Values.Where(r => query.Criteria.Conditions.All(c => Matches(r, c)) && JoinsStarter(r, query));
             if (query.Orders.SingleOrDefault() is { } order)
             {
                 matches = order.OrderType == OrderType.Descending
@@ -639,7 +757,33 @@ public class ReviewIdentityTests
                     : matches.OrderBy(r => r.GetAttributeValue<DateTime?>(order.AttributeName));
             }
 
-            return new EntityCollection(matches.Take(query.TopCount ?? int.MaxValue).Select(r => Project(r, query.ColumnSet)).ToList());
+            return new EntityCollection(matches.Take(query.TopCount ?? int.MaxValue).Select(r => Project(r, query)).ToList());
+        }
+
+        /// <summary>Every query the store sent, run rows and system users alike.</summary>
+        public List<QueryExpression> Queries { get; } = [];
+
+        /// <summary>An inner join from <c>sprk_triggeredby</c> to <c>systemuser</c>, filtered by its Equal link criteria.</summary>
+        private bool JoinsStarter(Entity row, QueryExpression query)
+        {
+            foreach (var link in query.LinkEntities)
+            {
+                if (link.LinkToEntityName != "systemuser" || link.LinkFromAttributeName != "sprk_triggeredby"
+                    || link.JoinOperator != JoinOperator.Inner)
+                {
+                    throw new NotSupportedException("The in-memory Dataverse joins only sprk_triggeredby to systemuser.");
+                }
+
+                if (row.GetAttributeValue<EntityReference>("sprk_triggeredby") is not { } user
+                    || !_userOids.TryGetValue(user.Id, out var oid)
+                    || !link.LinkCriteria.Conditions.All(c =>
+                        c.AttributeName == "azureactivedirectoryobjectid" && c.Operator == ConditionOperator.Equal && Equals(oid, c.Values[0])))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool Matches(Entity row, ConditionExpression condition)
@@ -659,12 +803,19 @@ public class ReviewIdentityTests
             };
         }
 
-        private static Entity Project(Entity row, ColumnSet columns)
+        private Entity Project(Entity row, QueryExpression query)
         {
             var projected = new Entity(row.LogicalName, row.Id);
-            foreach (var name in columns.Columns.Where(row.Contains))
+            foreach (var name in query.ColumnSet.Columns.Where(row.Contains))
             {
                 projected[name] = row[name];
+            }
+
+            foreach (var link in query.LinkEntities.Where(l => l.Columns.Columns.Contains("azureactivedirectoryobjectid")))
+            {
+                var user = row.GetAttributeValue<EntityReference>("sprk_triggeredby")!;
+                projected[$"{link.EntityAlias}.azureactivedirectoryobjectid"] =
+                    new AliasedValue("systemuser", "azureactivedirectoryobjectid", _userOids[user.Id]);
             }
 
             return projected;

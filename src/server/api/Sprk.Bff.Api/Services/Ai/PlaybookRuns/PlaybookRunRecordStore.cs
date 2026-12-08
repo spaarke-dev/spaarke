@@ -458,63 +458,108 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
-    /// specialist-legal-agents-contracts-r2 task 012 (FR-06): a stored review run by its run id, for the caller who started it (the
-    /// owner rule of <see cref="GetOwnedRunAsync"/>), or <see langword="null"/> when there is no such row or it is another caller's.
-    /// Identifiers, hashes and the start time only (ADR-015).
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-06): a stored review run (one that carries a review ref) by its run id, for
+    /// the caller who started it, or <see langword="null"/> when there is no such row, it is not a review run, or it is another
+    /// caller's. Identifiers, hashes and times only (ADR-015).
     /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031):
+    /// nobody but the starter may resolve a review ref or route code. The owner rule runs inside the query (<see cref="ReviewRunQuery"/>).
+    /// </remarks>
     public async Task<StoredReviewRun?> GetOwnedReviewRunAsync(Guid runId, string callerOid, CancellationToken cancellationToken)
     {
-        var query = ReviewRunQuery(top: 1);
+        if (ReviewRunQuery(callerOid, top: 1) is not { } query)
+        {
+            return null;
+        }
+
         query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
-        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
-        var row = rows?.Entities?.FirstOrDefault();
-        return row is null ? null : await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false);
+        query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
+        return (await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
     }
 
     /// <summary>
-    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's stored runs that carry <paramref name="routeCode"/> (the
-    /// canonical form), newest first. Another caller's rows are dropped. A short code can repeat across runs, so the caller of this
-    /// method decides which row, if any, the code stands for.
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's newest stored runs (up to 10) that carry
+    /// <paramref name="routeCode"/> (the canonical form). A short code can repeat across runs, so the caller of this method decides
+    /// which row, if any, the code stands for.
     /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031).
+    /// The owner rule runs inside the query, so other callers' rows with the same code never push the caller's row out of the top 10.
+    /// </remarks>
     public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsByRouteCodeAsync(
         string routeCode, string callerOid, CancellationToken cancellationToken)
     {
-        var query = ReviewRunQuery(top: RouteCodeLookupTop);
-        query.Criteria.AddCondition(RouteCodeColumn, ConditionOperator.Equal, routeCode);
-        query.AddOrder(StartedOnColumn, OrderType.Descending);
-        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
-
-        var owned = new List<StoredReviewRun>();
-        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        if (ReviewRunQuery(callerOid, top: RouteCodeLookupTop) is not { } query)
         {
-            if (await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false) is { } run)
-            {
-                owned.Add(run);
-            }
+            return [];
         }
 
-        return owned;
+        query.Criteria.AddCondition(RouteCodeColumn, ConditionOperator.Equal, routeCode);
+        query.AddOrder(StartedOnColumn, OrderType.Descending);
+        return await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's review runs in one conversation (by its keyed hash) that
-    /// started no later than <paramref name="notAfter"/>, newest first. Another caller's rows are dropped. Used to tell the run a reply
-    /// belongs to from an older run of the same chat.
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's newest review runs (up to 10) in one conversation (by its
+    /// keyed hash) that started no later than <paramref name="notAfter"/>. Used to tell the run a reply belongs to from an older run of
+    /// the same chat.
     /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031).
+    /// The owner rule runs inside the query.
+    /// </remarks>
     public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsInConversationAsync(
         string conversationHash, string callerOid, DateTimeOffset notAfter, CancellationToken cancellationToken)
     {
-        var query = ReviewRunQuery(top: RouteCodeLookupTop);
+        if (ReviewRunQuery(callerOid, top: RouteCodeLookupTop) is not { } query)
+        {
+            return [];
+        }
+
         query.Criteria.AddCondition(ConversationHashColumn, ConditionOperator.Equal, conversationHash);
         query.Criteria.AddCondition(StartedOnColumn, ConditionOperator.LessEqual, notAfter.UtcDateTime);
         query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
         query.AddOrder(StartedOnColumn, OrderType.Descending);
-        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false);
+    }
 
+    /// <summary>The link alias that carries the starter's Entra object id back on each review row.</summary>
+    internal const string StarterAlias = "starter";
+
+    /// <summary>
+    /// A review-run query restricted to rows the caller started: an inner join from <c>sprk_triggeredby</c> to <c>systemuser</c> on the
+    /// caller's Entra object id, so the filter runs in Dataverse and the whole read is one call. <see langword="null"/> when the caller's
+    /// oid is not a GUID (no row can match).
+    /// </summary>
+    private static QueryExpression? ReviewRunQuery(string callerOid, int top)
+    {
+        if (!Guid.TryParse(callerOid, out var oid) || oid == Guid.Empty)
+        {
+            return null;
+        }
+
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(
+                RouteCodeColumn, ReviewRefColumn, ConversationHashColumn, StartedOnColumn, CompletedOnColumn, TriggeredByColumn),
+            TopCount = top,
+        };
+        var starter = query.AddLink(SystemUserEntity, TriggeredByColumn, "systemuserid", JoinOperator.Inner);
+        starter.EntityAlias = StarterAlias;
+        starter.Columns = new ColumnSet(SystemUserOidColumn);
+        starter.LinkCriteria.AddCondition(SystemUserOidColumn, ConditionOperator.Equal, oid);
+        return query;
+    }
+
+    private async Task<IReadOnlyList<StoredReviewRun>> ReadReviewRunsAsync(
+        QueryExpression query, string callerOid, CancellationToken cancellationToken)
+    {
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
         var owned = new List<StoredReviewRun>();
         foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
         {
-            if (await ToOwnedReviewRunAsync(row, callerOid, cancellationToken).ConfigureAwait(false) is { } run)
+            if (ToOwnedReviewRun(row, callerOid) is { } run)
             {
                 owned.Add(run);
             }
@@ -523,17 +568,16 @@ public sealed class PlaybookRunRecordStore
         return owned;
     }
 
-    private static QueryExpression ReviewRunQuery(int top) => new(RunEntity)
+    /// <summary>The row as a review run, after a second owner check on the joined starter oid (the query already filtered on it).</summary>
+    private static StoredReviewRun? ToOwnedReviewRun(Entity row, string callerOid)
     {
-        ColumnSet = new ColumnSet(
-            RouteCodeColumn, ReviewRefColumn, ConversationHashColumn, StartedOnColumn, CompletedOnColumn, TriggeredByColumn),
-        TopCount = top,
-    };
-
-    private async Task<StoredReviewRun?> ToOwnedReviewRunAsync(Entity row, string callerOid, CancellationToken cancellationToken)
-    {
-        var startedByOid = await ReadTriggeredByOidAsync(
-            row.GetAttributeValue<EntityReference>(TriggeredByColumn), cancellationToken).ConfigureAwait(false);
+        var joined = row.GetAttributeValue<AliasedValue>($"{StarterAlias}.{SystemUserOidColumn}")?.Value;
+        var startedByOid = joined switch
+        {
+            Guid id when id != Guid.Empty => id.ToString("D"),
+            string text => text,
+            _ => null,
+        };
         if (!IsSameOid(startedByOid, callerOid))
         {
             return null;
@@ -610,26 +654,33 @@ public sealed class PlaybookRunRecordStore
             yield return (GateDecisionColumn, Truncate(run.GateDecision, ShortTextMaxLength));
         }
 
+        // Identity values are compared for equality on read, so a shortened value would never match again: refuse, never truncate.
         if (!string.IsNullOrEmpty(run.RouteCode))
         {
-            yield return (RouteCodeColumn, Truncate(run.RouteCode, RouteCodeMaxLength));
+            yield return (RouteCodeColumn, Whole(run.RouteCode, RouteCodeColumn, RouteCodeMaxLength));
         }
 
         if (!string.IsNullOrEmpty(run.ReviewRef))
         {
-            yield return (ReviewRefColumn, Truncate(run.ReviewRef, ShortTextMaxLength));
+            yield return (ReviewRefColumn, Whole(run.ReviewRef, ReviewRefColumn, ShortTextMaxLength));
         }
 
         if (!string.IsNullOrEmpty(run.ConversationHash))
         {
-            yield return (ConversationHashColumn, Truncate(run.ConversationHash, HashMaxLength));
+            yield return (ConversationHashColumn, Whole(run.ConversationHash, ConversationHashColumn, HashMaxLength));
         }
 
         if (!string.IsNullOrEmpty(run.AgentHash))
         {
-            yield return (AgentHashColumn, Truncate(run.AgentHash, HashMaxLength));
+            yield return (AgentHashColumn, Whole(run.AgentHash, AgentHashColumn, HashMaxLength));
         }
     }
+
+    /// <summary>The value unchanged, or an <see cref="ArgumentException"/> naming the column (never the value) when it is too long.</summary>
+    private static string Whole(string value, string column, int maxLength) =>
+        value.Length <= maxLength
+            ? value
+            : throw new ArgumentException($"The value for {column} is longer than {maxLength} characters; it is not written.", nameof(value));
 
     private static string RunNamePrefix(PlaybookRunKind kind) => kind switch
     {
