@@ -317,6 +317,17 @@ function Get-IntentKeyGap($Keys) {
     return $null
 }
 
+# Before any write: an existing choice column must hold exactly the planned value + label pairs. Add-LocalChoice (shared with the
+# ebilling scripts, so unchanged) accepts an existing choice on its LABELS alone, but the stored value is what consumers read. Checking
+# every choice up front means a mismatch stops the run before it has created anything (exit 2, an owner decision).
+function Assert-ExistingChoicesMatch {
+    foreach ($s in @($Specs | Where-Object { $_.Kind -eq 'Choice' })) {
+        if (-not (Get-Attr $Table $s.Column)) { continue }
+        $choiceGap = Get-ChoiceGap $s (Get-ChoiceOptions $s.Column)
+        if ($choiceGap) { throw [EscalationException]::new("$choiceGap. Editing or removing options needs an owner decision.") }
+    }
+}
+
 # Every way the environment differs from the plan; empty when it matches. Read only.
 function Get-SchemaGaps {
     $gaps = [System.Collections.Generic.List[string]]::new()
@@ -401,6 +412,8 @@ try {
     $script:Skipped = $State.Skipped
 
     if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=LogicalName" -Retries 4)) { throw "$Table does not exist in $EnvironmentUrl." }
+
+    Assert-ExistingChoicesMatch
 
     $step = 0
     foreach ($group in 'provenance', 'block', 'outcome', 'intent', 'intake') {

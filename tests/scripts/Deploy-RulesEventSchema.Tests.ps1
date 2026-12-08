@@ -289,6 +289,50 @@ Describe '-Verify agrees with what -Apply does (review K8)' {
     }
 }
 
+Describe '-Apply refuses an existing choice whose value+label pairs differ from the plan (follow-up to review K8)' {
+    It 'stops with exit 2 when the labels are right but the values are not, and writes nothing (must fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 1; Label = 'Active' }, @{ Value = 2; Label = 'Dormant' }, @{ Value = 3; Label = 'Superseded' }) }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'ESCALATION'
+        $r.Out | Should -Match 'sprk_familystatus has options \[1=Active, 2=Dormant, 3=Superseded\], expected \[100000000=Active, 100000001=Dormant, 100000002=Superseded\]'
+        $global:Fake.Writes.Count | Should -Be 0
+        $global:Fake.Publishes.Count | Should -Be 0
+    }
+
+    It 'stops with exit 2 when a value carries a different label (must fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 100000000; Label = 'Dormant' }, @{ Value = 100000001; Label = 'Active' }, @{ Value = 100000002; Label = 'Superseded' }) }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'sprk_familystatus has options'
+    }
+
+    It 'also stops in -WhatIf, which reads the same state (must fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 1; Label = 'Active' }, @{ Value = 2; Label = 'Dormant' }, @{ Value = 3; Label = 'Superseded' }) }
+        (Invoke-Script @{ WhatIf = $true }).Exit | Should -Be 2
+    }
+
+    It 'accepts an existing choice with exactly the planned pairs, in any order, and creates nothing for it (must not fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 100000002; Label = 'Superseded' }, @{ Value = 100000000; Label = 'Active' }, @{ Value = 100000001; Label = 'Dormant' }) }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0
+        @($global:Fake.Writes | Where-Object { $_ -like '*sprk_familystatus*' }).Count | Should -Be 0
+    }
+
+    It 'does not change the shared helper (the ebilling scripts keep its behaviour)' {
+        $module = Get-Content -Raw (Join-Path $script:RepoRoot 'scripts' 'ebilling' 'EbillingSchema.psm1')
+        $module | Should -Not -Match 'Get-ChoiceGap'
+    }
+}
+
 Describe 'column list' {
     It 'matches the task 300 brief and the task 010 block-id decision (a column, not an event set)' {
         $names = @([regex]::Matches($script:Text, "Kind = '\w+'; Column = '(sprk_[a-z]+)'") | ForEach-Object { $_.Groups[1].Value }) + 'sprk_intentkey'
