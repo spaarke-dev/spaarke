@@ -56,6 +56,25 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
         Payload = JsonSerializer.SerializeToDocument(new IntakeEngineTimeoutPayload(id.Operation, id.RunId, id.DispatchAttempt), PayloadJson),
     };
 
+    /// <summary>
+    /// The scheduled message of one dispatch under another timeout job type (specialist-legal-agents-contracts-r2 task 014: the contract
+    /// agents' <see cref="ContractEngineJobTypes.Timeout"/>, handled by their own handler). Same payload and shape as the three-argument
+    /// overload, which stays the intake path unchanged; the job id and the idempotency key carry the job type.
+    /// </summary>
+    internal static JobContract CreateJob(IntakeEngineDispatchId id, string correlationId, DateTimeOffset createdAt, string jobType) =>
+        jobType == IntakeEngineJobTypes.Timeout
+            ? CreateJob(id, correlationId, createdAt)
+            : new()
+            {
+                JobId = id.JobIdFor(jobType),
+                JobType = jobType,
+                SubjectId = id.RunId.ToString("D"),
+                CorrelationId = correlationId,
+                IdempotencyKey = id.TimeoutKeyFor(jobType),
+                CreatedAt = createdAt,
+                Payload = JsonSerializer.SerializeToDocument(new IntakeEngineTimeoutPayload(id.Operation, id.RunId, id.DispatchAttempt), PayloadJson),
+            };
+
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();

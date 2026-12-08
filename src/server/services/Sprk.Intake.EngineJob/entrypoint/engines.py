@@ -31,6 +31,15 @@ changes text). The external and clean copies carry none. REPORT then also holds 
 ([{"note": i, "code": c}], codes para_not_found / para_not_unique: no paragraph, no comment). Both keys are required here,
 validated, and not forwarded: the completion message and the operations set are unchanged.
 
+The contract agents' operations (specialist-legal-agents-contracts-r2 task 014), same child-process rules:
+  segment_clauses.py DOCX --anchor-text                     review-segment: exactly as `segment`
+  markup_reader.py DOCX [--clause-topics F]                 0 ok (JSON on stdout, stored as markup.json) | 2 bad input
+  library_grid.py REVIEWS --topics T [--clauses-dir C] --xlsx X --html H --title TEXT
+                                                            0 ok (grid.xlsx, grid.html) | 2 bad input
+  For markup and library-grid any exit but 0 and 2 is `contract_error`. library-grid's staged inputs are bounded
+  (LIBRARY_GRID_* below, mirroring the BFF's ContractEngineLimits) BEFORE anything is downloaded or run.
+  Their stdout (the change list, the grid's document names) goes to private staging blobs only, never to a log.
+
 Exit 3 writes ONE JSON line on stderr: {"error": <text>, "code": <closed code>, "edit": <index>} ("bookmark" instead
 of "edit" for a bookmark failure); no "code" when the plan breaks the contract. ADR-015: "error" quotes clause text,
 so `exit3_result` reads only "code" and "edit"/"bookmark"; the line is never logged, raised, stored or sent. Stdout
@@ -70,6 +79,23 @@ CLEAN = "clean.docx"
 CHECK_REPORT = "check-report.json"
 REFUSED_REPORT = "refused-report.json"
 REDLINE_OUTPUTS = (INTERNAL, EXTERNAL, CLEAN, CHECK_REPORT)
+MARKUP = "markup.json"
+GRID_XLSX = "grid.xlsx"
+GRID_HTML = "grid.html"
+GRID_TITLE = "Contract library review"
+
+# library-grid input bounds: the BFF's ContractEngineLimits (IntakeEngineContract.cs). Checked here on the staged listing,
+# before any blob is downloaded, so a breach is `input_invalid` and costs nothing.
+LIBRARY_GRID_MAX_REVIEW_FILES = 25
+LIBRARY_GRID_MAX_CLAUSES_FILES = 25
+LIBRARY_GRID_MAX_TOTAL_BYTES = 10 * 1024 * 1024
+LIBRARY_GRID_MAX_FILE_BYTES = 2 * 1024 * 1024
+MARKUP_MAX_CLAUSE_TOPICS_BYTES = LIBRARY_GRID_MAX_FILE_BYTES
+LIBRARY_GRID_TOPICS = "topics.json"
+_REVIEWS_DIR, _CLAUSES_DIR = "reviews", "clauses"
+_REVIEW_SUFFIX, _CLAUSES_SUFFIX = ".review.json", ".clauses.json"
+# One file name, never a path: no separators, no control characters, no leading dot.
+_INPUT_NAME_RE = re.compile(r"^[^\x00-\x1f/\\:*?\"<>|.][^\x00-\x1f/\\:*?\"<>|]{0,199}$")
 
 # Environment variables an engine child process never needs. The engines parse untrusted .docx; a parser exploit
 # should not find the managed-identity endpoint, its header or the telemetry connection string in its environment.
@@ -237,6 +263,89 @@ def run_segment(settings, source, workdir, deadline):
     with open(path, "wb") as f:
         f.write(out)
     return EngineResult(OUTCOME_COMPLETED, outputs={CLAUSES: path})
+
+
+def run_review_segment(settings, source, workdir, deadline):
+    """review-segment: segment_clauses.py exactly as `segment` (same arguments, limits and wrapper path); only the operation's
+    name, and so the output prefix `out/review-segment/{attempt}/`, differs."""
+    return run_segment(settings, source, workdir, deadline)
+
+
+def run_markup(settings, source, clause_topics, workdir, deadline):
+    """markup_reader.py on the marked-up draft [--clause-topics F]. Exit 0 -> outputs {markup.json} (the engine's stdout, the
+    `markup-changes` document); exit 2 -> input_invalid; anything else, or stdout that is not one JSON object -> contract_error."""
+    args = [source] + (["--clause-topics", clause_topics] if clause_topics else [])
+    rc, out, _ = _run(settings, "markup_reader.py", args, deadline)
+    if rc == 2:
+        return EngineResult(OUTCOME_INPUT_INVALID)
+    if rc != 0:
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    try:
+        if not isinstance(json.loads(out.decode("utf-8")), dict):
+            raise ValueError
+    except (UnicodeDecodeError, ValueError):
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    path = os.path.join(workdir, MARKUP)
+    with open(path, "wb") as f:
+        f.write(out)
+    return EngineResult(OUTCOME_COMPLETED, outputs={MARKUP: path})
+
+
+def library_grid_inputs(prefix, listing):
+    """Plan a library-grid run from the listing of its input prefix: `listing` is [(blob name, size in bytes)].
+
+    Returns a list of (blob name, relative path) to download, or None when the staged inputs break the layout or a bound
+    (count, per-file size, total size, a missing topics.json, no review). Nothing is downloaded or run for a None. The layout
+    is closed: topics.json, reviews/NAME.review.json and clauses/NAME.clauses.json, NAME one plain file name; anything else is a
+    breach. The sizes are the listing's, so the check precedes the download (the caller re-checks the real byte length after each
+    download). `listing` may be lazy: iteration stops at the first breach, including a count bound, without reading the rest.
+    """
+    plan, reviews, clauses, total = [], 0, 0, 0
+    for name, size in listing:
+        rel = name[len(prefix):] if name.startswith(prefix) else None
+        if not rel or not isinstance(size, int) or isinstance(size, bool) or size < 0 or size > LIBRARY_GRID_MAX_FILE_BYTES:
+            return None
+        total += size
+        if total > LIBRARY_GRID_MAX_TOTAL_BYTES:
+            return None
+        if rel == LIBRARY_GRID_TOPICS:
+            plan.append((name, rel))
+            continue
+        folder, _, leaf = rel.partition("/")
+        if folder == _REVIEWS_DIR and leaf.endswith(_REVIEW_SUFFIX) and _INPUT_NAME_RE.match(leaf):
+            reviews += 1
+            if reviews > LIBRARY_GRID_MAX_REVIEW_FILES:
+                return None
+        elif folder == _CLAUSES_DIR and leaf.endswith(_CLAUSES_SUFFIX) and _INPUT_NAME_RE.match(leaf):
+            clauses += 1
+            if clauses > LIBRARY_GRID_MAX_CLAUSES_FILES:
+                return None
+        else:
+            return None
+        plan.append((name, rel))
+    if reviews < 1 or reviews > LIBRARY_GRID_MAX_REVIEW_FILES or clauses > LIBRARY_GRID_MAX_CLAUSES_FILES:
+        return None
+    if not any(rel == LIBRARY_GRID_TOPICS for _, rel in plan):
+        return None
+    return plan
+
+
+def run_library_grid(settings, inputs_dir, workdir, deadline):
+    """library_grid.py REVIEWS --topics T [--clauses-dir C] --xlsx X --html H --title TEXT over the downloaded inputs
+    (`inputs_dir`: topics.json, reviews/, optionally clauses/). Exit 0 -> outputs {grid.xlsx, grid.html}; exit 2 ->
+    input_invalid (a review is unreadable or invalid; the engine writes nothing); anything else -> contract_error.
+    The engine's stdout names the documents, so it is dropped here, never logged."""
+    p = {name: os.path.join(workdir, name) for name in (GRID_XLSX, GRID_HTML)}
+    clauses = os.path.join(inputs_dir, _CLAUSES_DIR)
+    args = [os.path.join(inputs_dir, _REVIEWS_DIR), "--topics", os.path.join(inputs_dir, LIBRARY_GRID_TOPICS),
+            *(["--clauses-dir", clauses] if os.path.isdir(clauses) else []),
+            "--xlsx", p[GRID_XLSX], "--html", p[GRID_HTML], "--title", GRID_TITLE]
+    rc, _, _ = _run(settings, "library_grid.py", args, deadline)
+    if rc == 2:
+        return EngineResult(OUTCOME_INPUT_INVALID)
+    if rc != 0 or not all(os.path.isfile(path) for path in p.values()):
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    return EngineResult(OUTCOME_COMPLETED, outputs=p)
 
 
 def run_redline(settings, plan, source, workdir, deadline):

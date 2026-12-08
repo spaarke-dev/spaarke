@@ -14,7 +14,11 @@ public sealed record IntakeEngineDispatchRequest
 {
     public required Guid RunId { get; init; }
 
-    /// <summary><see cref="IntakeEngineOperations.Segment"/> or <see cref="IntakeEngineOperations.Redline"/>.</summary>
+    /// <summary>
+    /// One of intake's operations (<see cref="IntakeEngineOperations.Segment"/>, <see cref="IntakeEngineOperations.Redline"/>) or one of the
+    /// contract agents' (<see cref="ContractEngineOperations.ReviewSegment"/>, <see cref="ContractEngineOperations.Markup"/>,
+    /// <see cref="ContractEngineOperations.LibraryGrid"/>); anything else is an <see cref="ArgumentException"/>.
+    /// </summary>
     public required string Operation { get; init; }
 
     /// <summary>
@@ -33,8 +37,21 @@ public sealed record IntakeEngineDispatchRequest
     /// </summary>
     public int Subject { get; init; }
 
-    /// <summary>Opens the submitted draft of <see cref="Subject"/> (read from SharePoint Embedded by the harness). Called only when its staged source (<see cref="IntakeEngineDispatchId.Source"/>) is absent.</summary>
-    public required Func<CancellationToken, Task<Stream>> OpenSource { get; init; }
+    /// <summary>
+    /// Opens the submitted draft of <see cref="Subject"/> (read from SharePoint Embedded by the harness). Called only when its staged source
+    /// (<see cref="IntakeEngineDispatchId.Source"/>) is absent. Required (an <see cref="ArgumentException"/> when null) for every operation
+    /// but <see cref="ContractEngineOperations.LibraryGrid"/>, which has no source document: there the caller stages its inputs and the
+    /// dispatcher stages none.
+    /// </summary>
+    public Func<CancellationToken, Task<Stream>>? OpenSource { get; init; }
+
+    /// <summary>
+    /// The job type of the scheduled hard-timeout message. Default <see cref="IntakeEngineJobTypes.Timeout"/> (intake's handler); the
+    /// contract agents pass <see cref="ContractEngineJobTypes.Timeout"/>. It must pair with the operation's run kind: an intake operation
+    /// takes the intake type, a contract operation takes the contract type (so a contract operation must set it); any other pairing or value
+    /// is an <see cref="ArgumentException"/>.
+    /// </summary>
+    public string TimeoutJobType { get; init; } = IntakeEngineJobTypes.Timeout;
 
     /// <summary>Opens the edit plan JSON of a redline (required for it). Called only when this attempt's plan blob is absent.</summary>
     public Func<CancellationToken, Task<Stream>>? OpenPlan { get; init; }
@@ -102,6 +119,22 @@ public sealed class IntakeEngineDispatcher
             throw new ArgumentException("A redline dispatch needs the edit plan.", nameof(request));
         }
 
+        // A source is required for every operation but the ones that have none (library-grid): fail before anything is staged or sent.
+        if (request.OpenSource is null && !ContractEngineOperations.NeedsNoSource(id.Operation))
+        {
+            throw new ArgumentException("This dispatch needs the source document (OpenSource).", nameof(request));
+        }
+
+        // The timeout job type pairs with the operation's run kind: a timeout handled by the wrong run kind would look the run up in the
+        // wrong table. Refused before anything is staged or sent.
+        var timeoutPairsWithOperation =
+            (IntakeEngineOperations.IsKnown(id.Operation) && request.TimeoutJobType == IntakeEngineJobTypes.Timeout)
+            || (ContractEngineOperations.IsKnown(id.Operation) && request.TimeoutJobType == ContractEngineJobTypes.Timeout);
+        if (!timeoutPairsWithOperation)
+        {
+            throw new ArgumentException("The timeout job type does not pair with the operation (intake operations take the intake timeout, contract operations the contract timeout).", nameof(request));
+        }
+
         var correlationId = request.CorrelationId;
         if (!IntakeEngineJson.IsEngineSafeCorrelationId(correlationId))
         {
@@ -126,7 +159,9 @@ public sealed class IntakeEngineDispatcher
         }
 
         // 1. Stage the inputs. Create-if-not-exists: a repeat dispatch (or the redline after the segment) rewrites nothing.
-        var stagedSource = await _staging.StageIfAbsentAsync(id.Source, request.OpenSource, IntakeEngineStaging.DocxContentType, ct).ConfigureAwait(false);
+        var stagedSource = request.OpenSource is null
+            ? false
+            : await _staging.StageIfAbsentAsync(id.Source, request.OpenSource, IntakeEngineStaging.DocxContentType, ct).ConfigureAwait(false);
         var stagedPlan = false;
         if (id.Operation == IntakeEngineOperations.Redline)
         {
@@ -143,7 +178,7 @@ public sealed class IntakeEngineDispatcher
         // harmless: the timeout handler acts only while the run still awaits exactly this dispatch.
         if (await _staging.ExistsAsync(id.DispatchMarker, ct).ConfigureAwait(false))
         {
-            await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now), dueAt, ct).ConfigureAwait(false);
+            await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now, request.TimeoutJobType), dueAt, ct).ConfigureAwait(false);
             _logger.LogInformation(
                 "Intake run {RunId}: {Operation} attempt {DispatchAttempt} was already dispatched; nothing sent, the hard timeout is scheduled again for {TimeoutAt:o}",
                 id.RunId, id.Operation, id.DispatchAttempt, dueAt);
@@ -151,7 +186,7 @@ public sealed class IntakeEngineDispatcher
         }
 
         // 3. The hard timeout first, so no request is ever in flight without one (NFR-05).
-        await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now), dueAt, ct).ConfigureAwait(false);
+        await _jobs.ScheduleJobAsync(IntakeEngineTimeoutJobHandler.CreateJob(id, correlationId!, now, request.TimeoutJobType), dueAt, ct).ConfigureAwait(false);
 
         // 4. The request: ids only. The envelope is the Job Contract JSON the engine accepts (envelope.py), closed field set.
         var job = new JobContract

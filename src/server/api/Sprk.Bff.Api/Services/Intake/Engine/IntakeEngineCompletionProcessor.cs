@@ -10,7 +10,9 @@ namespace Sprk.Bff.Api.Services.Intake.Engine;
 /// <summary>
 /// Dedicated Service Bus processor for the intake engine's completions (spaarke-intake-pipeline-r1 task 014; ADR-004 A2, ADR-052:
 /// queue work is an ADR-004 consumer; the per-domain pattern of <c>CommunicationJobProcessor</c>). Reads
-/// <c>intake-engine-completions</c> and routes to <see cref="IntakeEngineCompletionJobHandler"/> only.
+/// <c>intake-engine-completions</c> and routes each completion BY OPERATION to the one <see cref="IEngineCompletionHandler"/> that claims it
+/// (<see cref="EngineCompletionRouting"/>): <see cref="IntakeEngineCompletionJobHandler"/> for <c>segment</c> and <c>redline</c>, the contract
+/// agents' handler for theirs. An operation in the union that no handler claims is dead-lettered <see cref="EngineCompletionRouting.NoHandlerReason"/>.
 /// </summary>
 /// <remarks>
 /// <para><b>Why its own queue and processor.</b> The engine container parses untrusted documents and runs as its OWN identity with
@@ -70,6 +72,9 @@ public class IntakeEngineCompletionProcessor : BackgroundService
 
         try
         {
+            // A duplicate claim or a claim outside the operation union stops the host here, before a message is received.
+            ValidateRouting();
+
             _processor = _serviceBusClient.CreateProcessor(_queueName, new ServiceBusProcessorOptions
             {
                 MaxConcurrentCalls = _maxConcurrentCalls,
@@ -110,6 +115,17 @@ public class IntakeEngineCompletionProcessor : BackgroundService
 
             _logger.LogInformation("Intake engine completion processor stopped");
         }
+    }
+
+    /// <summary>
+    /// Builds the operation → handler map once from the registrations (<see cref="IEngineCompletionHandler"/>), so a duplicate claim or a
+    /// claim outside the union throws <see cref="InvalidOperationException"/> at startup, not on the first message. The handlers are scoped,
+    /// so they are resolved in a scope that is disposed here; each message resolves its own.
+    /// </summary>
+    internal void ValidateRouting()
+    {
+        using var scope = _serviceProvider.CreateScope();
+        EngineCompletionRouting.BuildMap(EngineCompletionRouting.Resolve(scope.ServiceProvider));
     }
 
     /// <remarks>
@@ -168,8 +184,30 @@ public class IntakeEngineCompletionProcessor : BackgroundService
                 "Processing engine completion {JobId}, delivery count {DeliveryCount} (broker delivery {BrokerDeliveryCount})",
                 job.JobId, deliveryCount, args.Message.DeliveryCount);
 
-            var handler = scope.ServiceProvider.GetRequiredService<IntakeEngineCompletionJobHandler>();
-            var outcome = await handler.ProcessAsync(job, args.CancellationToken);
+            // Route by OPERATION (task 014 of specialist-legal-agents-contracts-r2): the envelope is parsed here only to read it. A payload
+            // that is not a valid completion (including an operation outside the union) goes to intake's handler, which poisons it exactly as
+            // before; a valid one goes to the one handler that claims its operation, and one that nothing claims is dead-lettered with a
+            // closed reason, never retried (a retry could not find a handler either).
+            JobOutcome outcome;
+            if (!IntakeEngineCompletion.TryParse(job.Payload, out var completion) || completion is null)
+            {
+                var intake = scope.ServiceProvider.GetRequiredService<IntakeEngineCompletionJobHandler>();
+                outcome = await intake.ProcessAsync(job, args.CancellationToken);
+            }
+            else
+            {
+                var map = EngineCompletionRouting.BuildMap(EngineCompletionRouting.Resolve(scope.ServiceProvider));
+                if (!map.TryGetValue(completion.Dispatch.Operation, out var handler))
+                {
+                    _logger.LogError(
+                        "Engine completion {JobId} names operation {Operation}, which no handler claims; dead-lettered {Reason}",
+                        job.JobId, completion.Dispatch.Operation, EngineCompletionRouting.NoHandlerReason);
+                    await DeadLetterAsync(args, EngineCompletionRouting.NoHandlerReason, EngineCompletionRouting.NoHandlerDescription);
+                    return;
+                }
+
+                outcome = await handler.HandleAsync(job, completion, args.CancellationToken);
+            }
 
             if (outcome.Status == JobStatus.Completed)
             {

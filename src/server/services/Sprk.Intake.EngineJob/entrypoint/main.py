@@ -31,7 +31,8 @@ Outcomes the completion carries (envelope.completion_body), all non-retryable:
   plan_does_not_fit  the plan breaks the engine contract (ooxml_redline or summary_table exit 3): both lists empty.
                      In default mode (switch off) also the first edit that does not fit: refusedEdits = [{edit, code}].
                      Nothing written
-  input_invalid      an engine exit 2 (unreadable .docx or plan); nothing written
+  input_invalid      an engine exit 2 (unreadable .docx or plan); nothing written. library-grid: also an input that
+                     breaks its bounds (count, per-file or total size, layout), checked before anything is downloaded
   contract_error     an engine broke its documented contract (report, exit-3 stderr, check_outputs exit 2): also
                      dead-lettered `Poisoned` so the DLQ alert fires
 """
@@ -285,14 +286,51 @@ def _retry_or_dead_letter(message, request, queue, cfg, delivery, code, reason, 
     return "retry_scheduled"
 
 
+def _run_library_grid(request, staging, cfg, workdir, out_dir, deadline):
+    """library-grid has no source document: it downloads only its own input prefix, after the bounds (count, per-file and total
+    size, layout) are checked on the listing, and the per-file and total bytes again on what is downloaded. A breach is
+    `input_invalid` and the engine is not run (a breach on the listing downloads nothing)."""
+    prefix = request.paths.input_prefix
+    plan = engines.library_grid_inputs(prefix, staging.list_blobs(prefix))
+    if plan is None:
+        return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+    inputs_dir = os.path.join(workdir, "in")
+    downloaded = 0
+    for name, rel in plan:
+        local = os.path.join(inputs_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        staging.download_to(name, local)
+        # The listing's size is advisory: the bytes actually received are held to the same per-file and total bounds.
+        size = os.path.getsize(local)
+        downloaded += size
+        if size > engines.LIBRARY_GRID_MAX_FILE_BYTES or downloaded > engines.LIBRARY_GRID_MAX_TOTAL_BYTES:
+            return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+    return engines.run_library_grid(cfg.engine_settings, inputs_dir, out_dir, deadline)
+
+
 def _run_engines(request, staging, cfg, workdir, deadline):
     paths = request.paths
+    out_dir = os.path.join(workdir, "out")
+    if request.operation == "library-grid":
+        os.makedirs(out_dir)
+        return _run_library_grid(request, staging, cfg, workdir, out_dir, deadline)
     source = os.path.join(workdir, "source.docx")
     staging.download_to(paths.source, source)
-    out_dir = os.path.join(workdir, "out")
     os.makedirs(out_dir)
     if request.operation == "segment":
         return engines.run_segment(cfg.engine_settings, source, out_dir, deadline)
+    if request.operation == "review-segment":
+        return engines.run_review_segment(cfg.engine_settings, source, out_dir, deadline)
+    if request.operation == "markup":
+        clause_topics = None
+        topics_blob = paths.clause_topics
+        listed = dict(staging.list_blobs(topics_blob))  # an exact-name listing: the file is optional
+        if topics_blob in listed:
+            if listed[topics_blob] > engines.MARKUP_MAX_CLAUSE_TOPICS_BYTES:
+                return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+            clause_topics = os.path.join(workdir, "clause-topics.json")
+            staging.download_to(topics_blob, clause_topics)
+        return engines.run_markup(cfg.engine_settings, source, clause_topics, out_dir, deadline)
     plan = os.path.join(workdir, "plan.json")
     staging.download_to(paths.plan, plan)
     return engines.run_redline(cfg.engine_settings, plan, source, out_dir, deadline)

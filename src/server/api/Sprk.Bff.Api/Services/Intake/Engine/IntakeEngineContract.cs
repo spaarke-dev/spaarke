@@ -62,6 +62,74 @@ public static class IntakeEngineOperations
 }
 
 /// <summary>
+/// The operations the engine job runs for the specialist contract agents (specialist-legal-agents-contracts-r2 task 014): a SEPARATE
+/// closed set, so <see cref="IntakeEngineOperations"/> (and with it <c>OperationOfStep</c>, <c>Order</c> and <c>StageOf</c>) keeps its two
+/// operations and no intake harness step can ever resolve to one of these. Their runs are <c>sprk_playbookrun</c> rows, never intake
+/// runs. The envelope and the staging layout are the same (envelope.py <c>OPERATIONS</c>); only the completion handler differs
+/// (<see cref="IEngineCompletionHandler"/>).
+/// </summary>
+public static class ContractEngineOperations
+{
+    /// <summary><c>segment_clauses.py</c> on <c>{runId}/in/source.docx</c>, exactly as <see cref="IntakeEngineOperations.Segment"/> runs it; <c>clauses.json</c> is written to <c>out/review-segment/{attempt}/</c>.</summary>
+    public const string ReviewSegment = "review-segment";
+
+    /// <summary><c>markup_reader.py</c> on <c>{runId}/in/source.docx</c> (optional <c>in/markup/{attempt}/clause-topics.json</c>); <c>markup.json</c> is the output.</summary>
+    public const string Markup = "markup";
+
+    /// <summary><c>library_grid.py</c> over the staged reviews under <c>in/library-grid/{attempt}/</c> (no source document); <c>grid.xlsx</c> and <c>grid.html</c> are the outputs.</summary>
+    public const string LibraryGrid = "library-grid";
+
+    public static bool IsKnown(string? operation) => operation is ReviewSegment or Markup or LibraryGrid;
+
+    /// <summary>
+    /// True for an operation that has no source document: the dispatcher may be given no <c>OpenSource</c> and stages none. Every other
+    /// operation (intake's two and the other contract ones) needs one.
+    /// </summary>
+    public static bool NeedsNoSource(string? operation) => operation == LibraryGrid;
+}
+
+/// <summary>
+/// The union of the engine job's operations: intake's (<see cref="IntakeEngineOperations"/>) and the contract agents'
+/// (<see cref="ContractEngineOperations"/>). Used ONLY where the envelope itself is validated (<c>IntakeEngineDispatchId.IsValid</c>,
+/// <c>IntakeEngineCompletion.TryParse</c>), never to decide what an intake run step does.
+/// </summary>
+public static class EngineOperations
+{
+    public static bool IsKnown(string? operation) => IntakeEngineOperations.IsKnown(operation) || ContractEngineOperations.IsKnown(operation);
+}
+
+/// <summary>The job types the contract agents' engine dispatches add.</summary>
+public static class ContractEngineJobTypes
+{
+    /// <summary>
+    /// BFF → its own jobs queue, scheduled (the hard timeout of a contract engine dispatch), handled by the contract agents' own
+    /// <see cref="Sprk.Bff.Api.Services.Jobs.IJobHandler"/>. A Service Bus job type string only: it is NOT a <c>sprk_processingjob</c> JobType choice value
+    /// (contract runs live on <c>sprk_playbookrun</c>).
+    /// </summary>
+    public const string Timeout = "ContractEngineTimeout";
+}
+
+/// <summary>
+/// The bounds of a <see cref="ContractEngineOperations.LibraryGrid"/> dispatch. The engine job's wrapper enforces them now, on the staged
+/// listing and again on what it downloads, before it runs the engine (engines.py / main.py mirror these values); the BFF enforces them
+/// before staging in part B of task 014 (not yet), so until then these constants are the single statement of the numbers.
+/// </summary>
+public static class ContractEngineLimits
+{
+    /// <summary>The most review files one library grid takes.</summary>
+    public const int MaxLibraryGridReviewFiles = 25;
+
+    /// <summary>The most clauses files one library grid takes.</summary>
+    public const int MaxLibraryGridClausesFiles = 25;
+
+    /// <summary>The most bytes of input (topics, reviews and clauses together) one library grid takes: 10 MB.</summary>
+    public const long MaxLibraryGridTotalInputBytes = 10L * 1024 * 1024;
+
+    /// <summary>The most bytes one input file may be: 2 MB.</summary>
+    public const long MaxLibraryGridFileBytes = 2L * 1024 * 1024;
+}
+
+/// <summary>
 /// The <see cref="Harnesses.IntakeHarnessResultReference.Kind"/> of the step result a completion stores; its
 /// <c>Reference</c> is the dispatch's output prefix (<see cref="IntakeEngineDispatchId.OutPrefix"/>), never a path from a message.
 /// </summary>
@@ -178,8 +246,11 @@ public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operatio
     /// <summary>The engine's own bound on the subject number (envelope.py <c>MAX_SUBJECTS</c> - 1): the BFF's default <c>MaxSubjectsPerRun</c> of 3 allows subjects 0..2.</summary>
     public const int MaxSubject = 2;
 
-    /// <summary>True when the operation is known, the run id is set, the attempt is in 1..<see cref="MaxDispatchAttempt"/> and the subject is in 0..<see cref="MaxSubject"/>.</summary>
-    public bool IsValid => RunId != Guid.Empty && IntakeEngineOperations.IsKnown(Operation) && DispatchAttempt is >= 1 and <= MaxDispatchAttempt
+    /// <summary>
+    /// True when the operation is known (intake's or a contract agent's: <see cref="EngineOperations.IsKnown"/>), the run id is set, the attempt is in
+    /// 1..<see cref="MaxDispatchAttempt"/> and the subject is in 0..<see cref="MaxSubject"/>.
+    /// </summary>
+    public bool IsValid => RunId != Guid.Empty && EngineOperations.IsKnown(Operation) && DispatchAttempt is >= 1 and <= MaxDispatchAttempt
         && Subject is >= 0 and <= MaxSubject;
 
     /// <summary>The engine request's idempotency key and the run's execution id.</summary>
@@ -187,6 +258,9 @@ public readonly record struct IntakeEngineDispatchId(Guid RunId, string Operatio
 
     /// <summary>The scheduled timeout message's idempotency key.</summary>
     public string TimeoutKey => $"IntakeEngineTimeout:{RunId:D}:{Operation}:{DispatchAttempt.ToString(CultureInfo.InvariantCulture)}";
+
+    /// <summary>The scheduled timeout message's idempotency key for another timeout job type (<see cref="ContractEngineJobTypes.Timeout"/>): <c>{jobType}:{runId}:{operation}:{attempt}</c>.</summary>
+    internal string TimeoutKeyFor(string jobType) => $"{jobType}:{RunId:D}:{Operation}:{DispatchAttempt.ToString(CultureInfo.InvariantCulture)}";
 
     /// <summary>The run state marker that the continuation of this dispatch's completion was enqueued.</summary>
     public string ContinuationMarker => $"engine-continued:{Operation}:{DispatchAttempt.ToString(CultureInfo.InvariantCulture)}";

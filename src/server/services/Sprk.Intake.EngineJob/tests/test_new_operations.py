@@ -1,0 +1,458 @@
+"""The contract agents' operations on the engine job (specialist-legal-agents-contracts-r2 task 014 part A): review-segment, markup
+and library-grid. The envelope accepts each and still refuses an unknown operation; each runs its REAL engine (a child process,
+synthetic documents only) and writes its outputs at the deterministic staging paths; library-grid's bounds are enforced before
+anything is downloaded or run; the exit codes map to outcomes as for segment and redline (ADR-004 A2; ADR-015)."""
+import json
+import os
+import sys
+import unittest
+import zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from entrypoint import engines, main  # noqa: E402
+from entrypoint.envelope import CONTRACT_OPERATIONS, INTAKE_OPERATIONS, InvalidEnvelope, OPERATIONS, parse_request  # noqa: E402
+from tests import fakes  # noqa: E402
+from tests.contract_fakes import Harness, completion, config, golden_plan, run_redline_message  # noqa: E402
+
+CORPUS_DOC = "nda-01-bluefin-harbor-mutual.docx"
+TOPICS = {"practice": "nda", "version": "t", "topics": [
+    {"id": "nda.term", "title": "Term", "sides": ["mutual"]},
+    {"id": "nda.residuals", "title": "Residuals", "sides": ["mutual"]},
+    {"id": "nda.remedies", "title": "Remedies", "sides": ["mutual"]},
+]}
+
+
+def review(file_name="a.docx"):
+    """A synthetic per-document review (the shape library_grid.py validates); no real agreement text."""
+    return {"practice": "nda", "document": {"file_name": file_name},
+            "review_basis": {"side": "mutual", "posture": "balanced"},
+            "topics": [
+                {"topic": "nda.term", "rating": "YELLOW", "status": "deviation", "clause": "5", "quote": "five (5) years",
+                 "action": "edit", "priority": "Medium"},
+                {"topic": "nda.residuals", "rating": "RED", "status": "deviation", "clause": "8",
+                 "quote": "retained in the unaided memory", "action": "escalate", "priority": "High"},
+                {"topic": "nda.remedies", "rating": "GREEN", "status": "compliant", "action": "none"}],
+            "provenance": {"skill": "spaarke-nda-review", "skill_version": "t", "standards": "Test v1"}}
+
+
+CLAUSES = {"sections": [{"text": "5. Term. This lasts five (5) years."},
+                        {"text": "8. Residuals. Information retained in the unaided memory of staff."}]}
+
+
+def dumps(obj):
+    return json.dumps(obj).encode("utf-8")
+
+
+def stage_source(h, req, docx=CORPUS_DOC):
+    with open(os.path.join(fakes.CORPUS, docx), "rb") as f:
+        h.container.put(req.paths.source, f.read())
+
+
+def stage_grid(h, req, reviews=2, clauses=True):
+    """Stage a library-grid dispatch's inputs under in/library-grid/{attempt}/ (what the BFF does before it dispatches)."""
+    prefix = req.paths.input_prefix
+    h.container.put(prefix + "topics.json", dumps(TOPICS))
+    for i in range(reviews):
+        h.container.put(f"{prefix}reviews/d{i}.review.json", dumps(review(f"d{i}.docx")))
+        if clauses:
+            h.container.put(f"{prefix}clauses/d{i}.clauses.json", dumps(CLAUSES))
+
+
+def run_message(h, operation, cfg=None, run_id=None):
+    body, _ = fakes.envelope(operation=operation, run_id=run_id)
+    req = parse_request(body)
+    return body, req
+
+
+def process(h, body, cfg=None):
+    return main.process_message(fakes.received(body), h.queue, h.staging, cfg or config())
+
+
+class EnvelopeTests(unittest.TestCase):
+    def test_the_operation_set_is_intakes_two_plus_the_three_contract_operations(self):
+        self.assertEqual(INTAKE_OPERATIONS, ("segment", "redline"))
+        self.assertEqual(CONTRACT_OPERATIONS, ("review-segment", "markup", "library-grid"))
+        self.assertEqual(set(OPERATIONS), {"segment", "redline", "review-segment", "markup", "library-grid"})
+
+    def test_each_new_operation_is_accepted_and_keeps_the_closed_payload(self):
+        for op in CONTRACT_OPERATIONS:
+            with self.subTest(operation=op):
+                body, sent = fakes.envelope(operation=op, dispatch_attempt=3)
+                req = parse_request(body)
+                self.assertEqual((req.operation, req.run_id, req.dispatch_attempt), (op, sent["subjectId"], 3))
+                self.assertEqual(req.idempotency_key, f"IntakeEngine:{req.run_id}:{op}:3")
+                self.assertEqual(set(sent["payload"]), {"operation", "runId", "dispatchAttempt"})
+
+    def test_a_payload_with_paths_or_text_is_still_refused_for_a_new_operation(self):
+        for extra in ({"blob": "x/y"}, {"text": "clause text"}):
+            with self.subTest(extra=extra):
+                body, _ = fakes.envelope(operation="library-grid", payload_extra=extra)
+                with self.assertRaises(InvalidEnvelope) as ctx:
+                    parse_request(body)
+                self.assertEqual(ctx.exception.code, "payload_unknown_field")
+
+    def test_an_unknown_operation_is_still_refused_with_a_code(self):
+        for op in ("export-playbook", "doc-checks", "summarise", "Markup", "library_grid", ""):
+            with self.subTest(operation=op):
+                body, _ = fakes.envelope(operation=op)
+                with self.assertRaises(InvalidEnvelope) as ctx:
+                    parse_request(body)
+                self.assertEqual(ctx.exception.code, "unknown_operation")
+
+    def test_staging_paths(self):
+        req = parse_request(fakes.envelope(operation="library-grid", dispatch_attempt=2)[0])
+        rid = req.run_id
+        self.assertEqual(req.paths.input_prefix, f"{rid}/in/library-grid/2/")
+        self.assertEqual(req.paths.out_prefix, f"{rid}/out/library-grid/2/")
+        self.assertEqual(req.paths.marker, f"{rid}/markers/library-grid/2.json")
+        markup = parse_request(fakes.envelope(operation="markup", dispatch_attempt=4)[0])
+        self.assertEqual(markup.paths.clause_topics, f"{markup.run_id}/in/markup/4/clause-topics.json")
+        self.assertEqual(markup.paths.source, f"{markup.run_id}/in/source.docx")
+        redline = parse_request(fakes.envelope(operation="redline", dispatch_attempt=1)[0])
+        self.assertEqual(redline.paths.plan, redline.paths.input_prefix + "plan.json")  # redline's own layout is unchanged
+
+
+class ReviewSegmentTests(unittest.TestCase):
+    def test_runs_segment_clauses_exactly_as_segment_and_writes_under_review_segment(self):
+        h = Harness()
+        results = {}
+        for op in ("segment", "review-segment"):
+            body, req = run_message(h, op)
+            stage_source(h, req)
+            self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+            results[op] = h.container.blobs[req.paths.output("clauses.json")][0]
+            self.assertEqual(h.container.names(req.paths.out_prefix), [req.paths.output("clauses.json")])
+        self.assertEqual(results["segment"], results["review-segment"])
+        self.assertIn("sections", json.loads(results["review-segment"]))
+
+    def test_the_completion_names_the_operation_and_carries_ids_and_codes_only(self):
+        h = Harness()
+        body, req = run_message(h, "review-segment")
+        stage_source(h, req)
+        process(h, body)
+        _, doc = completion(h)
+        self.assertEqual(doc["payload"], {
+            "operation": "review-segment", "runId": req.run_id, "dispatchAttempt": 1, "outcome": "completed",
+            "checkOutcome": None, "refusedEdits": [], "refusedBookmarks": []})
+
+    def test_a_file_that_is_not_a_docx_is_input_invalid(self):
+        h = Harness()
+        body, req = run_message(h, "review-segment")
+        h.container.put(req.paths.source, b"not a docx")
+        self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
+
+class MarkupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # A real document with tracked changes, made by the redline engine from the synthetic nda-01 and its golden plan.
+        h, req, result = run_redline_message(golden_plan())
+        assert result == engines.OUTCOME_COMPLETED
+        cls.marked_up = h.container.blobs[req.paths.output(engines.INTERNAL)][0]
+
+    def stage(self, h, req):
+        h.container.put(req.paths.source, self.marked_up)
+
+    def test_runs_markup_reader_and_stores_its_stdout_as_markup_json(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        self.stage(h, req)
+        self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+        self.assertEqual(h.container.names(req.paths.out_prefix), [req.paths.output("markup.json")])
+        changes = json.loads(h.container.blobs[req.paths.output("markup.json")][0])
+        self.assertTrue(changes["changes"], "the redline's tracked changes are listed")
+        _, doc = completion(h)
+        self.assertEqual((doc["payload"]["outcome"], doc["payload"]["checkOutcome"], doc["payload"]["refusedEdits"]),
+                         ("completed", None, []))
+
+    def test_the_optional_clause_topics_file_is_passed_when_staged(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        self.stage(h, req)
+        h.container.put(req.paths.clause_topics, dumps({"1": ["nda.term"]}))
+        with mock.patch.object(engines, "_run", wraps=engines._run) as run:
+            self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+        (_, script, args, _), _ = run.call_args
+        self.assertEqual(script, "markup_reader.py")
+        self.assertEqual(args[1], "--clause-topics")
+        self.assertTrue(args[2].endswith("clause-topics.json"))
+
+    def test_without_the_optional_file_the_engine_gets_the_source_only(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        self.stage(h, req)
+        with mock.patch.object(engines, "_run", wraps=engines._run) as run:
+            process(h, body)
+        (_, _, args, _), _ = run.call_args
+        self.assertEqual(len(args), 1)
+
+    def test_an_oversized_clause_topics_file_is_input_invalid_and_nothing_runs(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        self.stage(h, req)
+        h.container.put(req.paths.clause_topics, b"x" * (engines.MARKUP_MAX_CLAUSE_TOPICS_BYTES + 1))
+        with mock.patch.object(engines, "_run") as run:
+            self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        run.assert_not_called()
+
+    def test_a_file_that_is_not_a_docx_is_input_invalid(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        h.container.put(req.paths.source, b"PK\x03\x04 but not a package")
+        self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
+    def test_exit_codes_map_to_outcomes(self):
+        settings = config().engine_settings
+        for rc, out, expected in ((0, b'{"changes":[]}', engines.OUTCOME_COMPLETED),
+                                  (2, b"", engines.OUTCOME_INPUT_INVALID),
+                                  (1, b"", engines.OUTCOME_CONTRACT_ERROR),
+                                  (3, b"", engines.OUTCOME_CONTRACT_ERROR),
+                                  (0, b"not json", engines.OUTCOME_CONTRACT_ERROR),
+                                  (0, b"[]", engines.OUTCOME_CONTRACT_ERROR)):
+            with self.subTest(rc=rc, out=out), mock.patch.object(engines, "_run", return_value=(rc, out, b"")):
+                import tempfile
+                with tempfile.TemporaryDirectory() as d:
+                    result = engines.run_markup(settings, "src.docx", None, d, 10**12)
+                self.assertEqual(result.outcome, expected)
+                if expected != engines.OUTCOME_COMPLETED:
+                    self.assertEqual(result.outputs, {})
+
+
+class LibraryGridTests(unittest.TestCase):
+    def test_runs_library_grid_over_its_own_input_prefix_and_writes_the_grid(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=3)
+        with mock.patch.object(h.staging, "download_to", wraps=h.staging.download_to) as download:
+            self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+        # no source document: only this dispatch's own inputs are downloaded
+        self.assertTrue(all(c.args[0].startswith(req.paths.input_prefix) for c in download.call_args_list))
+        self.assertNotIn(req.paths.source, [c.args[0] for c in download.call_args_list])
+        self.assertEqual(h.container.names(req.paths.out_prefix),
+                         sorted([req.paths.output("grid.html"), req.paths.output("grid.xlsx")]))
+        xlsx = h.container.blobs[req.paths.output("grid.xlsx")][0]
+        self.assertEqual(xlsx[:2], b"PK")
+        with zipfile.ZipFile(__import__("io").BytesIO(xlsx)) as z:
+            self.assertIn("[Content_Types].xml", z.namelist())
+        html = h.container.blobs[req.paths.output("grid.html")][0].decode("utf-8")
+        self.assertIn("3 documents", html)
+        self.assertNotIn("<script", html)
+        _, doc = completion(h)
+        self.assertEqual((doc["payload"]["outcome"], doc["payload"]["checkOutcome"], doc["payload"]["refusedEdits"]),
+                         ("completed", None, []))
+
+    def test_clauses_are_optional(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=1, clauses=False)
+        self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+
+    def test_other_runs_inputs_are_never_read(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=1)
+        other = parse_request(fakes.envelope(operation="library-grid")[0])
+        stage_grid(h, other, reviews=1)
+        other_attempt = parse_request(fakes.envelope(operation="library-grid", run_id=req.run_id, dispatch_attempt=2)[0])
+        stage_grid(h, other_attempt, reviews=20)
+        self.assertEqual(process(h, body), engines.OUTCOME_COMPLETED)
+        self.assertIn("1 documents", h.container.blobs[req.paths.output("grid.html")][0].decode("utf-8"))
+
+    def breach(self, stage, expected_outcome=engines.OUTCOME_INPUT_INVALID):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage(h, req)
+        with mock.patch.object(h.staging, "download_to") as download, mock.patch.object(engines, "_run") as run:
+            self.assertEqual(process(h, body), expected_outcome)
+        download.assert_not_called()  # the bounds are checked on the listing, before any download
+        run.assert_not_called()  # and before the engine runs
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+        _, doc = completion(h)
+        self.assertEqual(doc["payload"]["outcome"], "input_invalid")
+
+    def test_the_limits_mirror_the_bffs(self):
+        self.assertEqual((engines.LIBRARY_GRID_MAX_REVIEW_FILES, engines.LIBRARY_GRID_MAX_CLAUSES_FILES,
+                          engines.LIBRARY_GRID_MAX_TOTAL_BYTES, engines.LIBRARY_GRID_MAX_FILE_BYTES),
+                         (25, 25, 10 * 1024 * 1024, 2 * 1024 * 1024))
+
+    def test_twenty_five_reviews_are_accepted_and_twenty_six_are_not(self):
+        prefix = "r/in/library-grid/1/"
+        ok = [(prefix + "topics.json", 10)] + [(f"{prefix}reviews/d{i}.review.json", 10) for i in range(25)]
+        self.assertIsNotNone(engines.library_grid_inputs(prefix, ok))
+        self.assertIsNone(engines.library_grid_inputs(prefix, ok + [(f"{prefix}reviews/d25.review.json", 10)]))
+
+    def test_too_many_review_files_is_input_invalid(self):
+        self.breach(lambda h, req: stage_grid(h, req, reviews=26, clauses=False))
+
+    def test_too_many_clauses_files_is_input_invalid(self):
+        def stage(h, req):
+            stage_grid(h, req, reviews=1, clauses=False)
+            for i in range(26):
+                h.container.put(f"{req.paths.input_prefix}clauses/c{i}.clauses.json", dumps(CLAUSES))
+        self.breach(stage)
+
+    def test_a_file_over_two_megabytes_is_input_invalid(self):
+        def stage(h, req):
+            stage_grid(h, req, reviews=1)
+            h.container.put(f"{req.paths.input_prefix}reviews/big.review.json", b"x" * (2 * 1024 * 1024 + 1))
+        self.breach(stage)
+
+    def test_a_file_of_exactly_two_megabytes_is_within_the_bound(self):
+        prefix = "r/in/library-grid/1/"
+        listing = [(prefix + "topics.json", 2 * 1024 * 1024), (prefix + "reviews/a.review.json", 10)]
+        self.assertIsNotNone(engines.library_grid_inputs(prefix, listing))
+
+    def test_inputs_over_ten_megabytes_in_total_are_input_invalid(self):
+        def stage(h, req):
+            stage_grid(h, req, reviews=1, clauses=False)
+            for i in range(6):  # 6 x 1.9 MB: each file within its bound, the total is not
+                h.container.put(f"{req.paths.input_prefix}reviews/f{i}.review.json", b"x" * int(1.9 * 1024 * 1024))
+        self.breach(stage)
+
+    def test_exactly_ten_megabytes_is_within_the_bound(self):
+        prefix = "r/in/library-grid/1/"
+        listing = [(prefix + "topics.json", 2 * 1024 * 1024)] + [
+            (f"{prefix}reviews/f{i}.review.json", 2 * 1024 * 1024) for i in range(4)]
+        self.assertIsNotNone(engines.library_grid_inputs(prefix, listing))
+        listing.append((prefix + "clauses/x.clauses.json", 1))
+        self.assertIsNone(engines.library_grid_inputs(prefix, listing))
+
+    def test_a_missing_topics_file_or_no_review_is_input_invalid(self):
+        def no_topics(h, req):
+            h.container.put(f"{req.paths.input_prefix}reviews/a.review.json", dumps(review()))
+        self.breach(no_topics)
+
+        def no_review(h, req):
+            h.container.put(req.paths.input_prefix + "topics.json", dumps(TOPICS))
+        self.breach(no_review)
+
+    def test_a_name_with_a_dot_dot_segment_is_input_invalid_and_nothing_is_downloaded(self):
+        def stage(h, req):
+            stage_grid(h, req, reviews=1)
+            h.container.put(req.paths.input_prefix + "reviews/../x.review.json", dumps(review()))
+        self.breach(stage)
+
+    def test_a_blob_under_another_runs_prefix_is_input_invalid_and_nothing_is_downloaded(self):
+        # The listing is made to return it (a real prefix listing would not), so the startswith guard itself is what refuses.
+        def stage(h, req):
+            stage_grid(h, req, reviews=1)
+            other = parse_request(fakes.envelope(operation="library-grid")[0])
+            h.container.put(other.paths.input_prefix + "reviews/z.review.json", dumps(review()))
+            h.container.unfiltered = True
+        self.breach(stage)
+
+    def test_a_blob_larger_than_its_listed_size_is_input_invalid_and_the_engine_does_not_run(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=1)
+        big = f"{req.paths.input_prefix}reviews/big.review.json"
+        h.container.put(big, b"x" * (engines.LIBRARY_GRID_MAX_FILE_BYTES + 1))
+        h.container.listed_sizes[big] = 10  # the listing claims 10 bytes
+        with mock.patch.object(engines, "_run") as run:
+            self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        run.assert_not_called()
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+        _, doc = completion(h)
+        self.assertEqual(doc["payload"]["outcome"], "input_invalid")
+
+    def test_downloads_that_exceed_the_total_bound_despite_small_listed_sizes_are_input_invalid(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=1, clauses=False)
+        for i in range(6):  # 6 x 1.9 MB real bytes, each listed as 10 bytes
+            name = f"{req.paths.input_prefix}reviews/f{i}.review.json"
+            h.container.put(name, b"x" * int(1.9 * 1024 * 1024))
+            h.container.listed_sizes[name] = 10
+        with mock.patch.object(engines, "_run") as run:
+            self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        run.assert_not_called()
+
+    def test_the_listing_is_abandoned_as_soon_as_a_count_bound_is_exceeded(self):
+        prefix = "r/in/library-grid/1/"
+        seen = []
+
+        def listing():
+            for i in range(1000):
+                seen.append(i)
+                yield f"{prefix}reviews/d{i}.review.json", 10
+        self.assertIsNone(engines.library_grid_inputs(prefix, listing()))
+        self.assertEqual(len(seen), engines.LIBRARY_GRID_MAX_REVIEW_FILES + 1)
+        seen.clear()
+
+        def clause_listing():
+            for i in range(1000):
+                seen.append(i)
+                yield f"{prefix}clauses/d{i}.clauses.json", 10
+        self.assertIsNone(engines.library_grid_inputs(prefix, clause_listing()))
+        self.assertEqual(len(seen), engines.LIBRARY_GRID_MAX_CLAUSES_FILES + 1)
+
+    def test_the_staging_listing_is_lazy_so_an_early_exit_reads_no_further(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=40, clauses=False)
+        self.assertIsNone(engines.library_grid_inputs(req.paths.input_prefix, h.staging.list_blobs(req.paths.input_prefix)))
+        self.assertLess(h.container.listed, 40)
+
+    def test_anything_outside_the_closed_layout_is_input_invalid(self):
+        for stray in ("reviews/sub/a.review.json", "reviews/a.json", "clauses/a.json", "other/a.json", "reviews/.hidden.review.json",
+                      "reviews/..\\x.review.json", "notes.txt"):
+            with self.subTest(stray=stray):
+                def stage(h, req, stray=stray):
+                    stage_grid(h, req, reviews=1)
+                    h.container.put(req.paths.input_prefix + stray, b"{}")
+                self.breach(stage)
+
+    def test_an_invalid_review_is_input_invalid_from_the_engine_and_writes_nothing(self):
+        h = Harness()
+        body, req = run_message(h, "library-grid")
+        stage_grid(h, req, reviews=1)
+        bad = review("bad.docx")
+        bad["topics"] = [{"topic": "nda.term", "rating": "PURPLE", "status": "fallback"}]
+        h.container.put(f"{req.paths.input_prefix}reviews/bad.review.json", dumps(bad))
+        self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
+    def test_exit_codes_map_to_outcomes(self):
+        import tempfile
+        settings = config().engine_settings
+        for rc, make_outputs, expected in ((0, True, engines.OUTCOME_COMPLETED),
+                                           (0, False, engines.OUTCOME_CONTRACT_ERROR),
+                                           (2, False, engines.OUTCOME_INPUT_INVALID),
+                                           (1, False, engines.OUTCOME_CONTRACT_ERROR),
+                                           (3, False, engines.OUTCOME_CONTRACT_ERROR)):
+            with self.subTest(rc=rc, make_outputs=make_outputs), tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, "out")
+                os.makedirs(out)
+
+                def fake_run(settings_, script, args, deadline, rc=rc, make_outputs=make_outputs, out=out):
+                    self.assertEqual(script, "library_grid.py")
+                    if make_outputs:
+                        for name in ("grid.xlsx", "grid.html"):
+                            with open(os.path.join(out, name), "wb") as f:
+                                f.write(b"x")
+                    return rc, b"", b""
+                with mock.patch.object(engines, "_run", side_effect=fake_run):
+                    result = engines.run_library_grid(settings, os.path.join(d, "in"), out, 10**12)
+                self.assertEqual(result.outcome, expected)
+                self.assertEqual(sorted(result.outputs) if expected == engines.OUTCOME_COMPLETED else result.outputs,
+                                 ["grid.html", "grid.xlsx"] if expected == engines.OUTCOME_COMPLETED else {})
+
+
+class ContractErrorTests(unittest.TestCase):
+    def test_a_contract_error_of_a_new_operation_is_dead_lettered_poisoned_like_the_intake_ones(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        stage_source(h, req)
+        with mock.patch.object(engines, "_run", return_value=(1, b"", b"stderr text that must not leave the job")):
+            self.assertEqual(process(h, body), engines.OUTCOME_CONTRACT_ERROR)
+        self.assertEqual([(r, d) for _, r, d in h.receiver.dead_lettered], [("Poisoned", "contract_error")])
+        self.assertNotIn("stderr text", h.logs.getvalue())
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,12 +80,12 @@ COPY src/server/services/Sprk.Intake.EngineJob/entrypoint/*.py /app/entrypoint/
 # -----------------------------------------------------------------------------
 # BUILD-TIME CONTRACT CHECK: a broken image fails the build, not a live run.
 #   - Python is 3.11; lxml and the entrypoint's SDKs import.
-#   - The four engines the job runs are present and start (--help exits 0).
+#   - The six engines the job runs are present and start (--help exits 0).
 #   - No engine module imports an Azure SDK (they stay stdlib + lxml).
 # -----------------------------------------------------------------------------
 RUN python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version" \
     && python -c "import lxml.etree, azure.identity, azure.servicebus, azure.storage.blob, azure.monitor.opentelemetry, entrypoint.main" \
-    && for e in segment_clauses ooxml_redline summary_table check_outputs; do \
+    && for e in segment_clauses ooxml_redline summary_table check_outputs markup_reader library_grid; do \
          python -I /app/engines/$e.py --help > /dev/null || exit 1; \
        done \
     && ! grep -lE '^[[:space:]]*(import|from)[[:space:]]+azure' /app/engines/*.py

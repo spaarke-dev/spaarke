@@ -34,7 +34,7 @@ namespace Sprk.Bff.Api.Services.Intake.Engine;
 /// outcome) stores <see cref="IntakeEngineResultKinds.RepairSkipped"/> with a closed token and continues; the harness keeps the first pass.</para>
 /// <para>ADR-015: run id, operation, attempt, closed codes and counts only. Never engine stderr, document text or a path from the message.</para>
 /// </remarks>
-public sealed class IntakeEngineCompletionJobHandler : IJobHandler
+public sealed class IntakeEngineCompletionJobHandler : IJobHandler, IEngineCompletionHandler
 {
     private readonly IntakeRunStore _store;
     private readonly JobSubmissionService _jobs;
@@ -49,6 +49,14 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
     }
 
     public string JobType => IntakeEngineJobTypes.Completed;
+
+    /// <inheritdoc />
+    /// <remarks>Intake's two operations; the handler's behaviour is unchanged by the routing map (<see cref="EngineCompletionRouting"/>).</remarks>
+    public IReadOnlyCollection<string> Operations { get; } = [IntakeEngineOperations.Segment, IntakeEngineOperations.Redline];
+
+    /// <inheritdoc />
+    /// <remarks>The processor has already parsed the envelope to route it; this reads it again through <see cref="ProcessAsync"/>, which is unchanged.</remarks>
+    public Task<JobOutcome> HandleAsync(JobContract job, IntakeEngineCompletion completion, CancellationToken ct) => ProcessAsync(job, ct);
 
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {

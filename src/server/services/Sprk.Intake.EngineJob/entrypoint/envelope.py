@@ -7,7 +7,8 @@ caller dead-letters it `InvalidFormat` with no outputs.
 Request (BFF -> intake-engine-requests), job type `IntakeEngineRun`:
   {"jobId": GUID, "jobType": "IntakeEngineRun", "subjectId": <runId>, "correlationId": "...",
    "idempotencyKey": "IntakeEngine:<runId>:<operation>:<dispatchAttempt>", "attempt": int, "maxAttempts": int,
-   "payload": {"operation": "segment" | "redline", "runId": GUID, "dispatchAttempt": int [, "subject": int]},
+   "payload": {"operation": "segment" | "redline" | "review-segment" | "markup" | "library-grid", "runId": GUID,
+               "dispatchAttempt": int [, "subject": int]},
    "createdAt": ISO-8601 [, "isAtMaxAttempts": bool]}
   `isAtMaxAttempts` is accepted because System.Text.Json serialises JobContract's computed property of that name.
   `subject` (task 021c-2b) is the run's subject document, an integer 0..MAX_SUBJECTS-1; the BFF sends it only for a
@@ -26,6 +27,13 @@ Staging layout (container INTAKE_STAGING_CONTAINER; the BFF writes `in/`, the jo
   {runId}/out/redline/{dispatchAttempt}/check-report.json       check_outputs.py output
   {runId}/out/redline/{dispatchAttempt}/refused-report.json     engine skip-and-report mode only
   {runId}/markers/{operation}/{dispatchAttempt}.json      the atomic per-message marker (1:1 with idempotencyKey)
+
+The contract agents' operations (specialist-legal-agents-contracts-r2 task 014; the BFF's ContractEngineOperations) use the
+same envelope and the same layout; their completions are routed by operation on the BFF side:
+  review-segment  {runId}/in/source.docx  ->  {runId}/out/review-segment/{attempt}/clauses.json   (segment_clauses.py, as `segment`)
+  markup          {runId}/in/source.docx [+ in/markup/{attempt}/clause-topics.json]  ->  out/markup/{attempt}/markup.json
+  library-grid    {runId}/in/library-grid/{attempt}/{topics.json, reviews/*.review.json, clauses/*.clauses.json}
+                  ->  out/library-grid/{attempt}/{grid.xlsx, grid.html}   (no source document)
 """
 import json
 import re
@@ -35,7 +43,9 @@ from datetime import datetime
 
 REQUEST_JOB_TYPE = "IntakeEngineRun"
 COMPLETION_JOB_TYPE = "IntakeEngineCompleted"
-OPERATIONS = ("segment", "redline")
+INTAKE_OPERATIONS = ("segment", "redline")
+CONTRACT_OPERATIONS = ("review-segment", "markup", "library-grid")  # the BFF's ContractEngineOperations
+OPERATIONS = INTAKE_OPERATIONS + CONTRACT_OPERATIONS
 MAX_BODY_BYTES = 64 * 1024
 MAX_DISPATCH_ATTEMPT = 1000
 MAX_SUBJECTS = 3  # the BFF's default IntakePipeline:MaxSubjectsPerRun; a subject is 0..MAX_SUBJECTS-1
@@ -75,6 +85,17 @@ class StagingPaths:
     @property
     def plan(self):
         return f"{self.run_id}/in/redline/{self.dispatch_attempt}/plan.json"
+
+    @property
+    def input_prefix(self):
+        """The operation's own staged inputs: `{runId}/in/{operation}/{attempt}/` (library-grid, markup's optional file;
+        redline's `plan` is the one file under it that predates this)."""
+        return f"{self.run_id}/in/{self.operation}/{self.dispatch_attempt}/"
+
+    @property
+    def clause_topics(self):
+        """markup's optional `--clause-topics` map: `{runId}/in/markup/{attempt}/clause-topics.json`."""
+        return f"{self.run_id}/in/markup/{self.dispatch_attempt}/clause-topics.json"
 
     @property
     def out_prefix(self):
