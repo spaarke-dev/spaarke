@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 3 is complete: 012 (family and right schema, in dev) and 016 (filing-type seed) |
-| **Step** | Waiting for the owner's go on wave 4 |
-| **Status** | waiting on owner |
-| **Next Action** | Ask the owner to approve wave 4: 013 (link table and link types), 014 (inventors, ownership, IP roles, column security) and 015 (typed regarding lookups) are dev schema writes; 021 (IP write-path foundation) is BFF code that stays on the work branch until task 030 lands (merge-order rule). On a yes, launch the four task-execute agents in one message. |
+| **Task** | Wave 4: 013, 014, 015 (dev schema) and 021 (BFF write-path foundation), running in background agents `ip-task-013/014/015/021` (owner OK "Yes, run wave 4", 2026-12-08) |
+| **Step** | Waiting for the four agents' reports |
+| **Status** | in progress |
+| **Next Action** | As each agent reports: review its diff and dev writes; file GitHub issues for any new defer entries; add data-model INDEX rows; update TASK-INDEX; commit its files only (explicit paths); push. For 021: confirm build, tests, review results and publish-size delta; 021 stays on the branch until task 030 (merge-order rule). Then ask the owner about wave 5 (017, 022, 024, 026, 030, 034). |
 
 ### Open owner questions
 1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
