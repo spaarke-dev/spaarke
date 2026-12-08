@@ -1,6 +1,6 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-08 ~06:35Z (run D done and scored; D2 waits on the owner)
+> **Last Updated**: 2026-12-08 (D2 in PR #3946; then deploy and run E)
 > **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
@@ -11,7 +11,12 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-## Task 041: run D done and scored (A5), waiting on the owner for D2
+## Task 041: D2 in PR #3946 (owner "Yes, do D2", 2026-12-08)
+- Branch `fix/mcp-r2-routing-d2`, commit 031dfa9e41, worktree `C:\wtd2` (remove with Remove-WorktreeSafe.ps1 after merge). Titles and descriptions only, for list_tasks, create_task, get_matter_summary, get_briefing, compose_email, find_records and get_portfolio. Table in `notes/routing-eval-summary.md` "Description fixes (D2)". MCP, ledger and eval unit tests: 2,815 passed.
+- **Next:** CI green → merge → dev deploy through uac-r2 (owner go per SHA, in uac-r2's session) → run E (P/Q, R/S, H, B, T rows, same row method) → score. If list_tasks or create_task are still below 80%, escalate (the second fix is spent). The next lever is a `spaarke-tasks` Copilot skill; uploading it is the owner's.
+- Consolidation-r1 PR #3944 (tasks 010–013) includes the cancel-as-starter change that I agreed to. DEF-001 #3941 (refuse a detached start that has no tid) is deferred to the owner; my stated conditions are an isError with AuthUnavailable, no run row, a contract test, and the same rule on REST.
+
+## Task 041 history: run D done and scored (A5)
 - Run D: all 59 rows, 05:24–06:22Z, scored from App Insights. Results: `notes/routing-eval-D.md`; scores: `notes/routing-eval-summary.md` "Run D".
 - Met: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1. Not met: get_matter_summary 6/8, get_briefing 2/4, compose_email 1/4, list_tasks 0/8 and create_task 0/8 (both also 0/8 in run C, after D1).
 - Copilot matches tools by description; it says Spaarke task creation "isn't available".

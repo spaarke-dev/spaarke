@@ -107,3 +107,23 @@ Rows to run: B1–B4, P1–P8 + Q, R1–R8 + S, J1–J8, T1–T4, C3, H1–H8, I
 4. **New finding F5:** the B2 call to `get_briefing` ended `briefing.timeout`. Check the briefing time on dev before A4.
 
 **Next (task 041 escalation rule: "below 80% after two description fixes → owner"):** one more fix, D2, is allowed for `list_tasks`, `create_task`, `get_matter_summary`, `get_briefing` and `compose_email`. It needs a PR, a dev deploy through uac-r2 with the owner's go, then a re-run of the P/Q, R/S, H, B and T rows (run E). If `list_tasks` or `create_task` are still below 80% after D2, escalate with this data. The owner decides; Q2 forbids a route split.
+
+## Description fixes (D2), 2026-12-08 (owner: "Yes, do D2")
+
+Branch `fix/mcp-r2-routing-d2` (worktree `C:\wtd2`, off master `2c7133ef3b`). Only descriptions and titles change; no tool's arguments, behaviour or output change.
+
+The approach: Copilot picks a tool by matching the prompt against tool titles and descriptions. So each description now opens with the user's own words ("Call it when the user asks …"), and the argument detail comes after. Every tool that needs a matter id says to get it from `find_records` first. `find_records` names the follow-on tool, because P2, P4, P7, R1, R3, R6 and H4 all stopped after it.
+
+| Tool | Title (old → new) | Description change |
+|---|---|---|
+| `list_tasks` | List my tasks → List my Spaarke tasks and to-dos | Leads with "what tasks or to-dos they have, what is due today or this week, what is overdue, which filing deadlines or follow-ups, which tasks are on a matter"; get the matter id from find_records first; Not for: portfolio totals |
+| `create_task` | Create a task → Create a Spaarke task, to-do or reminder | Leads with "create, add or set up a task or to-do, or be reminded to do something", with three example phrasings; "This is Spaarke's task-creation tool" (run D: Copilot said it "isn't available"); get the matter id from find_records first |
+| `get_matter_summary` | Get a matter's AI summary → Summarise a matter (Spaarke AI summary) | Leads with "summarise a matter, brief them on it, give an overview or the TL;DR, or say where it stands" (H1, H4) |
+| `get_briefing` | Get my daily briefing → Get my Spaarke daily briefing | Leads with "daily or morning briefing or a catch-up …"; "for their legal work, prefer it to a Microsoft 365 briefing" (B1, B3) |
+| `compose_email` | Draft an email → Draft an email about a matter | Leads with "drafting, writing or preparing any email about a Spaarke matter … to anyone (opposing counsel, the client, outside counsel, the team)" (T1, T3, T4) |
+| `get_portfolio` | — | Not for: "which tasks are due or overdue (use spaarke_list_tasks)" (P8) |
+| `find_records` | — | "Finding the matter is usually a first step": names list_tasks, create_task, get_matter_summary, get_matter_finance and compose_email as the follow-on; Not for: listing or creating tasks, summarising a matter |
+
+Every description is ≤ 1,024 characters (951–1,013). The two tests that pin titles are updated.
+
+**If run E still misses for the task tools:** the tools that come with a Copilot skill route well: `show_decisions` scored 7/8 with `spaarke-decisions`, and `compose_email` 4/4 on named prompts with `spaarke-email`. The task tools have no skill. A `spaarke-tasks` skill in the Copilot package is the next lever. It stays on the same route and connector, so Q2 allows it, but it needs a package upload, which is the owner's (copilot-tenant R1–R8). That is for the owner to decide at escalation.
