@@ -11,7 +11,7 @@
 | `src/server/shared/Spaarke.Rules/{Model,Canonical,Dates,Calendars,Validation,Plans,Evaluation,Analysis,Explanation,Timeline,SignalMap}/Namespace.cs` | Placeholder namespace files. Delete each when its first real type lands |
 | `src/server/shared/Spaarke.Rules/README.md` | Purity rules, layout, TZDB pin |
 | `tests/unit/Spaarke.Rules.Tests/` | net10.0 xUnit project, `Scaffold/ScaffoldTests.cs` (4 tests). Packages as `Spaarke.Scheduling.Tests` plus `NodaTime.Testing` 3.3.7 |
-| `tests/Spaarke.ArchTests/RulesPurityTests.cs` | The purity guard, 10 tests (3 on the product, 7 controls) |
+| `tests/Spaarke.ArchTests/RulesPurityTests.cs` | The purity guard, 13 tests (3 on the product, 10 controls). Hardened 2026-12-08 after review (F2-1..F2-3, section 2) |
 | `tests/Spaarke.ArchTests/Spaarke.ArchTests.csproj` | New `ProjectReference` to `Spaarke.Rules` (no cycle: the core references nothing) |
 | `Spaarke.sln` | Both new projects added, under the existing `shared` and `unit` solution folders |
 | `src/server/shared/CLAUDE.md` | One table row and one test line for the new library |
@@ -20,21 +20,33 @@
 
 Three checks on the BUILT product, so a comment or a string cannot hide or fake a violation:
 
-1. **Referenced assemblies** of `Spaarke.Rules`: fails on `Microsoft.PowerPlatform.Dataverse*`, `Microsoft.Xrm*`, `Spaarke.Dataverse`, `Spaarke.Core`, `Spaarke.Scheduling`, `Sprk.*`, `Microsoft.AspNetCore*`, `System.Net.Http*`.
+1. **Referenced assemblies** of `Spaarke.Rules`: fails on `Microsoft.PowerPlatform.Dataverse*`, `Microsoft.Xrm*`, `Spaarke.Dataverse`, `Spaarke.Core`, `Spaarke.Scheduling`, `Sprk.*`, `Microsoft.AspNetCore*`, `System.Net.*` (every network assembly). A prefix ends at a name boundary: the name equals it or the next character is `.`; a prefix that ends in `.` matches any continuation. `Spaarke.CoreTools` no longer matches `Spaarke.Core` (no existing prefix relied on the old loose match).
 2. **Compiled IL** of every type (through `IlCallScan`, the one IL reader): fails on
    - clock: `DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`, `TimeProvider`, `NodaTime.SystemClock`;
-   - host: `System.Environment`, `System.IO.File/Directory/FileStream`, `HttpClient`;
-   - zones: `TimeZoneInfo`, `DateTimeZoneProviders.Bcl`, `BclDateTimeZone`;
-   - culture-sensitive default formatting of a NodaTime value (task 007 trap): `ToString()`, string interpolation (`AppendFormatted<T>`), `box` (string.Concat/Format of an object). NodaTime types: `LocalDate`, `LocalDateTime`, `LocalTime`, `ZonedDateTime`, `OffsetDateTime`, `OffsetDate`, `OffsetTime`, `Instant`, `Offset`, `Duration`.
+   - host: `System.Environment`, `System.IO.File/Directory/FileStream/FileInfo/DirectoryInfo/FileSystemInfo/DriveInfo`, the `StreamReader`/`StreamWriter` constructors whose first parameter is a path string (the `Stream` ones are fine), `HttpClient`;
+   - zones: `TimeZoneInfo`, `DateTimeZoneProviders.Bcl`, `BclDateTimeZone`, `DateTime.ToLocalTime/ToUniversalTime`, `DateTimeOffset.ToLocalTime/LocalDateTime`;
+   - randomness and timing: `Guid.NewGuid/CreateVersion7`, `System.Random` (all members, seeded too), `RandomNumberGenerator`, `Stopwatch`;
+   - thread culture: `CultureInfo.CurrentCulture/CurrentUICulture/InstalledUICulture/DefaultThreadCurrentCulture/DefaultThreadCurrentUICulture`, `Thread.CurrentCulture/CurrentUICulture`, every NodaTime `*Pattern.CreateWithCurrentCulture`;
+   - culture-sensitive default formatting of a NodaTime value (task 007 trap): `ToString()`, string interpolation (`AppendFormatted<T>` on ANY type marked `[InterpolatedStringHandler]`: string, `StringBuilder.Append($"..")`, `Span.TryWrite`, the `Debug` handlers), `string.Join<T>`/`string.Concat<T>`/`StringBuilder.AppendJoin<T>` with a NodaTime type argument, `box` (string.Concat/Format of an object). NodaTime types: `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `ZonedDateTime`, `OffsetDateTime`, `OffsetDate`, `OffsetTime`, `Instant`, `Offset`, `Duration`. A 11-culture probe showed `LocalDate`, `LocalDateTime`, `LocalTime` and `YearMonth` really differ; `AnnualDate`, `Period`, `Interval` and `DateInterval` print the same under all 11 and are not listed.
 3. **Project file**: no `ProjectReference`; no package but `NodaTime` (ADR-029, NFR-11).
 
-Controls (all in `RulesPurityTests.cs`): must-fire fixtures for clock, host and zone, and format (one method per formatting route); the reference check run on the ArchTests assembly itself (which does reference Dataverse and ASP.NET); the project-file check run on a seeded csproj string. Must-not-fire: a clean fixture (ISO pattern, invariant `ToString(pattern, culture)`, `PlusMonths`, pinned zones, `DateTime` as a constant, an `int` interpolation, a `Dictionary<LocalDate,int>`), a NodaTime-only csproj, and the product itself.
+Controls (all in `RulesPurityTests.cs`): must-fire fixtures for clock, host and zone, and format (one method per formatting route), plus `RulesPurityControlFormatMore` (13 routes) and `RulesPurityControlHostMore` (18 routes) and an assembly-prefix boundary control; the reference check run on the ArchTests assembly itself (which does reference Dataverse and ASP.NET); the project-file check run on a seeded csproj string. Must-not-fire: a clean fixture (ISO pattern, invariant `ToString(pattern, culture)`, `PlusMonths`, pinned zones, `DateTime` as a constant, an `int` interpolation, a `Dictionary<LocalDate,int>`, `StreamReader`/`StreamWriter` over a `Stream`, `CreateWithInvariantCulture`, `Create(text, namedCulture)`, `string.Join` over strings and ints, `DateTimeOffset.ToUniversalTime`, `Guid.Parse`), a NodaTime-only csproj, and the product itself.
 
 Seeded-violation check on the real product (temporary file `Dates/ZzSeed.cs`, since removed): `$"{localDate}" + DateTime.Now` made `RulesCompiledCodeIsPure` fail naming `clock: System.DateTime::get_Now` and `format: interpolation of NodaTime.LocalDate`.
 
+Second plant, after the F2-1..F2-3 hardening (temporary `ZzPlantedPurityViolations.cs`, since deleted): every reviewer pattern (StringBuilder interpolation, `string.Join` over `LocalDate[]` and `IEnumerable<LocalDate>` including one inside a lambda, `CreateWithCurrentCulture`, `CultureInfo.CurrentCulture/CurrentUICulture`, `YearMonth.ToString()`, `StreamReader/StreamWriter/FileStream/FileInfo/DirectoryInfo`, `Dns.GetHostName`, `ToLocalTime`, `LocalDateTime`, `DateTime.Today`, `Guid.NewGuid`, `Random`, `Random.Shared`, `RandomNumberGenerator`, `Stopwatch`) made `RulesCompiledCodeIsPure` and `RulesReferencesNoForbiddenAssembly` fail, each named. The first reproduction of each gap was a clean pass at 10/10.
+
 **Known limits (K-class, not defects on a real path).**
 - A call through reflection, a delegate or a dynamic call is not seen.
-- Only `Spaarke.Rules`' own bodies are read; a banned call inside NodaTime or the framework is out of reach.
+- Only `Spaarke.Rules`' own bodies are read; a banned call inside NodaTime or the framework is out of reach (including `System.Net.WebUtility`, which lives in the base library and is pure).
+- A time source or `IClock` passed in as a parameter is the design, not a violation.
+- The guard does not read arguments: `ToString(pattern, null)` (null provider = thread culture) is not seen. `ToString(pattern, CultureInfo.CurrentCulture)` is caught, but only because the getter is banned.
+- A generic `T : IFormattable` formatted through a type parameter, and culture-bound parsing (`DateTime.Parse(string)`, `int.Parse(string)`), are not seen. `int.ToString()` is not banned.
+- A call inside a lambda of a must-fire fixture is not scanned (fixtures are read without their nested types); the product scan reads nested types, so a lambda in `Spaarke.Rules` IS scanned (proved by the 2026-12-08 plant).
+- The csproj check reads `Spaarke.Rules.csproj` only. A package from `Directory.Build.props`, an import, or NodaTime's own dependencies is not seen there; the referenced-assembly check still catches what reaches the compiled code.
+- Other nondeterminism left to review: `Process`, `Thread.Sleep`, `Task.Delay`, `Path.GetTempPath/GetFullPath/GetRandomFileName`, `AppContext`, `Console`, `GC`.
+- `Random` is banned including seeded use, although a seeded sequence is stable in practice.
+- `InterpolatedStringHandler` ctor with an `IFormatProvider` (for example `string.Create(CultureInfo.InvariantCulture, $"{date}")`) names its culture but is still flagged: the check sees `AppendFormatted<LocalDate>`, not the provider. Use `LocalDatePattern.Iso` instead.
 - `ToString(pattern, CultureInfo.CurrentCulture)` names a culture and is not banned; the guard cannot judge which culture.
 - `DateTime` as plain data is allowed. FR-02 ("no DateTime arithmetic") stays a review rule. If wanted, ban `System.DateTime` and `DateTimeOffset` wholesale by adding rows to `Banned`.
 - Boxing a NodaTime value is banned even when the object is not formatted (for example `object.Equals`). The failure message says how to proceed; revisit if a real case appears.
