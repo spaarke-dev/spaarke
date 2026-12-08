@@ -4,7 +4,7 @@
     <title>Hold one Document Intelligence client; poll loop only if the spike says so</title>
     <phase>1 Shared reads</phase>
     <gate>after 005</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code in the BFF</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -81,6 +81,8 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta reported.</criterion>
     <criterion testable="true">Test scope: client reuse and (if built) completion/timeout; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>Decision from 005: build. Held client per (endpoint, key) in TextExtractorService; WaitUntil.Started plus a 300 ms poll loop for the first 3 s, then Retry-After (cap 10 s, else 1 s), under the existing linked timeout token, at both sites. 91 of 91 extractor tests pass; publish delta +2,881 bytes. Detail and the F0-tier rate-limit question: notes/task-012-notes.md. TASK-INDEX.md is updated by the coordinating session (parallel-run rule). rework: none task 012</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
