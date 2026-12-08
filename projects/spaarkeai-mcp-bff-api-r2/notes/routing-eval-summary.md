@@ -82,3 +82,28 @@
 - the spike tools not deployed.
 
 Rows to run: B1–B4, P1–P8 + Q, R1–R8 + S, J1–J8, T1–T4, C3, H1–H8, I2, I8, K1–K8 + L (after F1 is fixed, or with a JPS playbook that runs).
+
+## Run D — 2026-12-08 (after D1)
+
+59 rows, 05:24–06:22Z, Copilot Chat, dev candidate 66 (`5e9f2c610c`, D1 live), the Dataverse source switched off in each chat. Row-by-row results and the setup deviations (the owner's account, not the test user; the spike tools still deployed): `routing-eval-D.md` "Run D results". Tool names come from App Insights; every logged call lines up with one row. K/L and the controls were not run.
+
+| Tool | Run C | Run D | Target met | Where the misses went |
+|---|---|---|---|---|
+| `get_briefing` | 4/8 | 2/4 | ❌ | B1, B3 → Copilot's own Microsoft 365 briefing (unnamed prompts). B2's call answered `briefing.timeout`; Copilot fell back to the portfolio and decisions tools |
+| `get_portfolio` | 6/8 | 1/1 | ✅ (1 row) | — |
+| `get_matter_summary` | 4/8 | **6/8** | ❌ (75%) | H1 → no call (asked where to deliver, then answered from other sources); H4 "Brief me on matter …" → `find_records` |
+| `get_matter_finance` | 6/8 | **2/2** | ✅ | — (the D1 known-limit text worked: "not over budget, $120,000 budget, $0 spent") |
+| `list_playbooks` | 4/8 | **7/8** | ✅ | J4 (NDA playbook) → the user's files |
+| `list_tasks` | 0/8 | **0/8** | ❌ | P2, P4, P7 → `find_records` only, then no task list. P8 → `get_portfolio`. P1, P3, P5 → mail and web. P6 → probably Dataverse (the switch did not hold) |
+| `get_task` ↳ | 2/6 | 1/8 | n/a | Only Q7 followed a Spaarke answer; the other Q rows followed mail or matter answers, so they cannot measure `get_task` |
+| `create_task` | 0/8 | **0/8** | ❌ | Six rows said "the Spaarke task-creation capability isn't currently available" (four after `find_records` found the matter). R2 → Microsoft To Do; R6 → a background Copilot task |
+| `complete_task` ↳ | n/a | n/a | — | No Spaarke task existed to complete |
+| `compose_email` | 5/8 | 1/4 | ❌ | T1 → text in the chat; T3, T4 → Outlook drafts. Run D had only the four unnamed rows; run C's named rows were 4/4 |
+
+**What run D shows**
+1. **D1 worked where the prompt names the thing:** `list_playbooks` 4/8 → 7/8, `get_matter_finance` 6/8 → 2/2, `get_matter_summary` 4/8 → 6/8.
+2. **Task tools are never matched.** Copilot selects a connector tool by matching the prompt against tool descriptions. It does not see the whole list (diagnostic 06:23Z). For "task" prompts it answers that Spaarke task creation "isn't available", or uses its own To Do and background tasks. `get_task` was matched once, so the connector does expose the task tools. `list_tasks` and `create_task` have now stayed at 0/8 after one description fix (D1).
+3. **Unnamed prompts still go to Microsoft 365** (B1, B3, P1, P3, T1, T3, T4), as in run C. A description cannot outrank the host's own grounding for a Microsoft 365 user.
+4. **New finding F5:** the B2 call to `get_briefing` ended `briefing.timeout`. Check the briefing time on dev before A4.
+
+**Next (task 041 escalation rule: "below 80% after two description fixes → owner"):** one more fix, D2, is allowed for `list_tasks`, `create_task`, `get_matter_summary`, `get_briefing` and `compose_email`. It needs a PR, a dev deploy through uac-r2 with the owner's go, then a re-run of the P/Q, R/S, H, B and T rows (run E). If `list_tasks` or `create_task` are still below 80% after D2, escalate with this data. The owner decides; Q2 forbids a route split.
