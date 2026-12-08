@@ -4,7 +4,7 @@
     <title>Date library: periods, anchors, operators, computed/rolled pair</title>
     <phase>0 Spikes and sizing (core scaffold)</phase>
     <gate>startable after 002 and 100</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (the date library) that is the top correctness risk; modifies code files; depends on the golden corpus.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -105,7 +105,9 @@
     <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Task 104 completes the roll; the pair carries the computed value only until then.</notes>
+  <notes>Task 104 completes the roll; the pair carries the computed value only until then.
+Completed 2026-12-08: Dates/ (DatePeriod, DateOperators, Anchor, DateResult, DateChain, ReservedOperatorException) and tests/unit/Spaarke.Rules.Tests/Dates/. Golden runner: 109 active scenarios pass on computed; 20 skipped (6 reserved, 14 unconfirmed); 10 deferred to task 104 (notificationFiction). RulesPurity 13/13. No corpus disagreement. Details, deviations and hand-off: notes/task-103-date-library.md.
+rework: none task 103</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

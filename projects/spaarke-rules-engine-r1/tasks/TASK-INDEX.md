@@ -41,7 +41,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 100 | `Spaarke.Rules` and test project scaffold with purity guard | 0 | ✅ [done] | none | W01b | true | sonnet / high | FULL | backend, unit-test | NFR-01 (FR-01–09 host) | startable |
 | 101 | Rule-body model, canonical JSON and content hash | 1 | 🔲 [open] | 001, 100 | W02a | true | sonnet / xhigh | FULL | backend, unit-test | FR-01 | startable after deps |
 | 102 | Action/Task type catalog, signal-map entry and parameter models | 1 | 🔲 [open] | 001, 100 | W02a | true | sonnet / high | FULL | backend, unit-test | FR-06, FR-07, FR-29 | startable after deps |
-| 103 | Date library: periods, anchors, operators, computed/rolled pair | 0 | 🔲 [open] | 002, 100 | W02a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after deps |
+| 103 | Date library: periods, anchors, operators, computed/rolled pair | 0 | ✅ [done] | 002, 100 | W02a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after deps |
 | 104 | Calendars, roll and notification fictions | 0 | 🔲 [open] | 103 | W03a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after 103 |
 | 105 | Validator | 1 | 🔲 [open] | 101, 102 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-01 | startable after deps |
 | 106 | Plan model and derivation trace | 1 | 🔲 [open] | 101 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-03, FR-09 | startable after 101 |
