@@ -36,6 +36,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 013">Scope: calibration gate (U-11, proposed, owner to confirm). Confidence = token probability of the chosen code; provisional thresholds high 0.999, low 0.90. R1 gate at 95% confidence: 299 notices at or above high with zero errors across all types, at least 30 per type, and no non-notice above high. Later auto-accept: 598 per type with zero errors (the design's 500 only proves 99.40%). Reuse tests/eval/docketing-extraction/ harness and scoring.py; the harness refuses items not marked synthetic.</constraint>
     <constraint source="task 012">Scope: thresholds. The task 012 corpus has only two paragraph templates plus one paraphrase per type, so thresholds fitted to it alone are optimistic: report them as provisional until real samples arrive (U-11), and do not ship an auto-accept threshold derived only from synthetic data. Run the validator with python -E -P (jsonschema is in user site-packages).</constraint>
     <constraint source="project">Action types below the U-11 minimum sample get no high threshold and are listed red-only; they always stay red. Scope: interpreter-thresholds.json.</constraint>
     <constraint source="project">The eval never reports a green outcome; the highest band it can report is yellow. Scope: harness output.</constraint>
