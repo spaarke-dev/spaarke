@@ -1,0 +1,157 @@
+{
+  "_fixture": {
+    "id": "renewal-due-patent-gb-validation",
+    "covers": [
+      "renewal-due",
+      "patent",
+      "annuity",
+      "validation",
+      "standing-instruction",
+      "provider-managed",
+      "inherited-paid-terms",
+      "outside-priority-claimed"
+    ],
+    "synthetic": true,
+    "description": "UK validation of a granted European patent. The next annuity is due 2027-05-20. The standing instruction PAY_AUTO comes from the family from period 5; periods due before the service start date resolve to PAID_OTHER_CHANNEL. The procedural parent (the EP right) last paid period 4; this is what CycleSchedule uses to compute inherited paid terms.",
+    "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-gb-val, pat-ep-epct); dates and grant changed to a granted, in-force case",
+    "nullCases": [
+      "dates.expiry is null: the contract defines it as the current-term expiry, written on a renewal-filed completion (OQ-3); an annuity patent has no current term to write (gap G-5).",
+      "dates.publication and dates.registration are null: not applicable to this filing type.",
+      "entitySize and claimsCount are null: not recorded for this right.",
+      "The right's OWN last paid period is not in contract 1.2.0 (gap G-2); only parent.lastPaidPeriod is."
+    ]
+  },
+  "contractVersion": "1.2.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000122",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000007",
+    "code": "XX-PAT-VAL",
+    "routeCode": "VALIDATION",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000005",
+    "st3Code": "GB",
+    "kind": "NATIONAL",
+    "treaties": [
+      "PCT",
+      "EPC",
+      "PARIS",
+      "MADRID",
+      "HAGUE"
+    ],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "IN_FORCE",
+    "stageCode": "GRANTED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2020-05-20",
+    "earliestPriority": "2019-05-24",
+    "publication": null,
+    "grant": "2024-09-18",
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": "2027-05-20"
+  },
+  "entitySize": null,
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": null,
+  "classes": [],
+  "designItems": [],
+  "parent": {
+    "rightId": "5b1c2d3e-0000-4000-8000-000000000121",
+    "filingTypeCode": "EP-PAT-EPCT",
+    "routeCode": "REGIONAL_PCT_PHASE",
+    "officeSt3Code": "EP",
+    "lifecycle": "IN_FORCE",
+    "stageCode": "GRANTED",
+    "dates": {
+      "filing": "2020-05-20",
+      "earliestPriority": "2019-05-24",
+      "publication": null,
+      "grant": "2024-09-18",
+      "registration": null
+    },
+    "lastPaidPeriod": 4,
+    "lastPaidOn": "2024-05-02"
+  },
+  "designations": [],
+  "links": [
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000007",
+      "direction": "OUTGOING",
+      "linkTypeCode": "PRIORITY",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": null,
+      "otherFilingTypeCode": null,
+      "outside": {
+        "officeSt3Code": "US",
+        "applicationNumberNormalised": "62000001",
+        "date": "2019-05-24"
+      },
+      "date": "2019-05-24",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000006",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000006",
+        "share": 1.0,
+        "fromDate": "2019-05-24",
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": "a001e700-0000-4000-8000-000000000001"
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000202",
+    "firstFilingRightId": null,
+    "earliestPriorityDate": "2019-05-24",
+    "clientId": "c11e2d3e-0000-4000-8000-000000000002"
+  },
+  "numbers": {
+    "applicationNormalised": "EP200001007",
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "EP200001007",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "PAY_AUTO",
+    "source": "FAMILY",
+    "fromPeriod": 5,
+    "serviceStartDate": "2025-01-01"
+  }
+}

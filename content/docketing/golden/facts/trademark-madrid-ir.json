@@ -1,0 +1,187 @@
+{
+  "_fixture": {
+    "id": "trademark-madrid-ir",
+    "covers": [
+      "trademark",
+      "madrid",
+      "international-registration",
+      "designations",
+      "subsequent-designation",
+      "null-filing-basis"
+    ],
+    "synthetic": true,
+    "description": "Madrid international registration based on a US application, with four designations: three at the IR date and one subsequent designation at GB with a later designation date.",
+    "derivedFrom": "tests/fixtures/ip-module/trademark-madrid.json (tm-wo-ir, tm-em-md, tm-cn-md, tm-jp-md; the GB subsequent designation is added)",
+    "nullCases": [
+      "classes[0].filingBasisCode is null: an IR class has no US-style basis (contract 1.7 lists US bases only).",
+      "dates.designation is null on the IR itself: designation dates live on the designation rights.",
+      "family.earliestPriorityDate is null (stored family column, as in the IP fixture) while dates.earliestPriority is 2025-03-01: the contract does not derive the family value (gap G-6)."
+    ]
+  },
+  "contractVersion": "1.2.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000141",
+  "ipType": "TRADEMARK",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000008",
+    "code": "WO-TM-IR",
+    "routeCode": "MADRID_IR",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": null
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000003",
+    "st3Code": "WO",
+    "kind": "INTERNATIONAL",
+    "treaties": [
+      "PCT",
+      "MADRID",
+      "HAGUE"
+    ],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "IN_FORCE",
+    "stageCode": "REGISTERED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2025-08-15",
+    "earliestPriority": "2025-03-01",
+    "publication": null,
+    "grant": null,
+    "registration": "2025-08-15",
+    "designation": null,
+    "expiry": "2035-08-15",
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": "WORD",
+  "kindOfMark": "INDIVIDUAL",
+  "language": "en",
+  "claimsCount": null,
+  "classes": [
+    {
+      "classId": "c1a55e5e-0000-4000-8000-000000000005",
+      "niceClass": 9,
+      "niceEdition": "NCL-12",
+      "filingBasisCode": null,
+      "statusCode": "REGISTERED",
+      "firstUseDate": null,
+      "firstUseInCommerceDate": null
+    }
+  ],
+  "designItems": [],
+  "parent": null,
+  "designations": [
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000143",
+      "officeSt3Code": "EM",
+      "filingTypeCode": "XX-TM-MD",
+      "designationDate": "2025-08-15",
+      "lifecycle": "PENDING"
+    },
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000144",
+      "officeSt3Code": "CN",
+      "filingTypeCode": "XX-TM-MD",
+      "designationDate": "2025-08-15",
+      "lifecycle": "PENDING"
+    },
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000145",
+      "officeSt3Code": "JP",
+      "filingTypeCode": "XX-TM-MD",
+      "designationDate": "2025-08-15",
+      "lifecycle": "PENDING"
+    },
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000142",
+      "officeSt3Code": "GB",
+      "filingTypeCode": "XX-TM-MD",
+      "designationDate": "2026-02-10",
+      "lifecycle": "PENDING"
+    }
+  ],
+  "links": [
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000008",
+      "direction": "OUTGOING",
+      "linkTypeCode": "MADRID_BASIC",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": true,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": "5b1c2d3e-0000-4000-8000-000000000140",
+      "otherFilingTypeCode": "US-TM-APP",
+      "outside": null,
+      "date": "2025-03-01",
+      "claimed": true
+    },
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000009",
+      "direction": "OUTGOING",
+      "linkTypeCode": "PRIORITY",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": "5b1c2d3e-0000-4000-8000-000000000140",
+      "otherFilingTypeCode": "US-TM-APP",
+      "outside": null,
+      "date": "2025-03-01",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000002",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000002",
+        "share": 1.0,
+        "fromDate": "2025-03-01",
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000203",
+    "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000140",
+    "earliestPriorityDate": null,
+    "clientId": "c11e2d3e-0000-4000-8000-000000000001"
+  },
+  "numbers": {
+    "applicationNormalised": "1700001",
+    "publicationNormalised": null,
+    "registrationNormalised": "1700001",
+    "internationalNormalised": "1700001",
+    "identityNumber": "1700001",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  }
+}

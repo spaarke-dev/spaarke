@@ -1,0 +1,133 @@
+{
+  "_fixture": {
+    "id": "renewal-due-trademark-us",
+    "covers": [
+      "renewal-due",
+      "trademark",
+      "current-term-expiry",
+      "default-instruction",
+      "no-parent"
+    ],
+    "synthetic": true,
+    "description": "Registered US trademark whose ten-year term ends 2027-02-14, one year after asOf. dates.expiry is the current-term expiry (the asset date the next renewal anchors on) and dates.nextRenewal is the date the engine wrote for the open renewal period. No standing instruction, so the instruction resolves to the default ASK.",
+    "nullCases": [
+      "parent is null, so parent.lastPaidPeriod and parent.lastPaidOn are unreadable (null by absence).",
+      "classes[1].niceEdition is null: an older registration with an unrecorded edition.",
+      "The right's OWN last paid period and the open period number are NOT in contract 1.2.0 (gap G-2): the engine must derive them from dates.expiry and dates.registration or cannot tell period 2 from period 3."
+    ]
+  },
+  "contractVersion": "1.2.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000150",
+  "ipType": "TRADEMARK",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000002",
+    "code": "US-TM-APP",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": null
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000001",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": [
+      "PCT",
+      "PARIS",
+      "MADRID",
+      "HAGUE"
+    ],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "IN_FORCE",
+    "stageCode": "REGISTERED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2016-08-01",
+    "earliestPriority": null,
+    "publication": "2016-12-06",
+    "grant": null,
+    "registration": "2017-02-14",
+    "designation": null,
+    "expiry": "2027-02-14",
+    "nextRenewal": "2027-02-14"
+  },
+  "entitySize": null,
+  "markForm": "COMBINED",
+  "kindOfMark": "INDIVIDUAL",
+  "language": "en",
+  "claimsCount": null,
+  "classes": [
+    {
+      "classId": "c1a55e5e-0000-4000-8000-000000000003",
+      "niceClass": 25,
+      "niceEdition": null,
+      "filingBasisCode": "US-1A",
+      "statusCode": "REGISTERED",
+      "firstUseDate": "2015-11-01",
+      "firstUseInCommerceDate": "2016-01-20"
+    },
+    {
+      "classId": "c1a55e5e-0000-4000-8000-000000000004",
+      "niceClass": 35,
+      "niceEdition": "NCL-10",
+      "filingBasisCode": "US-1A",
+      "statusCode": "REGISTERED",
+      "firstUseDate": "2015-11-01",
+      "firstUseInCommerceDate": "2016-01-20"
+    }
+  ],
+  "designItems": [],
+  "parent": null,
+  "designations": [],
+  "links": [],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000004",
+        "role": "OWNER",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000004",
+        "share": 1.0,
+        "fromDate": "2016-08-01",
+        "recordedAtOfficeDate": null,
+        "inherited": false
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000205",
+    "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000150",
+    "earliestPriorityDate": null,
+    "clientId": "c11e2d3e-0000-4000-8000-000000000002"
+  },
+  "numbers": {
+    "applicationNormalised": "87000101",
+    "publicationNormalised": null,
+    "registrationNormalised": "5200101",
+    "internationalNormalised": null,
+    "identityNumber": "87000101",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  }
+}

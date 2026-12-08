@@ -4,7 +4,7 @@
     <title>IP fact fixtures (contract 1.2.0) and alignment note</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new fixture files (check outputs) with explicit acceptance; test content only.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -82,7 +82,13 @@
     <criterion testable="true">Negative: no fixture holds real client or personal data.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11 justification is n/a (fixtures and note).</notes>
+  <notes>Section 11 justification is n/a (fixtures and note).
+Completed 2026-12-08. Contract on the IP branch is 1.2.0 (commit e402f0ff05); contract 1.3.0 (W5) is pending and not modelled.
+Created: 11 fixtures in content/docketing/golden/facts/ (patent, trademark, design, PCT family x3, renewal-due x2, Madrid IR and designation, planned null-facts), README.md, and notes/ip-contract-alignment.md (W1-W5 seams, IpRenewalCompletion, OQ-1..OQ-9 and U-15 table, gaps G-1..G-8).
+Deviation: contract gap G-2 (the right's own renewal period / last paid state is not in 1.2.0) meets the second escalation trigger. Reported to the operator; fixtures follow the contract and carry no invented field. Every fixture carries one non-contract key, _fixture (documented in the README).
+Validation: scripted contract check over all 11 files passes; 11 must-fire mutation controls all fire (scripts kept in the session scratchpad, not in the repo).
+Out-of-scope defects filed: none. Contract and IP-fixture inconsistencies are listed in the alignment note section 6 for the IP owner.
+rework: none task 011</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

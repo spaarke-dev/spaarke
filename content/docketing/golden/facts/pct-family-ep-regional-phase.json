@@ -1,0 +1,146 @@
+{
+  "_fixture": {
+    "id": "pct-family-ep-regional-phase",
+    "covers": [
+      "pct-family",
+      "patent",
+      "regional-phase",
+      "euro-pct"
+    ],
+    "synthetic": true,
+    "description": "Euro-PCT: regional phase at the EPO. Parent is the PCT right; priority claimed to the US provisional.",
+    "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-ep-epct; stage changed from Granted to Examination: the IP fixture grants a right 'filed' four months earlier)",
+    "nullCases": [
+      "entitySize is null: US-only fact.",
+      "annuityProviderId is null: no provider assigned."
+    ]
+  },
+  "contractVersion": "1.2.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000114",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000006",
+    "code": "EP-PAT-EPCT",
+    "routeCode": "REGIONAL_PCT_PHASE",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000002",
+    "st3Code": "EP",
+    "kind": "REGIONAL",
+    "treaties": [
+      "PCT",
+      "EPC",
+      "UP",
+      "PARIS"
+    ],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "PENDING",
+    "stageCode": "EXAMINATION",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2026-07-10",
+    "earliestPriority": "2024-01-15",
+    "publication": null,
+    "grant": null,
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": 20,
+  "classes": [],
+  "designItems": [],
+  "parent": {
+    "rightId": "5b1c2d3e-0000-4000-8000-000000000111",
+    "filingTypeCode": "WO-PAT-PCT",
+    "routeCode": "PCT_INTL",
+    "officeSt3Code": "WO",
+    "lifecycle": "PENDING",
+    "stageCode": "PUBLISHED",
+    "dates": {
+      "filing": "2025-01-10",
+      "earliestPriority": "2024-01-15",
+      "publication": "2025-07-17",
+      "grant": null,
+      "registration": null
+    },
+    "lastPaidPeriod": null,
+    "lastPaidOn": null
+  },
+  "designations": [],
+  "links": [
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000006",
+      "direction": "OUTGOING",
+      "linkTypeCode": "PRIORITY",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": "5b1c2d3e-0000-4000-8000-000000000110",
+      "otherFilingTypeCode": "US-PAT-PROV",
+      "outside": null,
+      "date": "2024-01-15",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000001",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000001",
+        "share": 1.0,
+        "fromDate": "2024-01-15",
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000201",
+    "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000110",
+    "earliestPriorityDate": "2024-01-15",
+    "clientId": "c11e2d3e-0000-4000-8000-000000000001"
+  },
+  "numbers": {
+    "applicationNormalised": "EP250001007",
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "EP250001007",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": "USER",
+    "approvedById": "05e72d3e-0000-4000-8000-000000000001",
+    "approvedOn": "2026-06-30",
+    "filingBatchId": "5a0e2d3e-0000-4000-8000-000000000004",
+    "targetFilingDate": "2026-07-10"
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "_fixture": {
+    "id": "patent-us-continuation",
+    "covers": [
+      "patent",
+      "continuation",
+      "terminal-disclaimer",
+      "incoming-and-outgoing-links",
+      "planning-facts"
+    ],
+    "synthetic": true,
+    "description": "US continuation of the US national stage of a PCT. Pending, small entity. The procedural parent is the national stage right; the only link is an outgoing terminal disclaimer.",
+    "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-us-con)",
+    "nullCases": [
+      "dates.earliestPriority is null: the contract derives it only from claimed priority and benefit links and a continuation has none (its benefit rides on the procedural parent, which is not a link). No fallback to the filing date (contract 1.5). Gap G-3 in notes/ip-contract-alignment.md.",
+      "dates.publication, grant, registration, designation, expiry, nextRenewal are null: not yet happened or not applicable (contract does not tell the two apart, gap G-1).",
+      "markForm, kindOfMark are null: not applicable to patents."
+    ]
+  },
+  "contractVersion": "1.2.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000113",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000001",
+    "code": "US-PAT-CON",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "CONTINUATION",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000001",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": [
+      "PCT",
+      "PARIS",
+      "MADRID",
+      "HAGUE"
+    ],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "PENDING",
+    "stageCode": "FILED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2026-11-01",
+    "earliestPriority": null,
+    "publication": null,
+    "grant": null,
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": "SMALL",
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": 18,
+  "classes": [],
+  "designItems": [],
+  "parent": {
+    "rightId": "5b1c2d3e-0000-4000-8000-000000000112",
+    "filingTypeCode": "US-PAT-NS",
+    "routeCode": "PCT_NATIONAL_PHASE",
+    "officeSt3Code": "US",
+    "lifecycle": "PENDING",
+    "stageCode": "EXAMINATION",
+    "dates": {
+      "filing": "2026-07-15",
+      "earliestPriority": "2024-01-15",
+      "publication": null,
+      "grant": null,
+      "registration": null
+    },
+    "lastPaidPeriod": null,
+    "lastPaidOn": null
+  },
+  "designations": [],
+  "links": [
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000001",
+      "direction": "OUTGOING",
+      "linkTypeCode": "TERMINAL_DISCLAIMER",
+      "flags": {
+        "affectsTerm": true,
+        "affectsFilingDeadline": false,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": "5b1c2d3e-0000-4000-8000-000000000112",
+      "otherFilingTypeCode": "US-PAT-NS",
+      "outside": null,
+      "date": "2026-07-15",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000001",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000001",
+        "share": 1.0,
+        "fromDate": "2024-01-15",
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000201",
+    "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000110",
+    "earliestPriorityDate": "2024-01-15",
+    "clientId": "c11e2d3e-0000-4000-8000-000000000001"
+  },
+  "numbers": {
+    "applicationNormalised": "18300002",
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "18300002",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": "USER",
+    "approvedById": "05e72d3e-0000-4000-8000-000000000001",
+    "approvedOn": "2026-10-20",
+    "filingBatchId": "5a0e2d3e-0000-4000-8000-000000000001",
+    "targetFilingDate": "2026-11-01"
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  }
+}

@@ -1,0 +1,85 @@
+# Golden fact fixtures (IP fact contract 1.2.0)
+
+Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator (107-109), the fact resolver's fixture reader (400) and the executor be tested before the IP module ships its fact read model (IP task 061). Task 011 wrote them. Every file carries `contractVersion: "1.2.0"`.
+
+**Source of truth**: the IP fact contract, `C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md` (1.2.0; sections 1.1-1.12 give the shape, section 0.1 the conventions). The alignment note is `projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md`. Contract 1.3.0 (write W5 `RecordIpRenewalDecision`) is **pending** and not modelled here.
+
+## What these files are, and are not
+
+- **Facts only.** Each file is one right read as of `2026-12-08T09:00:00Z`. There are no expected rule results. Expected plans belong to the rule golden cases, and Helios output is never an expected result (project CLAUDE.md section 6).
+- **Synthetic.** All ids, numbers, dates and codes are invented (ADR-015). Ids are bare lowercase GUIDs built from a fixed pattern (`5b1c2d3e-0000-4000-8000-000000000NNN` for rights). No title, mark text, name, address, goods text, claim text or inventor fact appears, because the contract excludes them (section 6). Dates are not legal calculations.
+- **Not an oracle for code lists.** Codes follow the contract's examples and the IP fixtures. The authoritative lists are the reference rows of the IP `referenceRelease`, which is not published yet (see "Codes used").
+
+## The `_fixture` block
+
+Each file has one extra top-level key, `_fixture` (`id`, `covers`, `synthetic`, `description`, optional `derivedFrom`, `nullCases`). It is not part of the contract. The contract's tolerant-reader rule lets a reader ignore it, and the fixture reader (task 400) should drop every key that starts with `_` before it builds a snapshot. `nullCases` lists, for each file, which nulls are present and why, so a test can assert the evaluator's missing-fact behaviour per case instead of guessing.
+
+## Files
+
+| File | Right | Covers |
+|---|---|---|
+| `patent-us-continuation.json` | `US-PAT-CON`, pending | **Patent**; continuation; parent = US national stage; outgoing terminal disclaimer; filing-plan facts; `dates.earliestPriority` null (no claimed link) |
+| `trademark-us-application.json` | `US-TM-APP`, pending | **Trademark**; two classes with per-class filing basis `US-1A` and `US-1B`; use dates present and null |
+| `design-eu-registered.json` | `EM-DES-RCD`, in force | **Design**; three design items, one surrendered; cross-type priority link to a utility model |
+| `pct-family-wo-international.json` | `WO-PAT-PCT`, pending | **PCT family**; international application; a claimed and an unclaimed priority link |
+| `pct-family-us-national-phase.json` | `US-PAT-NS`, pending | **PCT family**; national stage; parent = the PCT right; outgoing benefit link; incoming terminal disclaimer |
+| `pct-family-ep-regional-phase.json` | `EP-PAT-EPCT`, pending | **PCT family**; Euro-PCT regional phase |
+| `renewal-due-trademark-us.json` | `US-TM-APP`, in force | **Renewal due**; current-term expiry and next renewal date 2027-02-14; default instruction `ASK`; no parent |
+| `renewal-due-patent-gb-validation.json` | `XX-PAT-VAL`, in force | **Renewal due**; annuity; standing instruction `PAY_AUTO` from the family with `fromPeriod` and `serviceStartDate`; parent `lastPaidPeriod`; annuity provider set; outside priority claim |
+| `trademark-madrid-ir.json` | `WO-TM-IR`, in force | Madrid IR with four `designations`, one subsequent (later designation date); class with null filing basis |
+| `trademark-madrid-designation-gb.json` | `XX-TM-MD`, pending | Subsequent designation: `dates.designation` set; parent is the IR |
+| `patent-planned-null-facts.json` | `US-PAT-PROV`, Planned | **Null semantics**: no filing date, no numbers, no identity number; approver is a contact; `identityDiscriminator` still `BASE` |
+
+The PCT family files, the continuation and the Madrid files share ids, so parent blocks, links and designations resolve across files. The shared family of the patent files is `fa3c2d3e-0000-4000-8000-000000000201`.
+
+Rights that the files point to but that have no file of their own: the US provisional (`...110`), the German utility model (`...161`) and the EP parent of the GB validation (`...121`). The Madrid basic application is `trademark-us-application.json`.
+
+## Engine fact names
+
+Task 011 step 1 maps contract paths to engine fact names. The rule is mechanical so the fact resolver needs no table: **engine fact name = `asset.` + the contract path**, camelCase kept, as in design section 6.1 (`asset.ipType`). Collections stay collections.
+
+| Contract path | Engine fact |
+|---|---|
+| `ipType` | `asset.ipType` |
+| `filingType.code`, `.routeCode`, `.filingKindCode`, `.subtypeCode` | `asset.filingType.code` and so on |
+| `office.st3Code`, `.kind`, `.treaties`, `.oneClassPerApplication`, `.maxClassesPerApplication`, `.oneDesignPerApplication` | `asset.office.*` |
+| `status.lifecycle`, `.stageCode`, `.closedReasonCode`, `.closedReasonContinued`, `.st27State` | `asset.status.*` |
+| `dates.filing`, `.earliestPriority`, `.publication`, `.grant`, `.registration`, `.designation`, `.expiry`, `.nextRenewal` | `asset.dates.*` |
+| `entitySize`, `markForm`, `kindOfMark`, `language`, `claimsCount` | `asset.entitySize` and so on |
+| `classes[]`, `designItems[]`, `designations[]`, `links[]`, `parties.currentOwnership[]` | `asset.classes`, `asset.designItems`, `asset.designations`, `asset.links`, `asset.parties.currentOwnership` (collection facts) |
+| `parent.*` (including `parent.dates.*`, `parent.lastPaidPeriod`, `parent.lastPaidOn`) | `asset.parent.*` |
+| `parties.annuityProviderId`; `family.*`; `numbers.*`; `planning.*` | `asset.parties.annuityProviderId`; `asset.family.*`; `asset.numbers.*`; `asset.planning.*` |
+| `renewalInstruction.code`, `.source`, `.fromPeriod`, `.serviceStartDate` | `asset.renewalInstruction.*` |
+| `contractVersion`, `asOf`, `referenceRelease`, `rightId` | not rule facts; snapshot metadata (`asOf` is the evaluation as-of input) |
+
+Two things are **engine-side, not contract facts**: `priorityElseFiling` (= `asset.dates.earliestPriority`, or `asset.dates.filing` when that is null; the contract forbids the fallback, so the engine owns it and rules must name it), and the Action facts (`action.typeCode`, `action.baseDate`), which come from the triggering Action. Tasks 107 and 400 confirm or change this naming; if they change it, change this table and the alignment note in the same PR.
+
+## Null semantics
+
+The contract (section 0.1) says a fact that is unknown or does not apply is `null`, or an empty array, and that a rule's `is-null` test reads this. It does **not** distinguish "unknown" from "does not apply", which design section 12.1 (R10) expects ("cannot evaluate" fires only for unknown). That gap is U-15 (G-1 in the alignment note). Until it settles:
+
+- the evaluator treats a null a rule needs as a **missing fact**: it emits a diagnostic and no intent, and never guesses or throws (task 107);
+- fixtures never hold placeholder dates;
+- `identityDiscriminator` is never null; collections are empty arrays, never null.
+
+## Codes used
+
+Codes follow the contract's examples and the IP module fixtures (`tests/fixtures/ip-module/*.json`, read only), converted to contract style (upper case, underscores). Codes marked **inferred** are not named in the contract text and must be confirmed against the IP reference release (IP tasks 010, 016; contract OQ-9). Task 110 uses this list when the IP stage list is unpublished.
+
+| Kind | Codes in these files |
+|---|---|
+| Filing type | `US-PAT-PROV`, `US-PAT-NS`, `US-PAT-CON`, `WO-PAT-PCT`, `EP-PAT-EPCT`, `XX-PAT-VAL`, `XX-UM-APP`, `US-TM-APP`, `WO-TM-IR`, `XX-TM-MD`, `EM-DES-RCD` (from IP design 5.5.4 via the IP fixtures; contract section 1.2 names `US-PAT-CON` and `XX-TM-MD`) |
+| Route / kind / subtype | `NATIONAL`, `PCT_INTL`, `PCT_NATIONAL_PHASE`, `REGIONAL_PCT_PHASE`, `VALIDATION`, `MADRID_IR`, `MADRID_DESIGNATION`, `EU_WIDE` / `ORIGINAL`, `PROVISIONAL`, `CONTINUATION` / `UTILITY` (all in contract section 1.2) |
+| Lifecycle | `PLANNED`, `PENDING`, `IN_FORCE` (contract section 1.4) |
+| Stage | `FILED`, `EXAMINATION`, `GRANTED`, `PUBLISHED` (contract examples); `REGISTERED`, `APPROVED_TO_FILE` (**inferred**) |
+| Link type | `PRIORITY`, `US_PROVISIONAL_BENEFIT`, `TERMINAL_DISCLAIMER` (contract section 1.10); `MADRID_BASIC` (**inferred**; the IP fixture says `MADRID-BASIC`) |
+| Class status, design-item status | `PENDING`, `REGISTERED`; `REGISTERED`, `SURRENDERED` (**inferred**; the contract lists no values) |
+| Nice edition | `NCL-10`, `NCL-12` (**inferred** format) |
+| Filing basis | `US-1A`, `US-1B` (contract section 1.7) |
+
+## Using the fixtures
+
+- A golden runner loads every `*.json` here, ignores `_fixture`, and builds the fact snapshot (task 107's runner, task 400's fixture reader).
+- A new fixture follows the shape above: all contract keys present (null or empty when absent), `contractVersion: "1.2.0"`, bare lowercase GUIDs, `yyyy-MM-dd` dates, and a `_fixture` block that names what it covers and why each null is null.
+- When IP publishes contract 1.3.0 (W5), re-check these files; 1.3.0 is expected to add a write, not to change the facts read model, but that is not confirmed.
+- Do not edit `tests/fixtures/ip-module/` or any file in the IP worktree to match these.
