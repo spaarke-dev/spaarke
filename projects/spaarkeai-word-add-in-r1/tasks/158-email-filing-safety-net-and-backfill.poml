@@ -4,7 +4,7 @@
     <title>Task 144 part 5: a BFF safety-net pass keeps email documents aligned with their Communication; the same pass backfills existing rows (dry run, then owner-triggered Apply)</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
     <gate>after 154</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF background work and an admin route; changes existing production data; tags bff-api, background, dataverse, auth.</rigor-reason>
     <model-tier>opus</model-tier>
