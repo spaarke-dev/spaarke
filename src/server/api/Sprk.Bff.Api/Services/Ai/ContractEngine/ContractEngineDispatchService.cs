@@ -163,7 +163,20 @@ public sealed class ContractEngineDispatchService
         }
 
         // 3. The run must be a contract review run that is still running.
-        var header = await store.GetReviewRunHeaderAsync(id.RunId, _time.GetUtcNow(), ct).ConfigureAwait(false);
+        //    A read fault is a result, like a missing store: nothing was written, staged or sent (intake-r1 review nit).
+        ReviewRunHeader? header;
+        try
+        {
+            header = await store.GetReviewRunHeaderAsync(id.RunId, _time.GetUtcNow(), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            _logger.LogError(
+                "Contract run {RunId}: {Operation} attempt {DispatchAttempt} not dispatched ({Code}, {ExceptionType})",
+                id.RunId, id.Operation, id.DispatchAttempt, ContractEngineCodes.RunStoreUnavailable, ex.GetType().Name);
+            return ContractEngineDispatchResult.Failed(ContractEngineCodes.RunStoreUnavailable);
+        }
+
         if (header is null || header.State != PlaybookRunState.Running)
         {
             var code = header is null ? ContractEngineCodes.RunNotFound : ContractEngineCodes.RunNotRunning;

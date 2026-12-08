@@ -465,6 +465,22 @@ public sealed class ContractEngineDispatchServiceTests
     }
 
     [Fact]
+    public async Task WhenTheRunCannotBeRead_TheResultIsClosed_NotAnException_AndNothingIsWrittenStagedOrSent()
+    {
+        var rig = new ContractEngineRig();
+        var runId = rig.NewRun();
+        rig.Dataverse.FailReads = true;
+
+        var result = await rig.Dispatch.DispatchAsync(rig.Request(runId, "markup"), CancellationToken.None);
+
+        result.Should().Be(new ContractEngineDispatchResult(ContractEngineDispatchStatus.RunFailed, Code: ContractEngineCodes.RunStoreUnavailable));
+        rig.Dataverse.FailReads = false;
+        rig.Dataverse.NodeRows(runId).Should().BeEmpty();
+        rig.Bed.Requests.Should().BeEmpty();
+        rig.Bed.Timeouts.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ARepeatOfTheSameDispatch_AfterItWasSent_SendsNothingAgain()
     {
         var rig = new ContractEngineRig();
