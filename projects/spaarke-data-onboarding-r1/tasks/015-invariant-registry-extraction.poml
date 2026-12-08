@@ -54,6 +54,7 @@
     <constraint source="ADR-024">Scope: ancestry and regarding checks moved from `CoreAncestorResolver`. The polymorphic regarding rules keep exactly the same accepted pairs; the parity test enumerates them.</constraint>
     <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (pure checks in `Spaarke.Dataverse`, shared by the BFF, the job and the docket build) and measure the BFF publish-size delta against a fresh master build (total ≤ 60 MB).</constraint>
     <constraint source="project">Scope: the PR. Cite the WP-7 amendment (task 010) and the ADR Tension row (Path B). The amendment is merged before this PR, or rides in it.</constraint>
+    <constraint source="uac-r2 2026-12-08 (task 021 rulings)">Before any send, the registry refuses every row whose resolved owner team is outside the migration app user's business-unit subtree, with a stable code (e.g. `invariant.owner_out_of_scope`). Recognise the reserved units/teams (Secure Record, Direct Messages, External Collaborators) by id; the role reads `businessunit`/`team` at Global for this. A row whose parent the job cannot read is undetermined and refused, never ordinary. A Dataverse privilege fault at send is not the control. Must-fire and must-not-fire tests. Derive the regarding pair (CoreAncestorResolver rule); never write a source-supplied record type.</constraint>
   </constraints>
 
   <knowledge>

@@ -120,3 +120,5 @@ Steps (all on our branch; ontology-r1 reviews the map, uac-r2 reviews lineage an
 8. **Deploy order:** the schema goes to the target environment FIRST, then the BFF carrying the map entry.
 
 Trigger 2 resolves when the 018 follow-up (the BFF Reader grant) is on the branch. Then 036 re-runs with this design. Until the owner answers Q-O6 and Q-O7: no secure count, and four-eyes behind a config switch defaulting ON, to be confirmed.
+
+- ontology-r1 addition (2026-12-08): the diff confirms the five Signal `\` readers still read the unchanged shared map, because `RegardingLookupsByHostTable["sprk_signal"]` keeps pointing at the shared map. Add a test asserting it.

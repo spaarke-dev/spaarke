@@ -279,3 +279,16 @@ Also required:
 - schema deploys before the BFF.
 
 Who does what: we edit on our branch; ontology-r1 reviews the map, and uac-r2 reviews lineage and the owner rule. Details: `tasks/036-BLOCKED.md`.
+
+## 2026-12-08 — uac-r2 rulings for task 021; ontology-r1 ack of Option B
+
+- **uac-r2, task 021:**
+  - The app user sits in the customer's main business unit (BU1 on DEV), with Deep depth.
+  - `_ref` tables: Read + AppendTo at Global.
+  - `systemuser`: Read at Deep; AppendTo at Deep only once task 035 maps a person lookup.
+  - `businessunit` and `team`: Read at Global.
+  - Assign at Deep.
+  - A default-team Read preflight.
+  - Binding rule for 015: refuse any row whose owner is outside the subtree, and any row whose parent is unreadable. Added as a 015 constraint.
+  - Full text in `tasks/021-BLOCKED.md` "RESOLVED".
+- **ontology-r1:** Option B acknowledged. It adds one test: the Signal readers still read the shared map.
