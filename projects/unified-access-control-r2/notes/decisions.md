@@ -897,3 +897,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Before each candidate, diff the `RecordFamilyEdges` / `SecureChildLineage` / `TodoRegardingBuilder` columns against the live build. Every new column must answer a metadata query on spaarkedev1, or the candidate does not deploy.
   - Data-onboarding BFF builds also wait for their "DEV schema live" message.
   - Candidate 67 (875882bc14) has none of these edges.
+- **Candidate 67 LIVE 2026-12-08 ~18:16Z, GATE PASS 18:20Z** (875882bc14 = live 5e9f2c610c + master 20dc923205; owner: "Yes, deploy 875882bc14").
+  - It carries #3907, #3942, #3874, #3906 and #3857. Rollback is 5e9f2c610c.
+  - A new pre-deploy defect was filed as #3955: the container membership sync faults on `sprk_ipfamily` / `sprk_ipright`, which have `sprk_issecure` but no `sprk_containerid`.
+  - intake-pipeline-r1 re-seeded E1 at 18:24Z. word-add-in-r1's probe is OK.
+  - The old "do not deploy SemanticSearch 1.1.95" note is moot, since 1.1.96 was deployed.
