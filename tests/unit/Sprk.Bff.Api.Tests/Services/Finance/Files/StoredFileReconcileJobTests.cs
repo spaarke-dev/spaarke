@@ -126,6 +126,41 @@ public sealed class StoredFileReconcileJobTests
         h.Rig.Gateway.Calls.Count(c => c.StartsWith("delete", StringComparison.Ordinal)).Should().Be(deletesBefore);
     }
 
+    [Fact(DisplayName = "Import batch parent (spaarke-data-onboarding-r1 task 011) must-fire: a report whose live batch exists is kept, and is NOT counted parentless (the parent lookup is registered)")]
+    public async Task ImportBatchParent_Live_KeptAndNotParentless()
+    {
+        var h = new Harness();
+        var batch = new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid());
+        h.Rig.Dataverse.AddOther("sprk_importbatch", batch.Id);
+        var file = Guid.NewGuid();
+        h.Rig.SeedFile(file, batch, Pdf, purpose: StoredFilePurpose.ImportReport);
+
+        var result = await h.RunAsync();
+
+        h.Rig.Dataverse.Rows.Keys.Should().BeEquivalentTo([file]);
+        h.Rig.Gateway.Get("onboarding-reports", h.PathOf(batch, file)).Should().NotBeNull();
+        h.Counts(result)["rowsDeleted"].GetInt32().Should().Be(0);
+        h.Counts(result)["rowsParentlessKept"].GetInt32().Should().Be(0, "the row's sprk_importbatch lookup is read as its parent, so the row is not parentless");
+        h.Rig.Dataverse.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Import batch parent (spaarke-data-onboarding-r1 task 011) must-fire: a report whose batch is gone is deleted from onboarding-reports, blob first, by the batch's own read")]
+    public async Task ImportBatchParent_Gone_BlobAndRowDeleted()
+    {
+        var h = new Harness();
+        var batch = new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid());
+        var file = Guid.NewGuid();
+        h.Rig.SeedFile(file, batch, Pdf, purpose: StoredFilePurpose.ImportReport);
+
+        var result = await h.RunAsync();
+
+        h.Rig.Dataverse.Rows.Should().NotContainKey(file);
+        h.Rig.Gateway.Get("onboarding-reports", h.PathOf(batch, file)).Should().BeNull();
+        h.Rig.Dataverse.Calls.Should().Contain($"retrieve sprk_importbatch {batch.Id}", "the batch is confirmed gone by its own read");
+        h.Counts(result)["rowsDeleted"].GetInt32().Should().Be(1);
+        h.Counts(result)["blobsDeleted"].GetInt32().Should().Be(1);
+    }
+
     [Fact(DisplayName = "Parent gone, blob delete faults → the row is kept (blob-then-row order), the fault is counted, the run completes")]
     public async Task ParentGone_BlobDeleteFaults_RowKept()
     {

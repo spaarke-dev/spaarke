@@ -4,7 +4,7 @@
     <title>Source-shaped synthetic generator in SPAARKE-DATA-CLI</title>
     <phase>0 Research and measure</phase>
     <gate>startable (commit in the other repo needs the owner's OK)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new TypeScript code files (.ts) and tests in another repo; 6+ steps; its known-answer files are the oracle for tasks 004, 034, 039, 057 and 066.</rigor-reason>
     <model-tier>sonnet</model-tier>

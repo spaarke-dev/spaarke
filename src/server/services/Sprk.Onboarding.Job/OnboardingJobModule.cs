@@ -1,0 +1,80 @@
+using Azure.Core;
+using Azure.Identity;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Spaarke.Dataverse;
+using Sprk.Onboarding.Job.Stages;
+
+namespace Sprk.Onboarding.Job;
+
+/// <summary>
+/// The job's single DI entry point (ADR-010: concretes, one feature-module extension). Each later task adds
+/// its own registration extension and ONE call line to <see cref="AddOnboardingJob"/> below, so tasks never
+/// edit the same lines.
+/// </summary>
+public static class OnboardingJobModule
+{
+    /// <summary>Connection-string key shared with the BFF and the control plane (ADR-015 telemetry).</summary>
+    public const string ConnectionStringConfigKey = "APPLICATIONINSIGHTS_CONNECTION_STRING";
+
+    /// <summary>True when Application Insights telemetry will be exported for this run.</summary>
+    public static bool IsTelemetryConfigured(IConfiguration configuration)
+        => !string.IsNullOrWhiteSpace(configuration[ConnectionStringConfigKey]);
+
+    public static IServiceCollection AddOnboardingJob(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        // Options: bound from the environment, validated at start, before any stage runs.
+        services.AddSingleton<IValidateOptions<OnboardingJobOptions>, OnboardingJobOptionsValidator>();
+        services.AddOptions<OnboardingJobOptions>()
+            .Bind(configuration.GetSection(OnboardingJobOptions.SectionName))
+            .Configure(o =>
+            {
+                o.DataverseServiceUrl = configuration["Dataverse:ServiceUrl"];
+                o.ManagedIdentityClientId = configuration["AZURE_CLIENT_ID"];
+            })
+            .ValidateOnStart();
+
+        // Identity (ADR-028): the job's user-assigned managed identity, app-only. Resolved lazily, so `noop`
+        // and a bad-configuration start never build it. There is no fallback chain and no secret.
+        services.AddSingleton<TokenCredential>(sp =>
+        {
+            var clientId = sp.GetRequiredService<IOptions<OnboardingJobOptions>>().Value.ManagedIdentityClientId;
+            return new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
+        });
+
+        // Dataverse (ADR-028 A4: the credential is passed in). The client connects on first use. It reads
+        // Dataverse:ServiceUrl and selects the managed-identity path from Graph:ManagedIdentity:Enabled.
+        services.AddSingleton(sp =>
+        {
+            var dataverseConfiguration = new ConfigurationBuilder()
+                .AddConfiguration(configuration)
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Graph:ManagedIdentity:Enabled"] = "true" })
+                .Build();
+            return new DataverseServiceClientImpl(
+                dataverseConfiguration,
+                sp.GetRequiredService<ILogger<DataverseServiceClientImpl>>(),
+                confidentialClients: null,
+                managedIdentityCredential: sp.GetRequiredService<TokenCredential>());
+        });
+
+        // Telemetry (ADR-015): ids, stage names, counts, durations and codes only. Exported only when a
+        // connection string is present; the run's start line states which.
+        if (IsTelemetryConfigured(configuration))
+        {
+            services.AddOpenTelemetry().UseAzureMonitor();
+        }
+
+        // Stages. One registration line per stage extension (each calls AddOnboardingStage<T>(name), which registers the stage as a
+        // KEYED service so only the selected stage is ever built); later tasks add theirs below this marker.
+        services.AddOnboardingStage<NoopStage>(StageNames.Noop);
+        services.AddSingleton<StageDispatcher>();
+
+        return services;
+    }
+}

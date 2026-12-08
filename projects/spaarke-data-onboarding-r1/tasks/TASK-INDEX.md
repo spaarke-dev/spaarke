@@ -7,18 +7,18 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Tier / effort | Rigor | Gate |
 |----|-------|-------|--------|--------------|----------|---------------|-------|------|
-| 001 | Research Dataverse throughput expectations and draft Microsoft request | 0 | 🔲 [open] | none | Group A | sonnet / high | STANDARD | startable |
-| 002 | Source-shaped synthetic generator in SPAARKE-DATA-CLI | 0 | 🔲 [open] | none | Group A | sonnet / high | FULL | startable |
-| 003 | Throughput spike harness (bulk messages, DOP, keys) | 0 | 🔲 [open] | none | Group A | sonnet / xhigh | FULL | startable |
+| 001 | Research Dataverse throughput expectations and draft Microsoft request | 0 | ✅ [done] | none | Group A | sonnet / high | STANDARD | startable |
+| 002 | Source-shaped synthetic generator in SPAARKE-DATA-CLI | 0 | 🔄 [wip] | none | Group A | sonnet / high | FULL | built + committed locally on work/source-shaped-generator (Data CLI worktree); push/PR pending owner OK |
+| 003 | Throughput spike harness (bulk messages, DOP, keys) | 0 | 🔄 [wip] | none | Group A | sonnet / xhigh | FULL | harness + scripts built, build 0 warnings, selftest 22/22, dry runs clean; DEV table create, load and delete each pending owner OK (commands in notes/003-throughput-spike.md §4) |
 | 004 | Measure Phase 0 and decide defaults | 0 | 🔲 [open] | 001, 002, 003 | serial | opus / high | STANDARD | owner OK: customer-sized env (D-ON-09) |
-| 010 | WP-7 amendment and invariant registry contract | 1 | 🔲 [open] | none | serial (.claude/) | opus / high | STANDARD | owner + write-path owners agree |
-| 011 | Schema: `sprk_importbatch` and `sprk_processingjob` additions | 1 | 🔲 [open] | none | Group A | sonnet / high | STANDARD | startable |
+| 010 | WP-7 amendment and invariant registry contract | 1 | 🔄 [wip] | none | serial (.claude/) | opus / high | STANDARD | owner + write-path owners agree |
+| 011 | Schema: `sprk_importbatch` and `sprk_processingjob` additions | 1 | 🔄 [wip] | none | Group A | sonnet / high | STANDARD | script + docs + stored-file BFF change done; DEV live apply pending owner OK |
 | 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔲 [open] | 011 | Group B | sonnet / high | STANDARD | startable after 011 |
-| 013 | Bulk-message primitives on `IGenericEntityService` | 1 | 🔲 [open] | none | Group A | opus / high | FULL | startable |
+| 013 | Bulk-message primitives on `IGenericEntityService` | 1 | ✅ [done] | none | Group A | opus / high | FULL | startable |
 | 014 | `IBulkRecordWriter` with ledger and resume | 1 | 🔲 [open] | 013 | Group B | opus / high | FULL | startable after 013 |
 | 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | field-mapping-server-write-path-r1 `RecordCreationService` landed |
 | 016 | `MigrationGuard`, consumer checks and ArchTest | 1 | 🔲 [open] | 011 | Group C | opus / high | FULL | startable after 011 |
-| 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔲 [open] | none | Group A | sonnet / high | FULL | startable |
+| 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔄 [wip] | none | Group A | sonnet / high | FULL | code, tests, ArchTest, Dockerfile, workflow done; image build, in-image noop run and Trivy not run (no Docker here) - first CI run covers them |
 | 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔲 [open] | 017 | Group B | sonnet / high | STANDARD | startable after 017 |
 | 019 | `IStagingStore` and Blob implementation | 1 | 🔲 [open] | 017 | Group B | sonnet / high | FULL | startable after 017 |
 | 020 | SQL staging store and Azure SQL Bicep module | 1 | 🔲 [open] | 018, 019 | Group C | sonnet / high | FULL | owner approves Azure SQL resource type (D-ON-06) |

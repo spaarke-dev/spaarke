@@ -35,6 +35,7 @@ public sealed class StoredFileServiceOwnershipTests
         StoredFileParentKind.Invoice => StoredFilePurpose.InvoiceSupportingFile,
         StoredFileParentKind.ProcedureVersion => StoredFilePurpose.ProcedureSource,
         StoredFileParentKind.BillingExport => StoredFilePurpose.ExportFile,
+        StoredFileParentKind.ImportBatch => StoredFilePurpose.ImportReport,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -129,11 +130,13 @@ public sealed class StoredFileServiceOwnershipTests
         owner.Should().NotBe(OwnershipDirectory.RestrictedContentTeam);
     }
 
-    [Theory(DisplayName = "uac-r2 Q2: a parent that files nothing (a billing export, a procedure version) leaves the file unfiled - the acting user's business unit decides, through the restricted-content team of that user's customer top unit")]
+    [Theory(DisplayName = "uac-r2 Q2: a parent that files nothing (a billing export, a procedure version, an import batch) leaves the file unfiled - the acting user's business unit decides, through the restricted-content team of that user's customer top unit")]
     [InlineData(StoredFileParentKind.BillingExport, CreatePath.Upload)]
     [InlineData(StoredFileParentKind.BillingExport, CreatePath.App)]
     [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.Upload)]
     [InlineData(StoredFileParentKind.ProcedureVersion, CreatePath.App)]
+    [InlineData(StoredFileParentKind.ImportBatch, CreatePath.Upload)]
+    [InlineData(StoredFileParentKind.ImportBatch, CreatePath.App)]
     public async Task NoCoreParent_FallsBackToTheActingUser_ThenTheRestrictedContentTeam(StoredFileParentKind kind, CreatePath path)
     {
         var parent = new StoredFileParent(kind, ParentId);
@@ -155,6 +158,8 @@ public sealed class StoredFileServiceOwnershipTests
     [InlineData(StoredFileParentKind.BillingExport, true)]
     [InlineData(StoredFileParentKind.ProcedureVersion, false)]
     [InlineData(StoredFileParentKind.ProcedureVersion, true)]
+    [InlineData(StoredFileParentKind.ImportBatch, false)]
+    [InlineData(StoredFileParentKind.ImportBatch, true)]
     public async Task NoCoreParent_WithASourceDocument_TheDocumentIsThePrimary(StoredFileParentKind kind, bool secureDocument)
     {
         var parent = new StoredFileParent(kind, ParentId);
@@ -185,6 +190,7 @@ public sealed class StoredFileServiceOwnershipTests
     [Theory(DisplayName = "uac-r2 Q2 (fail closed): an app create under a parent that files nothing, with no acting user, is refused and writes nothing")]
     [InlineData(StoredFileParentKind.BillingExport)]
     [InlineData(StoredFileParentKind.ProcedureVersion)]
+    [InlineData(StoredFileParentKind.ImportBatch)]
     public async Task NoCoreParent_NoActingUser_IsRefused(StoredFileParentKind kind)
     {
         var parent = new StoredFileParent(kind, ParentId);

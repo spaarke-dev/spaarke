@@ -35,6 +35,8 @@ public sealed class DryRunNoWriteGuardTests
         nameof(IGenericEntityService.CreateAsync), nameof(IGenericEntityService.UpsertAsync), nameof(IGenericEntityService.UpdateAsync),
         nameof(IGenericEntityService.UpdateIfRowVersionMatchesAsync), nameof(IGenericEntityService.BulkUpdateAsync),
         nameof(IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync), nameof(IGenericEntityService.ExecuteTransactionAsync),
+        nameof(IGenericEntityService.CreateMultipleAsync), nameof(IGenericEntityService.UpsertMultipleAsync),
+        nameof(IGenericEntityService.ExecuteMultipleContinueOnErrorAsync),
         nameof(IGenericEntityService.DeleteAsync), nameof(IGenericEntityService.AssociateAsync),
     };
 

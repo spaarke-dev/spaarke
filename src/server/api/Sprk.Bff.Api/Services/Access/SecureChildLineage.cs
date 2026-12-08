@@ -365,6 +365,8 @@ internal static class SecureChildLineage
         // purpose: sprk_procedureversion and sprk_billingexport (a Procedure-source or export file is not a secure child, model 5.2 / F4-c,
         // so a row with no sprk_invoice is never reached), and sprk_sourcedocument / sprk_sourcecommunication (no root's walk reaches a
         // Stored File through its source; they stay in the row's own question as secure-if-any parents after the invoice, uac-r2 194b re-check K).
+        // Likewise sprk_importbatch (data-onboarding-r1 task 011, the parent of an onboarding report file) is deliberately NOT a secure-child
+        // parent of sprk_storedfile, the same as sprk_billingexport: a report file is reached by its batch's own access, not by a lineage walk.
         T("sprk_storedfile", "sprk_storedfiles", ExternalMarker.HardDeny,
             ("sprk_invoice", "sprk_invoice")),
         T("sprk_todo", "sprk_todos", ExternalMarker.None,

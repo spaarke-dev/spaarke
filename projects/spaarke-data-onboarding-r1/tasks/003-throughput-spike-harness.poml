@@ -4,7 +4,7 @@
     <title>Throughput spike harness (bulk messages, DOP, keys)</title>
     <phase>0 Research and measure</phase>
     <gate>startable (spike table create and delete in DEV need the owner's OK)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new .cs code and a PowerShell schema script that makes a live Dataverse table; 6+ steps; its reserved-character finding sets the FR-13 `sprk_sourceid` rule.</rigor-reason>
     <model-tier>sonnet</model-tier>

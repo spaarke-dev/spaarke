@@ -4,7 +4,7 @@
     <title>`Sprk.Onboarding.Job` skeleton and CI workflow</title>
     <phase>1 Platform foundation</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (a new host project, Program, options, DI module), a Dockerfile, a CI workflow and an ArchTest; 6+ steps.</rigor-reason>
     <model-tier>sonnet</model-tier>

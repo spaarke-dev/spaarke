@@ -280,6 +280,36 @@ public sealed class StoredFileServiceTests
         StoredFileSchema.DocumentEntitySet.Should().Be("sprk_documents");
     }
 
+    [Fact(DisplayName = "Import batch (data-onboarding task 011): its entity set is the one the create script verifies live; confirm after the DEV apply")]
+    public void ImportBatch_EntitySet_IsThePinnedOne()
+    {
+        new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid()).EntitySet.Should().Be("sprk_importbatches");
+    }
+
+    [Fact(DisplayName = "Every parent kind is a registered parent lookup of the row: the reconcile reads exactly these, so an unregistered kind would make its files orphans")]
+    public void EveryParentKind_IsARegisteredLookup_AndRoundTrips()
+    {
+        foreach (var kind in Enum.GetValues<StoredFileParentKind>())
+        {
+            var table = StoredFileSchema.TableOf(kind);
+            StoredFileSchema.ParentLookups.Should().Contain(table, $"{kind} must be in ParentLookups or the reconcile treats its files as parentless");
+            StoredFileSchema.ReadColumns.Should().Contain(table);
+            StoredFileSchema.TryKindOfTable(table, out var back).Should().BeTrue();
+            back.Should().Be(kind);
+            StoredFileSchema.EntitySetOf(kind).Should().NotBeNullOrEmpty();
+        }
+
+        StoredFileSchema.ParentLookups.Should().HaveCount(Enum.GetValues<StoredFileParentKind>().Length);
+        foreach (var purpose in Enum.GetValues<StoredFilePurpose>())
+        {
+            StoredFileSchema.Containers.Should().Contain(StoredFileSchema.ContainerOf(purpose));
+            Enum.IsDefined(StoredFileSchema.ParentKindOf(purpose)).Should().BeTrue();
+        }
+
+        StoredFileSchema.ContainerOf(StoredFilePurpose.ImportReport).Should().Be("onboarding-reports");
+        ((int)StoredFilePurpose.ImportReport).Should().Be(100000004);
+    }
+
     // =============================================================================================================================
     // Stage
     // =============================================================================================================================
@@ -289,6 +319,7 @@ public sealed class StoredFileServiceTests
     [InlineData(StoredFilePurpose.InvoicePdf, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.InvoiceSupportingFile, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.ExportFile, StoredFileParentKind.BillingExport, "billing-exports", "sprk_billingexport")]
+    [InlineData(StoredFilePurpose.ImportReport, StoredFileParentKind.ImportBatch, "onboarding-reports", "sprk_importbatch")]
     public async Task Stage_WritesTheStatedName(StoredFilePurpose purpose, StoredFileParentKind kind, string container, string table)
     {
         var rig = new StoredFileRig();

@@ -4,7 +4,7 @@
     <title>Bulk-message primitives on `IGenericEntityService`</title>
     <phase>1 Platform foundation</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies shared C# code in `Spaarke.Dataverse` (an interface with 13 test fakes plus one production implementer, and the 4,500-line ServiceClient implementation); a defect in per-row outcome reporting is a silent data-loss path for every bulk caller.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -114,7 +114,9 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof (builders and mappers). Live rows/s and hint values: tasks 003/004.</notes>
+  <notes>No seeding proof (builders and mappers). Live rows/s and hint values: tasks 003/004.
+Completed 2026-12-07: three primitives + BulkMessageResult + refusing overrides + 34 domain tests; affected suites 3,135/3,135 pass. Deviations, contract decisions (Retry-After only when surfaced; Elapsed is client-measured; unsupported-message detected by fault text), pending publish-size measurement and pending adversarial pass: notes/task-013-bulk-message-primitives.md.
+rework: fix-round-1 task 013</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

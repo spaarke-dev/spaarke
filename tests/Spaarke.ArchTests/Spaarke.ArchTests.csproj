@@ -39,6 +39,12 @@
     <ProjectReference Include="..\..\src\server\api\Sprk.Bff.Api\Sprk.Bff.Api.csproj" />
     <ProjectReference Include="..\..\src\server\shared\Spaarke.Core\Spaarke.Core.csproj" />
     <ProjectReference Include="..\..\src\server\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+    <!-- spaarke-data-onboarding-r1 task 017: the onboarding job references Spaarke.Dataverse, so it can name the concrete POA client and
+         PoaShareClientSingletonGuardTests (task 132) must load it (EveryBffOrClientReachingProjectIsScanned). It is an Exe with a
+         top-level-statement `Program` in the global namespace, so it is aliased (as the control plane Worker is in
+         Sprk.Provisioning.ControlPlane.Tests): an unaliased reference makes every typeof(Program) here ambiguous (CS0433). No file
+         here names the alias. -->
+    <ProjectReference Include="..\..\src\server\services\Sprk.Onboarding.Job\Sprk.Onboarding.Job.csproj" Aliases="OnboardingJobHost" />
   </ItemGroup>
 
   <!-- The one shared test-host helper the booted BFF needs (task 167 f2-v2): every WebApplicationFactory<Program>

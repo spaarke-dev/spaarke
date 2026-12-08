@@ -45,6 +45,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 017 (Wave 1 review fix)">Register each stage with `services.AddOnboardingStage&lt;TStage&gt;("{name}")` (`Stages/StageRegistration.cs`), a keyed registration; the name passed MUST equal the stage's `Name`. A plain `AddSingleton&lt;IOnboardingStage, T&gt;()` is NOT discovered. Only the stage named by `--stage` is built, after options validate.</constraint>
     <constraint source="project">Scope: lineage storage. Staging store only (Blob, or the SQL repository through the same `IStagingStore` contract); no lineage column or table is added to Dataverse; records are append-only and never edited.</constraint>
     <constraint source="project">Scope: the diff. A row is in the Correction batch only when at least one mapped value differs from lineage's last sent value for that key; the Correction batch carries only the changed fields of those rows; an unchanged row produces nothing.</constraint>
     <constraint source="project">Scope: user-edit conflicts. Before a Correction batch is staged, each changed field's current Dataverse value is read; if it differs from lineage's sent value the field is a conflict: listed in the Correction batch's report with table, source key, field, sent value hash and current value hash, and dropped from the write set. A force needs an operator reason per batch; forced fields and the reason are recorded in the report and in lineage. The default never overwrites (spec Assumption).</constraint>

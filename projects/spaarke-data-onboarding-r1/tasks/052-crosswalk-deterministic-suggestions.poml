@@ -43,6 +43,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 017 (Wave 1 review fix)">Register each stage with `services.AddOnboardingStage&lt;TStage&gt;("{name}")` (`Stages/StageRegistration.cs`), a keyed registration; the name passed MUST equal the stage's `Name`. A plain `AddSingleton&lt;IOnboardingStage, T&gt;()` is NOT discovered. Only the stage named by `--stage` is built, after options validate.</constraint>
     <constraint source="FR-21">Scope: which entries may change. The stage only touches entries that are `Unmapped`, or `Proposed` with no `Manual` or `AI` evidence. It never changes `Confirmed` or `Custom` entries, or an entry an operator edited. It never sets `Confirmed` or `Custom`. An entry with no candidate stays `Unmapped`, with evidence `{ method: "None" }` recorded in the section (not in the entry).</constraint>
     <constraint source="FR-21">Scope: method 1 (label). The label is compared with 050's normaliser, then with abbreviations expanded from `docket-abbreviations.json`, against each event type's `sprk_name`, `sprk_eventtypecode` and `sprk_description` (from `ITargetVocabulary`) and against `docket-target-aliases.json`. The confidence is fixed per match type:
       - `ExactLabel` 0.95;

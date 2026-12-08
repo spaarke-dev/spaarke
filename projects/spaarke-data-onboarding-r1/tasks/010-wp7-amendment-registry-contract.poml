@@ -4,7 +4,7 @@
     <title>WP-7 amendment and invariant registry contract</title>
     <phase>1 Platform foundation</phase>
     <gate>owner + write-path owners agree</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>ADR amendment text and a contract note with explicit ADR constraints; no code. Touches `.claude/` and binding architecture text.</rigor-reason>
     <model-tier>opus</model-tier>

@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Sprk.Onboarding.Job — the data-onboarding pipeline host (spaarke-data-onboarding-r1 task 017).
+
+    PLACEMENT (ADR-052 Path C, approved D-ON-05): a Container Apps Job per stamp, NOT part of
+    Sprk.Bff.Api. The process runs ONE pipeline stage chosen by the stage argument and exits (no timer
+    BackgroundService, no web host). It runs app-only as its own user-assigned managed identity
+    (AZURE_CLIENT_ID, set by task 018); no secret, key, connection string or SAS exists in the code,
+    config or image (ADR-028).
+
+    REFERENCES: src/server/shared/* only (Spaarke.Dataverse now). NEVER Sprk.Bff.Api (FR-29) —
+    enforced by tests/Spaarke.ArchTests/LayerDependencyTests.cs.
+
+    SHAPE copied from Sprk.Provisioning.ControlPlane.Worker.csproj (net10, root Directory.Build.props
+    gives Nullable + TreatWarningsAsErrors), minus the Web SDK. The linux-x64 framework-dependent
+    publish is requested by the Dockerfile (runtime linux-x64, not self-contained), not pinned here,
+    so `dotnet run` and `dotnet test` work on a developer machine.
+
+    TELEMETRY: Azure.Monitor.OpenTelemetry.AspNetCore at the version the control plane pins (1.6.0).
+    It needs the shared ASP.NET Core framework at runtime, so the image is built on the aspnet base.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Sprk.Onboarding.Job</AssemblyName>
+    <RootNamespace>Sprk.Onboarding.Job</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sprk.Onboarding.Job.Tests" />
+  </ItemGroup>
+
+</Project>

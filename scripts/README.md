@@ -85,6 +85,14 @@ This registry tracks all scripts in this directory, their purpose, usage frequen
 
 ---
 
+### `dataverse/Setup-OnboardingBatchSchema.ps1`
+**Purpose:** Idempotent schema for data onboarding (spaarke-data-onboarding-r1 task 011). Creates the `sprk_importbatch` table (batch kind and status, cutover date, approved mapping version and report hash, crosswalk sign-off, per-table counts, run metrics), adds job type 8 "Onboarding stage" and an `sprk_importbatch` lookup to `sprk_processingjob`, and, only with `-IncludeStoredFile`, the "Import report" purpose and a field-secured `sprk_importbatch` parent lookup on `sprk_storedfile` (owned by ebilling-r1). Reuses `scripts/ebilling/EbillingSchema.psm1`. DEV only; exit 2 on a conflicting existing value.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/sprk_importbatch.md`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile   # preview
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile           # live (owner OK); run twice, the 2nd run changes nothing
+```
+
 ### `Setup-InsightsEngineSchema.ps1`
 **Purpose:** Idempotent setup for Insights Engine Dataverse schema + lookup-target dispatch rows. Creates `sprk_executoractiontype` (Whole Number) on `sprk_analysisactiontype` if missing, backfills existing rows to 0 (AiAnalysis), and seeds the 7 Insights ActionType lookup rows (60 - Agent Service, 70 - Grounding Verify, 80 - Live Fact Resolver, 90 - Index Retrieve, 100 - Evidence Sufficiency, 110 - Decline to Find, 120 - Return Insight Artifact).
 **Usage:** 🟢 Active - Run on a new Dataverse environment after `git pull` to bring it up to Wave B baseline

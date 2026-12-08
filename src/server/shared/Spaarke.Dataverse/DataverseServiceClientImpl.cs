@@ -3737,6 +3737,530 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                "either all of them were applied or none were, never a partial set.";
     }
 
+    // ========================================
+    // Bulk message primitives (spaarke-data-onboarding-r1 task 013, FR-14 / NFR-09)
+    // CreateMultiple, UpsertMultiple, ExecuteMultiple continue-on-error. One request per call; chunking, the
+    // parallel pool, split-and-retry and the affinity cookie belong to the bulk writer (task 014).
+    // Pure builders and mappers (internal static, InternalsVisibleTo the BFF unit tests) plus one thin I/O wrapper.
+    // ========================================
+
+    /// <summary>Most rows (or requests) one bulk primitive call takes: <c>ExecuteMultiple</c>'s documented batch size and the top of
+    /// Microsoft's 100–1,000 guidance for <c>CreateMultiple</c> / <c>UpsertMultiple</c>.</summary>
+    public const int MaxBulkMessageRows = 1000;
+
+    /// <summary>Dataverse service protection fault codes: number of requests, execution time, concurrent requests.</summary>
+    internal static readonly IReadOnlySet<int> ServiceProtectionErrorCodes = new HashSet<int> { -2147015902, -2147015903, -2147015898 };
+
+    /// <summary>Sends one <c>CreateMultipleRequest</c> — see <see cref="IGenericEntityService.CreateMultipleAsync"/>.</summary>
+    public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default)
+    {
+        // Validation lives in the builder and throws before any I/O, unwrapped.
+        var request = BuildCreateMultipleRequest(targets);
+        return SendBulkMessageAsync(
+            request, request.Targets.EntityName, targets.Count, transactional: true,
+            response => MapCreateMultipleResponse(request.Targets.EntityName, targets.Count, response), ct);
+    }
+
+    /// <summary>Sends one <c>UpsertMultipleRequest</c> — see <see cref="IGenericEntityService.UpsertMultipleAsync"/>.</summary>
+    public Task<BulkMessageResult> UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default)
+    {
+        var request = BuildUpsertMultipleRequest(targets);
+        return SendBulkMessageAsync(
+            request, request.Targets.EntityName, targets.Count, transactional: true,
+            response => MapUpsertMultipleResponse(request.Targets.EntityName, targets.Count, response), ct);
+    }
+
+    /// <summary>Sends one continue-on-error <c>ExecuteMultipleRequest</c> — see
+    /// <see cref="IGenericEntityService.ExecuteMultipleContinueOnErrorAsync"/>.</summary>
+    public Task<BulkMessageResult> ExecuteMultipleContinueOnErrorAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
+    {
+        var request = BuildExecuteMultipleContinueOnErrorRequest(requests, out var entityLogicalName);
+        return SendBulkMessageAsync(
+            request, entityLogicalName, requests.Count, transactional: false,
+            response => MapExecuteMultipleResponse(entityLogicalName, requests, response), ct);
+    }
+
+    /// <summary>
+    /// The I/O wrapper shared by the three primitives: sends the request once (the SDK's built-in throttle retry is the only retry),
+    /// maps the response or the failure, then stamps the measured round trip and the server's DOP hint. Caller cancellation
+    /// propagates; any other exception becomes a result. Logs ids-free counts, codes and durations only — never a fault message, which
+    /// can quote row values (NFR-07).
+    /// </summary>
+    private async Task<BulkMessageResult> SendBulkMessageAsync(
+        OrganizationRequest request,
+        string entityLogicalName,
+        int rowCount,
+        bool transactional,
+        Func<OrganizationResponse?, BulkMessageResult> mapSuccess,
+        CancellationToken ct)
+    {
+        var started = TimeProvider.System.GetTimestamp();
+        BulkMessageResult result;
+
+        try
+        {
+            var response = await _serviceClient.ExecuteAsync(request, ct);
+            result = mapSuccess(response);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            result = MapBulkMessageFailure(request.RequestName, entityLogicalName, rowCount, transactional, ex);
+        }
+
+        result = result with
+        {
+            Elapsed = TimeProvider.System.GetElapsedTime(started),
+            RecommendedDegreesOfParallelism = ReadDegreesOfParallelism(),
+        };
+
+        LogBulkMessageResult(_logger, result);
+        return result;
+    }
+
+    /// <summary>
+    /// The server's DOP hint, or null. Never throws: when the lazy connect itself failed, touching the client again would rethrow
+    /// the connect error past the result the primitive promises to return (the failure is already mapped as the result).
+    /// </summary>
+    private int? ReadDegreesOfParallelism()
+    {
+        try
+        {
+            return _lazyServiceClient.IsValueCreated ? NormaliseDegreesOfParallelism(_serviceClient.RecommendedDegreesOfParallelism) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pure apart from the logger: the one log line a bulk primitive writes — table, counts, codes, durations and the DOP hint. Never a
+    /// fault message, row value or exception (a Dataverse fault text can quote row values; NFR-07).
+    /// </summary>
+    internal static void LogBulkMessageResult(ILogger logger, BulkMessageResult result)
+    {
+        var level = result.RequestFaultCode is null && result.FailedCount == 0 && result.NotSentCount == 0
+            ? LogLevel.Information
+            : LogLevel.Warning;
+        var errorCode = result.RequestFaultCode is null ? null : result.Rows.FirstOrDefault()?.ErrorCode;
+        var rowCount = result.Rows.Count;
+        var entityLogicalName = result.EntityLogicalName;
+        logger.Log(
+            level,
+            "[DATAVERSE] {MessageName} on {EntityLogicalName}: {RowCount} rows, {CreatedCount} created, {UpdatedCount} updated, " +
+            "{FailedCount} failed, {NotSentCount} not sent in {ElapsedMs} ms (request fault {RequestFaultCode}, error code {ErrorCode}, " +
+            "rolled back {RequestRolledBack}, outcome unknown {OutcomeUnknown}, retry-after {RetryAfterMs} ms, DOP {RecommendedDop})",
+            result.MessageName,
+            entityLogicalName,
+            rowCount,
+            result.CreatedCount,
+            result.UpdatedCount,
+            result.FailedCount,
+            result.NotSentCount,
+            (long)result.Elapsed.TotalMilliseconds,
+            result.RequestFaultCode,
+            errorCode,
+            result.RequestRolledBack,
+            result.OutcomeUnknown,
+            (long)result.RetryAfterTotal.TotalMilliseconds,
+            result.RecommendedDegreesOfParallelism);
+    }
+
+    /// <summary>Pure: the DOP hint as a positive count, or null when the client has none.</summary>
+    internal static int? NormaliseDegreesOfParallelism(int hint) => hint > 0 ? hint : null;
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="CreateMultipleAsync"/>: one <c>CreateMultipleRequest</c> whose <c>Targets</c> are the
+    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; sets no optional parameter (ADR-002: no bypass).
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest BuildCreateMultipleRequest(IReadOnlyList<Entity> targets)
+    {
+        var entityLogicalName = ValidateBulkTargets(targets, nameof(targets));
+        return new Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest
+        {
+            Targets = new EntityCollection(targets.ToList()) { EntityName = entityLogicalName },
+        };
+    }
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="UpsertMultipleAsync"/>: one <c>UpsertMultipleRequest</c> whose <c>Targets</c> are the
+    /// rows in input order. Beyond <see cref="ValidateBulkTargets"/>, every row must carry key attributes and no two rows may share a
+    /// key (Dataverse faults the whole payload when they do); the exception names row indexes only, never key values.
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.UpsertMultipleRequest BuildUpsertMultipleRequest(IReadOnlyList<Entity> targets)
+    {
+        var entityLogicalName = ValidateBulkTargets(targets, nameof(targets));
+
+        var firstIndexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var keys = targets[index].KeyAttributes;
+            if (keys is null || keys.Count == 0)
+                throw new ArgumentException(
+                    $"The row at index {index} has no key attributes; UpsertMultiple rows are keyed by an alternate key.", nameof(targets));
+
+            var signature = KeySignature(keys);
+            if (firstIndexByKey.TryGetValue(signature, out var first))
+                throw new ArgumentException(
+                    $"The rows at index {first} and {index} share an alternate key; Dataverse refuses the whole UpsertMultiple payload " +
+                    "when two targets share a key. Deduplicate before sending.",
+                    nameof(targets));
+
+            firstIndexByKey[signature] = index;
+        }
+
+        return new Microsoft.Xrm.Sdk.Messages.UpsertMultipleRequest
+        {
+            Targets = new EntityCollection(targets.ToList()) { EntityName = entityLogicalName },
+        };
+    }
+
+    /// <summary>Request parameters that skip Dataverse server-side logic; a bulk message never carries one (ADR-002). Compared case-insensitively.</summary>
+    private static readonly string[] BypassParameterNames =
+        ["BypassBusinessLogicExecution", "BypassBusinessLogicExecutionStepIds", "BypassCustomPluginExecution", "SuppressDuplicateDetection"];
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="ExecuteMultipleContinueOnErrorAsync"/>: one <c>ExecuteMultipleRequest</c> holding the
+    /// requests in input order, <c>ContinueOnError = true</c> and <c>ReturnResponses = true</c> (each row's outcome is read from its
+    /// response). Throws <see cref="ArgumentException"/> before any I/O for a null or empty list, more than
+    /// <see cref="MaxBulkMessageRows"/> requests, a null entry, a request that is not a <c>CreateRequest</c> / <c>UpsertRequest</c> /
+    /// <c>UpdateRequest</c> with a target, a request carrying a bypass parameter (<c>BypassBusinessLogicExecution</c>,
+    /// <c>BypassBusinessLogicExecutionStepIds</c>, <c>BypassCustomPluginExecution</c>, <c>SuppressDuplicateDetection</c>;
+    /// any letter case), or requests for two tables.
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.ExecuteMultipleRequest BuildExecuteMultipleContinueOnErrorRequest(
+        IReadOnlyList<OrganizationRequest> requests, out string entityLogicalName)
+    {
+        if (requests is null || requests.Count == 0)
+            throw new ArgumentException("Requests list cannot be null or empty.", nameof(requests));
+
+        if (requests.Count > MaxBulkMessageRows)
+            throw new ArgumentException(
+                $"{requests.Count} requests exceed the {MaxBulkMessageRows}-request limit of one ExecuteMultiple; chunk before sending.",
+                nameof(requests));
+
+        string? table = null;
+        var batch = new Microsoft.Xrm.Sdk.Messages.ExecuteMultipleRequest
+        {
+            Requests = new OrganizationRequestCollection(),
+            Settings = new Microsoft.Xrm.Sdk.ExecuteMultipleSettings { ContinueOnError = true, ReturnResponses = true },
+        };
+
+        for (var index = 0; index < requests.Count; index++)
+        {
+            var request = requests[index]
+                ?? throw new ArgumentException($"The request at index {index} is null.", nameof(requests));
+
+            var target = request switch
+            {
+                Microsoft.Xrm.Sdk.Messages.CreateRequest create => create.Target,
+                Microsoft.Xrm.Sdk.Messages.UpsertRequest upsert => upsert.Target,
+                Microsoft.Xrm.Sdk.Messages.UpdateRequest update => update.Target,
+                _ => throw new ArgumentException(
+                    $"The request at index {index} is a {request.GetType().Name}; only CreateRequest, UpsertRequest and UpdateRequest are sent.",
+                    nameof(requests)),
+            };
+
+            if (target is null || string.IsNullOrEmpty(target.LogicalName))
+                throw new ArgumentException($"The request at index {index} has no target table.", nameof(requests));
+
+            // The "no bypass" contract (ADR-002): a caller cannot smuggle a plugin / business-logic / duplicate-detection bypass in
+            // through an inner request's parameters. Parameter names only are reported, never values.
+            foreach (var bypass in BypassParameterNames)
+            {
+                if (request.Parameters.Keys.Any(k => string.Equals(k, bypass, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException(
+                        $"The request at index {index} carries the parameter '{bypass}'; bulk messages never bypass business logic, plugins or duplicate detection.",
+                        nameof(requests));
+            }
+
+            table ??= target.LogicalName;
+            if (!string.Equals(table, target.LogicalName, StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The request at index {index} targets {target.LogicalName}, not {table}; one call sends rows of one table.",
+                    nameof(requests));
+
+            batch.Requests.Add(request);
+        }
+
+        entityLogicalName = table!;
+        return batch;
+    }
+
+    /// <summary>
+    /// Pure: the shared row checks of <see cref="BuildCreateMultipleRequest"/> and <see cref="BuildUpsertMultipleRequest"/> — 1 to
+    /// <see cref="MaxBulkMessageRows"/> non-null rows, all of one named table. Returns that table.
+    /// </summary>
+    private static string ValidateBulkTargets(IReadOnlyList<Entity> targets, string paramName)
+    {
+        if (targets is null || targets.Count == 0)
+            throw new ArgumentException("Targets list cannot be null or empty.", paramName);
+
+        if (targets.Count > MaxBulkMessageRows)
+            throw new ArgumentException(
+                $"{targets.Count} rows exceed the {MaxBulkMessageRows}-row limit of one bulk request; chunk before sending.", paramName);
+
+        string? table = null;
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var row = targets[index] ?? throw new ArgumentException($"The row at index {index} is null.", paramName);
+            if (string.IsNullOrEmpty(row.LogicalName))
+                throw new ArgumentException($"The row at index {index} has no table (logical name).", paramName);
+
+            table ??= row.LogicalName;
+            if (!string.Equals(table, row.LogicalName, StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The row at index {index} is a {row.LogicalName} row, not {table}; one bulk request holds rows of one table.", paramName);
+        }
+
+        return table!;
+    }
+
+    /// <summary>Pure: a comparable text of an alternate key — key names and values, order-independent. Compared case-insensitively
+    /// by the caller, as Dataverse's default collation compares text keys.</summary>
+    private static string KeySignature(KeyAttributeCollection keys) =>
+        string.Join(
+            "\u001F",
+            keys.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(k => k.Key + "\u001E" + k.Value switch
+                {
+                    null => "\u0000",
+                    EntityReference reference => reference.LogicalName + ":" + reference.Id.ToString("D"),
+                    OptionSetValue option => option.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+                    var other => other.ToString(),
+                }));
+
+    /// <summary>
+    /// Pure: a <c>CreateMultiple</c> success as outcomes — row <c>i</c> Created with <c>Ids[i]</c>. A response that is not a
+    /// <c>CreateMultipleResponse</c>, or whose id count differs from the row count, cannot be matched to the rows: every row is then
+    /// <see cref="BulkFaultCodes.OutcomeUnknown"/> (the request succeeded, so the rows may exist; nothing is inferred).
+    /// </summary>
+    internal static BulkMessageResult MapCreateMultipleResponse(string entityLogicalName, int rowCount, OrganizationResponse? response)
+    {
+        const string message = "CreateMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.CreateMultipleResponse created || created.Ids is null || created.Ids.Length != rowCount)
+            return UnmatchedSuccess(message, entityLogicalName, rowCount);
+
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+            rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.Created, created.Ids[index]);
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: an <c>UpsertMultiple</c> success as outcomes — row <c>i</c> Created or Updated from <c>Results[i].RecordCreated</c>, with
+    /// <c>Results[i].Target.Id</c>. A response that cannot be matched to the rows is <see cref="BulkFaultCodes.OutcomeUnknown"/>, as in
+    /// <see cref="MapCreateMultipleResponse"/>.
+    /// </summary>
+    internal static BulkMessageResult MapUpsertMultipleResponse(string entityLogicalName, int rowCount, OrganizationResponse? response)
+    {
+        const string message = "UpsertMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.UpsertMultipleResponse upserted || upserted.Results is null
+            || upserted.Results.Length != rowCount || upserted.Results.Any(r => r is null))
+            return UnmatchedSuccess(message, entityLogicalName, rowCount);
+
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+        {
+            var result = upserted.Results[index];
+            rows[index] = new BulkRowOutcome(
+                index,
+                result.RecordCreated ? BulkRowOutcomeKind.Created : BulkRowOutcomeKind.Updated,
+                NonEmpty(result.Target?.Id));
+        }
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: a continue-on-error <c>ExecuteMultiple</c> response as outcomes, by each item's <c>RequestIndex</c>. A faulted item is
+    /// Failed (<see cref="BulkFaultCodes.RowFaulted"/>, Dataverse's code and message). A <c>CreateResponse</c> is Created with its id; an
+    /// <c>UpsertResponse</c> Created or Updated from <c>RecordCreated</c>; an <c>UpdateResponse</c> Updated with the request target's id.
+    /// A row with no item is NotSent (<see cref="BulkFaultCodes.NoResponse"/>). An item with neither fault nor a response of the
+    /// request's kind is <see cref="BulkFaultCodes.OutcomeUnknown"/>.
+    /// </summary>
+    internal static BulkMessageResult MapExecuteMultipleResponse(
+        string entityLogicalName, IReadOnlyList<OrganizationRequest> requests, OrganizationResponse? response)
+    {
+        const string message = "ExecuteMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.ExecuteMultipleResponse batch || batch.Responses is null)
+            return UnmatchedSuccess(message, entityLogicalName, requests.Count);
+
+        var items = new Dictionary<int, ExecuteMultipleResponseItem>();
+        foreach (var item in batch.Responses)
+        {
+            if (item is not null && item.RequestIndex >= 0 && item.RequestIndex < requests.Count)
+                items.TryAdd(item.RequestIndex, item);
+        }
+
+        var rows = new BulkRowOutcome[requests.Count];
+        for (var index = 0; index < requests.Count; index++)
+        {
+            if (!items.TryGetValue(index, out var item))
+            {
+                rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.NotSent, FaultCode: BulkFaultCodes.NoResponse,
+                    Message: "Dataverse returned no response for this request, so it did not run.");
+                continue;
+            }
+
+            if (item.Fault is { } fault)
+            {
+                rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted,
+                    ErrorCode: fault.ErrorCode, Message: fault.Message);
+                continue;
+            }
+
+            rows[index] = (requests[index], item.Response) switch
+            {
+                (Microsoft.Xrm.Sdk.Messages.CreateRequest, Microsoft.Xrm.Sdk.Messages.CreateResponse created) =>
+                    new BulkRowOutcome(index, BulkRowOutcomeKind.Created, NonEmpty(created.id)),
+                (Microsoft.Xrm.Sdk.Messages.UpsertRequest, Microsoft.Xrm.Sdk.Messages.UpsertResponse upserted) =>
+                    new BulkRowOutcome(index, upserted.RecordCreated ? BulkRowOutcomeKind.Created : BulkRowOutcomeKind.Updated,
+                        NonEmpty(upserted.Target?.Id)),
+                (Microsoft.Xrm.Sdk.Messages.UpdateRequest update, Microsoft.Xrm.Sdk.Messages.UpdateResponse) =>
+                    new BulkRowOutcome(index, BulkRowOutcomeKind.Updated, NonEmpty(update.Target?.Id)),
+                _ => new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.OutcomeUnknown,
+                    Message: "Dataverse returned neither a fault nor a response of this request's kind; whether it was applied is unknown."),
+            };
+        }
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: a failed bulk request as outcomes. The <see cref="OrganizationServiceFault"/> is looked for through the exception chain
+    /// (the SDK may wrap it).
+    /// <list type="bullet">
+    /// <item>No fault (a timeout, a dropped connection): every row Failed, <see cref="BulkFaultCodes.OutcomeUnknown"/>.</item>
+    /// <item>A service protection fault (in the fault or an inner fault): Dataverse refused the request before it ran — every row
+    /// NotSent, <see cref="BulkFaultCodes.Throttled"/>, with the fault's <c>Retry-After</c> recorded.</item>
+    /// <item><paramref name="transactional"/> (<c>CreateMultiple</c> / <c>UpsertMultiple</c> on a standard table): Dataverse rolled the
+    /// whole request back — every row Failed and <see cref="BulkMessageResult.RequestRolledBack"/> true, with
+    /// <see cref="BulkFaultCodes.MessageNotSupported"/> when the table lacks the message, otherwise
+    /// <see cref="BulkFaultCodes.BulkRequestFaulted"/>. A fault carrying elastic-table per-row details
+    /// (<c>Plugin.BulkApiErrorDetails</c>) means a partial success these primitives do not model: outcome unknown.</item>
+    /// <item>Not transactional (<c>ExecuteMultiple</c>): a fault of the whole batch may follow applied rows — outcome unknown.</item>
+    /// </list>
+    /// </summary>
+    internal static BulkMessageResult MapBulkMessageFailure(
+        string messageName, string entityLogicalName, int rowCount, bool transactional, Exception failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+
+        OrganizationServiceFault? fault = null;
+        for (var current = failure; current is not null && fault is null; current = current.InnerException)
+        {
+            if (current is FaultException<OrganizationServiceFault> faultException)
+                fault = faultException.Detail;
+        }
+
+        if (fault is null)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                errorCode: null,
+                $"The {messageName} request did not complete ({failure.GetType().Name}: {failure.Message}) and Dataverse returned no fault; " +
+                "whether rows were applied is unknown.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
+        if (FindServiceProtectionFault(fault) is { } throttle)
+        {
+            var retryAfter = ReadRetryAfter(throttle);
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.NotSent, BulkFaultCodes.Throttled,
+                throttle.ErrorCode, throttle.Message, rolledBack: false, outcomeUnknown: false) with
+            {
+                RetryAfterWaits = retryAfter is { } wait ? [wait] : [],
+            };
+        }
+
+        if (!transactional || fault.ErrorDetails?.ContainsKey("Plugin.BulkApiErrorDetails") == true)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                fault.ErrorCode,
+                $"The {messageName} request faulted as a whole ({fault.Message}); it is not all-or-nothing here, so whether rows were applied is unknown.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
+        var code = IsBulkMessageNotSupported(fault) ? BulkFaultCodes.MessageNotSupported : BulkFaultCodes.BulkRequestFaulted;
+        return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, code, fault.ErrorCode, fault.Message,
+            rolledBack: true, outcomeUnknown: false);
+    }
+
+    /// <summary>
+    /// Pure: whether a fault says the table does not support the bulk message. Dataverse answers such a request with "The
+    /// '&lt;message&gt;' method does not support entities of type '&lt;table&gt;'. MessageProcessorCache returned
+    /// MessageProcessor.Empty."; Microsoft documents no dedicated error code, so the text is tested (the fault and its inner faults).
+    /// </summary>
+    internal static bool IsBulkMessageNotSupported(OrganizationServiceFault fault)
+    {
+        for (var current = fault; current is not null; current = current.InnerFault)
+        {
+            if (current.Message is { } text
+                && (text.Contains("does not support entities of type", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("MessageProcessor.Empty", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Pure: the fault (or inner fault) carrying a service protection error code, or null.</summary>
+    internal static OrganizationServiceFault? FindServiceProtectionFault(OrganizationServiceFault fault)
+    {
+        for (var current = fault; current is not null; current = current.InnerFault)
+        {
+            if (ServiceProtectionErrorCodes.Contains(current.ErrorCode))
+                return current;
+        }
+
+        return null;
+    }
+
+    /// <summary>Pure: the <c>Retry-After</c> a service protection fault carries in its <c>ErrorDetails</c> (a <see cref="TimeSpan"/>,
+    /// or a number of seconds), or null when it carries none.</summary>
+    internal static TimeSpan? ReadRetryAfter(OrganizationServiceFault fault)
+    {
+        if (fault.ErrorDetails is null || !fault.ErrorDetails.TryGetValue("Retry-After", out var value))
+            return null;
+
+        return value switch
+        {
+            TimeSpan wait when wait >= TimeSpan.Zero => wait,
+            int seconds when seconds >= 0 => TimeSpan.FromSeconds(seconds),
+            double seconds when seconds >= 0 => TimeSpan.FromSeconds(seconds),
+            _ => null,
+        };
+    }
+
+    private static Guid? NonEmpty(Guid? id) => id is { } value && value != Guid.Empty ? value : null;
+
+    private static BulkMessageResult UnmatchedSuccess(string messageName, string entityLogicalName, int rowCount) =>
+        AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown, errorCode: null,
+            $"Dataverse answered the {messageName} request without a fault, but the response could not be matched to the rows; " +
+            "whether each row was applied is unknown.",
+            rolledBack: false, outcomeUnknown: true);
+
+    private static BulkMessageResult AllRows(
+        string messageName, string entityLogicalName, int rowCount, BulkRowOutcomeKind kind, string faultCode, int? errorCode,
+        string message, bool rolledBack, bool outcomeUnknown)
+    {
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+            rows[index] = new BulkRowOutcome(index, kind, null, faultCode, errorCode, message);
+
+        return new BulkMessageResult
+        {
+            MessageName = messageName,
+            EntityLogicalName = entityLogicalName,
+            Rows = rows,
+            RequestRolledBack = rolledBack,
+            OutcomeUnknown = outcomeUnknown,
+            RequestFaultCode = faultCode,
+        };
+    }
+
     public async Task<Entity> RetrieveByAlternateKeyAsync(
         string entityLogicalName,
         KeyAttributeCollection alternateKeyValues,

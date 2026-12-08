@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "10228908818546409602"
+      "templateHash": "8456013403836476052"
     }
   },
   "parameters": {
@@ -2913,7 +2913,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "15638523227508516644"
+              "templateHash": "6517491887052854892"
             }
           },
           "parameters": {
@@ -2935,11 +2935,12 @@
               "defaultValue": [
                 "procedures",
                 "invoice-files",
-                "billing-exports"
+                "billing-exports",
+                "onboarding-reports"
               ],
               "minLength": 1,
               "metadata": {
-                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files. One role assignment per container, at container scope."
+                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files, data-onboarding reports. One role assignment per container, at container scope."
               }
             },
             "enableMalwareScanning": {

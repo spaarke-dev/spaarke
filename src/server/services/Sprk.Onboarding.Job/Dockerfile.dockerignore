@@ -1,0 +1,12 @@
+# BuildKit reads this file (named after the Dockerfile) instead of the repo-root .dockerignore.
+# Allowlist: the build context is ONLY what the image COPYs, so nothing else in the repo (tests, other services,
+# secrets, local config) can reach the image or the build cache.
+*
+!global.json
+!Directory.Build.props
+!.editorconfig
+!src/server/shared/Spaarke.Dataverse/**
+!src/server/services/Sprk.Onboarding.Job/**
+# Local build output never enters the image build.
+**/bin
+**/obj

@@ -49,6 +49,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 017 (Wave 1 review fix)">Register each stage with `services.AddOnboardingStage&lt;TStage&gt;("{name}")` (`Stages/StageRegistration.cs`), a keyed registration; the name passed MUST equal the stage's `Name`. A plain `AddSingleton&lt;IOnboardingStage, T&gt;()` is NOT discovered. Only the stage named by `--stage` is built, after options validate.</constraint>
     <constraint source="project">Scope: new package references in the job project. Reuse `DocumentFormat.OpenXml` at the BFF's version (3.5.1); reuse `Microsoft.Data.SqlClient` at the version task 020 pinned (if 020 has not merged, pin the latest stable with no HIGH CVE and record it for 020). No CSV, Excel or YAML package is added by this task (root CLAUDE.md §10/§11). The CSV reader is in-house with the closed RFC 4180 contract above.</constraint>
     <constraint source="ADR-028">Scope: `SqlDatabaseSourceAdapter`. Entra token authentication with the job's managed identity (`Authentication=Active Directory Managed Identity` or an access token); no SQL login, password or connection-string secret in config.</constraint>
     <constraint source="project">Scope: every adapter. Streams rows (bounded memory, no whole-file load); a malformed row is returned as a row-level error with its file, sheet and row number, not an exception that stops the extract; values are kept as source text (typing is the mapping's job, task 032) except Excel serial dates, which become ISO-8601 text.</constraint>

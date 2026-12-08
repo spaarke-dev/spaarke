@@ -170,7 +170,7 @@ public sealed class StoredFileReconcileJob : IScheduledJob
         {
             ColumnSet = new ColumnSet(
                 StoredFileSchema.IdColumn, StoredFileSchema.Purpose, StoredFileSchema.Status, StoredFileSchema.BlobPath, StoredFileSchema.CreatedOn,
-                StoredFileSchema.ProcedureVersionTable, StoredFileSchema.InvoiceTable, StoredFileSchema.BillingExportTable),
+                StoredFileSchema.ProcedureVersionTable, StoredFileSchema.InvoiceTable, StoredFileSchema.BillingExportTable, StoredFileSchema.ImportBatchTable),
             PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
         };
         query.AddOrder(StoredFileSchema.IdColumn, OrderType.Ascending);
@@ -526,6 +526,7 @@ public sealed class StoredFileReconcileJob : IScheduledJob
     {
         StoredFileParentKind.ProcedureVersion => StoredFileSchema.ContainerOf(StoredFilePurpose.ProcedureSource),
         StoredFileParentKind.Invoice => StoredFileSchema.ContainerOf(StoredFilePurpose.InvoicePdf),
+        StoredFileParentKind.ImportBatch => StoredFileSchema.ContainerOf(StoredFilePurpose.ImportReport),
         _ => StoredFileSchema.ContainerOf(StoredFilePurpose.ExportFile),
     };
 

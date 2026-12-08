@@ -133,6 +133,8 @@ Today the wizards write through `IDataService` bound to the `Xrm.WebApi` adapter
 
 ## 5. Invariant registry
 
+> **Proposed (T1, D-ON-14) — pending agreement.** This table is the **documentation** registry. It is distinct from the **code invariant registry** in `Spaarke.Dataverse`, which §7 proposes: per-table executable checks and derivations shared by the BFF write path and the WP-7 bulk entry. That registry is also distinct from the declarative create rules registry `RecordTableRules`. Each code entry names the row (I-n) it implements. A row here does not need a code entry unless its table is loaded through the bulk entry.
+
 Every write-path invariant has one row. A new invariant is not complete until it has a server owner here (WP-1): a BFF component, or — since the 2026-10-03 amendment — a platform-native declarative mechanism (Dataverse metadata, applied on every write path) whose per-environment `-Verify` the row names.
 
 | # | Invariant | Server owner (target) | State (rows I-2, I-6 updated 2026-10-03) | Gap / fail mode | Owning project |
@@ -322,6 +324,21 @@ The other ownership exceptions outside the registry stay as `RecordOwnerAssignme
 ## 7. Bulk import and integration (WP-7)
 
 Sanctioned imports go through a BFF batch path (invariants applied per batch, one server pass) or a raw load followed by a reconciliation run. This avoids the plugin failure modes the review specifically rejected: per-row synchronous cost on large loads and per-row rejection storms.
+
+> **Proposed (T1, D-ON-14) — pending agreement.** Spaarke-data-onboarding-r1 task 010. Not in force until field-mapping-server-write-path-r1, spaarke-rules-engine-r1 and the owner agree (contract: `projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md` §9).
+>
+> **A third sanctioned path: the registry-checked bulk entry.** One validate-then-bulk-write entry in `Spaarke.Dataverse` may write invariant-bearing tables for a **sanctioned batch**: an approved onboarding batch, or an approved rules-engine run (a docket build, a recalculation change set or a release-apply change set). It:
+> 1. **validates and derives before sending.** For every row, it runs the checks and fill-only derivations the invariant owners register in the **code invariant registry**: the same code the BFF write path runs, never a copy. Rows are sent only after the whole batch is validated, through `CreateMultiple` / `UpsertMultiple`. A rejected row is reported and not sent.
+> 2. **has no bypass.** No parameter skips or subsets a check, and the context carries no "trusted" flag.
+> 3. **runs the owner's own code, never a copy.** Checks and derivations either are pure (no I/O except reading a reference snapshot loaded before the run) or, where the owner's reads sit inside its decision (for example the record owner, I-6), are **asked of the BFF owner unchanged** through a BFF batch route that the job calls. An invariant that fits neither is either **reconcile-only**, listed with the job that covers it, or **refused on the bulk path**.
+> 4. **keeps WP-4 and WP-6.** A row that needs an inline security effect, such as a secure root or a row filed under a secure parent, is refused and goes through the BFF. Security invariants stay fail closed.
+> 5. **ends with a check-only reconcile in verify.** The owners' repair logic computes what it would change for every row the batch wrote. Any non-empty correction fails the batch, and nothing is written.
+>
+> The registry's executable cores live in `src/server/shared`; **the BFF owner calls them itself** and the bulk entry is their only other caller (one implementation; WP-1 as amended). The path never admits a plugin, a flow, a dataflow or ADF as a product loader, and never runs per-row synchronous logic inside Dataverse.
+>
+> **WP-1 and WP-3 carry the same amendment; they do not read correctly unchanged.**
+> - **WP-1:** the owner of an invariant is "a server-side component in the BFF write path", but the bulk entry runs outside the BFF (ADR-052). The amendment states that an owner's pure core may live in `src/server/shared` when the BFF owner itself calls it and the WP-7 bulk entry is its only other caller. It is still one owner, with one implementation.
+> - **WP-3:** it requires BFF endpoints for "sanctioned import", so the amendment names the WP-7 bulk entry, for sanctioned batches, as the one non-BFF writer it admits.
 
 ---
 

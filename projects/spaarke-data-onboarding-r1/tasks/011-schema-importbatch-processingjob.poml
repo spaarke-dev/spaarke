@@ -4,7 +4,7 @@
     <title>Schema: `sprk_importbatch` and `sprk_processingjob` additions</title>
     <phase>1 Platform foundation</phase>
     <gate>startable (live apply in DEV needs the owner's OK)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new schema script and data-model doc with explicit ADR constraints; no BFF or PCF code.</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -4,7 +4,7 @@
     <title>Research Dataverse throughput expectations and draft Microsoft request</title>
     <phase>0 Research and measure</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates two new notes files with explicit spec acceptance (FR-31); no code. Phase-0 research that sets the NFR-01 evidence base.</rigor-reason>
     <model-tier>sonnet</model-tier>

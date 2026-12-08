@@ -601,9 +601,9 @@ public sealed class StoredFileBlobs
     public Task<bool> DeleteAsync(string container, string blobPath, CancellationToken ct) => DeleteAsync(container, blobPath, ifMatch: null, ct);
 
     /// <summary>
-    /// The gateway, after checking that <paramref name="blobPath"/> is a stored-file name of THIS tenant in one of the three
-    /// containers and that the tenant segment is this environment's OrganizationId. Every blob-level read and delete goes through
-    /// it, so no caller of this class can reach another tenant's bytes even when it skips the service's own-path check.
+    /// The gateway, after checking that <paramref name="blobPath"/> is a stored-file name of THIS tenant in one of the
+    /// <see cref="StoredFileSchema.Containers"/> and that the tenant segment is this environment's OrganizationId. Every blob-level
+    /// read and delete goes through it, so no caller of this class can reach another tenant's bytes even when it skips the service's own-path check.
     /// </summary>
     /// <exception cref="ArgumentException">Not a stored-file blob of this tenant (nothing is called).</exception>
     /// <exception cref="InvalidOperationException">Not configured, or the segment is not this environment's (nothing is called).</exception>
@@ -620,7 +620,7 @@ public sealed class StoredFileBlobs
     }
 
     /// <summary>
-    /// Every blob of this tenant in the three containers, with its parsed parent and file id and its metadata. Names that do not
+    /// Every blob of this tenant in every <see cref="StoredFileSchema.Containers"/> container, with its parsed parent and file id and its metadata. Names that do not
     /// parse as this tenant's are skipped (never deleted by the reconcile job) and counted in a debug log.
     /// </summary>
     internal async IAsyncEnumerable<StoredBlobListing> ListAllAsync([EnumeratorCancellation] CancellationToken ct)
@@ -631,8 +631,29 @@ public sealed class StoredFileBlobs
         foreach (var container in StoredFileSchema.Containers)
         {
             var skipped = 0;
-            await foreach (var item in gateway.ListAsync(container, prefix, includeMetadata: true, ct).ConfigureAwait(false))
+            // Not `await foreach`: a yield cannot sit inside a try, and the fault to absorb is the enumerator's own (the first page).
+            await using var items = gateway.ListAsync(container, prefix, includeMetadata: true, ct).GetAsyncEnumerator(ct);
+            while (true)
             {
+                try
+                {
+                    if (!await items.MoveNextAsync().ConfigureAwait(false))
+                    {
+                        break;
+                    }
+                }
+                catch (RequestFailedException ex) when (ex.ErrorCode == Azure.Storage.Blobs.Models.BlobErrorCode.ContainerNotFound)
+                {
+                    // A container the code knows about but the infrastructure has not provisioned yet (a new container added to
+                    // StoredFileSchema.Containers ahead of its Bicep) holds no blobs; it must not fail the whole listing, and with
+                    // it the reconcile job's blob pass. Any other fault still propagates.
+                    _logger.LogWarning(
+                        "Stored file listing: container {Container} does not exist on the storage account; treated as empty. Provision it (ebilling-file-store.bicep containerNames).",
+                        container);
+                    break;
+                }
+
+                var item = items.Current;
                 if (!StoredFileBlobName.TryParseForTenant(item.Name, TenantId, out var parent, out var fileId))
                 {
                     skipped++;

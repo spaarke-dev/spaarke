@@ -64,6 +64,14 @@ Created by [`Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-Processin
 | `sprk_redrivecount` | Whole number | Optional | 0 to 2 147 483 647 | How many times an operator re-drove the run. Dataverse whole-number columns take no schema default, so **null means 0**; the admin re-drive writes the incremented value. |
 | `sprk_lastredriveon` | Date and time (user local) | Optional | — | When the run was last re-driven. |
 
+### Column added for onboarding stage runs (data-onboarding task 011)
+
+Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1). Written **only by the BFF and the onboarding job**.
+
+| Column | Type | Required | Length / values | Purpose |
+|---|---|---|---|---|
+| `sprk_importbatch` | Lookup → `sprk_importbatch` | Optional | Delete = RemoveLink | The onboarding batch this stage run belongs to (job type 8). One batch, many stage runs; stage names go in `sprk_currentstage` / `sprk_stages` as for intake runs. Web API bind name `sprk_ImportBatch@odata.bind`. See [`sprk_importbatch.md`](sprk_importbatch.md). |
+
 ## Job types
 
 `sprk_jobtype` is a local choice (`new_sprk_processingjob_sprk_jobtype`).
@@ -78,8 +86,9 @@ Created by [`Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-Processin
 | 5 | Indexing | Office |
 | 6 | Deep Analysis | Office |
 | **7** | **Intake run** | Intake pipeline (spaarke-intake-pipeline-r1) |
+| **8** | **Onboarding stage** | Data onboarding (spaarke-data-onboarding-r1; one run of one stage of one import batch) |
 
-C# mirror: `Sprk.Bff.Api.Models.ProcessingJobType` (`IntakeRun = 7`). Office writes `(int)Models.Office.JobType` (0 to 4), which does not match the labels above; that mismatch pre-dates this project and is why the Office read takes the job type from the stored view (see the remark on `OfficeJobStatusService.MapDataverseJobTypeToJobType`). It never writes 7.
+C# mirror: `Sprk.Bff.Api.Models.ProcessingJobType` (`IntakeRun = 7`; `OnboardingStage = 8` is added by data-onboarding task 036, not by the schema script). Office writes `(int)Models.Office.JobType` (0 to 4), which does not match the labels above; that mismatch pre-dates this project and is why the Office read takes the job type from the stored view (see the remark on `OfficeJobStatusService.MapDataverseJobTypeToJobType`). It never writes 7.
 
 ## Writers and the BFF-only rule (ADR-002)
 

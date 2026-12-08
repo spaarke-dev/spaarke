@@ -1,0 +1,320 @@
+# ============================================================================
+# build-onboarding-job-image.yml — Test, build, Trivy-scan, and push the data-onboarding job image
+# (Sprk.Onboarding.Job) to the platform ACR.
+# ============================================================================
+#
+# Authored by spaarke-data-onboarding-r1 task 017 (FR-29), copied from build-intake-engine-image.yml (the
+# Container Apps Job image workflow: build -> in-image check -> Trivy -> master-only push -> digest manifest).
+# A separate workflow because the two images have unrelated release cycles and different source folders.
+#
+# Image: src/server/services/Sprk.Onboarding.Job/Dockerfile, built with the REPO ROOT as context (the job
+# references src/server/shared/Spaarke.Dataverse, so an edit there rebuilds this image too).
+#
+# Order, all before any push:
+#   1. dotnet test of the job's unit-test project (argument parsing, dispatch, options, exit codes).
+#   2. Image build (local only).
+#   3. The `noop` stage and a usage-error run INSIDE the built image, and a non-root check.
+#   4. Trivy: a reporting scan (every HIGH/CRITICAL incl. unfixed -> SARIF, never fails) and a gate on FIXABLE
+#      HIGH/CRITICAL (fails the build). Same posture as the intake and sidecar workflows: a gate that can go red
+#      with no action open to anyone gets routed around, and unfixed findings still reach the Security tab.
+#   5. Compressed size ceiling.
+#
+# Publish path: master push / workflow_dispatch ON MASTER only, via OIDC federated login (ADR-028: no client
+# secret, no ACR admin credentials, no stored ACR password). On pull_request, and on a dispatch from any other
+# ref, the job builds, tests and scans, then stops: the login and push steps are gated off.
+# After a green push it writes a digest manifest, provisioning-artifacts/onboarding-job/latest.json (same shape
+# as the intake engine's), which L2 reads to pin the image by DIGEST, never by tag.
+#
+# STATUS: advisory until its first green master run (task 017 notes). The build, test and scan legs need no
+# owner action; the push leg needs the ones below. The Trivy legs and the image run were not executed at
+# authoring time (no Docker on the authoring machine); the first CI run is the first execution.
+#
+# OWNER ACTIONS before the push leg can go green:
+#   1. Repo variable ONBOARDING_JOB_ACR_LOGIN_SERVER (a login-server FQDN is not confidential, so a variable).
+#      Falls back to the intake workflow's INTAKE_ENGINE_ACR_LOGIN_SERVER, then the sidecar's
+#      SIDECAR_ACR_LOGIN_SERVER (the same platform ACR) when unset.
+#   2. The OIDC federated identity credential for subject
+#      `repo:spaarke-dev/spaarke:ref:refs/heads/master` and AcrPush on that ACR for the AZURE_CLIENT_ID identity
+#      (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md) — the same blocker the intake and sidecar push legs have.
+#   3. Repo variable PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT for the digest manifest (already set for intake).
+#   Deliberately NOT gated behind an `if: vars... != ''` skip: that would turn the job green while silently
+#   never publishing.
+#
+# COORDINATION: ci-workflows hot path — /conflict-check before merging this PR.
+# ============================================================================
+
+name: Build Onboarding Job Image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/server/services/Sprk.Onboarding.Job/**'
+      - 'src/server/shared/Spaarke.Dataverse/**'
+      - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
+      - '.github/workflows/build-onboarding-job-image.yml'
+  pull_request:
+    paths:
+      - 'src/server/services/Sprk.Onboarding.Job/**'
+      - 'src/server/shared/Spaarke.Dataverse/**'
+      - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
+      - '.github/workflows/build-onboarding-job-image.yml'
+  workflow_dispatch:
+    inputs:
+      image_tag_suffix:
+        description: 'Optional extra tag suffix (e.g. a manual patch build)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write        # OIDC federated credential for azure/login -- no stored ACR password/secret
+  security-events: write # Upload Trivy SARIF to the GitHub Security tab
+
+concurrency:
+  group: build-onboarding-job-image-${{ github.ref }}
+  cancel-in-progress: false  # Never cancel an in-flight image push (matches deploy-bff-api.yml convention)
+
+env:
+  IMAGE_NAME: sprk-onboarding-job
+  DOCKERFILE: src/server/services/Sprk.Onboarding.Job/Dockerfile
+  TEST_PROJECT: tests/unit/Sprk.Onboarding.Job.Tests/Sprk.Onboarding.Job.Tests.csproj
+  # Build context is the REPO ROOT: the Dockerfile COPYs src/server/shared/Spaarke.Dataverse/.
+  BUILD_CONTEXT: .
+  # Compressed-size ceiling: a runaway guard (a stray COPY, a fat base), not a design budget. Tighten it from the
+  # first measured size (reported in the step summary).
+  MAX_COMPRESSED_MB: '300'
+  ACR_LOGIN_SERVER: ${{ vars.ONBOARDING_JOB_ACR_LOGIN_SERVER || vars.INTAKE_ENGINE_ACR_LOGIN_SERVER || vars.SIDECAR_ACR_LOGIN_SERVER }}
+  # Publish only from master: a push to master or a dispatch run on master. Never a pull request or another ref.
+  PUBLISH: ${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+
+jobs:
+  build-scan-push:
+    name: Test, build, Trivy scan, push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Unit tests (argument parsing, dispatch, options, exit codes)
+        run: dotnet test "$TEST_PROJECT" --configuration Release --verbosity minimal
+
+      - name: Compute image tags
+        id: tags
+        shell: bash
+        env:
+          # A dispatch input reaches bash only through the environment (never interpolated into the script: this job
+          # holds id-token: write), and is validated before use.
+          IMAGE_TAG_SUFFIX: ${{ github.event.inputs.image_tag_suffix }}
+        run: |
+          set -euo pipefail
+          sha_tag="${{ github.sha }}"
+          semver_tag="$(date -u +%Y.%m.%d)-${{ github.run_number }}"
+          suffix="${IMAGE_TAG_SUFFIX:-}"
+          if ! [[ "$suffix" =~ ^[A-Za-z0-9._-]{0,32}$ ]]; then
+            echo "::error::image_tag_suffix must match ^[A-Za-z0-9._-]{0,32}$"
+            exit 1
+          fi
+          if [ -n "$suffix" ]; then
+            semver_tag="${semver_tag}-${suffix}"
+          fi
+          echo "sha_tag=${sha_tag}" >> "$GITHUB_OUTPUT"
+          echo "semver_tag=${semver_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (local only -- Trivy scans BEFORE any push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.BUILD_CONTEXT }}
+          file: ${{ env.DOCKERFILE }}
+          push: false
+          load: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}
+
+      # The built image must run: the noop stage exits 0 and logs start and end with the correlation id, an unknown
+      # stage exits 2 (usage), and the image runs as a non-root user. No network, no Azure, no Dataverse: the noop
+      # stage needs none, and the job's options validation skips the stamp settings for it.
+      - name: Run the noop stage inside the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="${IMAGE_NAME}:${{ steps.tags.outputs.sha_tag }}"
+
+          user="$(docker image inspect "$ref" --format '{{.Config.User}}')"
+          case "$user" in
+            ''|0|root|0:*|root:*) echo "::error::Image runs as root or has no USER ('${user}')."; exit 1 ;;
+          esac
+
+          out="$(docker run --rm --network none "$ref" --stage noop --batch 11111111-1111-1111-1111-111111111111 --correlation-id ci-noop)"
+          echo "$out"
+          echo "$out" | grep -q 'Onboarding job starting.*CorrelationId=ci-noop' || { echo "::error::No start log with the correlation id."; exit 1; }
+          echo "$out" | grep -q 'Onboarding job finished.*CorrelationId=ci-noop.*ExitCode=0' || { echo "::error::No end log with the correlation id."; exit 1; }
+
+          docker run --rm --network none "$ref" --stage noop > /dev/null  # no batch: also exits 0
+
+          set +e
+          docker run --rm --network none "$ref" --stage ghost-stage --batch 11111111-1111-1111-1111-111111111111 > /dev/null 2>&1
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then echo "::error::Unknown stage exited $code, expected 2."; exit 1; fi
+
+      # Reporting scan: every HIGH/CRITICAL finding, fixed or not, into SARIF. It never fails the job
+      # (exit-code 0); the gate is the next step. Both classes reach the Security tab via the always() upload below.
+      - name: Run Trivy vulnerability scanner (image, report incl. unfixed)
+        # Pinned, not @master (see build-provisioning-sidecar.yml: tracking master let an upstream change break a gate).
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_PKG_TYPES: 'os,library'   # OS layer AND the NuGet packages (deps.json)
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}'
+          format: 'sarif'
+          output: 'trivy-onboarding-job-results.sarif'
+          severity: 'HIGH,CRITICAL'
+          limit-severities-for-sarif: true
+          ignore-unfixed: false
+          exit-code: '0'
+
+      # Gate: a FIXABLE HIGH/CRITICAL finding (OS or NuGet package) fails the build.
+      - name: Run Trivy vulnerability scanner (image, gate on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_PKG_TYPES: 'os,library'
+        with:
+          scan-type: 'image'
+          image-ref: '${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}'
+          format: 'table'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'   # FAIL the build on any FIXABLE HIGH/CRITICAL -- hard gate
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v4
+        # Only when the scan ran: an earlier failed step leaves no SARIF, and the upload's own
+        # "Path does not exist" error would hide that step's real failure.
+        if: always() && hashFiles('trivy-onboarding-job-results.sarif') != ''
+        with:
+          sarif_file: 'trivy-onboarding-job-results.sarif'
+          category: 'trivy-onboarding-job-image'
+
+      - name: Verify compressed size ceiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `docker save | gzip` is what a registry push actually stores, so this measures the COMPRESSED size.
+          ref="${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}"
+          uncompressed_mb=$(( $(docker image inspect "$ref" --format='{{.Size}}') / 1024 / 1024 ))
+          compressed_bytes=$(docker save "$ref" | gzip -c | wc -c)
+          compressed_mb=$(( compressed_bytes / 1024 / 1024 ))
+
+          echo "Uncompressed: ${uncompressed_mb} MB | Compressed: ${compressed_mb} MB (ceiling ${MAX_COMPRESSED_MB} MB)"
+          {
+            echo "### Onboarding job image size"
+            echo "- Compressed: **${compressed_mb} MB** (runaway-guard ceiling: ${MAX_COMPRESSED_MB} MB)"
+            echo "- Uncompressed: ${uncompressed_mb} MB"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$compressed_mb" -gt "$MAX_COMPRESSED_MB" ]; then
+            echo "::error::Compressed size ${compressed_mb} MB exceeds the ${MAX_COMPRESSED_MB} MB ceiling."
+            exit 1
+          fi
+
+      - name: Azure login (OIDC)
+        # Publish path only -- a pull_request build, or a dispatch from another ref, stops after the size check.
+        if: env.PUBLISH == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR login (via OIDC-authenticated az session -- no ACR password/secret)
+        if: env.PUBLISH == 'true'
+        run: az acr login --name "${ACR_LOGIN_SERVER%%.*}"
+
+      - name: Push image (SHA tag + date-versioned semver tag -- NEVER `latest`)
+        id: push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.BUILD_CONTEXT }}
+          file: ${{ env.DOCKERFILE }}
+          push: true
+          tags: |
+            ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}
+            ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.semver_tag }}
+
+      # The pinned image for provisioning: a versioned manifest, a rollback pointer, then
+      # `onboarding-job/latest.json`, read back (same shape and steps as intake-engine/latest.json). L2 pins the
+      # DIGEST from it, never a tag (tags can be re-pushed). Runs only after a green push, so latest.json only ever
+      # names an image that passed the Trivy gate.
+      - name: Publish image manifest (versioned, previous pointer, latest)
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          ACCOUNT: ${{ vars.PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT }}
+          CONTAINER: provisioning-artifacts
+          DIGEST: ${{ steps.push.outputs.digest }}
+          BUILD_ID: ${{ steps.tags.outputs.semver_tag }}
+          SHA_TAG: ${{ steps.tags.outputs.sha_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ACCOUNT}" ]; then echo "::error::Repo variable PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT is not set."; exit 1; fi
+          if ! [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::Push step returned no image digest ('${DIGEST}')."; exit 1; fi
+          mkdir -p out
+          jq -n \
+            --arg image "${ACR_LOGIN_SERVER}/${IMAGE_NAME}@${DIGEST}" \
+            --arg digest "${DIGEST}" \
+            --arg repository "${ACR_LOGIN_SERVER}/${IMAGE_NAME}" \
+            --arg buildId "${BUILD_ID}" \
+            --arg shaTag "${SHA_TAG}" \
+            --arg sha "${GITHUB_SHA}" \
+            '{schemaVersion: 1, image: $image, digest: $digest, repository: $repository, buildId: $buildId, tags: [$shaTag, $buildId], sha: $sha}' \
+            > out/job-manifest.json
+          blob() { az storage blob "$@" --account-name "${ACCOUNT}" --container-name "${CONTAINER}" --auth-mode login; }
+
+          blob upload --name "onboarding-job/onboarding-job-${BUILD_ID}-${GITHUB_RUN_ATTEMPT}.json" --file out/job-manifest.json --overwrite false
+
+          # Rollback pointer: keep the manifest being replaced, unless latest already names this commit (a re-run).
+          latest_exists=$(blob exists --name onboarding-job/latest.json --query exists -o tsv)
+          if [ "${latest_exists}" = "true" ]; then
+            blob download --name onboarding-job/latest.json --file out/previous-latest.json --overwrite true
+            if grep -q "${GITHUB_SHA}" out/previous-latest.json; then
+              echo "latest already names this commit (re-run) -- keeping the existing rollback pointer."
+            else
+              blob upload --name onboarding-job/latest.previous.json --file out/previous-latest.json --overwrite true
+            fi
+          fi
+          blob upload --name onboarding-job/latest.json --file out/job-manifest.json --overwrite true
+
+          # Read back what L2 will read.
+          blob download --name onboarding-job/latest.json --file out/readback.json --overwrite true
+          jq -e --arg d "${DIGEST}" --arg s "${GITHUB_SHA}" '.digest == $d and .sha == $s' out/readback.json > /dev/null \
+            || { echo "::error::onboarding-job/latest.json read-back does not match this build."; exit 1; }
+          echo "onboarding-job/latest.json: $(cat out/readback.json)"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Onboarding job image build"
+            echo "- SHA tag: \`${{ steps.tags.outputs.sha_tag }}\`"
+            echo "- Semver tag: \`${{ steps.tags.outputs.semver_tag }}\`"
+            if [ "${PUBLISH}" != "true" ]; then
+              echo "- Pushed: no (only master publishes; this run: ${{ github.event_name }} on ${{ github.ref }})"
+            else
+              echo "- Pushed to: \`${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}\`"
+              echo "- Digest: \`${{ steps.push.outputs.digest }}\` → \`provisioning-artifacts/onboarding-job/latest.json\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

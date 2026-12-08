@@ -46,6 +46,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 017 (Wave 1 review fix)">Register each stage with `services.AddOnboardingStage&lt;TStage&gt;("{name}")` (`Stages/StageRegistration.cs`), a keyed registration; the name passed MUST equal the stage's `Name`. A plain `AddSingleton&lt;IOnboardingStage, T&gt;()` is NOT discovered. Only the stage named by `--stage` is built, after options validate.</constraint>
     <constraint source="project">Scope: stages 3–4. No create, update, upsert, delete or associate call on any descriptor table (FR-01); Dataverse access is reads only: column metadata, parents for the referential check, dedupe candidates. Proven by a fake entity service that fails the test on any write to a descriptor table.</constraint>
     <constraint source="ADR-002">Scope: `InvariantCheck`. Calls task 015's registry for each row's table; no invariant is reimplemented in the job, and none is skipped by a flag. A table's reconcile-only invariants are listed in the report summary as "checked at verify" (FR-15).</constraint>
     <constraint source="project">Scope: Dataverse reads. Set-based: one query per check, table and chunk (an `in` filter on key or match columns), never one per row; chunk size from options.</constraint>

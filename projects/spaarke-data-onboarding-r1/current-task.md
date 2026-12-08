@@ -1,34 +1,78 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-07
+> **Last Updated**: 2026-12-08 (checkpoint at 85% context)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | none (project initialized; execution not started) |
-| **Step** | — |
-| **Status** | none |
-| **Next Action** | When the owner says "continue": run Wave 1 from `tasks/TASK-INDEX.md` (001, 002, 003, 011, 013, 017 in parallel; 010 in the main session) through task-execute |
+| **Task** | Wave 1 close-out. All Wave 1 tasks reported; task 010 is waiting on the owner |
+| **Step** | Wave 1 verified and committed; next: master merge, push, publish-size delta |
+| **Status** | in-progress |
+| **Next Action** | (1) `git merge origin/master` (brings 8489a2081b) and rebuild; (2) push; (3) the BFF publish-size delta vs a fresh master build (commands in `notes/task-013-bulk-message-primitives.md`); (4) send ebilling-r1 the SHA for their F1 re-check; (5) update the TASK-INDEX gate for 015: "unblocked: field-mapping landed (8489a2081b)". Then Wave 2 where unblocked (012, 014, 018, 019): code and dry runs only. |
 
-### Critical Context
-- `/project-pipeline` ran on 2026-12-07 and stopped after registration by owner decision ("Initialize only").
-- 50 POMLs were written; `Validate-TaskPoml.ps1` reports 50 clean.
-- The project sits under Epic **#1300** (INTEGRATION AND DATA MANAGEMENT).
+### Wave 1 verification (2026-12-08)
+- All review findings fixed (1–4 and 6 by the `wave1fix` agent, rechecked; 5 by the main session).
+- BFF unit 60,435 pass. Two timing flakes under load (ProvisionProjectIdempotencyTests container timeout, ChatMessageStreamingContractTests) pass alone; they are not from this wave.
+- ArchTests 3,088/0. Job 43/0. Pester: role check 22/0, schema 4/0, ebilling stored-file 76/0. Task-status drift: none.
+- Stage registration is now keyed (`AddOnboardingStage<T>(name)`); the constraint is added to POMLs 031, 034, 037, 038, 052, 053, 056.
 
-## Open items for the owner (raised at initialization)
-- Task 054 goes beyond FR-22 in two ways. It gates Correction batches too, and lets a later batch inherit a sign-off when the crosswalk hash is the same. Confirm or trim at task start.
-- Task 053 stops for the owner to pick where the AI crosswalk pass runs. The author recommends the BFF AI route, with the operator relaying labels only.
-- Task 062 lists the rows a batch only updated, and does not reset them. Rollback runs in the job under a time-boxed Delete-only role, separate from the migration role, which has no Delete.
-- Task 080 adds two total-row columns to `sprk_importbatch` (owner OK).
-- Task 036 adds an `onboarding-reports` container to `ebilling-file-store.bicep`, and 011 touches `sprk_storedfile`. Both are owned by ebilling-r1, so coordinate first.
-- Twelve POMLs are 15.0–16.7 KB, slightly over the 15 KB target. Accepted; trim if a task grows.
-- Tasks 070, 071 and 082 are externally gated: IP schema, a rules engine consumer, and D-ON-04 respectively.
+### Owner directive for this run (2026-12-07)
+- "Proceed and continue to work on any work items that you can that do not require my input or other projects"; coordinate with other sessions by message.
+- **No live changes** (DEV schema, Azure, deploys, loads, role assignments), no merge to master, no pushes to other repos. Agents stop at the live step and report "pending owner OK".
+- Agents never commit, and never create worktrees in other repos (002 did; told 003 not to). The main session commits after each wave. No `git stash`.
 
-## Blockers
-**Status**: None for Wave 1. Each live change (DEV schema, deploys, loads) still needs the owner's OK.
+### Wave 1 status
+- **001** ✅. Microsoft request drafted at `notes/drafts/microsoft-entitlement-request.md`; the owner sends it.
+- **002** 🔄. Data CLI worktree `C:\code_files\SPAARKE-DATA-CLI-wt-source-gen`, branch `work/source-shaped-generator`, commit fb14508 (local only). Push/PR and `package-lock.json` need owner OK.
+- **003** 🔄. Spike harness built; three live DEV steps need owner OK (`notes/003-throughput-spike.md` §4).
+- **010** 🔄. Contract rev. 3: `notes/invariant-registry-contract.md`.
+  - All projects agree in principle (field-mapping-r1, rules-engine-r1, uac-r2 rows 5/6/12, ebilling).
+  - Waiting only on owner Q-O1–Q-O5 and Q-F3.
+  - The amendment text is Proposed in the write-path doc §5/§7, both ADR-002 files and technology-checks.md.
+  - On approval: date the Amendment History row, remove "Proposed", mark ✅.
+- **011** 🔄. Live: `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile`, run twice, after owner OK and ebilling's re-check.
+  - The `onboarding-reports` container must be on DEV (live Azure, owner OK) before any BFF with this code deploys.
+- **013** ✅. Bulk primitives in Spaarke.Dataverse.
+- **017** 🔄. Job skeleton; CI push leg needs owner variables, OIDC and AcrPush. No Docker locally.
+
+### New BFF surface found (needs tasks after owner approval)
+- (a) An admin batch owner-resolution route over `ResolveOwnerAsync` (uac-r2 gate, 2 adversarial passes).
+- (b) A route that enqueues `AssignedAccessCreateGrant` per migrated root.
+- (c) A `PlanRepairAsync` route (field-mapping).
+- (d) An import-report download route (ebilling; recorded in task 036).
+
+### Wave 1 review (opus, 2026-12-08)
+- 2 F1 and 4 F2 findings.
+  - Finding 5 (ADR text) and the WP-1 wording: fixed by the main session.
+  - Findings 1–4 and 6: fixed by the `wave1fix` agent and rechecked (schema Verify, workflow input handling, JobRunner stage resolution, bulk-builder bypass refusal, Dockerfile header).
+- K-class: K1 (row-level throttle in ExecuteMultiple) and K4 (SDK retry re-send) are to confirm in task 004.
+- A workflow-hardening item outside this project was reported privately to its owners and to the owner (the repo is public, so it was not filed as a public issue). intake-pipeline-r1 fixed both workflows in PR #3926 (2026-12-08); its merge waits on the owner.
+
+### Owner questions (consolidated)
+- **Q-O1:** approve the WP-7 amendment. It now also covers rules-engine runs.
+- **Q-O2:** unfiled legacy communications. Reject (recommended) or use a holding record?
+- **Q-O3:** confirm secure records load later via the BFF single path.
+- **Q-O4:** confirm ontology D-240 "until release".
+- **Q-O5:** drop `sprk_externalidentifier` from R1 (recommended, ebilling agrees)?
+- **Q-F3:** legacy matter/project/event numbers. Keep (needs a non-colliding shape or a moved seed) or platform-assigned?
+- Earlier items:
+  - 054 is beyond FR-22.
+  - 053 AI placement.
+  - 062 rollback semantics and Delete-only role.
+  - 080 extra columns.
+  - 004 needs the customer-sized environment (D-ON-09).
+  - 020 Azure SQL type approval.
+
+### Coordination recorded
+All replies are in `notes/coordination-log.md`, and POML constraints have been added:
+- 012: DateTimeBehavior and the empty-pair key check.
+- 036: the report route and acting user.
+- 050: the series disposition, with key (asset, Task type code, track = ruleKey or memberKey).
+- 071: the diff classes and IP OQ-7.
 
 ## Quick Reference
-- Project CLAUDE.md: `CLAUDE.md` · Task index: `tasks/TASK-INDEX.md` · Spec: `spec.md` · Plan: `plan.md`
-- Hand-over note: `C:\Users\RalphSchroeder\AppData\Roaming\Claude\side-session-notes\local_d24ab78c-7dc7-438c-94c1-d400b75359c8\data-onboarding-r1-handover-2026-12-07.md`
+- `CLAUDE.md` · `tasks/TASK-INDEX.md` · `spec.md` · `plan.md` · `notes/coordination-log.md` · `notes/invariant-registry-contract.md`
+- Issue #3911, Epic #1300. Branch last pushed at e36cfd251a; all Wave 1 work is uncommitted.
+- Exec brief for agents: `C:\Users\RALPHS~1\AppData\Local\Temp\claude\s\465336233770\scratchpad\exec-brief.md`

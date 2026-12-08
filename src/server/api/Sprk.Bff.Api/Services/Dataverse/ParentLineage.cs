@@ -1056,11 +1056,13 @@ internal static class InheritedAccessPermission
     /// 2026-10-22).</item>
     /// <item>ebilling-r1 task 090 (uac-r2 F4). <c>sprk_storedfile</c>: the Stored File store. Its rows decide which bytes
     /// are served to whom: <c>sprk_blobpath</c> names the blob a download streams, and the parent lookups
-    /// (<c>sprk_procedureversion</c>, <c>sprk_invoice</c>, <c>sprk_billingexport</c>) and <c>sprk_sourcedocument</c> are the
+    /// (<c>sprk_procedureversion</c>, <c>sprk_invoice</c>, <c>sprk_billingexport</c>, <c>sprk_importbatch</c>) and <c>sprk_sourcedocument</c> are the
     /// records whose Read the caller must hold (<c>StoredFileAccessFilter</c>); the reconcile job
     /// (<c>StoredFileReconcileJob</c>) deletes a blob and its row by them when the parent is gone. A re-pointed path or parent
     /// would serve one record's file under another record's access, or delete another file's bytes. Its typed writer is
-    /// <c>StoredFileService</c>; no playbook node, output mapping or field-mapping rule writes it.</item>
+    /// <c>StoredFileService</c>; no playbook node, output mapping or field-mapping rule writes it.
+    /// <c>sprk_importbatch</c> (data-onboarding-r1 task 011) is a parent lookup but deliberately NOT a secure-child parent of
+    /// <c>sprk_storedfile</c> (see <c>SecureChildLineage</c>), the same as <c>sprk_billingexport</c>.</item>
     /// </list>
     /// </summary>
     internal static readonly IReadOnlySet<string> AccessTables = new HashSet<string>(
