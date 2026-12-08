@@ -10,6 +10,41 @@
 
 ## Open (in priority order)
 
+### ISS-079 — L2 does not apply or verify access-marker field security after a SpaarkeMaster import
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | uac-r2 P2 gate note (2026-12-08); the P2 mapping found no L2 handler covering it |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3940 |
+
+**Description**
+
+uac-r2 requires the access-marker field-security step (`scripts/Set-AccessMarkerFieldSecurity.ps1`, run with `-Verify`
+after every SpaarkeMaster import) to be part of every stamp's flow. No L2 handler applies or verifies it. A search of
+`src/server/services` for the marker columns and for the script found nothing; H7b's S19/S22 lock only two contact
+columns. Concrete failure: a stamp provisioned or upgraded by L2 reaches `Ready` with that field security never set or
+checked, so only an operator who remembers the manual script gets it.
+
+**Entry-points**
+
+- `scripts/Set-AccessMarkerFieldSecurity.ps1`
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs` (S19/S22)
+- `Grep -r "Set-AccessMarkerFieldSecurity" src/server/services` (no hits)
+
+**Suggested fix**
+
+Port the script's apply and `-Verify` into L2 after the SpaarkeMaster import step (H6/H7 order), with H13 verifying it;
+uac-r2 reviews.
+
+**Estimated effort**: 1–2 days
+**Blockers**: none
+**Related**: Billing Admin P2/P3 (`notes/billing-admin-role-automation-design.md`), uac-r2 191j checklist
+
+---
+
 ### ISS-049 — BFF unit-test shard api-insights-integration stalls and is cancelled at 40 min
 
 | Field | Value |

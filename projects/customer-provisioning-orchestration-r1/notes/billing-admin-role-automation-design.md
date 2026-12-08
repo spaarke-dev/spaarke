@@ -167,3 +167,20 @@ uac-r2 points out that defaults changing what every customer stamp gets remain t
 eBilling stamps (the owner answered "Yes follow recommendation" to the every-stamp recommendation). With "Yes, build all
 three", this approves automatic guest flagging and switches on for proven-fresh stamps. P2 and P3 are cleared to build;
 the Worker's `CrossTenantInformation.ReadBasic.All` grant and every live run are still separate owner OKs.
+
+## P2 build decisions (2026-12-08)
+
+uac-r2's added rules: L2 writes only the three switches; `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written
+by L2 (held until #3861), pinned by a test; placement turns on only after the flag step completes with no unresolved
+row. Mapping master then settled where things live:
+
+1. **All three switches are written by the flag step, not H4b.** H4b has no Dataverse client and runs before H6, so
+   the package tables do not exist there and "no business records" cannot be proven. The flag step runs after H11
+   (after H6/H7), so it can. Placement has to follow the flag step anyway (uac-r2), so this adds no extra restart.
+   H4b only gains the `FlaggedOfficeEdit` pin.
+2. **The flag step is a new dispatchable handler, H11b** (after H11; named directly in H13's edge, like H7b/H7c).
+3. **A guest in H11's invite list with no Dataverse user stops the run at a manual gate**; the script would never see
+   such a guest, because it starts from the `#EXT#` users.
+4. **Build split:** P2-A (H7b creates the unit, team and role), P2-B (H11b), P2-C (the switches on a clean H11b pass
+   on a proven-fresh stamp; a re-run stops at a gate). One PR.
+5. **Access-marker field security** is not in L2 today: filed as ISS-079 (#3940), not part of P2.
