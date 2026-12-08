@@ -85,6 +85,7 @@
     <criterion testable="true">A second export with no dev change is byte-identical.</criterion>
     <criterion testable="true">EP-PAT-UP carries identity discriminator part UP, and every other row leaves it empty.</criterion>
     <criterion testable="true">Negative: no row has an empty source note; no firm override column is populated by the seed.</criterion>
+    <criterion testable="true">Office validity uses the office row's kind as well as its treaty flags (task 011 notes, 2026-12-08): "any EPC state", "any Madrid member" and similar rules filter on sprk_officekind = National, because the regional rows (EP, EA, AP, OA, EM, BX) also carry PCT, Madrid or Hague flags. EPC extension and validation states need two more flags on the office table (fact contract 1.3 EPC_EXTENSION, EPC_VALIDATION); add them here if a filing type needs them.</criterion>
   </acceptance-criteria>
 
   <execution>

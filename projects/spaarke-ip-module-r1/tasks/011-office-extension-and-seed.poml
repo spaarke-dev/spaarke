@@ -4,7 +4,7 @@
     <title>Extend sprk_CountryRegion_Ref as offices and seed office rows (FR-03)</title>
     <phase>1 Patents end to end (schema)</phase>
     <gate>001 complete with every FR-01 item passed</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New columns on an existing table plus a reference seed file; Dataverse schema with ADR constraints; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,7 +98,10 @@
     <criterion testable="true">Negative: no pre-existing row's id or name changed (row count and names compared with step 1).</criterion>
   </acceptance-criteria>
 
-  <notes>Export-ReferenceData.ps1 is also edited by tasks 016 and 017; they run in later waves.</notes>
+  <notes>Export-ReferenceData.ps1 is also edited by tasks 016 and 017; they run in later waves.
+Completed 2026-12-08 (wave 2, owner OK "Yes, run wave 2", dev only). Details and deviations: notes/task-011-notes.md.
+Dev baseline: sprk_countryregion_ref had 0 rows, 0 keys, only sprk_countryregionname, no table referring to it. Added 16 columns + key sprk_countryregion_ref_st3code_key (Active), seeded 17 office rows (US, WO, EP, EM, BX, EA, AP, OA, CN, JP, KR, DE, FR, GB, IN, CA, AU); DE, FR, GB -> EP. Export is byte-identical on a second run.
+rework: none task 011</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

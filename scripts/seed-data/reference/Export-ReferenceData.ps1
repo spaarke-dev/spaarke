@@ -115,6 +115,13 @@ $tables = @(
     @{
         LogicalName = 'sprk_reportingview'; Exclude = @()
         KeyLookups = @(@{ Column = 'sprk_reportingentity'; TargetKeyColumn = 'sprk_logicalname' })
+    },
+    # spaarke-ip-module-r1 task 011 (FR-03, NFR-08): the IP offices (ST.3 code, kind, treaty flags, filing limits). sprk_regionaloffice is
+    # exported by the target office's ST.3 code (a regional office is another row of this table). sprk_defaultagent is NOT exported:
+    # it is a lookup to a customer's own organization row, never product reference data, and lookup columns are never exported by id.
+    @{
+        LogicalName = 'sprk_countryregion_ref'; Exclude = @()
+        KeyLookups = @(@{ Column = 'sprk_regionaloffice'; TargetKeyColumn = 'sprk_st3code' })
     }
 )
 if ($OnlyTable.Count -gt 0) {
