@@ -833,3 +833,16 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Rollback is a server-side batch operation: route check, four-eyes, `sprk_rolledbackby`.
   - It deletes row by row, only rows of this batch. Rows modified since import are reported.
   - It runs as an app identity holding a separate rollback role, assigned for the window only. Secure rows are reported, never deleted.
+- **#3907 (task 158) round 6 re-check:**
+  - At da000669d4: CHANGES REQUESTED for F3. The Restricted Undo test set the matter Restricted in the stamps only, so the hold never fired. The new `HeldRestrictedExit` branch was untested.
+  - The fix, 2d8648f0f0 (test only): APPROVED, provided Router and Client lint pass on that head. Items 1, 2, 4 and 5, item 3's code, da000669d4 (reparent status), f4b2c2ed9a and the merge all PASS.
+  - Accepted known limit: the parked paths can log a false Error.
+  - The owner's merge go is theirs.
+- **ebilling #3935 / EB-D-278 Rule 4 (task 152's TodoGenerationService):** agreed; ebilling-r1 builds it and I review.
+  - It gets the `Ebilling:Enabled` switch.
+  - Assignees: one to-do per eligible approver from the stored N:N, with the `AssignedToDefaults` fallback. The to-dos go through `CreateTodoAsync` / ForChild as system work, and the assignee gets no grant.
+  - Dedup on (regarding, assignee) across every status.
+  - Item 4 (completing the other approvers' open Rule 4 to-dos) is their owner's call; if adopted, it is limited to open Rule 4 to-dos.
+- **191j issue closures (2026-12-08):**
+  - Closed with evidence: #2201 (no container role; the item-invite defect is #3861), #2369 (part 1 by 130-0b #2689, part 2 by 191h #2726), #2189 (classified by `ExternalVisibility`).
+  - Held for the owner (escalation trigger 1): #2179, #1864, #2125. The gate differs from the design windows in #3836 (an out-of-product per-user share on an unchanged hidden row lasts until the hourly sweep) and in #3861 (AC-8).
