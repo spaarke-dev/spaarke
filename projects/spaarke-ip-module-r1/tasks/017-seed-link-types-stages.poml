@@ -86,6 +86,7 @@
     <criterion testable="true">National phase filed, PCT filed, Non-provisional filed and Validations filed are flagged continued in later filings, with ST.27 state Terminated; Not filed has ST.27 state Unspecified; no other closed reason is flagged continued.</criterion>
     <criterion testable="true">Every required link-type code used in the filing-type seed has a link-type row.</criterion>
     <criterion testable="true">Negative: no row has an empty source note; no office status mapping row is seeded.</criterion>
+    <criterion testable="true">The stage table's sprk_code (added by task 010, not keyed) is filled for every stage row; this task decides whether it gets an alternate key and records why.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -26,7 +26,7 @@
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs</file>
       <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFilingTypeReader.cs</file>
-      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassificationRulesTests.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpClassificationRulesTests.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (InvoiceFamilyRule: PreWriteRule shape)</file>
       <file role="canonical-reference">tests/fixtures/ip-module/negative-cases.json</file>
     </relevant-files>
@@ -43,6 +43,7 @@
     <constraint source="ADR-015">Scope: logs. Identifiers and outcome codes only.</constraint>
     <constraint source="ADR-038">Scope: tests. Unit tests at the path above; fixtures loaded from tests/fixtures/ip-module/.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≥ +5 MB needs justification; total ≤ 60 MB); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
   </constraints>
 
   <knowledge>
@@ -84,7 +85,7 @@
   <outputs>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpClassificationRules.cs</output>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFilingTypeReader.cs</output>
-    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpClassificationRulesTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpClassificationRulesTests.cs</output>
   </outputs>
 
   <acceptance-criteria>

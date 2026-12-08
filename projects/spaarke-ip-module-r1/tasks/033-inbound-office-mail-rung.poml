@@ -91,6 +91,7 @@
     <criterion testable="true">Negative: an email with no office number falls through to the next rung unchanged; existing rung tests pass.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Office-aware comparison (task 020 notes, 2026-12-08): IpNumberNormalizer does not know the office, so EP23123456.7 and 23123456.7 normalise differently. Matching compares the form the office prints (as the fixtures store it), or this task adds an office-aware overload to the one shared normaliser (never a second normaliser), with tests for both printed forms.</criterion>
   </acceptance-criteria>
 
   <execution>

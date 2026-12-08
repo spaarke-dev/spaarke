@@ -28,6 +28,9 @@ This directory contains authoritative documentation for Dataverse entity schemas
 | [child-access-permission.md](child-access-permission.md) | `sprk_accesspermission` on To Do, Event, Communication and Document: a display copy of the parent's value (most restrictive across parents), written by the BFF, locked on the form while a parent exists; a parentless record keeps its own (owner round 81). Includes `sprk_document.sprk_accesspermission` | 2026-10-08 | 2026-10-08 | Current |
 | [sprk_createdbycontact.md](sprk_createdbycontact.md) | `sprk_createdbycontact` on Document, To Do, Event and Communication: the contact-creator lookup the BFF stamps from the resolved principal (FLS: BFF writers only); read by the R3 delete-own check (FR-25/FR-26). Service requests use `sprk_requestedby` | 2026-10-10 | 2026-10-10 | Current |
 | [sprk_communicationaccount.md](sprk_communicationaccount.md) | Communication account entity | 2026-04-05 | 2026-04-05 | Current |
+| [sprk_countryregion_ref.md](sprk_countryregion_ref.md) | Country / region reference extended as IP offices: ST.3 code, office kind, treaty flags, one-class / one-design flags, regional office (spaarke-ip-module-r1 task 011) | 2026-12-08 | 2026-12-08 | New |
+| [sprk_ipfilingtype_ref.md](sprk_ipfilingtype_ref.md) | IP filing types: one plain-language type per right with hidden route, kind and subtype codes; firm rename / hide / suffix overrides (spaarke-ip-module-r1 task 010) | 2026-12-08 | 2026-12-08 | New |
+| [sprk_ipstage_ref.md](sprk_ipstage_ref.md) | IP stages and closed reasons: lifecycle mapping, ST.27 state and stage, continued-in-later-filings flag (spaarke-ip-module-r1 task 010) | 2026-12-08 | 2026-12-08 | New |
 
 ### Entity Documentation — Job Runs
 

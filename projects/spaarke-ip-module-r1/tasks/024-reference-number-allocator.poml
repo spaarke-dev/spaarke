@@ -27,7 +27,7 @@
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (~:226 retriesTheNumber; computed allocator branch for IP tables)</file>
       <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberPattern.cs</file>
-      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpReferenceNumberAllocatorTests.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpReferenceNumberAllocatorTests.cs</file>
       <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpNumberingConcurrencyTests.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Submission/TrackingNumberAllocator.cs (~:72; computed sequence, key settles races, previous-number column)</file>
       <file role="canonical-reference">scripts/Set-RecordNumberingSchema.ps1</file>
@@ -42,6 +42,7 @@
     <constraint source="ADR-019">Scope: refusals. ip_number_collision as ProblemDetails 409.</constraint>
     <constraint source="ADR-038">Scope: tests. Unit tests for pattern parsing and sequence; one integration test for 10 parallel creates.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≤ 60 MB total); /conflict-check before the PR (RecordCreationService.cs is a hot file).</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
   </constraints>
 
   <knowledge>
@@ -85,7 +86,7 @@
   <outputs>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs</output>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberPattern.cs</output>
-    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpReferenceNumberAllocatorTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpReferenceNumberAllocatorTests.cs</output>
     <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpNumberingConcurrencyTests.cs</output>
   </outputs>
 

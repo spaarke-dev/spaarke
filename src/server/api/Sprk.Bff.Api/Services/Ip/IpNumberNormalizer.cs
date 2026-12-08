@@ -1,0 +1,97 @@
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 020 (FR-10, FR-18; design §5.3) — the ONE office-number normaliser. The write path
+/// (normalised columns and the identity number), the identity alternate key, the inbound office-mail rung and the import
+/// all call this function, so a printed number reaches the same key on every path.
+/// </summary>
+/// <remarks>
+/// <para><b>Rule.</b> Upper-case; keep ASCII letters and digits only (spaces, <c>/ , . - ( )</c> and every other separator
+/// are removed); null, empty, whitespace-only and separator-only input return <c>null</c>. A leading <c>US</c>
+/// label before the digits is dropped: a US number is plain digits in the
+/// office's own format (fixtures <c>tests/fixtures/ip-module/</c>), so <c>US 17/123,456</c> and <c>17/123,456</c> must reach
+/// the same key (FR-18). Letters that belong to the number are kept: the <c>EP</c> / <c>WO</c> / <c>CN</c> prefix, <c>PCT</c>
+/// with its office (<c>PCT/US2025/000100</c> becomes <c>PCTUS2025000100</c>), the Hague <c>DM</c>. The function does not
+/// know the office, so a number printed with and without its own prefix (<c>EP23123456.7</c> and <c>23123456.7</c>) gives two
+/// strings: callers compare the form the office prints, as the fixtures store it. A Madrid number is digits; an <c>IR</c> label is kept.</para>
+/// <para><b>Idempotent:</b> normalising a normalised value returns it unchanged.</para>
+/// <para><b>Kind codes.</b> <see cref="Normalise"/> never removes a kind code. <see cref="Split"/> separates a trailing kind
+/// code (one letter and an optional digit after a digit, <c>B1</c>, <c>A</c>, <c>A9</c>) and is for publication, registration
+/// and patent numbers only; an application or international number carries none and is passed to <see cref="Normalise"/>.</para>
+/// <para>Same pattern as the e-billing external identifier (<c>sprk_normalizedvalue</c>: upper-case, whitespace removed),
+/// extended to the separators IP numbers print. A static pure function: no DI registration (ADR-010).</para>
+/// </remarks>
+public static class IpNumberNormalizer
+{
+    /// <summary>The number with the kind code separated; <see cref="KindCode"/> is null when the number carries none.</summary>
+    public readonly record struct IpNumberParts(string Number, string? KindCode);
+
+    /// <summary>Normalises a printed office number; null for null, empty, whitespace-only or separator-only input.</summary>
+    public static string? Normalise(string? printed)
+    {
+        if (string.IsNullOrWhiteSpace(printed))
+        {
+            return null;
+        }
+
+        var buffer = new char[printed.Length];
+        var length = 0;
+        foreach (var c in printed)
+        {
+            if (char.IsAsciiLetterOrDigit(c))
+            {
+                buffer[length++] = char.ToUpperInvariant(c);
+            }
+        }
+
+        if (length == 0)
+        {
+            return null;
+        }
+
+        var span = new ReadOnlySpan<char>(buffer, 0, length);
+        if (length > 2 && IsLabel(span) && char.IsAsciiDigit(span[2]))
+        {
+            span = span[2..];
+        }
+
+        return new string(span);
+    }
+
+    /// <summary>
+    /// Normalises a printed publication, registration or patent number and separates a trailing kind code
+    /// (<c>EP1234567B1</c> gives <c>EP1234567</c> and <c>B1</c>). Null for input <see cref="Normalise"/> returns null for.
+    /// </summary>
+    public static IpNumberParts? Split(string? printed)
+    {
+        var normalised = Normalise(printed);
+        if (normalised is null)
+        {
+            return null;
+        }
+
+        // The number must end in a digit before the kind code, so a bare letter suffix is never taken for one and a
+        // number of only letters and a trailing digit (DM1) is never split. A bare trailing X is the check character of a
+        // Chinese number (ZL202580001234.X), not a kind code, so it stays in the number.
+        var end = normalised.Length;
+        var kindStart = end;
+        if (char.IsAsciiDigit(normalised[end - 1]) && end >= 2 && char.IsAsciiLetter(normalised[end - 2]))
+        {
+            kindStart = end - 2;
+        }
+        else if (char.IsAsciiLetter(normalised[end - 1]) && normalised[end - 1] != 'X')
+        {
+            kindStart = end - 1;
+        }
+
+        if (kindStart == end || kindStart == 0 || !char.IsAsciiDigit(normalised[kindStart - 1]))
+        {
+            return new IpNumberParts(normalised, null);
+        }
+
+        return new IpNumberParts(normalised[..kindStart], normalised[kindStart..]);
+    }
+
+    private static bool IsLabel(ReadOnlySpan<char> span) =>
+        span[0] == 'U' && span[1] == 'S';
+}

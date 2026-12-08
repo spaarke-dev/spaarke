@@ -13,7 +13,7 @@
 | 001 | Phase 0 Dataverse spike: hierarchy, keys, family stamp, sections (FR-01) | 0 | ✅ [done] | none | W1 |
 | 002 | Worked-example fixtures for patents, trademarks and designs | 0 | ✅ [done] | none | W1 |
 | 003 | Draft IP fact contract v1 for the rules engine (FR-23) | 0 | ✅ [done] | none | W1 |
-| 010 | Schema: filing type, stage and closed-reason reference tables | 1 | 🔲 [open] | 001 | W2 |
+| 010 | Schema: filing type, stage and closed-reason reference tables | 1 | ✅ [done] | 001 | W2 |
 | 011 | Extend sprk_CountryRegion_Ref as offices and seed office rows (FR-03) | 1 | ✅ [done] | 001 | W2 |
 | 012 | Schema: sprk_ipfamily and sprk_ipright with keys and hierarchy (FR-02, FR-10) | 1 | 🔲 [open] | 010, 011 | W3 |
 | 013 | Schema: sprk_iprightlink and sprk_iplinktype_ref (FR-05, FR-11) | 1 | 🔲 [open] | 012 | W4 |
@@ -21,7 +21,7 @@
 | 015 | Schema: typed regarding lookups for family and right (FR-17) | 1 | 🔲 [open] | 012 | W4 |
 | 016 | Seed the 47 filing types as reference data (FR-04, NFR-08) | 1 | 🔲 [open] | 010, 011 | W3 |
 | 017 | Seed link types, stages and closed reasons (FR-05, FR-06, NFR-08) | 1 | 🔲 [open] | 010, 013 | W5 |
-| 020 | One shared office-number normaliser with unit tests (FR-10) | 1 | 🔲 [open] | 001 | W2 |
+| 020 | One shared office-number normaliser with unit tests (FR-10) | 1 | ✅ [done] | 001 | W2 |
 | 021 | IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10) | 1 | 🔲 [open] | 012, 020 | W4 |
 | 022 | Classification validation on create and update (FR-08) | 1 | 🔲 [open] | 021, 016, 002 | W5 |
 | 023 | Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14) | 1 | 🔲 [open] | 021, 017 | W6 |

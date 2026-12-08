@@ -31,7 +31,7 @@
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (stamp renewals)</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
-      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpRenewalWriterTests.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpRenewalWriterTests.cs</file>
       <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpRenewalEngineEndpointTests.cs</file>
       <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.2, §9.3, §11 Unchanged line, §14 D-IP-04)</file>
     </relevant-files>
@@ -49,6 +49,7 @@
     <constraint source="ADR-028">Scope: caller auth. The engine caller's identity and token flow follow ADR-028; no new secret.</constraint>
     <constraint source="ADR-019">Scope: refusals. Codes from IpErrorCodes; do not edit IpErrorCodes.cs.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
   </constraints>
 
   <knowledge>

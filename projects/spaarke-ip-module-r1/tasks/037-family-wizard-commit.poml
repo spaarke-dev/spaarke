@@ -26,7 +26,7 @@
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpFamilyWizardEndpoints.cs (commit handler body only; route already mapped)</file>
-      <file role="output">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardCommitTests.cs</file>
+      <file role="output">tests/unit/domain/Ip/IpFamilyWizardCommitTests.cs</file>
       <file role="output">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardCommitIntegrationTests.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionCommitService.cs (~:339)</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (~:576)</file>
@@ -43,6 +43,7 @@
     <constraint source="ADR-015">Scope: Decision Record and logs. Identifiers, counts and outcome codes; no titles.</constraint>
     <constraint source="ADR-038">Scope: tests. Unit tests and one integration test with retry; one timing run on dev recorded in notes.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
   </constraints>
 
   <knowledge>
@@ -79,7 +80,7 @@
 
   <outputs>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs</output>
-    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpFamilyWizardCommitTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpFamilyWizardCommitTests.cs</output>
     <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/IpFamilyWizardCommitIntegrationTests.cs</output>
   </outputs>
 

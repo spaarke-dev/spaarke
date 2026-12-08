@@ -4,7 +4,7 @@
     <title>One shared office-number normaliser with unit tests (FR-10)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>001 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds a .cs file to Sprk.Bff.Api with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -25,7 +25,7 @@
     <background>spec.md FR-10 (normalisation is one shared function with unit tests over US, PCT, EP, Madrid and Hague formats), FR-18 (US 17/123,456 normalises to 17123456); design.md §5.3. notes/reuse-scan.md row 13: the sprk_externalidentifier normalisation rule (docs/data-model/sprk_externalidentifier.md; DataverseCreateRecordHandler.cs ~:148) is the pattern to follow. Examples to cover: US 17/123,456; PCT/US2023/012345; WO 2023/123456; EP 23 123 456.7; EP1234567B1 (kind code); Madrid IR 1 234 567; Hague DM/123 456.</background>
     <relevant-files>
       <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs</file>
-      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpNumberNormalizerTests.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpNumberNormalizerTests.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseCreateRecordHandler.cs (~:148 external identifier normalisation)</file>
       <file role="canonical-reference">docs/data-model/sprk_externalidentifier.md</file>
     </relevant-files>
@@ -36,7 +36,7 @@
 
   <constraints>
     <constraint source="ADR-010">Scope: this file. A static pure function; no DI registration, no interface.</constraint>
-    <constraint source="ADR-038">Scope: tests in this task. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Ip/; no mocks needed.</constraint>
+    <constraint source="ADR-038">Scope: tests in this task. Unit tests under tests/unit/domain/Ip/; no mocks needed.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. State a Placement Justification in the PR (.claude/constraints/bff-extensions.md); measure the publish-size delta against a fresh master build (≥ +5 MB needs justification; total ≤ 60 MB) and record it in task notes; no new package; run /conflict-check before the PR.</constraint>
   </constraints>
 
@@ -76,7 +76,7 @@
 
   <outputs>
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs</output>
-    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpNumberNormalizerTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpNumberNormalizerTests.cs</output>
   </outputs>
 
   <acceptance-criteria>
@@ -86,6 +86,8 @@
     <criterion testable="true">Test scope: the stated examples and edge cases above; anything beyond needs a one-line justification in task notes.</criterion>
     <criterion testable="true">BFF builds with 0 errors; unit tests pass; publish-size delta recorded.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-08. See notes/task-020-notes.md. rework: fix-round-1 task 020</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

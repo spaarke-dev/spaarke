@@ -39,7 +39,7 @@
       <file role="modify">src/server/api/Sprk.Bff.Api/Program.cs (AddIpModule)</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/EndpointMappingExtensions.cs (MapIpEndpoints)</file>
       <file role="modify">tests/fixtures/ip-module/negative-cases.json (replace errorCode placeholders)</file>
-      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpWritePathFoundationTests.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpWritePathFoundationTests.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (~:190 sprk_matter entry; ~:1213 PreWriteRule; InvoiceFamilyRule)</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Events/EventsCapability.cs (refusal and reason-code shape)</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs (feature module shape)</file>
@@ -57,8 +57,9 @@
     <constraint source="ADR-010">Scope: IpModule.cs. Registers only what the IP feature needs; the rule classes and the normaliser stay static.</constraint>
     <constraint source="ADR-015">Scope: logging in every file this task adds. Identifiers, sizes, timings and outcome codes only; never titles, claims or abstracts.</constraint>
     <constraint source="ADR-044">Scope: GUIDs at every boundary in this task. Bare and lowercase.</constraint>
-    <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Ip/; no Mock of HttpMessageHandler.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/domain/Ip/; no Mock of HttpMessageHandler.</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR (.claude/constraints/bff-extensions.md); publish-size delta against a fresh master build recorded in task notes (≥ +5 MB needs justification; total ≤ 60 MB); no new package or HIGH CVE; /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
   </constraints>
 
   <knowledge>
@@ -114,7 +115,7 @@
     <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/ (IpErrorCodes, IpFamilyInvariant, four rule seams, allocator seam)</output>
     <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</output>
     <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</output>
-    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ip/IpWritePathFoundationTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpWritePathFoundationTests.cs</output>
   </outputs>
 
   <acceptance-criteria>
@@ -128,6 +129,7 @@
     <criterion testable="true">The four rule seams and the allocator seam are referenced by RecordTableRules.Ip.cs and admit every row.</criterion>
     <criterion testable="true">Test scope: the stated contract and the negative cases above; anything beyond needs a one-line justification in task notes.</criterion>
     <criterion testable="true">BFF builds with 0 errors; BFF unit tests and ArchTests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Office-aware comparison (task 020 notes, 2026-12-08): IpNumberNormalizer does not know the office, so EP23123456.7 and 23123456.7 normalise differently. Matching compares the form the office prints (as the fixtures store it), or this task adds an office-aware overload to the one shared normaliser (never a second normaliser), with tests for both printed forms.</criterion>
   </acceptance-criteria>
 
   <notes>Shared registration files: IpModule.cs and Api/Ip/IpEndpoints.cs are later edited by tasks 027, 028, 036, 051, 061, 062, 063 and 064, which are scheduled in different waves.</notes>
