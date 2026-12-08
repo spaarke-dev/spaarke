@@ -4,7 +4,7 @@
     <title>One writer for records-index documents</title>
     <phase>1 Defects</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Task tags include bff-api; modifies .cs code in two services</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -8,10 +8,10 @@
 | ID | Title | Phase | Status | Dependencies | Parallel |
 |-----|-------|-------|--------|--------------|----------|
 | 001 | Rebase PR #3213 and merge it with PR #3665 | 0b Docs pair | 🔲 [open] | gate: owner approves #3665 | — (main session) |
-| 010 | Console playbook picker runs via chat dispatch | 1 Defects | 🔲 [open] | none | Group A |
-| 011 | Send to Index indexes without re-profiling | 1 Defects | 🔲 [open] | none | Group A |
-| 012 | One writer for records-index documents | 1 Defects | 🔲 [open] | none | Group A |
-| 013 | Cancel a run as the caller from any instance | 1 Defects | 🔲 [open] | none | Group A |
+| 010 | Console playbook picker runs via chat dispatch | 1 Defects | ✅ [done] | none | Group A |
+| 011 | Send to Index indexes without re-profiling | 1 Defects | ✅ [done] | none | Group A |
+| 012 | One writer for records-index documents | 1 Defects | ✅ [done] | none | Group A |
+| 013 | Cancel a run as the caller from any instance | 1 Defects | 🔄 [wip] | none | Group A |
 | 015 | Deployment, wiring and architecture docs match the code | 1 Defects | 🔲 [open] | 001 | — |
 | 016 | Deploy Phase 1 to dev and verify | 1 Defects | 🔲 [open] | 010, 011, 012, 013 | — (deploy, uac-r2) |
 | 020 | Ratchet: no new node-engine caller | 2 Ratchets | 🔲 [open] | none | Group A |

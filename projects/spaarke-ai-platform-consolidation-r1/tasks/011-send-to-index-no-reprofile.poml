@@ -4,7 +4,7 @@
     <title>Send to Index indexes without re-profiling</title>
     <phase>1 Defects</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Task tags include bff-api and api; modifies .ts/.tsx code</rigor-reason>
     <model-tier>sonnet</model-tier>

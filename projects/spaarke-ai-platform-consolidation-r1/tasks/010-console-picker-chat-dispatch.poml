@@ -4,7 +4,7 @@
     <title>Console playbook picker runs via chat dispatch</title>
     <phase>1 Defects</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx code and adds a test file</rigor-reason>
     <model-tier>sonnet</model-tier>
