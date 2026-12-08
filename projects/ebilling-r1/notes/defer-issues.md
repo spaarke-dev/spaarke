@@ -3228,3 +3228,32 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 **Estimated effort**: 2–4 hours, including a visual check. **Blockers**: PR #3915 must merge first (it adds the bridge). **Related**: ADR-012, ADR-021, PR #3915.
 
 ---
+
+### ISS-067 — Invoice create builder is invisible to the owner census (computed table name)
+
+| Field | Value |
+|---|---|
+| **Status** | Open (blocked on the spaarke-data-onboarding-r1 master PR) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | spaarke-data-onboarding-r1 task 014 (commit dbca49b552): its census scanner fix found this create and listed the file in the new `ComputedTableBaseline` ratchet; agreed with that session 2026-12-08 that the entry lands with their PR and we remove it after |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3934 |
+
+**Description**: `InvoiceLifecycleService.BuildInvoiceCreateRequest` builds its `sprk_invoice` create as `new Entity(invoice.LogicalName, invoice.Id)`. Before task 014, the owner-assignment census read that member access as an unrelated const and never saw the create. Failure mode: the census can neither see nor check this create path. Its owner comes only from the caller: InvoiceSubmissionPersister applies the resolver's owner to the invoice before the build. A second caller could create an owner-less invoice with no guard failing. There is no gap today, because the persister is the only caller and refuses an unresolved owner before the transaction. Naming the table alone would not clear the census. sprk_invoice is a child table, so the file must then be named, and it cannot be an UnscannedWriter because it never calls the resolver. So it becomes an OwnerSeam.
+
+**Entry-points**:
+- `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceLifecycleService.cs`, `BuildInvoiceCreateRequest`
+- `src/server/api/Sprk.Bff.Api/Services/Finance/Submission/InvoiceSubmissionPersister.cs`: `owner.ApplyTo(invoice)` in the invoice builder, then `_lifecycle.BuildInvoiceCreateRequest(invoice, initial)`
+- `tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs`: `ComputedTableBaseline`, `OwnerSeams`, `Refusal`, as they land with the data-onboarding PR
+- Test callers that build without an owner, such as `tests/integration/data-mutation/Ebilling/ApExportWorld.cs`
+
+**Suggested fix**: one PR after the data-onboarding PR merges:
+1. Name the table as `InvoiceReviewService.InvoiceEntity`.
+2. Refuse a row without `ownerid` (`throw new InvalidOperationException(... refusing to create ...)`), with a seeded proof.
+3. Add `OwnerSeam("InvoiceLifecycleService.cs", "BuildInvoiceCreateRequest", Refusal)`.
+4. Fix the test callers.
+5. Delete the baseline entry.
+
+**Estimated effort**: 2–3 hours. **Blockers**: the spaarke-data-onboarding-r1 master PR (it adds the census rule and the baseline). **Related**: ADR-002, ebilling-r1 tasks 014 and 049 part C.
+
+---
