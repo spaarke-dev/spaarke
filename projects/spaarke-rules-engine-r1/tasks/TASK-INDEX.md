@@ -38,7 +38,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 016 | Volume measurements M2, M3, M6, M8 | 0 | 🔲 [open] | 015 | gated | false | sonnet / high | STANDARD | dataverse, testing | FR-40, NFR-03 | owner perf environment (A7); onboarding 003/004 results |
 | 017 | Volume measurements M1, M4, M5, M7 and D-DK-19 decision | 0 | 🔲 [open] | 016, 107, 109, 203 | gated | false | opus / high | STANDARD | backend, testing | FR-24, FR-25, FR-40 | onboarding 014; separate host needs owner approval (U-03) |
 | 018 | M9 interactive latency and write identity (U-04) | 0 | 🔲 [open] | 017, 406, 408, 707 | W15 | false | sonnet / high | STANDARD | bff-api, testing | FR-16, FR-40, NFR-02 | owner perf env + DEV deployed |
-| 100 | `Spaarke.Rules` and test project scaffold with purity guard | 0 | 🔲 [open] | none | W01b | true | sonnet / high | FULL | backend, unit-test | NFR-01 (FR-01–09 host) | startable |
+| 100 | `Spaarke.Rules` and test project scaffold with purity guard | 0 | ✅ [done] | none | W01b | true | sonnet / high | FULL | backend, unit-test | NFR-01 (FR-01–09 host) | startable |
 | 101 | Rule-body model, canonical JSON and content hash | 1 | 🔲 [open] | 001, 100 | W02a | true | sonnet / xhigh | FULL | backend, unit-test | FR-01 | startable after deps |
 | 102 | Action/Task type catalog, signal-map entry and parameter models | 1 | 🔲 [open] | 001, 100 | W02a | true | sonnet / high | FULL | backend, unit-test | FR-06, FR-07, FR-29 | startable after deps |
 | 103 | Date library: periods, anchors, operators, computed/rolled pair | 0 | 🔲 [open] | 002, 100 | W02a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after deps |

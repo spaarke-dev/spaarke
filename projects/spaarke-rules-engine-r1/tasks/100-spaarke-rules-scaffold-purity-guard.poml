@@ -4,7 +4,7 @@
     <title>`Spaarke.Rules` and test project scaffold with purity guard</title>
     <phase>0 Spikes and sizing (core scaffold)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New project and ArchTest (modifies code and solution files; touches tests; more than 3 steps).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -106,7 +106,7 @@
     <criterion testable="true">Negative: no package other than NodaTime was added.</criterion>
   </acceptance-criteria>
 
-  <notes>ADR-038 Path A request for tests/unit/Spaarke.Rules.Tests is recorded, not blocking.</notes>
+  <notes>Done 2026-12-08. Details, deviations (inline NodaTime pin, no Directory.Packages.props), the purity guard's known limits and the ADR-038 Path A request (spec U-17, recorded, not blocking) are in notes/task-100-scaffold.md. rework: none task 100</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
