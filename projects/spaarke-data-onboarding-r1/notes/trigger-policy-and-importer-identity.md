@@ -184,3 +184,19 @@ What this needs:
 - **Turning the flag off later:** the record is baselined at that moment, so its old conditions do not all raise at once.
 - **Who may set it:** audited, and editable only by an admin role. To agree with uac-r2; the role or field-security change is the owner's.
 - **Build:** `Services/Signals/**`, in the same PR as the baseline mode. We build it; ontology-r1 reviews.
+
+### uac-r2 on the Don't Monitor lock and the rollback role (2026-12-08; recommendations, owner to confirm)
+
+Full text: `coordination-log.md`, same date. In short:
+
+- **Don't Monitor is a server-only column.** It is field-secured and refused by the generic writers. Set and clear go through one BFF route that:
+  - checks Write on the record as the user;
+  - requires membership of a "Monitoring administrators" team;
+  - records the person and a reason, and writes a Decision Record about the record.
+- The migration writer stamps the flag only on rows its own batch creates, never on an update. The import makes one Decision Record per batch.
+- **Rollback is a server-side operation on the batch, not a person's Delete role.**
+  - It deletes, under a code check, only rows stamped with the batch, children first.
+  - It skips and reports rows modified since import, and rows that have become secure.
+  - Four-eyes applies, and the person who ran it is recorded in `sprk_rolledbackby`.
+- The Delete privilege goes on a separate "Onboarding Rollback" role held by an app identity and assigned only for a rollback window. `-Verify` reports it if it is left on.
+- This revises our earlier proposal of a role assigned to a person: Dataverse cannot limit Delete to one batch's rows.

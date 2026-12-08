@@ -398,3 +398,45 @@ Recorded in the trigger-policy note §6. Every `TodoGenerationService` rule goes
 - Gap 4: yes.
 
 The answers were typed in the ontology session, so they are to be confirmed here. Recorded in the trigger-policy note.
+
+## 2026-12-08 — uac-r2 ruling on the 036a secure-family assertions
+
+`sprk_importbatch` is treated exactly like `sprk_servicerequest`: a non-secure core record of its own family, outside the Secure family.
+
+- **Resolver:** one named set `NonSecureCoreRoots = { sprk_servicerequest, sprk_importbatch }` replaces the hard-coded string in `IsReparentableChild` and `IsCoreRecord`. The batch stays in `OwnershipParentEntities`. UserOwned is to be confirmed on spaarkedev1 by a read-only metadata GET.
+- **Lineage:** `sprk_decisionrecord.sprk_regardingimportbatch` comes out of `SecureChildLineage`. The batch joins the "not a lineage target" list. A batch-only Decision Record gets no External share; secure-if-any still holds through its other lookups.
+- **Guards:**
+  - `RecordFamilyEdges` gets rows from code (`InSecureFamily = false`).
+  - 146 b2 skips `NonSecureCoreRoots` by code; the batch is not added to the role.
+  - `SecureChildNewCommandAgreementTests` roots derive from `OwnershipParentEntities.Where(IsReparentableChild)`.
+  - 099b F4: send uac-r2 the assertion text.
+  - `CommunicationBatchLinkNotFilingGuardTests` ratchet: the new count is accepted.
+- **Required tests:**
+  - IsReparentableChild is false;
+  - a Decision Record or stage run under a batch is owned by the batch team;
+  - batch plus secure matter goes to the Secure team;
+  - ExternalVisibility is not-Visible for a batch-only Decision Record.
+
+The 036a agent resumed on these terms.
+
+## 2026-12-08 — uac-r2 on "Don't Monitor" (D-241) and the rollback role (recommendations; the owner decides)
+
+**Don't Monitor**
+- The column is server-only, not set through a field-security profile:
+  - it is field-secured;
+  - it is on `InheritedAccessPermission.AccessColumns` (`sdap.access.access_column_server_only`);
+  - set and clear go only through a BFF route. The route checks the caller's Write on the record as the user, checks the duty, records the person and a reason, then writes as the app.
+- The duty is a dedicated "Monitoring administrators" owner team, checked server-side. It is not the batch approver team, and not System Administrator.
+- The migration identity may set it only on the Create target of a row in its own batch, as a writer-owned landing stamp, never on Update. The send guard is extended. Its field-security grant covers that one column. The batch counts the flagged rows.
+- A clear or a manual set needs a reason and a Decision Record about the record, owned through the resolver. An import's sets get one Decision Record per batch. A clear baselines the record.
+- §11 answers are needed for each table that gets the column.
+
+**Rollback**
+- A person's Delete role is NOT recommended: Dataverse cannot limit Delete to "rows this batch created", so Deep Delete reaches every row in the unit.
+- Recommended instead: a server-side rollback operation on the batch.
+  - It runs from the admin route, with four-eyes and `sprk_rolledbackby`.
+  - It deletes, under a code check, only rows stamped with this batch, children first. Rows modified since import are reported and skipped. Signals and stage runs of the batch are deleted too.
+- The Delete privilege goes on a separate rollback role held by an app identity, assigned for a rollback window and removed afterwards. `-Verify` reports it if it is left on. The migration role never holds Delete.
+- Deep in the customer unit never reaches the Secure Record unit, so rows that became secure are reported, not deleted.
+- If the owner wants a person to delete by hand: use a rollback team with temporary audited membership, never a user-level assignment.
+- These recommendations go to the owner for confirmation, together with D-ON-22.
