@@ -614,7 +614,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3879 |
 | **Class** | Known limit, user-visible. The Office save writes an email's new `.eml` and attachment documents under the add-in pane's target record only. The email's other filings (its `sprk_related{type}` records) are not copied to the documents, so their filing differs from the email's (owner rules 2026-11-27, 2026-12-04 Q2, 2026-12-05 option A). |
 | **Need** | Reuse the create-time helper that word-add-in-r1 task 158 adds for the inbound, send and archive paths (one computation shared with the mirror and backfill, one write on the create, owner through `RecordOwnershipResolver`, the shared stamp path). |
-| **Status** | Open. Waits on task 158's merge; word-add-in-r1 sends the helper name and merge SHA. |
+| **Status** | Handed over 2026-12-07: word-add-in-r1 does it as its own follow-up after #3907 (task 158) merges, reusing `EmailDocumentFilingMirror.CreateFiling`; it sends the merge SHA and the follow-up PR. Not this project's to close. |
 
 ## DI-063 — Create wizards' notification email does not offer the wizard's files
 
