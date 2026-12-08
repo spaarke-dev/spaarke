@@ -1,0 +1,185 @@
+using System.Text.Json;
+using FluentAssertions;
+using NodaTime;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Xunit;
+using FactKind = Spaarke.Rules.Evaluation.FactKind;
+
+namespace Sprk.Bff.Api.Tests.Domain.Rules.Facts;
+
+/// <summary>
+/// The mapping of an <c>IpRightFacts</c> document (IP fact contract 1.x) to the engine's facts: null semantics, version gate, snapshot as-of,
+/// link selection and the checks that a document answers the request (spaarke-rules-engine-r1 task 400, FR-03).
+/// </summary>
+public sealed class IpFactMapperTests
+{
+    private static readonly Instant AsOf = Instant.FromUtc(2027, 3, 1, 9, 0);
+    private static readonly Guid RightId = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000101");
+    private static readonly Guid FamilyId = Guid.Parse("fa3c2d3e-0000-4000-8000-000000000201");
+
+    private static JsonElement Doc(string members, string version = "1.3.0") =>
+        JsonDocument.Parse($$"""
+            { "contractVersion": "{{version}}", "asOf": "2020-01-01T00:00:00Z", "referenceRelease": "ip-ref-test.1",
+              "rightId": "{{RightId}}", "family": { "id": "{{FamilyId}}", "clientId": null }, {{members}} }
+            """).RootElement.Clone();
+
+    private static FactSnapshot Map(string members, string version = "1.3.0") =>
+        IpFactMapper.Map(Doc(members, version), AsOf, "action-9", FactSource.Ip);
+
+    [Fact]
+    public void Map_NullFilingDate_IsReportedUnknownAndHeldAsNullNotDefaulted()
+    {
+        var snapshot = Map("""
+            "ipType": "PATENT", "dates": { "filing": null, "grant": "2027-01-02" }
+            """);
+
+        snapshot.Facts.TryGet("asset.dates.filing", out var filing).Should().BeTrue("a null the source reported is held, not left missing");
+        filing.Kind.Should().Be(FactKind.Null);
+        filing.Date.Should().BeNull();
+        snapshot.NullFacts.Should().ContainSingle(f => f.Name == "asset.dates.filing" && f.Meaning == NullFactMeaning.Unknown);
+        snapshot.UnknownFacts.Should().Contain("asset.dates.filing");
+        snapshot.Facts.TryGet("asset.dates.grant", out var grant).Should().BeTrue();
+        grant.Date.Should().Be(new LocalDate(2027, 1, 2));
+    }
+
+    [Fact]
+    public void Map_FactTheDocumentDoesNotHold_StaysMissingNotNull()
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\"");
+
+        snapshot.Facts.TryGet("asset.dates.filing", out _).Should().BeFalse();
+        snapshot.NullFacts.Should().NotContain(f => f.Name == "asset.dates.filing");
+    }
+
+    [Theory]
+    [InlineData("TRADEMARK", "asset.entitySize", NullFactMeaning.NotApplicable)]
+    [InlineData("PATENT", "asset.entitySize", NullFactMeaning.Unknown)]
+    [InlineData("PATENT", "asset.markForm", NullFactMeaning.NotApplicable)]
+    [InlineData("TRADEMARK", "asset.markForm", NullFactMeaning.Unknown)]
+    [InlineData("TRADEMARK", "asset.claimsCount", NullFactMeaning.NotApplicable)]
+    [InlineData("UTILITY_MODEL", "asset.claimsCount", NullFactMeaning.Unknown)]
+    public void Map_NullTypeSpecificFact_IsNotApplicableOnlyOnAnotherIpType(string ipType, string fact, NullFactMeaning expected)
+    {
+        var snapshot = Map($$"""
+            "ipType": "{{ipType}}", "entitySize": null, "markForm": null, "kindOfMark": null, "claimsCount": null
+            """);
+
+        snapshot.NullFacts.Single(f => f.Name == fact).Meaning.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("PENDING", NullFactMeaning.NotApplicable)]
+    [InlineData("CLOSED", NullFactMeaning.Unknown)]
+    public void Map_NullClosedReason_IsNotApplicableUnlessTheRightIsClosed(string lifecycle, NullFactMeaning expected)
+    {
+        var snapshot = Map($$"""
+            "ipType": "PATENT", "status": { "lifecycle": "{{lifecycle}}", "closedReasonCode": null, "closedReasonContinued": null }
+            """);
+
+        snapshot.NullFacts.Single(f => f.Name == "asset.status.closedReasonCode").Meaning.Should().Be(expected);
+        snapshot.NullFacts.Single(f => f.Name == "asset.status.closedReasonContinued").Meaning.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Map_NullWhenTheTypeOrLifecycleIsItselfUnknown_IsUnknown()
+    {
+        var snapshot = Map("\"ipType\": null, \"entitySize\": null");
+
+        snapshot.NullFacts.Single(f => f.Name == "asset.entitySize").Meaning.Should().Be(NullFactMeaning.Unknown);
+    }
+
+    [Theory]
+    [InlineData("1.2.0")]
+    [InlineData("1.3.0")]
+    [InlineData("1.9.4")]
+    public void Map_MinorVersionsOfMajorOne_AreRead(string version)
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\"", version);
+
+        snapshot.ContractVersion.Should().Be(version);
+    }
+
+    [Theory]
+    [InlineData("2.0.0")]
+    [InlineData("0.9.0")]
+    [InlineData("one")]
+    [InlineData("")]
+    public void Map_OtherMajorVersionOrNone_ThrowsRatherThanAdapting(string version)
+    {
+        var act = () => Map("\"ipType\": \"PATENT\"", version);
+
+        act.Should().Throw<FactContractVersionException>().Which.Message.Should().Contain("ip.contract.versionUnsupported");
+    }
+
+    [Fact]
+    public void Map_WithoutAContractVersion_Throws()
+    {
+        var document = JsonDocument.Parse($$"""{ "rightId": "{{RightId}}", "ipType": "PATENT" }""").RootElement;
+
+        var act = () => IpFactMapper.Map(document, AsOf, null, FactSource.Ip);
+
+        act.Should().Throw<FactContractVersionException>();
+    }
+
+    [Fact]
+    public void Map_SnapshotInstantIsTheRequestAsOfNotTheDocumentAsOf()
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\"");
+
+        snapshot.AsOf.Should().Be(AsOf);
+        snapshot.ActionId.Should().Be("action-9");
+        snapshot.ReferenceRelease.Should().Be("ip-ref-test.1");
+        snapshot.FamilyId.Should().Be(FamilyId);
+    }
+
+    [Fact]
+    public void Map_MetadataAndUnderscoreKeysAreNotFacts()
+    {
+        var snapshot = Map("\"ipType\": \"PATENT\", \"_fixture\": { \"id\": \"x\", \"covers\": [\"patent\"] }");
+
+        snapshot.Facts.Names.Should().NotContain(name => name.Contains("_fixture") || name.Contains("contractVersion") || name.Contains("rightId") || name.Contains("referenceRelease"));
+        snapshot.Facts.Names.Should().Contain("asset.ipType").And.Contain("asset.family.id");
+    }
+
+    [Fact]
+    public void Map_Links_PassesOnlyClaimedOutgoingLinksForLinkDateAnchors()
+    {
+        var snapshot = Map("""
+            "ipType": "PATENT",
+            "links": [
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-05-30", "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2025-01-01", "claimed": false },
+              { "direction": "OUTGOING", "linkTypeCode": "PRIORITY", "date": "2024-12-01" },
+              { "direction": "INCOMING", "linkTypeCode": "US_PROVISIONAL_BENEFIT", "date": "2026-11-01", "claimed": true },
+              { "direction": "OUTGOING", "linkTypeCode": "TERMINAL_DISCLAIMER", "date": null, "claimed": true }
+            ]
+            """);
+
+        snapshot.Facts.Links.Should().HaveCount(2);
+        snapshot.Facts.Links[0].LinkTypeCode.Should().Be("PRIORITY");
+        snapshot.Facts.Links[0].Date.Should().Be(new LocalDate(2025, 5, 30));
+        snapshot.Facts.Links[1].LinkTypeCode.Should().Be("TERMINAL_DISCLAIMER");
+        snapshot.Facts.Links[1].Date.Should().BeNull();
+    }
+
+    [Fact]
+    public void Resolve_DocumentOfAnotherRight_IsNotFound()
+    {
+        var request = new FactRequest { RightId = Guid.NewGuid(), AsOf = AsOf, Caller = FactCaller.ForBackgroundRun() };
+
+        IpFactMapper.Resolve(Doc("\"ipType\": \"PATENT\""), request, FactSource.Ip).Should().BeSameAs(FactResolution.NotFound);
+    }
+
+    [Fact]
+    public void Resolve_NamedFamilyThatIsNotTheRightsFamily_IsNotFound()
+    {
+        var wrong = new FactRequest { RightId = RightId, AsOf = AsOf, Caller = FactCaller.ForBackgroundRun(), FamilyId = Guid.NewGuid() };
+        var right = new FactRequest { RightId = RightId, AsOf = AsOf, Caller = FactCaller.ForBackgroundRun(), FamilyId = FamilyId };
+        var any = new FactRequest { RightId = RightId, AsOf = AsOf, Caller = FactCaller.ForBackgroundRun() };
+        var document = Doc("\"ipType\": \"PATENT\"");
+
+        IpFactMapper.Resolve(document, wrong, FactSource.Ip).Should().BeSameAs(FactResolution.NotFound);
+        IpFactMapper.Resolve(document, right, FactSource.Ip).Status.Should().Be(FactResolutionStatus.Resolved);
+        IpFactMapper.Resolve(document, any, FactSource.Ip).Status.Should().Be(FactResolutionStatus.Resolved);
+    }
+}

@@ -4,7 +4,7 @@
     <title>Fact resolver (IP read-model adapter and fixture reader)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 011 and 107; live IP adapter waits for IP 061</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api (new BFF service surface) and the task depends on a cross-project seam (IP facts service) with a security test.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -120,7 +120,9 @@
     <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
   </acceptance-criteria>
 
-  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 400. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 400. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.
+    Completed 2026-12-08: IFactResolver, IpFactResolver, FixtureFactResolver, FactSnapshot, FactResolverSelector (ADR-018 flag, default fixture), IIpFactSource port and the shared mapper in Services/Rules/Facts/; contract 1.2.x and 1.3.x read, other MAJOR throws. 61 tests (domain, seam, auth KEEP paths), 28 fail under three seeded defects. Publish delta +0.54 MB vs fresh master (42.11 to 42.65 MB), clean CVE scan, conflict-check clean. Details, decisions and hand-offs: notes/task-400-fact-resolver.md.
+    rework: none task 400</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

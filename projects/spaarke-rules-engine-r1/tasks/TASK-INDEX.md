@@ -74,7 +74,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 304 | Provisioning seeders include Docketing | 1 | 🔲 [open] | 302 | W04c | true | sonnet / high | FULL | backend, config | FR-15 | startable after 302 |
 | 305 | Engine write invariants on `sprk_event` | 1 | 🔲 [open] | 300 | W03b | true | opus / high | FULL | bff-api, dataverse | FR-14 | D-27/D-63 Path A agreed in 009 |
 | 306 | Reminder override, snooze and delivery-log table | 1 | 🔲 [open] | 016 | gated | true | sonnet / high | STANDARD | dataverse | FR-22 | after M8 (016) |
-| 400 | Fact resolver (IP read-model adapter + fixture reader) | 1 | 🔲 [open] | 011, 107 | W05b | true | sonnet / high | FULL | bff-api | FR-03, FR-18 | live reader waits for IP 061 |
+| 400 | Fact resolver (IP read-model adapter + fixture reader) | 1 | ✅ | 011, 107 | W05b | true | sonnet / high | FULL | bff-api | FR-03, FR-18 | live reader waits for IP 061 |
 | 401 | Evaluation job and run record | 1 | 🔲 [open] | 106, 210, 400 | W08a | true | sonnet / high | FULL | bff-api, job | FR-17 | startable after deps |
 | 402 | Executor core: intent loop, atomic claims, gates, partial state, compensation | 1 | 🔲 [open] | 401 | W09 | true | opus / high | FULL | bff-api, job | FR-17, NFR-06 | startable after 401 |
 | 403 | Event outcomes, task blocks, completion Actions, undo | 1 | 🔲 [open] | 300, 305, 402 | W10a | true | opus / high | FULL | bff-api | FR-05, FR-07, FR-18 | startable after deps |
