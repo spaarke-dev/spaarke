@@ -960,3 +960,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - C Resolved and undecided: the save is refused before any write, naming no record.
   - The D3 path when undecided: create the document with the round-122 provisional Restricted (the one setter; the guard's allow-list may grow only by one named caller), with the value, the marker and `sprk_relatedcommunication` in the same create. The link releases it on the next pass, and an undecided floor keeps it Restricted.
   - A new-capture C is decided from the pick's tops, so it is never refused for this reason.
+- **#3963 edge-column probe: APPROVED at 4e8ca365e5, 2026-12-08.** The merge waits on the owner's OK.
+  - Scope: `Deploy-BffApi.ps1` and `Deploy-Release.ps1`, whose only registry target is dev.
+  - NOT covered:
+    - ACME's control-plane H9 deploy;
+    - the raw `az webapp deploy` in `deploy-bff-api.yml`.
+    data-onboarding raises both with provisioning-r1 as an issue.
+  - **ACME HOLD:** no onboarding BFF build carrying the import-batch edge goes to ACME until (a) SpaarkeMaster with the batch columns is imported there and (b) `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes against ACME. Enforce it when provisioning-r1 coordinates an ACME build.
+- field-mapping AFTER (FYI): 5 wizard pages live at 22:46Z. MAT-000121 created on candidate 68, with PostCreate at 805 ms (was 6,378 ms). The test records stay until the owner decides on cleanup.
