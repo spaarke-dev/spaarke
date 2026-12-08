@@ -816,3 +816,20 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Apply (416) checks each right as the approver at apply time. A lost right is refused and reported. The app writes only after that check (G5).
   - A partition with no approver who holds Write waits; it never falls back to the general team.
   - Their rule-2 redesigns (401, 413/416, 414, 513/419, 412 digests) are consistent with the IP 3c conditions; the code comes to my gate.
+- **data-onboarding 036a structure (2026-12-08):** `sprk_importbatch` is a non-secure core record, like `sprk_servicerequest`.
+  - One `NonSecureCoreRoots` set replaces the hard-coded service-request compares in `IsReparentableChild` / `IsCoreRecord`. The batch stays in `OwnershipParentEntities` (Routed) and must be UserOwned.
+  - Its Decision Record lookup comes OUT of `SecureChildLineage` (the batch is in the not-a-lineage-target list). So a batch-only Decision Record is hidden from flagged users (NoRoot).
+  - Guards get code-derived entries, not baselines:
+    - RecordFamilyEdges rows marked not-secure;
+    - 146 b2 skips `NonSecureCoreRoots`;
+    - the client-list test uses `IsReparentableChild`;
+    - 099b F4 waits on its assertion text.
+- **D-241 "Don't Monitor" (recommendation; the owner decides):**
+  - server-only (field-secured, plus the generic writers' refusal); set and cleared through a BFF route with a per-record Write check as the user, the duty check, the person and a reason, then an app write;
+  - the duty is a dedicated Monitoring administrators team;
+  - import sets it only as a writer-owned landing stamp on Create targets;
+  - a manual set or clear gets a reason and a Decision Record owned through the resolver; the import gets one Decision Record per batch.
+- **Rollback role:** a person with Delete at Deep in the unit is refused as too wide.
+  - Rollback is a server-side batch operation: route check, four-eyes, `sprk_rolledbackby`.
+  - It deletes row by row, only rows of this batch. Rows modified since import are reported.
+  - It runs as an app identity holding a separate rollback role, assigned for the window only. Secure rows are reported, never deleted.
