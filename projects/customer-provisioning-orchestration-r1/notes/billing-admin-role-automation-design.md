@@ -184,3 +184,10 @@ row. Mapping master then settled where things live:
 4. **Build split:** P2-A (H7b creates the unit, team and role), P2-B (H11b), P2-C (the switches on a clean H11b pass
    on a proven-fresh stamp; a re-run stops at a gate). One PR.
 5. **Access-marker field security** is not in L2 today: filed as ISS-079 (#3940), not part of P2.
+6. **uac-r2 condition (2026-12-08), built in P2-C:** until #3940 lands, the switch write first makes a READ-ONLY check
+   that the three access-marker columns (`sprk_accesspermission`, `sprk_isinternalonly`, `sprk_privacystate`) are
+   secured on every table that carries them, using the same check as `Set-AccessMarkerFieldSecurity.ps1 -Verify`. An
+   unsecured column or an unreadable state stops at a named manual gate (run the script `-Apply` then `-Verify`,
+   deployment guide §7.7 step 5, then resume), and no switch is written. Tests: unsecured → gate, no write; secured →
+   written; unreadable → gate. uac-r2's per-environment checklist is §7.7 of the deployment guide (their PR #3939); the
+   H-steps cite it.
