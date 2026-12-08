@@ -2032,7 +2032,7 @@ evidence (ids and counts only, never a name or a person's role holdings).
 | 9 | Live gate | A test user flagged external, with must-fire and must-not-fire checks: design AC-1 to AC-7 and AC-10 (`projects/unified-access-control-r2/notes/task-191i-migration-and-live-gate.md` is the dev record). Then undo the test user's flag, unit, roles and shares, and compare the read-back. | Each hidden kind answers 403 or no row; each visible row reads; the undo read-back matches the before state |
 
 Windows (no plugins, ADR-002): a newly flagged user keeps their old unit's reach until the placement job runs. A marker
-changed outside the BFF is followed by the share job within 2 min plus its run.
+changed outside the BFF is followed by the share job within 2 min plus its run. Open defect #3836: a per-user share to a flagged user made outside the product on a hidden row that does not change waits for the hourly sweep (up to about 60 minutes).
 `SecureRecordIsolationCensusJob` raises one CRITICAL line per placement, depth, team, ownership or role drift every
 15 minutes.
 
