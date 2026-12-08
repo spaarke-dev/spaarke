@@ -216,6 +216,9 @@ public static class IntakeEngineCodes
 
     /// <summary>No completion arrived within the hard timeout (NFR-05): the run is held with this code, "engine timeout".</summary>
     public const string Timeout = "intake.engine_timeout";
+
+    /// <summary>A completion or timeout message names an operation that is not intake's (<see cref="IntakeEngineOperations.IsKnown"/>): refused, poisoned; no run is read.</summary>
+    public const string NotAnIntakeOperation = "intake.engine_not_an_intake_operation";
 }
 
 /// <summary>

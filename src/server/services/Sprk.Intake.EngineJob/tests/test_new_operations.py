@@ -198,6 +198,18 @@ class MarkupTests(unittest.TestCase):
             self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
         run.assert_not_called()
 
+    def test_a_clause_topics_file_larger_than_its_listing_said_is_input_invalid_after_download_and_nothing_runs(self):
+        h = Harness()
+        body, req = run_message(h, "markup")
+        self.stage(h, req)
+        h.container.put(req.paths.clause_topics, b"x" * (engines.MARKUP_MAX_CLAUSE_TOPICS_BYTES + 1))
+        # the listing is advisory: it reports a size under the cap, the bytes received are over it
+        with mock.patch.object(h.staging, "list_blobs", return_value=[(req.paths.clause_topics, 10)]), \
+                mock.patch.object(engines, "_run") as run:
+            self.assertEqual(process(h, body), engines.OUTCOME_INPUT_INVALID)
+        run.assert_not_called()
+        self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
     def test_a_file_that_is_not_a_docx_is_input_invalid(self):
         h = Harness()
         body, req = run_message(h, "markup")
@@ -452,6 +464,34 @@ class ContractErrorTests(unittest.TestCase):
         self.assertEqual([(r, d) for _, r, d in h.receiver.dead_lettered], [("Poisoned", "contract_error")])
         self.assertNotIn("stderr text", h.logs.getvalue())
         self.assertEqual(h.container.names(req.paths.out_prefix), [])
+
+
+class UnexpectedOperationTests(unittest.TestCase):
+    def test_an_operation_no_branch_handles_is_contract_error_and_runs_no_engine(self):
+        import dataclasses
+        import tempfile
+        h = Harness()
+        body, req = run_message(h, "redline")
+        stage_source(h, req)
+        h.container.put(req.paths.plan, dumps(golden_plan()))
+        odd = dataclasses.replace(req, operation="summarise")  # past the envelope check: only a coding error gets here
+        with tempfile.TemporaryDirectory() as workdir, mock.patch.object(engines, "_run") as run, \
+                mock.patch.object(engines, "run_redline") as redline:
+            result = main._run_engines(odd, h.staging, config(), workdir, 10**12)
+        self.assertEqual(result.outcome, engines.OUTCOME_CONTRACT_ERROR)
+        self.assertEqual(result.outputs, {})
+        run.assert_not_called()
+        redline.assert_not_called()
+
+    def test_redline_still_runs_as_a_redline(self):
+        import tempfile
+        h = Harness()
+        body, req = run_message(h, "redline")
+        stage_source(h, req)
+        h.container.put(req.paths.plan, dumps(golden_plan()))
+        with tempfile.TemporaryDirectory() as workdir, mock.patch.object(engines, "run_redline") as redline:
+            main._run_engines(req, h.staging, config(), workdir, 10**12)
+        redline.assert_called_once()
 
 
 if __name__ == "__main__":

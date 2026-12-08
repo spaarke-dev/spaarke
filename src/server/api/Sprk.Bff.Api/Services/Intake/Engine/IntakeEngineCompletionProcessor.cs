@@ -37,6 +37,7 @@ public class IntakeEngineCompletionProcessor : BackgroundService
     private readonly int _maxConcurrentCalls;
     private readonly JobMessageRetry.RetrySender _retrySender;
     private ServiceBusProcessor? _processor;
+    private IReadOnlyDictionary<string, Type>? _routing;
 
     public IntakeEngineCompletionProcessor(
         ServiceBusClient serviceBusClient,
@@ -118,15 +119,15 @@ public class IntakeEngineCompletionProcessor : BackgroundService
     }
 
     /// <summary>
-    /// Builds the operation → handler map once from the registrations (<see cref="IEngineCompletionHandler"/>), so a duplicate claim or a
-    /// claim outside the union throws <see cref="InvalidOperationException"/> at startup, not on the first message. The handlers are scoped,
-    /// so they are resolved in a scope that is disposed here; each message resolves its own.
+    /// The operation → handler-type map, built ONCE from the registered <see cref="EngineCompletionClaim"/> descriptors without constructing
+    /// any handler: a duplicate claim, a claim outside the union, or an unclaimed <c>segment</c> or <c>redline</c> throws
+    /// <see cref="InvalidOperationException"/> (at startup through <see cref="ValidateRouting"/>, not on the first message).
     /// </summary>
-    internal void ValidateRouting()
-    {
-        using var scope = _serviceProvider.CreateScope();
-        EngineCompletionRouting.BuildMap(EngineCompletionRouting.Resolve(scope.ServiceProvider));
-    }
+    private IReadOnlyDictionary<string, Type> Routing =>
+        _routing ??= EngineCompletionRouting.BuildMap(_serviceProvider.GetServices<EngineCompletionClaim>());
+
+    /// <summary>Builds and validates the routing map before a message is received.</summary>
+    internal void ValidateRouting() => _ = Routing;
 
     /// <remarks>
     /// The same rules as <c>CommunicationJobProcessor</c>, through <see cref="JobMessageRetry"/>: the logical delivery count reaches the
@@ -196,8 +197,7 @@ public class IntakeEngineCompletionProcessor : BackgroundService
             }
             else
             {
-                var map = EngineCompletionRouting.BuildMap(EngineCompletionRouting.Resolve(scope.ServiceProvider));
-                if (!map.TryGetValue(completion.Dispatch.Operation, out var handler))
+                if (!Routing.TryGetValue(completion.Dispatch.Operation, out var handlerType))
                 {
                     _logger.LogError(
                         "Engine completion {JobId} names operation {Operation}, which no handler claims; dead-lettered {Reason}",
@@ -206,6 +206,8 @@ public class IntakeEngineCompletionProcessor : BackgroundService
                     return;
                 }
 
+                // ONLY the claiming handler type is resolved (and so constructed): another handler's construction cannot fail this message.
+                var handler = (IEngineCompletionHandler)scope.ServiceProvider.GetRequiredService(handlerType);
                 outcome = await handler.HandleAsync(job, completion, args.CancellationToken);
             }
 

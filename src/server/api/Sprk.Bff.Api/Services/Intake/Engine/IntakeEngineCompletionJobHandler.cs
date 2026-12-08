@@ -51,10 +51,6 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler, IEngineCompl
     public string JobType => IntakeEngineJobTypes.Completed;
 
     /// <inheritdoc />
-    /// <remarks>Intake's two operations; the handler's behaviour is unchanged by the routing map (<see cref="EngineCompletionRouting"/>).</remarks>
-    public IReadOnlyCollection<string> Operations { get; } = [IntakeEngineOperations.Segment, IntakeEngineOperations.Redline];
-
-    /// <inheritdoc />
     /// <remarks>The processor has already parsed the envelope to route it; this reads it again through <see cref="ProcessAsync"/>, which is unchanged.</remarks>
     public Task<JobOutcome> HandleAsync(JobContract job, IntakeEngineCompletion completion, CancellationToken ct) => ProcessAsync(job, ct);
 
@@ -69,6 +65,15 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler, IEngineCompl
 
         var completion = parsed;
         var dispatch = completion.Dispatch;
+
+        // Defence in depth: the routing map sends this handler only segment and redline, but the envelope accepts the whole operation union.
+        // Another kind of run's completion is refused before any run is read (a closed code; the operation is not logged as text from the message).
+        if (!IntakeEngineOperations.IsKnown(dispatch.Operation))
+        {
+            _logger.LogError("Engine completion {JobId}: the operation is not an intake operation ({Code}); it is dropped", job.JobId, IntakeEngineCodes.NotAnIntakeOperation);
+            return JobOutcome.Poisoned(job.JobId, JobType, IntakeEngineCodes.NotAnIntakeOperation, job.Attempt, stopwatch.Elapsed);
+        }
+
         var run = await _store.ReadRunAsync(dispatch.RunId, ct).ConfigureAwait(false);
 
         // The run's own correlation id is the one logged (the message's is untrusted text); the engine echoes the request's.

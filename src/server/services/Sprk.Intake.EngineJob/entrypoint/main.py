@@ -330,10 +330,16 @@ def _run_engines(request, staging, cfg, workdir, deadline):
                 return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
             clause_topics = os.path.join(workdir, "clause-topics.json")
             staging.download_to(topics_blob, clause_topics)
+            # The listing's size is advisory: the bytes actually received are held to the same cap.
+            if os.path.getsize(clause_topics) > engines.MARKUP_MAX_CLAUSE_TOPICS_BYTES:
+                return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
         return engines.run_markup(cfg.engine_settings, source, clause_topics, out_dir, deadline)
-    plan = os.path.join(workdir, "plan.json")
-    staging.download_to(paths.plan, plan)
-    return engines.run_redline(cfg.engine_settings, plan, source, out_dir, deadline)
+    if request.operation == "redline":
+        plan = os.path.join(workdir, "plan.json")
+        staging.download_to(paths.plan, plan)
+        return engines.run_redline(cfg.engine_settings, plan, source, out_dir, deadline)
+    # Nothing else may fall through to the redline: an operation no branch above handles breaks the contract and runs no engine.
+    return engines.EngineResult(engines.OUTCOME_CONTRACT_ERROR)
 
 
 def process_message(message, queue, staging, cfg, clock=None, started=None, run_engines=None):

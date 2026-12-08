@@ -120,10 +120,13 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineDispatcher>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineTimeoutJobHandler>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>();
-        //  - and as an IEngineCompletionHandler (the same scoped instance): the processor routes a completion by operation to the one
-        //    handler that claims it; intake's claims segment and redline (task 014 of specialist-legal-agents-contracts-r2).
-        services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IEngineCompletionHandler>(
-            sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>());
+        //  - and its claim (a static descriptor, nothing constructed): the processor routes a completion by operation to the one handler
+        //    type that claims it, built once at startup; startup fails when segment or redline is unclaimed (task 014 of
+        //    specialist-legal-agents-contracts-r2).
+        Sprk.Bff.Api.Services.Intake.Engine.EngineCompletionClaims.ClaimEngineCompletions<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>(
+            services,
+            Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineOperations.Segment,
+            Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineOperations.Redline);
 
         // The completion consumer is the ONE hosted service this adds, and only on a stamp that deploys the engine: no queue name,
         // no processor (ADR-032 conditional registration; the engine's queues exist only where it is deployed).

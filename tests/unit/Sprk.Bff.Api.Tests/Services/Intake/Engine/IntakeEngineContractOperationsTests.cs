@@ -188,29 +188,31 @@ public sealed class IntakeEngineContractOperationsTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
-    // The routing map (IntakeEngineCompletionProcessor builds it from every IEngineCompletionHandler)
+    // The routing map (IntakeEngineCompletionProcessor builds it once from the registered claim descriptors)
     // ---------------------------------------------------------------------------------------------------------------------------
 
+    private static EngineCompletionClaim[] Claims<THandler>(params string[] operations) =>
+        operations.Select(o => new EngineCompletionClaim(o, typeof(THandler))).ToArray();
+
+    private static EngineCompletionClaim[] IntakeClaims() => Claims<IntakeEngineCompletionJobHandler>("segment", "redline");
+
     [Fact]
-    public void BuildMap_OneHandlerPerOperation_IsAccepted()
+    public void BuildMap_OneHandlerTypePerOperation_IsAccepted()
     {
-        var intake = new StubEngineCompletionHandler("segment", "redline");
-        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid");
+        var map = EngineCompletionRouting.BuildMap(
+            [.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>("review-segment", "markup", "library-grid")]);
 
-        var map = EngineCompletionRouting.BuildMap([intake, contract]);
-
-        map["segment"].Should().BeSameAs(intake);
-        map["redline"].Should().BeSameAs(intake);
-        map["markup"].Should().BeSameAs(contract);
-        map["library-grid"].Should().BeSameAs(contract);
-        map["review-segment"].Should().BeSameAs(contract);
+        map["segment"].Should().Be<IntakeEngineCompletionJobHandler>();
+        map["redline"].Should().Be<IntakeEngineCompletionJobHandler>();
+        map["markup"].Should().Be<StubEngineCompletionHandler>();
+        map["library-grid"].Should().Be<StubEngineCompletionHandler>();
+        map["review-segment"].Should().Be<StubEngineCompletionHandler>();
     }
 
     [Fact]
     public void BuildMap_ADuplicateClaim_Throws()
     {
-        var act = () => EngineCompletionRouting.BuildMap(
-            [new StubEngineCompletionHandler("segment", "redline"), new StubEngineCompletionHandler("markup", "segment")]);
+        var act = () => EngineCompletionRouting.BuildMap([.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>("markup", "segment")]);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*'segment'*claimed by both*");
     }
@@ -218,7 +220,7 @@ public sealed class IntakeEngineContractOperationsTests
     [Fact]
     public void BuildMap_ADuplicateWithinOneHandler_Throws()
     {
-        var act = () => EngineCompletionRouting.BuildMap([new StubEngineCompletionHandler("markup", "markup")]);
+        var act = () => EngineCompletionRouting.BuildMap([.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>("markup", "markup")]);
 
         act.Should().Throw<InvalidOperationException>();
     }
@@ -229,22 +231,45 @@ public sealed class IntakeEngineContractOperationsTests
     [InlineData("")]
     public void BuildMap_AClaimOutsideTheUnion_Throws(string operation)
     {
-        var act = () => EngineCompletionRouting.BuildMap([new StubEngineCompletionHandler("segment", operation)]);
+        var act = () => EngineCompletionRouting.BuildMap([.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>(operation)]);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*not one of the engine job's operations*");
     }
 
     [Fact]
-    public void BuildMap_NoHandlers_IsAnEmptyMap_SoEveryOperationIsUnclaimed()
+    public void BuildMap_AClaimByATypeThatIsNotAHandler_Throws()
     {
-        EngineCompletionRouting.BuildMap([]).Should().BeEmpty();
+        var act = () => EngineCompletionRouting.BuildMap([.. IntakeClaims(), .. Claims<string>("markup")]);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*not an IEngineCompletionHandler*");
+    }
+
+    [Theory]
+    [InlineData("segment")]
+    [InlineData("redline")]
+    public void BuildMap_SegmentOrRedlineUnclaimed_Throws_NoFallback(string unclaimed)
+    {
+        var claims = IntakeClaims().Where(c => c.Operation != unclaimed);
+
+        var act = () => EngineCompletionRouting.BuildMap(claims);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*'{unclaimed}'*not claimed by any handler*");
+    }
+
+    [Fact]
+    public void BuildMap_NoClaims_Throws_AndTheNoHandlerReasonIsClosed()
+    {
+        var act = () => EngineCompletionRouting.BuildMap([]);
+
+        act.Should().Throw<InvalidOperationException>();
         EngineCompletionRouting.NoHandlerReason.Should().Be("engine.no_handler");
     }
 }
 
-/// <summary>A handler double that claims the operations it is given and records what reached it; its outcome is a success.</summary>
+/// <summary>A handler double that records what reached it (its claims are registered by the test); its outcome is a success.</summary>
 internal sealed class StubEngineCompletionHandler(params string[] operations) : IEngineCompletionHandler
 {
+    /// <summary>The operations the test registers a claim for (a test convenience only: a handler declares nothing at run time).</summary>
     public IReadOnlyCollection<string> Operations { get; } = operations;
 
     public List<IntakeEngineCompletion> Handled { get; } = [];

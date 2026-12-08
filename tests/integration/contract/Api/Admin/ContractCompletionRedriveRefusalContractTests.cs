@@ -13,10 +13,12 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Api.Admin;
 
 /// <summary>
-/// Intake's admin DLQ re-drive refuses a dead-lettered contract completion (specialist-legal-agents-contracts-r2 task 014 part A). A contract
-/// operation's completion shares intake's job type and queue, but its run id is a <c>sprk_playbookrun</c>, never a <c>sprk_processingjob</c>: the
-/// re-drive looks the id up in intake's run table, finds no run and refuses it, so intake's tooling can never re-drive (or mark) a contract run.
-/// The contract agents re-drive their own completions through their own tooling. Intake's endpoint and its own tests are untouched.
+/// Intake's admin DLQ listing and re-drive refuse a dead-lettered contract completion (specialist-legal-agents-contracts-r2 task 014 part A). A
+/// contract operation's completion shares intake's job type and queue, but its run id is a <c>sprk_playbookrun</c>, never a
+/// <c>sprk_processingjob</c>: the listing marks a completion whose operation is not one of intake's as not re-drivable, and the re-drive
+/// refuses it (<see cref="IntakeRunsAdminEndpoints.DlqNotRedrivableCode"/>) before any run lookup, so intake's tooling can never re-drive (or
+/// mark) a contract run. An intake segment or redline completion stays re-drivable. The contract agents re-drive their own completions
+/// through their own tooling.
 /// </summary>
 public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixture<IntakeAdminHostFixture>
 {
@@ -33,23 +35,11 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
-    public async Task Redrive_OfADeadLetteredContractCompletion_IsRefusedAsRunNotFound_AndSendsAndMarksNothing(string operation)
+    public async Task Redrive_OfADeadLetteredContractCompletion_IsRefusedAsNotRedrivable_AndSendsAndMarksNothing(string operation)
     {
         var bed = _fixture.Arrange();
         var contractRunId = Guid.NewGuid(); // a sprk_playbookrun id: no sprk_processingjob has it
-        var dispatch = new IntakeEngineDispatchId(contractRunId, operation, 1);
-        var completion = new JobContract
-        {
-            JobType = IntakeEngineJobTypes.Completed,
-            SubjectId = contractRunId.ToString("D"),
-            CorrelationId = IntakeRunTestBed.CorrelationId,
-            IdempotencyKey = $"IntakeEngineCompleted:{contractRunId:D}:{operation}:1",
-            Attempt = 5,
-            MaxAttempts = 5,
-            Payload = JsonDocument.Parse($"{{\"operation\":\"{operation}\",\"runId\":\"{contractRunId:D}\",\"dispatchAttempt\":1,\"outcome\":\"completed\"}}"),
-        };
-        var message = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, completion, "MaxRetriesExceeded");
-        dispatch.IsValid.Should().BeTrue("the completion is a well-formed engine completion");
+        var message = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(contractRunId, operation), "MaxRetriesExceeded");
         using var client = _fixture.CreateAdminClient();
 
         var response = await client.PostAsJsonAsync($"{Base}/dlq/redrive", new { queue = "engine-completions", sequenceNumbers = new[] { message.SequenceNumber } });
@@ -59,9 +49,49 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
         body["redriven"]!.GetValue<int>().Should().Be(0);
         body["refused"]!.GetValue<int>().Should().Be(1);
         body["items"]![0]!["outcome"]!.GetValue<string>().Should().Be("refused");
-        body["items"]![0]!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+        body["items"]![0]!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.DlqNotRedrivableCode);
         _fixture.Bus.Sent.Should().BeEmpty();
         _fixture.Bus.Completed.Should().BeEmpty("the message stays in the dead-letter queue");
         bed.Dataverse.Writes.Should().NotContain(w => w.Fields.ContainsKey(IntakeRunStore.RunRedriveCount));
     }
+
+    [Fact]
+    public async Task Listing_ShowsAContractCompletionAsNotRedrivable_AndAnIntakeSegmentOrRedlineCompletionStaysRedrivable()
+    {
+        _fixture.Arrange();
+        var intakeRunId = Guid.NewGuid();
+        var segment = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(intakeRunId, IntakeEngineOperations.Segment), "MaxRetriesExceeded");
+        var redline = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(intakeRunId, IntakeEngineOperations.Redline), "MaxRetriesExceeded");
+        var contract = ContractEngineOperations.ReviewSegment;
+        var contractMessages = new[] { contract, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid }
+            .Select(o => _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(Guid.NewGuid(), o), "MaxRetriesExceeded"))
+            .ToList();
+        using var client = _fixture.CreateAdminClient();
+
+        var response = await client.GetAsync($"{Base}/dlq");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        var completions = body["queues"]!.AsArray().Single(q => q!["queue"]!.GetValue<string>() == "engine-completions")!["messages"]!.AsArray()
+            .ToDictionary(m => m!["sequenceNumber"]!.GetValue<long>(), m => m!);
+        completions[segment.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeTrue();
+        completions[redline.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeTrue();
+        foreach (var m in contractMessages)
+        {
+            completions[m.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeFalse("a contract completion is listed but never re-driven by intake");
+            completions[m.SequenceNumber]["jobType"]!.GetValue<string>().Should().Be(IntakeEngineJobTypes.Completed, "the rest of the projection is unchanged");
+        }
+    }
+
+    /// <summary>A dead-lettered completion as the engine writes it: the request's idempotency key echoed, the operation in the payload.</summary>
+    private static JobContract Completion(Guid runId, string operation) => new()
+    {
+        JobType = IntakeEngineJobTypes.Completed,
+        SubjectId = runId.ToString("D"),
+        CorrelationId = IntakeRunTestBed.CorrelationId,
+        IdempotencyKey = new IntakeEngineDispatchId(runId, operation, 1).Key,
+        Attempt = 5,
+        MaxAttempts = 5,
+        Payload = JsonDocument.Parse($"{{\"operation\":\"{operation}\",\"runId\":\"{runId:D}\",\"dispatchAttempt\":1,\"outcome\":\"completed\"}}"),
+    };
 }
