@@ -69,6 +69,10 @@ Owner raised:
 - New owner questions: U-13 (historical dockets), U-14 (contentious + domain scope). U-15 waits on the IP owner.
 - Tell the owner: Helios tree has hard-coded credentials at six locations (review lists locations only).
 
+## U-01 resolved (2026-12-08)
+
+- Owner: use the existing seams (Decide lane `DecisionCommitService` + `DecisionActionCatalog` for decision closes; `IActionSeam` + `IEventsCapability` for Auto). Spec Owner Clarifications updated. Next: `/project-pipeline spaarke-rules-engine-r1`.
+
 ## Next action
 
 Owner (2026-12-07): keep ALL Phase 0 spikes (spec unchanged on that), and approved Fable reviews to fully vet both projects. Three Fable agents running (2026-12-07), output in notes/: review-legacy-rules-2026-12.md (legacy rule DB vs schema/triggers/facts/signal map/US pack sizing), review-helios-docketing-2026-12.md (Helios DocketEngine/IDE/annuity/holiday/intake/volume), review-helios-records-for-ip-module-2026-12.md (for the IP module; relay to its session). Legacy DB decoded to JSON in session scratchpad legacy-json/ (skip tblAppToken/tblUserInfo/Sessions). Then: fold findings into design.md + spec.md, answer U-01, run /project-pipeline.

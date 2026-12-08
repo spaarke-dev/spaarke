@@ -256,7 +256,7 @@ BFF: `Services/Rules` (new), evaluation and executor jobs, sweeps, Communication
 | `content/docketing/` + bundle build CI | None | No | Rules cannot be tested or versioned before reaching an environment |
 | Legacy migration tool | None | No | 3,415 owned rules stay unusable; US content would be written from scratch |
 | Rule store adapter + compiled index | `PolicyScopeResolver.cs:82`, Signals readers | Partly: reuses scope resolution; the in-memory index is new | Per-evaluation Dataverse queries make onboarding and preview infeasible at 4,000 rules |
-| Evaluation `IJobHandler` + executor | `IActionSeam.cs:27`, `DecisionCommitService`, `DecisionActionCatalog`, `DecisionRecordWriter.cs:576` (cap. 6) | Yes: composes these seams; the plan-intent loop is new (see Unresolved Question U-01) | Actions never become Tasks |
+| Evaluation `IJobHandler` + executor | `IActionSeam.cs:27`, `DecisionCommitService`, `DecisionActionCatalog`, `DecisionRecordWriter.cs:576` (cap. 6) | Yes: composes these seams (owner decision U-01, 2026-12-08); the plan-intent loop is new | Actions never become Tasks |
 | Sweeps (miss, reminder, reconciliation, recalculation) | `IScheduledJob` (cap. 7) | Yes: new jobs on the existing host | Misses are silent and reminders never fire |
 | Validate-then-bulk-write entry in `Spaarke.Dataverse` | `ExecuteTransaction` at `DataverseServiceClientImpl.cs:3341` (cap. 8) | Yes: extends `Spaarke.Dataverse`; built once with `spaarke-data-onboarding-r1` | Onboarding builds of 220,000 Tasks exceed the 8 h target through single creates |
 | Impact preview + `sprk_rulesimulation` | `AffectedInvoiceCounter.cs:45` (pattern) | Partly: counting pattern reused; diff report is new | Releases and calendar changes alter live deadlines with no preview |
@@ -334,7 +334,7 @@ BFF: `Services/Rules` (new), evaluation and executor jobs, sweeps, Communication
 | Completions as triggers | Can completing a Task trigger the next rule? | Yes, e.g. a completed trademark renewal triggers the next renewal (2026-12-07) | FR-07 completion Actions per Task type outcome (D-DK-27 revised) |
 | AI mapping | Should an AI component map emails / documents to rules, probabilistically with human review? | Yes; it maps to Action types and the engine picks rules; very high threshold, human review (2026-12-07) | FR-33 (D-DK-30) |
 | Design decisions | D-DK-01, 07, 14, 16, 20, 21, 23, 24–30 | All decided as written in design §17 (2026-12-07) | Carried into the FRs above |
-| Reuse: executor seams | Which existing seams should the docketing executor and decision wizard extend? | Pending (Step 5) | See Unresolved Question U-01 |
+| Reuse: executor seams | Which existing seams should the docketing executor and decision wizard extend? | **Use the existing seams** (owner, 2026-12-08) | `decision` closures and pay-or-abandon / national-phase decisions commit through the Decide lane's `DecisionCommitService` + `DecisionActionCatalog` (Decision Record via `DecisionRecordWriter`); Auto, Confirm and Draft intents of the executor go through `IActionSeam` + `IEventsCapability`. No new commit service; the new code is the plan-intent loop, the atomic claim and the gates (FR-17, FR-19, FR-23). |
 
 ## Assumptions
 
@@ -357,7 +357,7 @@ Design defaults carried in (not re-asked):
 
 ## Unresolved Questions
 
-- [ ] **U-01 Reuse: executor seams** — should the docketing executor's claim / commit and the `decision` closures reuse the Decide lane's `DecisionCommitService` + `DecisionActionCatalog` (recommended for `decision` closes), with `IActionSeam` + `IEventsCapability` for Auto intents? - Blocks: executor and decision-wizard task design (Step 5 owner question).
+- [x] **U-01 Reuse: executor seams** — **Resolved 2026-12-08 (owner): use the existing seams.** `DecisionCommitService` + `DecisionActionCatalog` for `decision` closes; `IActionSeam` + `IEventsCapability` for Auto intents. See Owner Clarifications.
 - [ ] **U-02 D-DK-17 extraction engine** — Content Understanding vs JPS structured outputs - Blocks: FR-32 implementation and the Content Understanding resource request (decided by the Phase 0 probe).
 - [ ] **U-03 D-DK-19 build host** — BFF chunked jobs vs Durable Task worker vs Container Apps Job - Blocks: FR-24 / FR-25 host (decided by the Phase 0 volume test; a separate host needs owner approval).
 - [ ] **U-04 Write identity for interactive writes** (design §8.5, M5/M9) - Blocks: the interference design and throttling budget split.
