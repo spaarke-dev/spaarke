@@ -9,13 +9,14 @@
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1`. |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Project Complete in README and `projects/INDEX.md`. |
-| **Open PRs (owner go to merge)** | #3917 docs (task 062; Fixes #2636, #2771). #3922 close-out fixes DI-039/044/052 + test-diet move (Fixes #3039, #3190, #3280; +941 B, no CVE). Then this branch's merge to master (worktree-sync). |
-| **Worktrees left** | `C:\code_files\spaarke\.claude\worktrees\fm-062-docs` (remove after #3917 merges) and `agent-a3a40760893a6745a` (remove after #3922 merges). Use `scripts/worktree/Remove-WorktreeSafe.ps1`. |
+| **Merged** | #3917 (docs), #3923 (project close-out), #3922 (close-out fixes; reopened 2026-12-08 after #3923's "fixes: #3922" body line closed it unmerged). |
+| **Open PR** | #3936 CI: NativeCreate, ThemeSwitch and solution-publish Pester suites in the Pester 5.7.1 job (owner said yes 2026-12-08; merge needs the owner's "merge when green"). Branch `ci/pester-ribbon-script-tests`, worktree `C:\tmp\fmci` (remove with `Remove-WorktreeSafe.ps1` after it merges). SpaarkePackageScope stays out (#2594). |
+| **Worktrees left** | Only `C:\tmp\fmci`. This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
 | **Dev state** | Candidate 66 (5e9f2c610c) LIVE + GATE PASS (uac-r2). |
 
 ## Open owner questions
 
-1. Merge #3917 and #3922 when green, then the project branch?
+1. Merge #3936 when green?
 2. Go for one matter create on dev to re-time (expect PostCreate < ~1.5 s, `MakerGrantSkipped` log)?
 3. Go for the Console `sprk_spaarkeai` deploy (code-page-deploy, Deploy-SpaarkeAi.ps1; carries #3900), then browser check DI-063/064?
 4. DI-013: delete the two `scripts/backfill-multi-container-multi-index/` scripts (contradict FR-40) or keep with a warning?
