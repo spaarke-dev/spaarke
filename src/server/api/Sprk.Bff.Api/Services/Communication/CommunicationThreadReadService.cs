@@ -154,8 +154,6 @@ public sealed class CommunicationThreadReadService
     private const string CreatedByAccessModeColumn = "accessmode";
     private const string CreatedByExpand =
         "$expand=" + CreatedByNavigation + "(" + "$select=" + CreatedByApplicationIdColumn + "," + CreatedByAccessModeColumn + ")";
-    private const int AccessModeSupportUser = 3;
-    private const int AccessModeNonInteractive = 4;
 
     // sprk_communicationattachment columns (pre-existing intersection, task 070).
     private const string AttachmentPkField = "sprk_communicationattachmentid";
@@ -2276,10 +2274,12 @@ public sealed class CommunicationThreadReadService
             return false;
         if (!createdBy.TryGetProperty(CreatedByApplicationIdColumn, out var applicationId) || applicationId.ValueKind != JsonValueKind.Null)
             return false;
+        // The rule itself (no applicationid, accessmode not 3 / 4) is Spaarke.Dataverse's one definition, shared with document search's
+        // "Modified by"; this method only parses the Web API shape into it.
         return createdBy.TryGetProperty(CreatedByAccessModeColumn, out var accessMode)
             && accessMode.ValueKind == JsonValueKind.Number
             && accessMode.TryGetInt32(out var mode)
-            && mode is not (AccessModeSupportUser or AccessModeNonInteractive);
+            && Spaarke.Dataverse.SystemUserPerson.IsPerson(hasApplicationId: false, mode);
     }
 
     private sealed class ParsedMessage

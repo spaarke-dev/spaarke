@@ -894,11 +894,13 @@ public sealed class SemanticSearchService : ISemanticSearchService
             {
                 enriched.Add(result with
                 {
-                    // CreatedBy / ModifiedBy: the detail read does not fill them, so they stay empty (GitHub #3677).
+                    // The person in sprk_createdbyperson; empty when that is empty, never the app user in createdby (GitHub #3677).
                     CreatedBy = doc.CreatedBy,
                     // FR-BFF-01: ModifiedAt from the Dataverse system field `modifiedon`. Dataverse is authoritative; the
                     // earlier AI-Search-sourced ModifiedAt is overwritten here.
                     ModifiedAt = doc.ModifiedOn,
+                    // The modifiedby user when that is a person, else the person in sprk_modifiedbyperson; empty otherwise, never the
+                    // app user (GitHub #3677; the rule is Spaarke.Dataverse's ModifierName).
                     ModifiedBy = doc.ModifiedBy,
                     // FileSize from sprk_filesize — enables the Documents PCF email wizard's 25 MB attachment-cap warning.
                     FileSize = doc.FileSize,
@@ -1170,9 +1172,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
             UpdatedAt = doc.ModifiedOn,
             CreatedBy = doc.CreatedBy,
             // FR-BFF-01: associated-only direct path mirrors the AI-Search + Dataverse
-            // enrichment shape. Dataverse `modifiedon` / `_modifiedby_value` are
-            // authoritative on this code path too.
+            // enrichment shape. Dataverse `modifiedon` is authoritative on this code path too.
             ModifiedAt = doc.ModifiedOn,
+            // As on the enrichment path (GitHub #3677): a person, never the application user.
             ModifiedBy = doc.ModifiedBy,
             FileSize = doc.FileSize,
             Summary = doc.Summary,

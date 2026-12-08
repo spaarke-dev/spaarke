@@ -199,7 +199,9 @@ function ConvertTo-ExtraList {
 }
 
 function Get-DataverseApiContext {
-<# Token via the operator's az CLI identity. Returns @{ Api; Headers }. #>
+<# Token via the operator's az CLI identity. Returns @{ Api; Headers; EnvironmentUrl; Renewable }. Renewable: the steps that can run
+   after a long wait (the publish after pac's import, each publish request) take a fresh token into Headers.Authorization first. A
+   hand-built context (tests) has no Renewable key and is never renewed. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$EnvironmentUrl)
     $base = $EnvironmentUrl.TrimEnd('/')
@@ -208,6 +210,8 @@ function Get-DataverseApiContext {
     return @{
         Api     = "$base/api/data/v9.2"
         Headers = @{ Authorization = "Bearer $token"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; 'Content-Type' = 'application/json' }
+        EnvironmentUrl = $base
+        Renewable = $true
     }
 }
 
@@ -604,7 +608,11 @@ function Invoke-PublishXml {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ParameterXml)
     if ($ParameterXml -notmatch '^<importexportxml>.+</importexportxml>$') { throw 'ParameterXml must be an <importexportxml> document.' }
-    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) | Out-Null
+    # Bounded wait. Invoke-RestMethod's default is no timeout at all, and on 2026-12-05 one PublishXml request (25 entities)
+    # never returned: the client waited 6.5 h on an open connection while the server had moved on. A chunk normally takes
+    # about 2 minutes, so 15 minutes only fires on a dropped or stuck request; the caller then throws with the -PublishOnly
+    # resume command (a publish is idempotent, so the resume repeats this request safely).
+    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) -TimeoutSec 900 | Out-Null
 }
 
 function Test-PublishedReadBack {
@@ -757,6 +765,10 @@ function Publish-SolutionComponents {
     foreach ($c in $chunks) {
         $n++
         try {
+            # A fresh token per request: one token taken at the start does not outlast a long import plus a many-request publish
+            # (2026-12-06: a 107-table ribbon import took 17 minutes and the first publish request got 401). az hands out a cached
+            # token only while it has more than 5 minutes left, and Dataverse checks the token when the request arrives.
+            if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
             $xml = New-PublishParameterXml -Entities $c.Entities -WebResources $c.WebResources -OptionSets $c.OptionSets -SiteMaps $c.SiteMaps `
                 -Dashboards $c.Dashboards -AppModules $c.AppModules -ApplicationRibbon:([bool]$c.ApplicationRibbon)
             Invoke-PublishXml -Context $Context -ParameterXml $xml
@@ -817,6 +829,19 @@ function Invoke-ScopedSolutionImport {
 
     & $PacExe solution import --environment $EnvironmentUrl --path $ZipPath @ImportArgs
     if ($LASTEXITCODE -ne 0) { throw "pac solution import failed ($LASTEXITCODE)." }
-    return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
-        -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
+    # From here the solution IS imported. Any failure must say so and give the -PublishOnly resume, or a caller reports "nothing
+    # imported" and someone imports again (2026-12-06: a 401 on the first REST call after a 17-minute import reached the caller raw).
+    try {
+        if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
+        return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
+            -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
+    } catch {
+        if ($_.Exception.Message -cmatch '-PublishOnly') { throw }
+        $resume = "pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -PublishOnly" +
+            $(if ($AllowWorkflows) { ' -AllowWorkflows' } else { '' }) +
+            $(if ($ExtraWebResources.Count -gt 0) { " -ExtraWebResources '$($ExtraWebResources -join ',')'" } else { '' }) +
+            $(if ($ExtraEntities.Count -gt 0) { " -ExtraEntities '$($ExtraEntities -join ',')'" } else { '' }) +
+            $(if ($AllowPendingCollateral) { ' -AllowPendingCollateral' } else { '' })
+        throw "$SolutionUniqueName IS imported (pac solution import succeeded) but its publish failed before any publish request: $($_.Exception.Message) Do not import it again; resume the publish WITHOUT re-importing: $resume"
+    }
 }

@@ -73,6 +73,14 @@ public class InternalPlaneDocumentNarrowingAggregateTests
     }
 
     [Fact]
+    public void A_null_batch_is_refused_with_ArgumentNullException()
+    {
+        var aggregate = () => InternalPlaneDocumentNarrowing.FirstDenyElseFirstAllow(null!, expectedCount: 0);
+
+        aggregate.Should().Throw<ArgumentNullException>().WithParameterName("results");
+    }
+
+    [Fact]
     public void No_results_and_none_expected_is_no_answer()
     {
         InternalPlaneDocumentNarrowing.FirstDenyElseFirstAllow([], expectedCount: 0).Should().BeNull();

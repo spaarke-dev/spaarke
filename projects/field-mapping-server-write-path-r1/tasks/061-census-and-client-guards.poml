@@ -4,7 +4,7 @@
     <title>Census guards: server creates via the service, no client createRecord of registry tables, no client field mapping (FR-27)</title>
     <phase>6 W6 Standard, guards, docs, retirement</phase>
     <gate>035+036 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds and modifies tests under tests/** (TEST-MODIFYING override); guards enforce a security invariant.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -99,7 +99,9 @@
     <criterion testable="true">ArchTests and client tests green; any baseline entries have owner notes; no violation baselined silently.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-27, NFR-06. Guards are the enforcement ladder's "ArchTest / source-scan" rung.</notes>
+  <notes>Spec FR-27, NFR-06. Guards are the enforcement ladder's "ArchTest / source-scan" rung.
+    Completed 2026-12-08. Guards merged in #3802 (e3041fde1f; code-review + adversarial review in that PR). Re-run after 036 passed, on master 84a331bb24 merged into the branch (703d08d462): RecordOwnerAssignmentCensusTests 83/83 passed (incl. the FR-27 server guard, its must-fire controls and the registry-parity check); client noClientRegistryCreate + noClientFieldMapping 20/20 passed. No violations, no baseline entries. Enforced by: RecordOwnerAssignmentCensusTests (Task 061 facts) and src/__tests__/architecture/noClientRegistryCreate.test.ts. No production surface; no publish-size effect.
+    rework: fix-round-1 task 061</notes>
 
   <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
 </task>
