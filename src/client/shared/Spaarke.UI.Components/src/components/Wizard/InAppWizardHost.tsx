@@ -12,7 +12,8 @@
  *   sprk_creatematterwizard · sprk_createprojectwizard · sprk_createeventwizard ·
  *   sprk_createtodowizard · sprk_createworkassignmentwizard · sprk_summarizefileswizard
  *
- * ebilling-r1 def071 adds `sprk_createinvoicewizard` (the Console's Create Invoice card).
+ * ebilling-r1 def071 adds `sprk_createinvoicewizard` (the Console's Create Invoice card); spaarke-mda-darkmode-theme-r3
+ * task 060 adds `sprk_createreportcardwizard` (launched from record forms).
  *
  * Task 113 (D-26) adds three more that live in code-page solutions this library cannot import
  * (`DocumentUploadWizard`, `FindSimilarCodePage`, `WorkspaceLayoutWizard`):
@@ -40,6 +41,18 @@
  *
  * Theme: no FluentProvider of its own — the modal inherits the host's (ADR-021, light and dark).
  *
+ * Form-level host (spaarke-mda-darkmode-theme-r3 task 060, FR-20): the FormWizardHost PCF mounts this component in
+ * the model-driven top document and publishes the opener ribbon scripts call (`publishInAppWizardOpener`). Two things
+ * differ there, both owner-scoped from spike A (2026-12-03):
+ *   - Record pre-link: a launch from a record carries `entityType` / `entityId` / `recordName` in its data. Each
+ *     wizard gets the association its code page `main.tsx` builds from them (`launchPrelink` below), so Event Details
+ *     shows the Matter pre-selected and locked. Console launches carry no record, so nothing changes there.
+ *   - Lookup side pane: the Dataverse lookup pane (`Xrm.Utility.lookupObjects`) opens in the SAME document as the
+ *     wizard, under the dialog backdrop. When this host runs in the top window, every lookup it hands a wizard is
+ *     tracked and, while one is pending, the wizard's SprkModal yields (`SidePaneYieldContext`): non-modal, inert,
+ *     layered under the pane; its values stay. In the Console (a code-page iframe) the pane opens in the parent
+ *     page above the iframe, so nothing is tracked and the modal behaves as before.
+ *
  * @see wizardLaunchers.ts — `registerInAppWizardHost`, the routing seam
  * @see CreateAnalysisWizardWidget — the in-app modal-mode reference (WorkspacePane hosts it)
  */
@@ -57,6 +70,12 @@ import { resolveCurrentUserContact, withTodoCreatedBroadcast } from '../CreateTo
 import WorkAssignmentWizardDialog from '../CreateWorkAssignmentWizard/WorkAssignmentWizardDialog';
 import { SummarizeFilesDialog } from '../SummarizeFilesWizard/SummarizeFilesDialog';
 import { CreateInvoiceWizard } from '../CreateInvoiceWizard/CreateInvoiceWizard';
+import { CreateReportCardWizard } from '../CreateReportCardWizard/CreateReportCardWizard';
+import type { AssociationResult } from '../AssociateToStep/types';
+import { SidePaneYieldContext } from '../SprkModal/sidePaneLayering';
+import { isFramedWindow } from '../../utils/focusReturn';
+import { launchAssociationFromParams } from '../../utils/launchAssociation';
+import { parseDataParams } from '../../utils/parseDataParams';
 import {
   DEFAULT_IN_APP_WIZARD_NAMES,
   registerInAppWizardHost,
@@ -138,6 +157,59 @@ async function resolveSpeContainerId(): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
+// Record pre-link (task 060 step 4.2) — the association each code page `main.tsx` builds from its launch data
+// ---------------------------------------------------------------------------
+
+interface ILaunchPrelink {
+  /** Event / Report Card / Invoice (`useWizardPageBootstrap`) and Matter / Project (`launchAssociationFromParams`). */
+  initialAssociation?: AssociationResult;
+  lockAssociation: boolean;
+  /** To Do (`CreateTodoWizard/main.tsx` `initialRegarding`): pre-filled, not locked. */
+  initialRegarding?: AssociationResult;
+}
+
+const NO_PRELINK: ILaunchPrelink = { initialAssociation: undefined, lockAssociation: false };
+
+/**
+ * Parses the launch `data` exactly as the code page does (`parseDataParams` of `?data=<encoded data>`), then applies
+ * that wizard's own `main.tsx` rule. Work Assignment and Summarize Files take no record from their launch.
+ */
+function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
+  const params = parseDataParams(`?data=${encodeURIComponent(data)}`);
+  switch (name) {
+    case 'sprk_createeventwizard':
+    case 'sprk_createreportcardwizard':
+    case 'sprk_createinvoicewizard': {
+      // useWizardPageBootstrap: any launch record (entityType + entityId), id normalised, locked.
+      const { entityType, entityId } = params;
+      if (!entityType || !entityId) return NO_PRELINK;
+      return {
+        initialAssociation: { entityType, recordId: cleanGuid(entityId), recordName: params.recordName ?? '' },
+        lockAssociation: true,
+      };
+    }
+    case 'sprk_creatematterwizard':
+      // CreateMatterWizard/main.tsx: only a project launch record is taken.
+      return launchAssociationFromParams(params, 'sprk_project');
+    case 'sprk_createprojectwizard':
+      // CreateProjectWizard/main.tsx: only a matter launch record is taken.
+      return launchAssociationFromParams(params, 'sprk_matter');
+    case 'sprk_createtodowizard': {
+      // CreateTodoWizard/main.tsx: the launch record pre-fills Regarding; the user may change it.
+      const entityType = (params.entityType ?? '').trim();
+      const entityId = (params.entityId ?? '').replace(/[{}]/g, '').toLowerCase();
+      if (!entityType || !entityId) return NO_PRELINK;
+      return {
+        ...NO_PRELINK,
+        initialRegarding: { entityType, recordId: entityId, recordName: params.recordName ?? '' },
+      };
+    }
+    default:
+      return NO_PRELINK;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Host
 // ---------------------------------------------------------------------------
 
@@ -207,15 +279,50 @@ export const InAppWizardHost: React.FC<IInAppWizardHostProps> = ({
     current?.settle();
   }, []);
 
+  // Side-pane yield (task 060 step 4.1): only in the top window, where the lookup pane opens in this document under
+  // the dialog backdrop. Framed (the Console's code page), the pane opens above the frame: nothing is tracked.
+  const lookupPaneInThisDocument = React.useMemo(() => typeof window !== 'undefined' && !isFramedWindow(window), []);
+  const [pendingLookups, setPendingLookups] = React.useState(0);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const trackLookup = React.useCallback(
+    function <A extends unknown[], R>(fn: ((...args: A) => Promise<R>) | undefined) {
+      if (!fn || !lookupPaneInThisDocument) return fn;
+      return async (...args: A): Promise<R> => {
+        setPendingLookups(n => n + 1);
+        try {
+          return await fn(...args);
+        } finally {
+          if (mountedRef.current) setPendingLookups(n => Math.max(0, n - 1));
+        }
+      };
+    },
+    [lookupPaneInThisDocument]
+  );
+
   // Services, built once per host — the adapters the code pages build (createXrm*), resolved
   // lazily against the cross-frame Xrm at call time.
   const dataService = React.useMemo(() => createXrmDataService(), []);
-  const navigationService = React.useMemo(() => createXrmNavigationService(), []);
+  const navigationService = React.useMemo(() => {
+    const base = createXrmNavigationService();
+    const openLookup = trackLookup(base.openLookup);
+    return openLookup && openLookup !== base.openLookup ? { ...base, openLookup } : base;
+  }, [trackLookup]);
   // The wizards' Send Email step (task 182, D-219): recipient pane, record lookup, upload, templates, AI draft.
-  const emailComposeHandlers = React.useMemo<IEmailComposeHandlers>(
-    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl: bffBaseUrl || undefined }),
-    [authenticatedFetch, bffBaseUrl]
-  );
+  const emailComposeHandlers = React.useMemo<IEmailComposeHandlers>(() => {
+    const handlers = createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl: bffBaseUrl || undefined });
+    if (!lookupPaneInThisDocument) return handlers;
+    return {
+      ...handlers,
+      onLookupRecipients: trackLookup(handlers.onLookupRecipients),
+      onLookupRecord: trackLookup(handlers.onLookupRecord),
+    };
+  }, [authenticatedFetch, bffBaseUrl, lookupPaneInThisDocument, trackLookup]);
   // The To Do code page's data service: child writes through the BFF (UAC-r2 G5), and a successful
   // sprk_todo create broadcasts `sprk_todo:created` so the To Do widget refetches (todo.registration).
   const todoDataService = React.useMemo(
@@ -227,20 +334,22 @@ export const InAppWizardHost: React.FC<IInAppWizardHostProps> = ({
   if (!active) return null;
 
   return (
-    <InAppWizard
-      key={active.key}
-      active={active}
-      onClose={close}
-      authenticatedFetch={authenticatedFetch}
-      bffBaseUrl={bffBaseUrl}
-      tenantId={tenantId}
-      uiScale={uiScale}
-      renderers={renderersRef.current}
-      dataService={dataService}
-      todoDataService={todoDataService}
-      navigationService={navigationService}
-      emailComposeHandlers={emailComposeHandlers}
-    />
+    <SidePaneYieldContext.Provider value={pendingLookups > 0}>
+      <InAppWizard
+        key={active.key}
+        active={active}
+        onClose={close}
+        authenticatedFetch={authenticatedFetch}
+        bffBaseUrl={bffBaseUrl}
+        tenantId={tenantId}
+        uiScale={uiScale}
+        renderers={renderersRef.current}
+        dataService={dataService}
+        todoDataService={todoDataService}
+        navigationService={navigationService}
+        emailComposeHandlers={emailComposeHandlers}
+      />
+    </SidePaneYieldContext.Provider>
   );
 };
 
@@ -283,6 +392,8 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
   const matterValues = React.useMemo(() => mapMatterHandoffSeed(seed), [seed]);
   const projectValues = React.useMemo(() => mapProjectHandoffSeed(seed), [seed]);
   const eventValues = React.useMemo(() => mapEventHandoffSeed(seed), [seed]);
+  // A launch from a record (the form-level host, task 060) pre-links it as the wizard's code page does.
+  const prelink = React.useMemo(() => launchPrelink(active.name, active.data), [active.name, active.data]);
 
   // A successful create writes the committed hand-off result (honest ack), then closes. Cancel
   // closes without writing — `launchSurface` infers cancellation from the absent result.
@@ -326,6 +437,8 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           resolveUserBuDefaults={resolveUserBuDefaults}
           tenantId={tenantId}
           initialFormValues={matterValues}
+          initialAssociation={prelink.initialAssociation}
+          lockAssociation={prelink.lockAssociation}
           initialFileRefs={initialFileRefs}
         />
       );
@@ -339,6 +452,8 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           resolveSpeContainerId={resolveSpeContainerId}
           tenantId={tenantId}
           initialFormValues={projectValues}
+          initialAssociation={prelink.initialAssociation}
+          lockAssociation={prelink.lockAssociation}
           initialFileRefs={initialFileRefs}
         />
       );
@@ -352,6 +467,8 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           resolveSpeContainerId={resolveSpeContainerId}
           tenantId={tenantId}
           initialFormValues={eventValues}
+          initialAssociation={prelink.initialAssociation}
+          lockAssociation={prelink.lockAssociation}
           initialFileRefs={initialFileRefs}
         />
       );
@@ -363,6 +480,7 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           dataService={todoDataService}
           resolveSpeContainerId={resolveSpeContainerId}
           defaultAssignedTo={defaultAssignedTo}
+          initialRegarding={prelink.initialRegarding}
         />
       );
     case 'sprk_createworkassignmentwizard':
@@ -380,9 +498,10 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
         />
       );
     case 'sprk_createinvoicewizard':
-      // ebilling-r1 def071: the Console's "Create Invoice" card. No record context is passed (the host has none to give), so the
+      // ebilling-r1 def071: the Console's "Create Invoice" card. A Console launch carries no record context, so the
       // Record step lets the user choose the record: by Dataverse lookup (the host's navigation service) with the list as the
-      // fallback. The wizard writes no Dataverse record itself, so it has no hand-off result to write and cancels like Summarize Files.
+      // fallback. A launch from a record (the form-level host, task 060) passes and locks it, as the code page does.
+      // The wizard writes no Dataverse record itself, so it has no hand-off result to write and cancels like Summarize Files.
       return (
         <CreateInvoiceWizard
           open
@@ -394,6 +513,26 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           dataService={dataService}
           // Only a frame that can open `Xrm.Utility.lookupObjects` gets the lookup; otherwise the Record step is the list alone.
           navigationService={getXrm('lookupObjects')?.Utility?.lookupObjects ? navigationService : undefined}
+          initialAssociation={prelink.initialAssociation}
+          lockAssociation={prelink.lockAssociation}
+        />
+      );
+    case 'sprk_createreportcardwizard':
+      // spaarke-mda-darkmode-theme-r3 task 060 (FR-20): built as `CreateReportCardWizard/main.tsx` builds it, non-embedded.
+      // Like Invoice it takes no `onComplete` (the code page has none), so a hand-off launch reads back as cancelled.
+      return (
+        <CreateReportCardWizard
+          open
+          embedded={false}
+          uiScale={uiScale}
+          onClose={onClose}
+          dataService={dataService}
+          navigationService={navigationService}
+          emailComposeHandlers={emailComposeHandlers}
+          authenticatedFetch={fetchForFetchTyped}
+          bffBaseUrl={bffBaseUrl}
+          initialAssociation={prelink.initialAssociation}
+          lockAssociation={prelink.lockAssociation}
         />
       );
     case 'sprk_summarizefileswizard':

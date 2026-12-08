@@ -92,8 +92,15 @@ export function resolveXrmNavigation(): any | null {
 // mounted, every launcher below keeps calling `navigateTo` exactly as before.
 // Task 113 adds Summarize Files, Upload Documents, Find Similar and the Workspace
 // layout wizard to the same seam.
-// The ribbon scripts (`sprk_wizard_commands.js`) do not use this module and stay
-// on `navigateTo` (launch rule (b)); the code pages stay deployable for them.
+// The ribbon scripts (`sprk_wizard_commands.js`) and the VisualHost "+" do not
+// import this module: they run in other bundles (form script frames, another
+// PCF), so the module-level registration below is out of their reach. On a
+// model-driven form they reach it through the form-level host's published opener
+// (`publishInAppWizardOpener`, spaarke-mda-darkmode-theme-r3 task 060): the host
+// PCF runs in the top window and publishes the opener there, and the script reads
+// `window.top[IN_APP_WIZARD_OPENER_GLOBAL]`. With no opener, or an opener that
+// reports `not-handled`, they keep calling `navigateTo` (launch rule (b)); the
+// code pages stay deployable for them.
 // ---------------------------------------------------------------------------
 
 /** The web resources whose launches route to a mounted in-app host (task 112 + 113 scope). */
@@ -106,6 +113,9 @@ const IN_APP_WIZARD_NAMES = [
   'sprk_createworkassignmentwizard',
   // ebilling-r1 def071: the Create Invoice wizard (lives in this library) opens in the Console too.
   'sprk_createinvoicewizard',
+  // spaarke-mda-darkmode-theme-r3 task 060 (FR-20): the Create Report Card wizard (lives in this library),
+  // launched from a record form through the form-level host.
+  'sprk_createreportcardwizard',
   // Task 113: Summarize Files lives in this library too ...
   'sprk_summarizefileswizard',
   // ... but these three are code-page solutions (`DocumentUploadWizard`, `FindSimilarCodePage`,
@@ -137,7 +147,7 @@ export interface InAppWizardRequest {
  */
 export type InAppWizardOpener = (request: InAppWizardRequest) => Promise<void | { readonly busy: true }>;
 
-/** What a host with nothing but its built-in wizards can open (the task 112 five + Summarize Files). */
+/** What a host with nothing but its built-in wizards can open (the task 112 five, Invoice, Report Card, Summarize Files). */
 export const DEFAULT_IN_APP_WIZARD_NAMES: readonly InAppWizardName[] = [
   'sprk_creatematterwizard',
   'sprk_createprojectwizard',
@@ -145,6 +155,7 @@ export const DEFAULT_IN_APP_WIZARD_NAMES: readonly InAppWizardName[] = [
   'sprk_createtodowizard',
   'sprk_createworkassignmentwizard',
   'sprk_createinvoicewizard',
+  'sprk_createreportcardwizard',
   'sprk_summarizefileswizard',
 ];
 
@@ -184,6 +195,81 @@ function tryOpenInApp(webresourceName: string, data: string): Promise<void | { r
   if (inAppWizardOpener === null || !isInAppWizardName(webresourceName)) return null;
   if (!inAppSupportedNames.has(webresourceName)) return null;
   return inAppWizardOpener({ webresourceName, data });
+}
+
+// ---------------------------------------------------------------------------
+// Form-level hand-off (spaarke-mda-darkmode-theme-r3 task 060; FR-20; spike A answer 1)
+//
+// A ribbon script or another PCF cannot import the registration above (another
+// bundle, another script instance). The form-level host PCF therefore publishes
+// ONE opener on its own window — the model-driven top window, where the PCF runs —
+// and the script reads it from `window.top`. Spike A (2026-12-03) found that a
+// form-OnLoad registration does not reach the command's script instance; the
+// `window.top` read did, 4 of 4 times. Same-origin, undocumented platform
+// behaviour: the script must fall back to `navigateTo` whenever the opener is
+// absent or reports `not-handled`.
+//
+// The opener carries no token and adds none to the launch data (ADR-028): the
+// hosted wizards call the BFF through the host's `authenticatedFetch`.
+// ---------------------------------------------------------------------------
+
+/** The `window` property the form-level host publishes its opener on (read it from `window.top`). */
+export const IN_APP_WIZARD_OPENER_GLOBAL = '__sprkInAppWizardOpener';
+
+/**
+ * How a published-opener launch ended:
+ * - `closed`: the wizard opened in-app and has closed (the `navigateTo` promise equivalent);
+ * - `busy`: another in-app wizard is open, so this launch opened nothing (do NOT fall back to `navigateTo`);
+ * - `not-handled`: the host cannot open this launch (unknown name, no renderer, host not ready, bad data); the
+ *   caller opens it with `navigateTo` as before.
+ */
+export type InAppWizardOpenStatus = 'closed' | 'busy' | 'not-handled';
+
+/** The opener a form-level host publishes. Version 1: `open` only — no token, no other member. */
+export interface IPublishedInAppWizardOpener {
+  readonly version: 1;
+  /**
+   * Opens `name` in-app with the launch `data` string its code page would receive (`key=value&…`, as the
+   * `navigateTo` `data` would carry it). Resolves when the wizard closes; never rejects.
+   */
+  readonly open: (name: string, data: string) => Promise<InAppWizardOpenStatus>;
+}
+
+/** Routes one hand-off launch through the registered in-app host (`tryOpenInApp`). */
+function openForHandOff(name: string, data: string): Promise<InAppWizardOpenStatus> {
+  if (typeof name !== 'string' || typeof data !== 'string') return Promise.resolve('not-handled');
+  let inApp: ReturnType<typeof tryOpenInApp>;
+  try {
+    inApp = tryOpenInApp(name, data);
+  } catch (err) {
+    // A host that throws on open opened nothing: say so, so the caller falls back instead of losing the launch.
+    console.error(`[wizardLaunchers] in-app open failed for ${name}:`, err);
+    return Promise.resolve('not-handled');
+  }
+  if (inApp === null) return Promise.resolve('not-handled');
+  return inApp.then(
+    opened => (opened && opened.busy ? 'busy' : 'closed'),
+    (err: unknown) => {
+      console.error(`[wizardLaunchers] in-app open failed for ${name}:`, err);
+      return 'closed';
+    }
+  );
+}
+
+/**
+ * Publishes the in-app opener on `target` (the form-level host's own window) for ribbon scripts and VisualHost.
+ * Returns the function that removes it, or `null` when `target` already carries an opener (another host instance
+ * published first): that instance keeps it, and the caller must not mount a second `InAppWizardHost`, whose
+ * registration would replace the first one's (task 060 step 4).
+ */
+export function publishInAppWizardOpener(target: Window = window): (() => void) | null {
+  const holder = target as unknown as Record<string, unknown>;
+  if (holder[IN_APP_WIZARD_OPENER_GLOBAL]) return null;
+  const published: IPublishedInAppWizardOpener = Object.freeze({ version: 1 as const, open: openForHandOff });
+  holder[IN_APP_WIZARD_OPENER_GLOBAL] = published;
+  return () => {
+    if (holder[IN_APP_WIZARD_OPENER_GLOBAL] === published) delete holder[IN_APP_WIZARD_OPENER_GLOBAL];
+  };
 }
 
 // ---------------------------------------------------------------------------
