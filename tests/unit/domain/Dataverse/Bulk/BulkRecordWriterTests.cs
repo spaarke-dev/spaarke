@@ -129,6 +129,159 @@ public class BulkRecordWriterTests
         result.CreatedCount.Should().Be(2);
     }
 
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("account")]
+    public async Task WriteAsync_CreateRowOwnedByANonPrincipal_RejectedOwnerUnboundAndNeverSentOrEvaluated(string ownerTable)
+    {
+        // uac-r2 review round 1 item 4: a real id on a table that cannot own a record (only a team or a user can).
+        var fake = new FakeDataverse();
+        var registry = new FakeRegistry(fake);
+        var notAPrincipal = new Dictionary<string, object?>
+        {
+            ["sprk_name"] = "x",
+            ["ownerid"] = new EntityReference(ownerTable, Guid.Parse("0c000000-0000-0000-0000-000000000001")),
+        };
+        var rows = Rows(1).Append(new BulkWriteRow("SRC-NOTPRINCIPAL", notAPrincipal)).ToList();
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
+
+        result.Rows[1].Status.Should().Be(BulkWriteRowStatus.Rejected);
+        result.Rows[1].Code.Should().Be(BulkWriteCodes.OwnerUnbound);
+        result.Rows[1].Column.Should().Be("ownerid");
+        fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-NOTPRINCIPAL");
+        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-NOTPRINCIPAL");
+        result.CreatedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WriteAsync_RegistryMutatesTheOwnerOnItsTarget_SendStillCarriesTheCapturedOwner()
+    {
+        // uac-r2 review round 1 item 2. Chosen behaviour: the send binds the owner captured at classification, so the stub's
+        // mutation of ITS copy changes nothing. Rejecting instead would need the writer to diff every object it handed out; the
+        // registry has no owner channel (a derived ownerid is refused), so a mutation is not a decision and is simply not read.
+        var fake = new FakeDataverse();
+        var hijack = Guid.Parse("0d000000-0000-0000-0000-0000000000bb");
+        var registry = new FakeRegistry(fake)
+        {
+            OnEvaluate = row =>
+            {
+                if (row.Row.Contains("ownerid") && row.Row["ownerid"] is EntityReference owner)
+                {
+                    owner.Id = hijack;
+                    owner.LogicalName = "systemuser";
+                }
+            },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(3)));
+
+        result.CreatedCount.Should().Be(3);
+        registry.Rows.Should().HaveCount(3).And.OnlyContain(r => ((EntityReference)r.Row["ownerid"]).Id == hijack, "the stub did mutate its copy");
+        var sent = fake.Calls.SelectMany(c => c.Targets).ToList();
+        sent.Should().HaveCount(3);
+        sent.Select(e => (EntityReference)e["ownerid"]).Should().OnlyContain(o => o.Id == OwnerTeam && o.LogicalName == "team",
+            "nothing is sent under the owner the registry wrote onto its copy");
+        sent.Should().OnlyContain(e => registry.Rows.All(r => !ReferenceEquals(r.Row["ownerid"], e["ownerid"])),
+            "every build binds a new reference");
+    }
+
+    [Theory]
+    [InlineData("owningbusinessunit", false)]
+    [InlineData("owningbusinessunit", true)]
+    [InlineData("OwningBusinessUnit", false)]
+    [InlineData("OwningBusinessUnit", true)]
+    [InlineData("owningteam", false)]
+    [InlineData("owningteam", true)]
+    [InlineData("OWNINGTEAM", false)]
+    [InlineData("OWNINGTEAM", true)]
+    [InlineData("owninguser", false)]
+    [InlineData("owninguser", true)]
+    [InlineData("OwningUser", false)]
+    [InlineData("OwningUser", true)]
+    [InlineData("sprk_securitybu", false)]
+    [InlineData("sprk_securitybu", true)]
+    [InlineData("Sprk_SecurityBU", false)]
+    [InlineData("Sprk_SecurityBU", true)]
+    public async Task WriteAsync_CallerNamesAnOwnershipColumn_RowRejectedNeverEvaluatedOrSent(string column, bool update)
+    {
+        // uac-r2 review round 1 item 1: rejected, not silently stripped, on a Create and on an Update.
+        var fake = new FakeDataverse();
+        if (update)
+        {
+            fake.Existing("SRC-BU");
+        }
+
+        var registry = new FakeRegistry(fake);
+        var values = Values("x");
+        values[column] = new EntityReference("businessunit", Guid.Parse("0e000000-0000-0000-0000-000000000001"));
+        var rows = Rows(1).Append(new BulkWriteRow("SRC-BU", values)).ToList();
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
+
+        result.Rows[1].Status.Should().Be(BulkWriteRowStatus.Rejected);
+        result.Rows[1].Code.Should().Be(BulkWriteCodes.OwnershipColumnRefused);
+        result.Rows[1].Column.Should().Be(column);
+        fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-BU");
+        var ownership = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "owningbusinessunit", "owningteam", "owninguser", "sprk_securitybu" };
+        fake.Calls.SelectMany(c => c.Targets).Should().OnlyContain(e => e.Attributes.Keys.All(k => !ownership.Contains(k)));
+        fake.WriteCounts.Should().NotContainKey("SRC-BU");
+        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-BU");
+        result.CreatedCount.Should().Be(1, "the other row is still written");
+    }
+
+    [Fact]
+    public async Task WriteAsync_CallerNamesAnOwnershipColumnWithANullValue_StillRejected()
+    {
+        var fake = new FakeDataverse();
+        var values = Values("x");
+        values["owningbusinessunit"] = null;
+
+        var result = await NewWriter(fake).WriteAsync(Request([new BulkWriteRow("SRC-NULLBU", values)]));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.OwnershipColumnRefused, "naming the column at all is a mapping error");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("owningbusinessunit", false)]
+    [InlineData("owningbusinessunit", true)]
+    [InlineData("OwningBusinessUnit", false)]
+    [InlineData("OwningBusinessUnit", true)]
+    [InlineData("owningteam", false)]
+    [InlineData("owningteam", true)]
+    [InlineData("OwningTeam", false)]
+    [InlineData("OwningTeam", true)]
+    [InlineData("owninguser", false)]
+    [InlineData("owninguser", true)]
+    [InlineData("OWNINGUSER", false)]
+    [InlineData("OWNINGUSER", true)]
+    [InlineData("sprk_securitybu", false)]
+    [InlineData("sprk_securitybu", true)]
+    [InlineData("SPRK_SECURITYBU", false)]
+    [InlineData("SPRK_SECURITYBU", true)]
+    public async Task WriteAsync_RegistryDerivesAnOwnershipColumn_RowRejectedNeverSent(string column, bool update)
+    {
+        var fake = new FakeDataverse();
+        if (update)
+        {
+            fake.Existing("SRC-00000");
+        }
+
+        var registry = new FakeRegistry(fake)
+        {
+            Derive = new Dictionary<string, object?> { [column] = new EntityReference("businessunit", Guid.Parse("0e000000-0000-0000-0000-000000000002")) },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Rejected);
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.OwnershipColumnRefused);
+        result.Rows.Single().Column.Should().Be(column);
+        registry.Rows.Single().Operation.Kind.Should().Be(update ? InvariantOperationKind.Update : InvariantOperationKind.Create);
+        fake.Calls.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task WriteAsync_UpdateOfAnUnownedPayload_IsStillSentWithoutAnOwner()
     {
@@ -1586,6 +1739,9 @@ public class BulkRecordWriterTests
         public HashSet<string> RejectSourceIds { get; } = new(StringComparer.Ordinal);
         public IReadOnlyDictionary<string, object?>? Derive { get; init; }
 
+        /// <summary>Runs on every row the registry is handed, before it decides (a stub that tampers with the target).</summary>
+        public Action<InvariantRow>? OnEvaluate { get; init; }
+
         /// <summary>For each call, how many requests had been sent to Dataverse before it.</summary>
         public List<int> EvaluateCalls { get; } = [];
         public List<InvariantWriteContext> Contexts { get; } = [];
@@ -1600,6 +1756,11 @@ public class BulkRecordWriterTests
             EvaluateCalls.Add(dataverse.Calls.Count);
             Contexts.Add(context);
             Rows.AddRange(rows);
+            foreach (var row in rows)
+            {
+                OnEvaluate?.Invoke(row);
+            }
+
             IReadOnlyList<InvariantRowDecision> decisions = rows
                 .Select(row => RejectSourceIds.Contains((string)row.Row[LandingColumns.SourceId])
                     ? InvariantRowDecision.Reject(RejectCode, "sprk_name", $"Name '{row.Row["sprk_name"]}' is not allowed")

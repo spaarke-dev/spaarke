@@ -70,6 +70,18 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>The owner column the Create seam binds and the Update builder never sets.</summary>
     internal const string OwnerColumn = "ownerid";
 
+    /// <summary>
+    /// The ownership columns a load never writes, compared case-insensitively (contract §2.7, §2.8; uac-r2 review round 1). A row
+    /// whose caller columns, or whose registry-derived values, name one is REJECTED <see cref="BulkWriteCodes.OwnershipColumnRefused"/>,
+    /// never silently dropped: Dataverse derives the owning business unit, team and user from <c>ownerid</c>, and the Secure
+    /// Record business unit (<c>sprk_securitybu</c>) is the Repair pass's alone. <c>ownerid</c> itself is not listed: the Create
+    /// seam binds it and the Update builder never sets it.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> OwnershipColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "owningbusinessunit", "owningteam", "owninguser", "sprk_securitybu",
+    };
+
     /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
     internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;
 
@@ -272,6 +284,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         foreach (var index in lastIndexByKey.Values)
         {
             var row = rows[index];
+            if (OwnershipColumnOf(row.Attributes.Keys) is { } ownershipColumn)
+            {
+                // Named at all (even with a null value) is a mapping error: rejected, never dropped (uac-r2 review round 1).
+                run.Outcomes[index] = new BulkWriteRowResult(
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn);
+                continue;
+            }
+
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (var (name, value) in row.Attributes)
             {
@@ -304,6 +324,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         return chunks;
     }
+
+    /// <summary>Pure: the first (ordinal order) of <paramref name="columns"/> that is an <see cref="OwnershipColumns"/> member, or null.</summary>
+    internal static string? OwnershipColumnOf(IEnumerable<string> columns) =>
+        columns.Where(OwnershipColumns.Contains).Order(StringComparer.Ordinal).FirstOrDefault();
 
     /// <summary>Pure: a chunk id the staging store accepts (<c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</summary>
     internal static string ChunkIdOf(int index) => "c" + index.ToString("D6", CultureInfo.InvariantCulture);
@@ -583,7 +607,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         if (!stored.TryGetValue(row.SourceId, out var matches))
         {
+            // A Create: the owner is captured NOW, as an immutable (table, id) value. Every build binds a new EntityReference
+            // from it, so nothing that holds a built target (the registry included) can re-own the row (uac-r2 review round 1).
             row.Stored = null;
+            row.Owner = CapturedOwner.Of(row.Attributes);
             return true;
         }
 
@@ -618,11 +645,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// THE OWNER SEAM (census <c>OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner)</c>, contract
     /// §2.8): the only place a Create target is built. It refuses a row with no <c>ownerid</c> bind
     /// (<see cref="BulkWriteCodes.OwnerUnbound"/>; null target) and binds the owner it was handed, never stripping or replacing
-    /// it. Task 015's row-5 check proves that owner is the batch owner route's answer.
+    /// it. Task 015's row-5 check proves that owner is the batch owner route's answer. The owner is the one captured at
+    /// classification (<see cref="PreparedRow.Owner"/>), bound as a NEW <see cref="EntityReference"/> on every build: a holder of
+    /// an earlier build (the registry) that mutates its copy changes nothing that is sent. The census pins this method's full
+    /// shape (<c>RefusesAndBindsTheOwner</c>): the bind is the target's last owner assignment before it is returned.
     /// </summary>
     private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal)
     {
-        if (RequireOwner(row.Attributes, out var owner) is { } code)
+        if (RequireOwner(row.Owner, out var owner) is { } code)
         {
             refusal = code;
             return null;
@@ -636,16 +666,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="attributes"/> bind <c>ownerid</c> to a team or user by
-    /// id; then null, with that bind in <paramref name="owner"/>.
+    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team or user with an id; then null,
+    /// with a NEW reference to that owner in <paramref name="owner"/> (never a shared object).
     /// </summary>
-    private static string? RequireOwner(IReadOnlyDictionary<string, object?> attributes, out EntityReference owner)
+    private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)
     {
-        if (attributes.TryGetValue(OwnerColumn, out var value)
-            && value is EntityReference { LogicalName: "team" or "systemuser" } bound
-            && bound.Id != Guid.Empty)
+        if (captured is { Table: "team" or "systemuser" } bound && bound.Id != Guid.Empty)
         {
-            owner = bound;
+            owner = new EntityReference(bound.Table, bound.Id);
             return null;
         }
 
@@ -695,7 +723,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// Reads the chunk by key, classifies every row, builds its target, and runs the registry over them. Returns the chunk's
-    /// <see cref="RegistryClearedChunk"/>: the ONLY place one is created, after the registry call (send guard).
+    /// <see cref="RegistryClearedChunk"/>, which only <see cref="RegistryClearedChunk.AfterRegistryAsync"/> can make, after the
+    /// registry call (its constructor is private: the compiler refuses any other construction; the send guard scan stays).
     /// </summary>
     private async Task<RegistryClearedChunk> EvaluateChunkAsync(RunContext run, ChunkPlan chunk, CancellationToken ct)
     {
@@ -728,31 +757,29 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             }
         }
 
-        if (targets.Count > 0)
-        {
-            var context = new InvariantWriteContext(
-                request.IdentityProfile, request.BatchId, request.ApproverSystemUserId, request.MappingVersion, request.CorrelationId);
-            var decisions = await _registry.EvaluateAsync(request.Table, targets, context, ct).ConfigureAwait(false);
-            if (decisions is null || decisions.Count != targets.Count)
+        var context = new InvariantWriteContext(
+            request.IdentityProfile, request.BatchId, request.ApproverSystemUserId, request.MappingVersion, request.CorrelationId);
+        return await RegistryClearedChunk.AfterRegistryAsync(
+            _registry,
+            request.Table,
+            chunk,
+            targets,
+            context,
+            decisions =>
             {
-                throw new InvalidOperationException(
-                    $"The invariant registry returned {decisions?.Count ?? 0} decisions for {targets.Count} rows of chunk " +
-                    $"{chunk.Id}; nothing was sent.");
-            }
-
-            for (var i = 0; i < evaluated.Count; i++)
-            {
-                ApplyDecision(run, chunk, evaluated[i], decisions[i], i);
-            }
-        }
-
-        return new RegistryClearedChunk(chunk);
+                for (var i = 0; i < evaluated.Count; i++)
+                {
+                    ApplyDecision(run, chunk, evaluated[i], decisions[i], i);
+                }
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// A registry decision onto its row: a rejection is the row's outcome; derived values fill only columns neither the row nor
     /// (on Update) the stored row supplies (contract §2.1, §2.3). A derived value for a supplied column, a writer-owned column or
-    /// <c>ownerid</c> refuses the row instead of overwriting.
+    /// <c>ownerid</c> refuses the row instead of overwriting; one for an <see cref="OwnershipColumns"/> member refuses it
+    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>.
     /// </summary>
     private static void ApplyDecision(RunContext run, ChunkPlan chunk, PreparedRow row, InvariantRowDecision? decision, int position)
     {
@@ -766,6 +793,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: decision.Code, Column: decision.Column, Reason: decision.Reason);
+            return;
+        }
+
+        if (OwnershipColumnOf(decision.DerivedValues.Keys) is { } ownershipColumn)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn,
+                Reason: "The invariant registry proposed a value for an ownership column a load never writes.");
             return;
         }
 
@@ -1201,6 +1236,22 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     {
         /// <summary>Set by the keyed read: the stored row this row updates; null for a Create.</summary>
         public StoredRow? Stored { get; set; }
+
+        /// <summary>Set by the keyed read for a Create: the owner the row carried then, as a value (null: none bound).</summary>
+        public CapturedOwner? Owner { get; set; }
+    }
+
+    /// <summary>
+    /// A Create row's owner, captured at classification as an immutable (table, id) value (uac-r2 review round 1): the seam binds
+    /// a new <see cref="EntityReference"/> from it on every build, so no shared object can carry a different owner to the send.
+    /// </summary>
+    internal readonly record struct CapturedOwner(string Table, Guid Id)
+    {
+        /// <summary>The <c>ownerid</c> reference in <paramref name="attributes"/>, copied; null when it holds none.</summary>
+        public static CapturedOwner? Of(IReadOnlyDictionary<string, object?> attributes) =>
+            attributes.TryGetValue(OwnerColumn, out var value) && value is EntityReference reference
+                ? new CapturedOwner(reference.LogicalName, reference.Id)
+                : null;
     }
 
     /// <summary>The stored row a row updates: its id, the row version the Update is checked against, and the row as read.</summary>
@@ -1216,13 +1267,45 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// Proof that the invariant registry has run on a chunk: created ONLY in <see cref="EvaluateChunkAsync"/>, after the
-    /// registry call, and required by every method that sends (contract §2.8 send guard, enforced by
-    /// <c>tests/Spaarke.ArchTests/BulkRecordWriterSendGuardTests.cs</c>).
+    /// Proof that the invariant registry has run on a chunk, required by every method that sends (contract §2.8 send guard).
+    /// Enforced twice: by the COMPILER (the constructor is private, so only <see cref="AfterRegistryAsync"/>, which runs the
+    /// registry first, can make one; uac-r2 review round 1) and by <c>tests/Spaarke.ArchTests/BulkRecordWriterSendGuardTests.cs</c>.
     /// </summary>
-    private sealed class RegistryClearedChunk(ChunkPlan chunk)
+    private sealed class RegistryClearedChunk
     {
-        public ChunkPlan Chunk { get; } = chunk;
+        private RegistryClearedChunk(ChunkPlan chunk) => Chunk = chunk;
+
+        public ChunkPlan Chunk { get; }
+
+        /// <summary>
+        /// The only way to obtain a token: runs <paramref name="registry"/> over <paramref name="targets"/> (when there are any),
+        /// hands its decisions to <paramref name="apply"/>, then returns the chunk's token. A registry that answers a different
+        /// number of decisions fails the call with nothing sent.
+        /// </summary>
+        public static async Task<RegistryClearedChunk> AfterRegistryAsync(
+            IRecordInvariantRegistry registry,
+            string table,
+            ChunkPlan chunk,
+            IReadOnlyList<InvariantRow> targets,
+            InvariantWriteContext context,
+            Action<IReadOnlyList<InvariantRowDecision>> apply,
+            CancellationToken ct)
+        {
+            if (targets.Count > 0)
+            {
+                var decisions = await registry.EvaluateAsync(table, targets, context, ct).ConfigureAwait(false);
+                if (decisions is null || decisions.Count != targets.Count)
+                {
+                    throw new InvalidOperationException(
+                        $"The invariant registry returned {decisions?.Count ?? 0} decisions for {targets.Count} rows of chunk " +
+                        $"{chunk.Id}; nothing was sent.");
+                }
+
+                apply(decisions);
+            }
+
+            return new RegistryClearedChunk(chunk);
+        }
     }
 
     private sealed class RunContext(BulkWriteRequest request, BulkWriterOptions options, DegreeOfParallelismGate gate)

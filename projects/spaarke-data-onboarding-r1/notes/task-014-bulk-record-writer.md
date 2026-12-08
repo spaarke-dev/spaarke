@@ -176,3 +176,45 @@ assembly (Options comes from the shared framework). Far below the +5 MB per-task
 
 Full BFF unit run on the Wave 2 tree: 60,786 pass, 10 fail. Two are `DataverseEntitySchemaTests` (no `ModifiedByPersonId` entry),
 which fail on master too and are claimed by the quality-alert task (#2060). The other eight pass alone (233/0): load flakes.
+
+## uac-r2 review round 1 (2026-12-08)
+
+Reviewed at dbca49b552. Every finding fixed in scope; line numbers below are the working tree after the fix.
+
+| # | Finding | Fix (file:line) |
+|---|---|---|
+| 1 | `owningbusinessunit` / `owningteam` / `owninguser` / `sprk_securitybu` passed through (only `ownerid` filtered) | `BulkRecordWriter.cs:80` `OwnershipColumns` (case-insensitive); `:287` caller columns rejected at planning, even with a null value; `:799` registry-derived values rejected; `:329` `OwnershipColumnOf`. New code `BulkWriteResult.cs:164` `onboarding.ownership_column_refused`. Contract §2.7 and §2.8, `docs/data-model/onboarding-landing-contract.md` ("Ownership columns are never written"). `ownerid` unchanged (bound on Create, never sent on Update). |
+| 2 | The registry could re-own a row by mutating the shared `EntityReference` | `BulkRecordWriter.cs:613` owner captured at classification; `:1248` `CapturedOwner` (immutable `(Table, Id)`); `:1241` `PreparedRow.Owner`; `:672` `RequireOwner` returns a NEW reference; `:653` the seam binds it on every build, so the registry gets its own copy. **Chosen behaviour: the send keeps the captured owner** (the registry has no owner channel; a derived `ownerid` is refused, so an in-place mutation is not a decision and is not read; rejecting would need the writer to diff every object it hands out). Test `BulkRecordWriterTests.cs:158`. |
+| 3a | Send pattern covered only the bulk names | `BulkRecordWriterSendGuardTests.cs:211` every `_entities.*` call but `Retrieve*` / `Get*`, plus every write message name on any receiver (alias); seeds `:99`-`:114` |
+| 3b | Member regex needed an access modifier | `BulkRecordWriterSendGuardTests.cs:199` modifiers optional, constructors included; seeds `:116`-`:127` |
+| 3c | Only a one-argument `new Entity(` was checked, only in `BuildCreateTarget` | `BulkRecordWriterSendGuardTests.cs:231`, `:235`, `:239`, `:242`: any `new Entity(…)` / `new Entity { … }`, a target-typed variable, a target-typed return from a member returning `Entity`; allowed only in `BuildCreateTarget` / `BuildUpdateTarget`; seeds `:129`-`:151` |
+| 3d | Real file could hold no sends unnoticed | `BulkRecordWriterSendGuardTests.cs:50` asserts at least 3 sends |
+| 3+ | Compiler rule (preferred) | `BulkRecordWriter.cs:1276` private constructor, `:1285` `AfterRegistryAsync` (runs the registry, applies decisions, then constructs); `:762` the one caller. Scan kept; `RegistryCall` accepts the factory's `registry` parameter (`SendGuardTests.cs:228`). |
+| 4 | Removing the team/systemuser check left everything green | `BulkRecordWriterTests.cs:135` contact- and account-owned rows with real ids, each `onboarding.owner_unbound` |
+| 5 | Census patterns checked only that text was present | `RecordOwnerAssignmentCensusTests.cs:2931` `RefusesAndBindsTheOwner` SDK shape pinned whole (refusal block, construction, straight-line code, the bind as the target's last owner assignment, nothing touching target/owner after it, `return target;`); `:2944` `StraightLineBreaker`; `:2950` `RefusesAnUnboundOwner` pinned whole. Seeds `:2974`, `:3001`. The `ExternalDataService.cs` alternative is unchanged; all four of its seams stay green. |
+| 6 | Census header KNOWN LIMITS | `RecordOwnerAssignmentCensusTests.cs:129` (i) bare-identifier fallback to another file's const; (ii) a qualified table that stops resolving in an already-named file drops out silently, from the task 061 scan too |
+| — | Coordinator request | `RecordOwnerAssignmentCensusTests.cs:4134` `InvoiceLifecycleService.cs` baseline reason: "Tracked by #3934 …" (nothing else in the entry changed) |
+
+### Seed proofs (mutate, see it fail, restore)
+
+- **Writer, before the fix:** the HEAD `BulkRecordWriter.cs` swapped back in: 34 of the new writer tests fail (16 caller ownership-column cases, 1 null-valued, 16 registry-derived, 1 registry mutation); restored: 190/190 pass.
+- **Item 4:** `captured is { Table: "team" or "systemuser" } bound` → `captured is { } bound`: the 2 non-principal tests fail (contact, account); restored: pass.
+- **Compiler rule:** `var stray = new RegistryClearedChunk(chunk);` in `EvaluateChunkAsync`: build error CS0122; restored.
+- **Send guard**, each mutation of the guard itself makes `SendGuardControls` fail, then restored: (a) the old Send pattern; (b) the old access-modifier-only Member regex; (c) the old one-argument `new Entity(` pattern, `TargetTypedEntityVariable` disabled, `ReturnsEntity` disabled, `BuildUpdateTarget` removed from the allowed builders (this one also fails the real-file test: the must-not-fire control); (d) a Send pattern that no longer finds the client (`_client`): the real-file test fails on the count.
+- **Census** (see the next list).
+
+Census proofs, each restored after:
+
+- `RefusesAndBindsTheOwner` given back its old presence-only alternative (alongside the pinned one): the new seeds (owner reassigned between check and bind, bind on another entity, dead branch, bind not last) fail `OwnerSeamGuards_MatchTheSdkShapeOnly`.
+- `if` dropped from `StraightLineBreaker`: the unbraced dead-branch seed fails the same test. (Dropping only the brace exclusion is still caught by the `if` keyword: the braced dead-branch seed is guarded twice.)
+- `RefusesAnUnboundOwner` accepting `||` as well as `&&`: the `||` seed fails.
+- Real file: `owner = new EntityReference("team", Guid.NewGuid());` inserted before the bind in `BuildCreateTarget`: `EverySeamRefusesAnOwnerlessCreate` fails ("no owner refusal").
+
+### Verification (2026-12-08, working tree)
+
+- Writer tests (`~Dataverse.Bulk`): 190 pass, 0 fail (156 before this round + 34 new rows of tests).
+- Domain.Dataverse (`~Tests.Domain.Dataverse`): 2,746 pass, 0 fail.
+- `tests/Spaarke.ArchTests` full: 3,101 pass, 1 fail. The failure is `EveryChildCreateSiteIsCensused`: "UNLISTED create of sprk_processingjob in ImportBatchStageRuns.cs", a file in the untracked `src/server/shared/Spaarke.Dataverse/Onboarding/` folder that task 036 is writing at the same time. Not this change; reported to the main session.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+
+Noticed, not fixed (out of scope): other caller lookups (`EntityReference` values other than the owner) are still the same objects in the registry's target and in the sent target, so a registry that mutates one in place changes what is sent. Ownership columns are now refused, so this cannot move a row's owner or business unit; it could change a parent lookup. Candidate for task 015 (copy every `EntityReference` per build).

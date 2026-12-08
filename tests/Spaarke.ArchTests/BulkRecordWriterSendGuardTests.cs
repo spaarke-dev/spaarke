@@ -10,14 +10,23 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para>The writer's table is the request's, so the child-create census and the task 061 registry scan cannot see its creates
 /// (a computed table; <c>RecordOwnerAssignmentCensusTests.EveryComputedTableCreateIsInANamedFile</c>). What keeps the writer
-/// honest is this guard plus its <c>OwnerSeam</c> entry: (1) every bulk send call sits in a member that takes a
-/// <c>RegistryClearedChunk</c>; (2) a <c>RegistryClearedChunk</c> is constructed exactly once, in the member that calls
-/// <c>_registry.EvaluateAsync(</c>, after that call; (3) the Create target (a one-argument <c>new Entity(</c>) is built only in
-/// the owner seam <c>BuildCreateTarget</c>.</para>
-/// <para>Known limit: the guard proves a send method HOLDS a cleared chunk, not that the rows it sends are that chunk's rows. The
+/// honest is this guard plus its <c>OwnerSeam</c> entry: (1) every Dataverse write call — every <c>_entities.*</c> call but a
+/// <c>Retrieve*</c> / <c>Get*</c> read, and every bulk or write message name on any receiver — sits in a member that takes a
+/// <c>RegistryClearedChunk</c>; (2) a <c>RegistryClearedChunk</c> is constructed exactly once, in the member that calls the
+/// registry's <c>EvaluateAsync(</c>, after that call; (3) every <c>Entity</c> construction (<c>new Entity(…)</c> with one or two
+/// arguments, <c>new Entity { … }</c>, a target-typed <c>Entity t = new(…)</c> or a target-typed return from a member returning
+/// <c>Entity</c>) sits in <c>BuildCreateTarget</c> (the owner seam) or <c>BuildUpdateTarget</c> (never sets the owner); (4) the
+/// real file holds at least three sends, so a renamed client cannot empty the scan. Members are found with or without an access
+/// modifier (uac-r2 review round 1).</para>
+/// <para>Since uac-r2 review round 1 the token is also a COMPILER rule: its constructor is private and its one static factory,
+/// <c>AfterRegistryAsync</c>, calls the registry before it constructs one. The scan stays, so moving the construction or the
+/// call fails here too.</para>
+/// <para>Known limits: the guard proves a send method HOLDS a cleared chunk, not that the rows it sends are that chunk's rows. The
 /// send methods take the rows from the chunk's plan; a regression that sends other rows would be a unit-test failure
 /// (BulkRecordWriterTests asserts what the registry saw against what was sent), not a guard failure. A target-typed construction
-/// passed straight as an argument (<c>list.Add(new(chunk))</c>) is not seen; a variable or a return of the token type is.</para>
+/// passed straight as an argument (<c>list.Add(new(chunk))</c>, <c>rows.Add(new(table))</c>) is not seen; a variable or a return
+/// of the token or <c>Entity</c> type is. A member declared on a line that does not start it (two members on one line) is seen
+/// only as part of the earlier member.</para>
 /// </remarks>
 public class BulkRecordWriterSendGuardTests
 {
@@ -27,12 +36,18 @@ public class BulkRecordWriterSendGuardTests
     public void EveryBulkSendFollowsTheRegistry()
     {
         var path = SourceScan.ServerSourceFiles().Single(f => Path.GetFileName(f) == WriterFile);
-        var problems = SendGuardProblems(SourceScan.CodeText(File.ReadAllLines(path)));
+        var code = SourceScan.CodeText(File.ReadAllLines(path));
+        var problems = SendGuardProblems(code);
 
         Assert.True(problems.Count == 0,
             "The onboarding bulk writer can reach a Dataverse write without the invariant registry having run on the chunk "
             + "(invariant registry contract §2.8). Every send method must take a RegistryClearedChunk, and only the registry step "
             + "may create one, after its _registry.EvaluateAsync call:\n  " + string.Join("\n  ", problems));
+
+        // (d) A renamed client or a moved send must not leave the scan with nothing to check (CreateMultiple, and the two
+        // ExecuteMultiple sends: Create row by row and Update).
+        var sends = Send.Matches(code).Count;
+        Assert.True(sends >= 3, $"The send guard found {sends} sends in {WriterFile}; expected at least 3. Update the Send pattern.");
     }
 
     [Fact(DisplayName = "Task 014: send guard controls — a well-formed writer passes; each bypass fires")]
@@ -80,6 +95,60 @@ public class BulkRecordWriterSendGuardTests
             p => p.Contains("UpsertMultipleAsync"));
         Assert.Contains(SendGuardProblems(WellFormed + "\n    private Task Other(List<OrganizationRequest> r) => _entities.ExecuteMultipleContinueOnErrorAsync(r, ct);"),
             p => p.Contains("ExecuteMultipleContinueOnErrorAsync"));
+
+        // uac-r2 review round 1 (a). Must fire: every _entities call but a Retrieve*/Get* read, in a member with no token.
+        foreach (var call in new[]
+                 {
+                     "CreateAsync", "UpdateAsync", "UpsertAsync", "DeleteAsync", "AssociateAsync", "ExecuteTransactionAsync",
+                     "BulkUpdateAsync", "BulkUpdateIfRowVersionsMatchAsync", "UpdateIfRowVersionMatchesAsync", "UpdateMultipleAsync",
+                 })
+        {
+            Assert.Contains(SendGuardProblems(WellFormed + $"\n    private Task Other(Entity e) => _entities.{call}(e, ct);"),
+                p => p.StartsWith(call + " in Other", StringComparison.Ordinal));
+        }
+
+        // Must fire: a write message called through another receiver (an alias of the client).
+        Assert.Contains(SendGuardProblems(WellFormed + "\n    private async Task Other(List<OrganizationRequest> r)\n    {\n        var svc = _entities;\n        await svc.ExecuteTransactionAsync(r, ct);\n    }"),
+            p => p.StartsWith("ExecuteTransactionAsync in Other", StringComparison.Ordinal));
+        Assert.Contains(SendGuardProblems(WellFormed + "\n    private async Task Other(List<Entity> rows)\n    {\n        var svc = _entities;\n        await svc.CreateMultipleAsync(rows, ct);\n    }"),
+            p => p.StartsWith("CreateMultipleAsync in Other", StringComparison.Ordinal));
+
+        // (b) Must fire: a send in a member declared WITHOUT an access modifier (it used to be read as part of the member above,
+        // which holds a token): a method, an expression-bodied static, and a constructor.
+        const string Anchor = "    private static Entity? BuildCreateTarget(Row row)";
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(Anchor,
+                "    async Task Other(List<Entity> rows)\n    {\n        await _entities.CreateMultipleAsync(rows, ct);\n    }\n" + Anchor)),
+            p => p.StartsWith("CreateMultipleAsync in Other", StringComparison.Ordinal));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(Anchor,
+                "    static Task<BulkMessageResult> Other(List<Entity> rows) => _entities.UpsertMultipleAsync(rows, ct);\n" + Anchor)),
+            p => p.StartsWith("UpsertMultipleAsync in Other", StringComparison.Ordinal));
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(Anchor,
+                "    Writer(IGenericEntityService entities)\n    {\n        entities.CreateAsync(seed);\n    }\n" + Anchor)),
+            p => p.StartsWith("CreateAsync in Writer", StringComparison.Ordinal));
+
+        // (c) Must fire: every Entity construction shape outside BuildCreateTarget / BuildUpdateTarget.
+        const string SendLine = "        await _entities.CreateMultipleAsync(rows, ct);";
+        foreach (var shape in new[]
+                 {
+                     "rows.Add(new Entity(table, Guid.NewGuid()));",
+                     "rows.Add(new Entity { LogicalName = table });",
+                     "rows.Add(new Entity() { LogicalName = table });",
+                     "rows.Add(new Microsoft.Xrm.Sdk.Entity(table));",
+                     "Entity extra = new(table);",
+                     "Entity? extra = new(table, id);",
+                 })
+        {
+            Assert.Contains(SendGuardProblems(WellFormed.Replace(SendLine, "        " + shape + "\n" + SendLine)),
+                p => p.Contains("Entity construction") && p.Contains("in SendAsync"));
+        }
+
+        Assert.Contains(SendGuardProblems(WellFormed.Replace(Anchor, "    private static Entity Other(Row row) => new(row.Table);\n" + Anchor)),
+            p => p.Contains("Entity construction") && p.Contains("in Other"));
+
+        // (b) and (c) must not fire: reads, a lookup reference and a list of entities, and the Update builder's construction
+        // (all in WellFormed, asserted empty above); a modifier-less member that holds a token.
+        Assert.Empty(SendGuardProblems(WellFormed.Replace(Anchor,
+            "    async Task Other(RegistryClearedChunk cleared, List<Entity> rows)\n    {\n        await _entities.CreateMultipleAsync(rows, ct);\n    }\n" + Anchor)));
     }
 
     private const string WellFormed =
@@ -96,20 +165,54 @@ public class BulkRecordWriterSendGuardTests
         + "        await _entities.CreateMultipleAsync(rows, ct);\n"
         + "        await _entities.ExecuteMultipleContinueOnErrorAsync(rows.Select(r => new UpdateRequest { Target = r }).ToList(), ct);\n"
         + "    }\n"
+        + "    private async Task ReadAsync(ChunkPlan chunk)\n"
+        + "    {\n"
+        + "        var found = await _entities.RetrieveMultipleAsync(query, ct);\n"
+        + "        var columns = await _entities.GetColumnMetadataAsync(table, ct);\n"
+        + "        EntityReference owner = new(\"team\", id);\n"
+        + "        List<Entity> list = new();\n"
+        + "    }\n"
         + "    private static Entity? BuildCreateTarget(Row row)\n"
         + "    {\n"
         + "        var target = new Entity(row.Table);\n"
         + "        return target;\n"
         + "    }\n"
+        + "    private static Entity BuildUpdateTarget(Row row)\n"
+        + "    {\n"
+        + "        var target = new Entity(row.Table, row.Id) { RowVersion = row.Version };\n"
+        + "        return target;\n"
+        + "    }\n"
         + "    private sealed class RegistryClearedChunk(ChunkPlan chunk) { public ChunkPlan Chunk { get; } = chunk; }\n"
         + "}\n";
 
+    /// <summary>Words that start a statement or an expression, never a member's return type or name.</summary>
+    private const string NotAMember =
+        "if|else|for|foreach|while|do|switch|case|catch|finally|try|lock|using|fixed|checked|unchecked|return|await|throw|new|"
+        + "yield|goto|when|where|in|is|as|out|ref|var|nameof|typeof|sizeof|default|stackalloc|from|select|let|on|by|into|join|"
+        + "orderby|group|base|this|not|and|or|with";
+
+    /// <summary>
+    /// A member declaration at the start of a line, with or without an access modifier (uac-r2 review round 1 (b)): optional
+    /// attributes and modifiers, then either a return type and a name, or (a constructor) a bare name whose parameter list is
+    /// followed by a body, <c>=&gt;</c> or a <c>: base</c> / <c>: this</c> call.
+    /// </summary>
     private static readonly Regex Member = new(
-        @"^[ \t]*(?:public|internal|private|protected)\b[^;=\n]*?\b(?<name>\w+)\s*(?:<[^>\n]*>)?\s*\(",
+        @"^[ \t]*(?:\[[^\]\n]*\][ \t]*)*"
+        + @"(?:(?:public|internal|private|protected|static|async|override|virtual|sealed|abstract|extern|unsafe|partial|readonly|file)[ \t]+)*"
+        + @"(?:(?!(?:" + NotAMember + @")\b)(?:global::)?[A-Za-z_][\w.]*(?:<[^\n;=(){}]*>)?(?:\[[ \t,]*\])*\??[ \t]+"
+        + @"(?<name>(?!(?:" + NotAMember + @")\b)[A-Za-z_]\w*)[ \t]*(?:<[^>\n]*>)?[ \t]*\("
+        + @"|(?<name>(?!(?:" + NotAMember + @")\b)[A-Za-z_]\w*)[ \t]*\((?=(?:[^;{}()]|\([^;{}()]*\))*\)\s*(?:\{|=>|:\s*(?:base|this)\b)))",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
+    /// <summary>
+    /// A Dataverse write (uac-r2 review round 1 (a)): every <c>_entities.*</c> call but a <c>Retrieve*</c> / <c>Get*</c> read, and
+    /// every bulk or write message name on any receiver (an alias of the client).
+    /// </summary>
     private static readonly Regex Send = new(
-        @"\b(?<call>CreateMultipleAsync|UpsertMultipleAsync|UpdateMultipleAsync|ExecuteMultipleContinueOnErrorAsync|ExecuteMultipleAsync)\s*\(",
+        @"\b_entities\s*\.\s*(?<call>(?!Retrieve|Get)[A-Za-z_]\w*)\s*\("
+        + @"|(?<!\w)(?<call>CreateMultipleAsync|UpsertMultipleAsync|UpdateMultipleAsync|ExecuteMultipleContinueOnErrorAsync|ExecuteMultipleAsync"
+        + @"|ExecuteTransactionAsync|BulkUpdate\w*Async|UpdateIfRowVersionMatchesAsync|UpsertAsync|CreateAsync|UpdateAsync|DeleteAsync"
+        + @"|AssociateAsync|DisassociateAsync|ExecuteAsync)\s*\(",
         RegexOptions.Compiled);
 
     private static readonly Regex TokenConstruction = new(@"\bnew\s+RegistryClearedChunk\s*\(", RegexOptions.Compiled);
@@ -121,9 +224,22 @@ public class BulkRecordWriterSendGuardTests
     /// <summary>A target-typed return (<c>return new(chunk);</c>, <c>=> new(chunk)</c>) — a token when the member returns one.</summary>
     private static readonly Regex TargetTypedReturn = new(@"(?:\breturn|=>)\s*new\s*\(", RegexOptions.Compiled);
 
-    private static readonly Regex RegistryCall = new(@"\b_registry\s*\.\s*EvaluateAsync\s*\(", RegexOptions.Compiled);
+    /// <summary>The registry call: the writer's field, or the parameter of the token's static factory.</summary>
+    private static readonly Regex RegistryCall = new(@"\b_?registry\s*\.\s*EvaluateAsync\s*\(", RegexOptions.Compiled);
 
-    private static readonly Regex CreateTarget = new(@"\bnew\s+(?:Microsoft\.Xrm\.Sdk\.)?Entity\s*\(\s*[^,()]+\)", RegexOptions.Compiled);
+    /// <summary>uac-r2 review round 1 (c): <c>new Entity(…)</c> with any arguments, <c>new Entity { … }</c>, qualified or not.</summary>
+    private static readonly Regex EntityConstruction = new(
+        @"\bnew\s+(?:global::)?(?:Microsoft\.Xrm\.Sdk\.)?Entity\s*[({]", RegexOptions.Compiled);
+
+    /// <summary>A variable of type <c>Entity</c> initialised target-typed (<c>Entity t = new(table);</c>).</summary>
+    private static readonly Regex TargetTypedEntityVariable = new(
+        @"(?<![<\w.])(?:global::)?(?:Microsoft\.Xrm\.Sdk\.)?Entity\??\s+\w+\s*=\s*new\s*\(", RegexOptions.Compiled);
+
+    /// <summary>A member header whose return type is <c>Entity</c> (its target-typed <c>return new(…)</c> builds one).</summary>
+    private static readonly Regex ReturnsEntity = new(@"(?<![<\w.])Entity\??\s+\w+\s*(?:<[^>]*>)?\s*$", RegexOptions.Compiled);
+
+    /// <summary>The only members that may build an <c>Entity</c>: the owner seam and the Update builder (contract §2.8).</summary>
+    private static readonly string[] EntityBuilders = { "BuildCreateTarget", "BuildUpdateTarget" };
 
     private sealed record MemberSpan(string Name, int Start, int End, string Header, string Parameters);
 
@@ -163,11 +279,16 @@ public class BulkRecordWriterSendGuardTests
                 problems.Add($"RegistryClearedChunk constructed in {member.Name} before its _registry.EvaluateAsync call");
         }
 
-        foreach (Match create in CreateTarget.Matches(code))
+        var entities = EntityConstruction.Matches(code).Select(m => m.Index)
+            .Concat(TargetTypedEntityVariable.Matches(code).Select(m => m.Index))
+            .Concat(members
+                .Where(m => ReturnsEntity.IsMatch(m.Header))
+                .SelectMany(m => TargetTypedReturn.Matches(code[m.Start..m.End]).Select(r => m.Start + r.Index)));
+        foreach (var index in entities.Distinct().Order())
         {
-            var member = At(create.Index);
-            if (member?.Name != "BuildCreateTarget")
-                problems.Add($"a Create target (new Entity(table)) built in {member?.Name ?? "<no member>"} (line {SourceScan.LineOf(code, create.Index)}); only BuildCreateTarget, the owner seam, may build one");
+            var member = At(index);
+            if (member is null || !EntityBuilders.Contains(member.Name, StringComparer.Ordinal))
+                problems.Add($"an Entity construction in {member?.Name ?? "<no member>"} (line {SourceScan.LineOf(code, index)}); only BuildCreateTarget (the owner seam) and BuildUpdateTarget may build one");
         }
 
         return problems;

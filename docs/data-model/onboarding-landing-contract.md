@@ -56,6 +56,8 @@ Every column here is written **only by the onboarding writer** (task 014) and la
 
 **Store null, never an empty string.** A row with the pair absent must carry null. The key does not cover a row with an empty column (see "The empty pair" below), but two rows holding the **same non-null string**, including two empty strings if the platform stored them, would collide. The writer omits an absent value from the payload: a caller value that is null, empty or white space is never sent, on a create or an update (task 014), so it can never overwrite a stored value with an empty one.
 
+**Ownership columns are never written.** A row that names `owningbusinessunit`, `owningteam`, `owninguser` or `sprk_securitybu` (in any letter case), whether the caller supplied it or the invariant registry derived it, is rejected `onboarding.ownership_column_refused` and never sent, on a create or an update. The owner travels only in `ownerid`: bound on a create, never sent on an update (task 014; registry contract sections 2.7 and 2.8).
+
 ## Reserved characters (ADR-015, design 7.1)
 
 `sprk_sourceid` must not contain any of the 11 characters `/ # < > * % & : \ ? +`, which break Web API access by key (`#` ends the URL path). Official numbers such as `PCT/US2020/012345` can never be the key: they stay in their normalised columns (IP module section 5.3). The source id is the source's internal key or a hash of it. The writer refuses a value containing a reserved character (task 014). The measured reserved-character matrix is task 003's (`projects/spaarke-data-onboarding-r1/notes/003-throughput-spike.md` section 5.1; pending its live step).

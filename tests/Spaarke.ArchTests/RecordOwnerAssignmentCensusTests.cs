@@ -125,7 +125,12 @@ public class RecordOwnerAssignmentCensusTests
     //          request.MatterId;`) does not clear it (verifier b2-r1 item 5 seed 3); an owner value is accepted when it
     //          MENTIONS one resolved name, so a conditional or coalesce whose other branch is not a resolution (`c ? other
     //          : team`, `other ?? team`) passes (seed 2 — b2-r2 refuses a value that parses a GUID from text,
-    //          `Guid.TryParse` included, but not every such branch).
+    //          `Guid.TryParse` included, but not every such branch);
+    //        - table resolution (uac-r2 review of spaarke-data-onboarding-r1 task 014, round 1, 2026-12-08): (i) a BARE
+    //          identifier table name still falls back to another file's const of the same name (only a member access was
+    //          fixed); no live mis-resolution was found. (ii) In a file already named in Seams or UnscannedWriters, a qualified
+    //          table (`Type.Const`) that no longer resolves drops out SILENTLY — from this census and from the task 061
+    //          registry scan alike — because EveryComputedTableCreateIsInANamedFile reports only files that are not named.
     //      Behaviour tests (SecureChildOwnership*Tests, InvoiceReviewWritePathTests, TodoGenerationAssignedToTests) pin
     //      each EXISTING writer's owner; these limits bite only on new code.
     // =============================================================================================
@@ -2917,40 +2922,90 @@ public class RecordOwnerAssignmentCensusTests
 
     /// <summary>An external payload builder that refuses an empty team (<c>RequireOwner(owningTeamId, …)</c>) AND writes
     /// <c>[OwnerBindKey] = $"/teams({owningTeamId})"</c> — the very team it was handed, onto the payload it returns.</summary>
-    /// <remarks>spaarke-data-onboarding-r1 task 014: or the SDK shape of the same rule — <c>RequireOwner(…, out var o)</c> refuses
-    /// an unbound owner and the builder writes <c>[OwnerColumn] = o;</c>, the very owner the check returned.</remarks>
+    /// <remarks>spaarke-data-onboarding-r1 task 014: or the SDK shape of the same rule, pinned WHOLE (uac-r2 review round 1 item 5;
+    /// it used to check only that the text was present): the method body is exactly the refusal
+    /// <c>if (RequireOwner(row.Owner, out var o) is { } c) { refusal = c; return null; }</c>, then <c>var t = new Entity(…);</c>,
+    /// then straight-line statements (no branch, loop, <c>?</c>, block or preprocessor line; no reassignment or member write of
+    /// <c>o</c>, no reassignment of <c>t</c>), then <c>t[OwnerColumn] = o;</c> — the target's LAST owner assignment — then only
+    /// statements that touch neither <c>t</c>, <c>o</c>, an indexer nor an owner key, then <c>return t;</c>.</remarks>
     private static Regex RefusesAndBindsTheOwner => new(
         @"(?s)^(?:(?=.*\bRequireOwner\s*\(\s*owningTeamId\b)(?=.*\[\s*OwnerBindKey\s*\]\s*=\s*\$""/teams\(\{owningTeamId\}\)"")"
-        + @"|(?=.*\bRequireOwner\s*\([^;]*?\bout\s+var\s+(?<owner>\w+)\s*\)\s*is\s*\{\s*\}\s*\w+\s*\)\s*\{[^}]*?\breturn\s+null\s*;)"
-        + @"(?=.*\[\s*OwnerColumn\s*\]\s*=\s*\k<owner>\s*;))");
+        + @"|[^{]*\{\s*"
+        + @"if\s*\(\s*RequireOwner\s*\(\s*row\s*\.\s*Owner\s*,\s*out\s+var\s+(?<owner>\w+)\s*\)\s*is\s*\{\s*\}\s*(?<code>\w+)\s*\)\s*"
+        + @"\{\s*refusal\s*=\s*\k<code>\s*;\s*return\s+null\s*;\s*\}\s*"
+        + @"var\s+(?<target>\w+)\s*=\s*new\s+Entity\s*\([^;{}]*\)\s*;"
+        + @"(?:(?!" + StraightLineBreaker + @"|\b\k<owner>\s*(?:[-+*/%&|^?]?=(?!=)|\+\+|--|\.\s*\w+\s*=(?!=))|\b(?:ref|out)\s+\k<owner>\b"
+        + @"|\b\k<target>\s*=(?!=))[^{}#])*?"
+        + @"\b\k<target>\s*\[\s*OwnerColumn\s*\]\s*=\s*\k<owner>\s*;"
+        + @"(?:(?!" + StraightLineBreaker + @"|\b\k<target>\b|\b\k<owner>\b|\[|OwnerColumn|ownerid|Attributes)[^{}#])*?"
+        + @"\breturn\s+\k<target>\s*;\s*\}\s*$)");
 
-    /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check accepts only a team or system user with a
-    /// non-empty id, and otherwise answers the stable refusal code.</summary>
+    /// <summary>A token that ends straight-line code: a branch, a loop, a jump, a handler, or a conditional operator.</summary>
+    private const string StraightLineBreaker =
+        @"\b(?:if|else|switch|case|when|while|for|foreach|do|goto|return|yield|throw|try|catch|finally|lock|using)\b|\?";
+
+    /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check, pinned WHOLE (uac-r2 review round 1 item 5):
+    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team or system user AND a
+    /// non-empty id, answers a NEW <c>EntityReference</c> built from that value, and otherwise answers the stable refusal code.</summary>
     private static Regex RefusesAnUnboundOwner => new(
-        @"(?s)^(?=.*LogicalName\s*:\s*""team""\s+or\s+""systemuser"")(?=.*\.Id\s*!=\s*Guid\.Empty)(?=.*\breturn\s+BulkWriteCodes\.OwnerUnbound\s*;)");
+        @"(?s)^[^{(]*\(\s*CapturedOwner\s*\?\s*(?<in>\w+)\s*,\s*out\s+EntityReference\s+owner\s*\)\s*\{\s*"
+        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s+or\s+""systemuser""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
+        + @"\{\s*owner\s*=\s*new\s+EntityReference\s*\(\s*\k<b>\s*\.\s*Table\s*,\s*\k<b>\s*\.\s*Id\s*\)\s*;\s*return\s+null\s*;\s*\}\s*"
+        + @"owner\s*=\s*null!\s*;\s*return\s+BulkWriteCodes\s*\.\s*OwnerUnbound\s*;\s*\}\s*$");
 
     [Fact(DisplayName = "Task 014: the owner-seam guards fire on the bulk writer's SDK shape and on nothing weaker")]
     public void OwnerSeamGuards_MatchTheSdkShapeOnly()
     {
-        const string seam = "private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal) {"
-            + " if (RequireOwner(row.Attributes, out var owner) is { } code) { refusal = code; return null; }"
-            + " var target = new Entity(run.Request.Table); CopyPayload(run, row, target); target[OwnerColumn] = owner; refusal = null; return target; }";
+        const string seam = "private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal)\n    {\n"
+            + "        if (RequireOwner(row.Owner, out var owner) is { } code)\n        {\n            refusal = code;\n            return null;\n        }\n\n"
+            + "        var target = new Entity(run.Request.Table);\n        CopyPayload(run, row, target);\n        target[OwnerColumn] = owner;\n"
+            + "        refusal = null;\n        return target;\n    }";
+        const string bind = "        target[OwnerColumn] = owner;\n";
         Assert.Matches(RefusesAndBindsTheOwner, seam);                                                       // must not fire
+        Assert.Matches(RefusesAndBindsTheOwner, seam.Replace("\n", " "));                                     // must not fire: one line
 
         // Must fire: the bind dropped, another value bound, the refusal ignored, or no check at all.
-        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(" target[OwnerColumn] = owner;", ""));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, ""));
         Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("target[OwnerColumn] = owner;", "target[OwnerColumn] = fallback;"));
-        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("refusal = code; return null;", "refusal = code;"));
-        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("if (RequireOwner(row.Attributes, out var owner) is { } code) { refusal = code; return null; }",
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("refusal = code;\n            return null;", "refusal = code;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("if (RequireOwner(row.Owner, out var owner) is { } code)\n        {\n            refusal = code;\n            return null;\n        }",
             "var owner = row.Attributes[OwnerColumn];"));
 
-        const string check = "private static string? RequireOwner(IReadOnlyDictionary<string, object?> attributes, out EntityReference owner) {"
-            + " if (attributes.TryGetValue(OwnerColumn, out var value) && value is EntityReference { LogicalName: \"team\" or \"systemuser\" } bound"
-            + " && bound.Id != Guid.Empty) { owner = bound; return null; } owner = null!; return BulkWriteCodes.OwnerUnbound; }";
+        // uac-r2 review round 1 item 5. Must fire: the owner replaced between the check and the bind; the bind on another
+        // entity; the bind in a dead branch (braced, unbraced, preprocessor); the bind not the target's last owner assignment;
+        // the owner mutated after the bind; the check reading the caller's attributes instead of the captured owner.
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        owner = run.FallbackOwner;\n" + bind));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        owner.Id = run.FallbackOwnerId;\n" + bind));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        var scratch = new Entity(run.Request.Table);\n        scratch[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        scratch[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        if (false)\n        {\n    " + bind + "        }\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        if (run.Never) target[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "#if NEVER\n" + bind + "#endif\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        target[OwnerColumn] = run.Never ? owner : fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target[OwnerColumn] = fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target.Attributes[\"ownerid\"] = fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        Rebind(target);\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target = other;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("return target;", "return other;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("RequireOwner(row.Owner,", "RequireOwner(row.Attributes,"));
+
+        const string check = "private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)\n    {\n"
+            + "        if (captured is { Table: \"team\" or \"systemuser\" } bound && bound.Id != Guid.Empty)\n        {\n"
+            + "            owner = new EntityReference(bound.Table, bound.Id);\n            return null;\n        }\n\n"
+            + "        owner = null!;\n        return BulkWriteCodes.OwnerUnbound;\n    }";
         Assert.Matches(RefusesAnUnboundOwner, check);                                                         // must not fire
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace(" && bound.Id != Guid.Empty", ""));            // must fire
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ LogicalName: \"team\" or \"systemuser\" } ", ""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" or \"systemuser\" } ", "{ } "));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("return BulkWriteCodes.OwnerUnbound;", "return null;"));
+
+        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; one principal dropped or another added; the shared object handed
+        // back instead of a new reference; a second exit; the check reading something other than the captured value.
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("&& bound.Id", "|| bound.Id"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\" or \"systemuser\" or \"contact\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("new EntityReference(bound.Table, bound.Id)", "fallback"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("        owner = null!;", "        if (lenient) { owner = fallback; return null; }\n        owner = null!;"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("if (captured is", "if (other is"));
     }
 
 
@@ -4075,7 +4130,8 @@ public class RecordOwnerAssignmentCensusTests
             "ebilling-r1 task 014's BuildInvoiceCreateRequest copies the caller's sprk_invoice row (new Entity(invoice.LogicalName, "
             + "invoice.Id)) into a CreateRequest. Its one caller is InvoiceSubmissionPersister (an UnscannedWriter, which applies the "
             + "resolver's owner to every row). Before task 014 the scanner read invoice.LogicalName as an unrelated column const, so "
-            + "this create was never seen; naming it is a follow-up for the ebilling owner (spaarke-data-onboarding-r1 task 014 notes).",
+            + "this create was never seen; naming it is a follow-up for the ebilling owner (spaarke-data-onboarding-r1 task 014 notes). "
+            + "Tracked by #3934 (ebilling-r1 names the create via an OwnerSeam, then deletes this entry).",
     };
 
     [Fact(DisplayName = "Task 014: every create of a computed table is in a file named in Seams or UnscannedWriters")]

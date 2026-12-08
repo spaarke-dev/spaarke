@@ -158,6 +158,11 @@ public static class BulkWriteCodes
     /// 015's batch owner route exists, every Create row is refused this way).</summary>
     public const string OwnerUnbound = "onboarding.owner_unbound";
 
+    /// <summary>The row's caller columns, or the invariant registry's derived values, name an ownership column a load never writes
+    /// (<c>owningbusinessunit</c>, <c>owningteam</c>, <c>owninguser</c> or <c>sprk_securitybu</c>, compared case-insensitively),
+    /// on a Create or an Update: the row is rejected, never silently stripped, and never sent (contract §2.7, §2.8).</summary>
+    public const string OwnershipColumnRefused = "onboarding.ownership_column_refused";
+
     /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>
     public const string LedgerInputMismatch = "ledger-input-mismatch";
 
