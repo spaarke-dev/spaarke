@@ -571,6 +571,9 @@ public sealed class IncomingAssociationResolver
                     // Task 158 part 3d: the regarding pair the decision writes (a decision that makes a lookup C already holds
                     // its primary moves no parent, and runs the mirror for the pair).
                     RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
+                    // Task 158 (review): the status the decision writes (as the plain write below does), so a re-file that
+                    // saves C Resolved runs the email-document mirror judged with that status.
+                    AssociationStatusSet = decision.Status,
                     SecureExitCaller = secureExitCaller,
                 },
                 token => _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token),

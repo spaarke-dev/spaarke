@@ -301,6 +301,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields),
                     // Task 158 fix round 2 (item G): a null status is passed as a candidate clear, so a status CLEAR reaches this
                     // branch; it carries the filing PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                    // Task 158 (review): the status the write SETS is carried too — a write that sets Resolved and sends any null (or
+                    // re-sends the parent it holds) takes this branch, and the mirror judges the row with the status it is saved with.
+                    AssociationStatusSet = RecordReparent.AssociationStatusSetIn(entityLogicalName, fields),
                     AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(entityLogicalName, fields),
                     SecureExitCaller = secureExitCaller = impersonateSystemUserId is { } person
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)

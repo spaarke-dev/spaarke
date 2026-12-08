@@ -494,6 +494,9 @@ internal sealed class UpdateRecordActionCore
                     RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload),
                     // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing PATCH's signal,
                     // so the mirror runs and finishes (a marker C carries is cleared).
+                    // Task 158 (review): the status the update SETS is carried too, so the mirror judges the row with the status it
+                    // is saved with (a write that sets Resolved and sends any null moves no parent but takes this branch).
+                    AssociationStatusSet = RecordReparent.AssociationStatusSetIn(input.EntityLogicalName, updatePayload),
                     AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(input.EntityLogicalName, updatePayload),
                     // Task 146 c1-r1, owner round 13 item 8: a move out of a secure root (F3) is asked of the user this
                     // update IMPERSONATES — the person it acts for — with RetrievePrincipalAccess asked as that user. An

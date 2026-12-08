@@ -459,6 +459,74 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         TheDocumentsFollowTheConfirmedFiling();
     }
 
+    [Fact]
+    public async Task AReFileThatMovesNothingAndSetsNoStatus_RunsNoSession()
+    {
+        // Must-not-fire (the control of the test above, same state and request without the status): a re-file that moves no lookup,
+        // no pair and sets no status runs no session, so C's documents are left where they are.
+        SuggestedWithThePairAndItsDocumentsUnfiled();
+
+        var answer = await _world.Resolver.ReparentAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                WhenUnfiled = UnfiledOwnership.KeepCreator,
+                SecureExitCaller = _world.Caller(AccessRights.Read | AccessRights.AppendTo),
+            },
+            _ => Task.CompletedTask,
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        _world.DocumentWrites.Should().BeEmpty("no session ran, so no document moved");
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.RightsAsked.Should().BeEmpty();
+    }
+
+    /// <summary>A decision that files C to the matter it already holds (its primary), with <paramref name="status"/>.</summary>
+    private static AssociationDecision TheHeldMatterAsPrimary(int status) => TheBuTwoProjectAsPrimary() with
+    {
+        Status = status,
+        RegardingWrites = new Dictionary<string, EntityReference>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_regardingmatter"] = MatterRef(OldMatter),
+        },
+        PrimaryRegardingField = "sprk_regardingmatter",
+        AutoFiled = status == AssociationStatusCodes.Resolved,
+    };
+
+    [Fact]
+    public async Task TheInboundEngine_AReFileConfirmingTheMatterCHolds_RunsTheSession_AndAlignsTheDocuments()
+    {
+        // Task 158 review: the engine's reparent branch (an existing C re-filed by a decision) carries the decision's status. The
+        // decision re-names the matter C already holds, so no parent moves; before the fix the request carried no status and the
+        // mirror was skipped: C was saved Resolved with its email documents unfiled.
+        SuggestedWithThePairAndItsDocumentsUnfiled();
+
+        (await Engine().ApplyToExistingRecordAsync(
+            CommunicationId, TheHeldMatterAsPrimary(AssociationStatusCodes.Resolved), OldMatter,
+            _world.Caller(AccessRights.Read | AccessRights.AppendTo), CancellationToken.None)).Should().BeTrue();
+
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus")?.Value
+            .Should().Be(AssociationStatusCodes.Resolved);
+        TheDocumentsFollowTheConfirmedFiling();
+    }
+
+    [Fact]
+    public async Task TheInboundEngine_AReFileThatOnlySuggestsTheMatterCHolds_RunsNoSession()
+    {
+        // Must-not-fire: the same decision with a Suggested status carries Suggested, which does not confirm C.
+        SuggestedWithThePairAndItsDocumentsUnfiled();
+
+        (await Engine().ApplyToExistingRecordAsync(
+            CommunicationId, TheHeldMatterAsPrimary(AssociationStatusCodes.Suggested), OldMatter,
+            _world.Caller(AccessRights.Read | AccessRights.AppendTo), CancellationToken.None)).Should().BeTrue();
+
+        _world.DocumentWrites.Should().BeEmpty("a suggestion confirms nothing, so no document moves");
+        _world.RightsAsked.Should().BeEmpty();
+    }
+
     private IncomingAssociationResolver Engine() => new(
         [], Mock.Of<ICommunicationDataverseService>(), _world.AppOnly.Object,
         new AssociationStatusMapper(

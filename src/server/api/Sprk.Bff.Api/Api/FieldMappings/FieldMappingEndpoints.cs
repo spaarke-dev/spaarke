@@ -2030,6 +2030,10 @@ public static class FieldMappingEndpoints
                                         targetEntity, updatePayload),
                                     // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing
                                     // PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                                    // Task 158 (review): the status the push SETS is carried too, so the mirror judges the row with
+                                    // the status it is saved with.
+                                    AssociationStatusSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusSetIn(
+                                        targetEntity, updatePayload),
                                     AssociationStatusCleared = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusClearedIn(
                                         targetEntity, updatePayload),
                                     // A move out of a secure root (owner round 10 item 7) is asked of the person this push acts as.

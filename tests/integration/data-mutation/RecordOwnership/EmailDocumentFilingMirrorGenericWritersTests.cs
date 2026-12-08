@@ -434,11 +434,22 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     private Task<(int Updated, int Failed, int Skipped, Sprk.Bff.Api.Api.FieldMappings.Dtos.PushFieldMappingsError[] Errors,
         Sprk.Bff.Api.Api.FieldMappings.Dtos.FieldMappingResultDto[] FieldResults)> PushAsync(
         FieldMappingRuleDto rule, object sourceValue, LookupBindPlan? plan = null, string table = "sprk_communication",
+        Guid? childId = null, params Guid[] denied) =>
+        PushRulesAsync([(rule, sourceValue, plan)], table, childId, denied);
+
+    /// <summary>One push of several rules (each with its source value and, for a lookup, its bind plan) onto one row.</summary>
+    private Task<(int Updated, int Failed, int Skipped, Sprk.Bff.Api.Api.FieldMappings.Dtos.PushFieldMappingsError[] Errors,
+        Sprk.Bff.Api.Api.FieldMappings.Dtos.FieldMappingResultDto[] FieldResults)> PushRulesAsync(
+        (FieldMappingRuleDto Rule, object SourceValue, LookupBindPlan? Plan)[] rules, string table = "sprk_communication",
         Guid? childId = null, params Guid[] denied)
     {
         var plans = new Dictionary<FieldMappingRuleDto, LookupBindPlan>(ReferenceEqualityComparer.Instance);
-        if (plan is not null)
-            plans[rule] = plan;
+        foreach (var (rule, _, plan) in rules)
+        {
+            if (plan is not null)
+                plans[rule] = plan;
+        }
+
         var scopes = new ServiceCollection()
             .AddSingleton<IRecordOwnershipResolver>(_world.Resolver)
             .AddSingleton(_world.Children)
@@ -449,7 +460,8 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
 
         return FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
             PermissivePushSourceGate.AllowingEveryChild(), FieldWrites(), _world.Restamper,
-            [rule], new Dictionary<string, object?> { [rule.SourceField] = sourceValue },
+            rules.Select(r => r.Rule).ToArray(),
+            rules.ToDictionary(r => r.Rule.SourceField, r => (object?)r.SourceValue),
             table, [childId ?? CommunicationId], Person, NullLogger.Instance, CancellationToken.None,
             scopes, rootFiling: null, lookupBinds: plans, appOnlyEntities: _world.AppOnly.Object, callerQuery: PersonsRead());
     }
@@ -645,5 +657,160 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
         _writes.Should().BeEmpty();
         _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus")?.Value
             .Should().Be(AssociationStatusCodes.Resolved);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Task 158 review: a REPARENT request carries the status the write SETS (the mirror's confirm gate reads it)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    //
+    // A confirm (status Resolved) that also sends a null (every null is a candidate clear) or re-sends the parent lookup C already
+    // holds takes the writers' REPARENT branch yet moves no parent. The resolver runs the email-document mirror for it only when the
+    // request says AssociationStatusSet == Resolved, so before the fix C was saved Resolved with its email documents unfiled and no
+    // retry marker. Each test is the end to end outcome over the REAL writer, resolver and mirror; the must-not-fire controls start
+    // from the SAME state and send the same shape with no status, so only the status differs.
+
+    private static Dictionary<string, object?> HeldMatterBind() => new()
+    {
+        ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({OldMatter:D})",
+    };
+
+    private static RenderedLookup HeldMatterLookup() => new("sprk_RegardingMatter", "sprk_matter", OldMatter.ToString("D"));
+
+    private void TheDocumentsAreLeftAlone()
+    {
+        _world.DocumentWrites.Should().BeEmpty("no status was set, so no session ran and no document moved");
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.RightsAsked.Should().BeEmpty("no session ran");
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_AConfirmThatAlsoSendsANull_RunsTheMirror_AndMovesTheDocuments()
+    {
+        Given(Change.Resolved);
+        var payload = PayloadOf(Change.Resolved);
+        payload["sprk_subject"] = null;
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, payload, ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(Change.Resolved);
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_AConfirmThatReSendsTheParentCHolds_RunsTheMirror_AndMovesTheDocuments()
+    {
+        Given(Change.Resolved);
+        var payload = PayloadOf(Change.Resolved);
+        foreach (var (key, value) in HeldMatterBind())
+            payload[key] = value;
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, payload, ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(Change.Resolved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheUpdateHandler_AReparentThatSetsNoStatus_RunsNoMirror(bool reSendsTheHeldParent)
+    {
+        // Must-not-fire: the same two shapes without the status carry no AssociationStatusSet, so C's documents are left alone.
+        Given(Change.Resolved);
+        var payload = reSendsTheHeldParent ? HeldMatterBind() : new Dictionary<string, object?> { ["sprk_subject"] = null };
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, payload, ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsAreLeftAlone();
+    }
+
+    private static Dictionary<string, string?> ResolvedStatus() => new()
+    {
+        ["sprk_associationstatus"] = AssociationStatusCodes.Resolved.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
+
+    [Fact]
+    public async Task TheUpdateRecordNode_AConfirmThatAlsoSendsANull_RunsTheMirror_AndMovesTheDocuments()
+    {
+        Given(Change.Resolved);
+        var fields = ResolvedStatus();
+        fields["sprk_subject"] = null;
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null, LegacyFields: fields,
+                Lookups: null, ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(Change.Resolved);
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_AConfirmThatReSendsTheParentCHolds_RunsTheMirror_AndMovesTheDocuments()
+    {
+        Given(Change.Resolved);
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null, LegacyFields: ResolvedStatus(),
+                Lookups: [HeldMatterLookup()], ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(Change.Resolved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheUpdateRecordNode_AReparentThatSetsNoStatus_RunsNoMirror(bool reSendsTheHeldParent)
+    {
+        Given(Change.Resolved);
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
+                LegacyFields: reSendsTheHeldParent ? null : new Dictionary<string, string?> { ["sprk_subject"] = null },
+                Lookups: reSendsTheHeldParent ? [HeldMatterLookup()] : null,
+                ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsAreLeftAlone();
+    }
+
+    private static LookupBindPlan HeldMatterPlan() =>
+        new("sprk_RegardingMatter@odata.bind", $"/sprk_matters({OldMatter:D})", null);
+
+    [Fact]
+    public async Task TheFieldMappingPush_AConfirmThatReSendsTheParentCHolds_RunsTheMirror_AndMovesTheDocuments()
+    {
+        // A push never sends a null (a rule whose source value is null is skipped, as the test above pins), so the re-sent held
+        // parent is the push's way onto the reparent branch with a confirm.
+        Given(Change.Resolved);
+
+        var push = await PushRulesAsync(
+        [
+            (Rule("sprk_statussource", "sprk_associationstatus", "OptionSet"), AssociationStatusCodes.Resolved, null),
+            (Rule("sprk_mattersource", "sprk_regardingmatter", "Lookup"), OldMatter, HeldMatterPlan()),
+        ]);
+
+        push.Failed.Should().Be(0, string.Join("; ", push.Errors.Select(e => e.Error)));
+        push.Updated.Should().Be(1);
+        TheDocumentsFollow(Change.Resolved);
+    }
+
+    [Fact]
+    public async Task TheFieldMappingPush_AReparentThatSetsNoStatus_RunsNoMirror()
+    {
+        Given(Change.Resolved);
+
+        var push = await PushAsync(Rule("sprk_mattersource", "sprk_regardingmatter", "Lookup"), OldMatter, HeldMatterPlan());
+
+        push.Failed.Should().Be(0, string.Join("; ", push.Errors.Select(e => e.Error)));
+        push.Updated.Should().Be(1);
+        TheDocumentsAreLeftAlone();
     }
 }
