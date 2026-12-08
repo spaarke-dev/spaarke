@@ -3,10 +3,10 @@
  * (email-communication-intelligence-r2 task 062, Pillar E).
  *
  * Mirrors `src/solutions/EmailPage/src/main.tsx`: `createRoot` + host
- * `FluentProvider` (theme via `resolveCodePageTheme` /
- * `setupCodePageThemeListener`) + `AppErrorBoundary` + an async
- * `bootstrapAuth()` (`resolveRuntimeConfig` → `setRuntimeConfig` →
- * `ensureAuthInitialized`). This is mount #1 of the dual-mount Pillar E
+ * `FluentProvider` + `AppErrorBoundary` + the shared `useCodePageBootstrap`
+ * from `@spaarke/ui-components` (theme listener, Navigator side pane and the
+ * async auth bootstrap: `resolveRuntimeConfig` → `setRuntimeConfig` →
+ * `ensureAuthInitialized`, #3052). This is mount #1 of the dual-mount Pillar E
  * reconciliation surface — mount #2 is the SpaarkeAi `communications-reconciliation`
  * workspace widget (`ReconciliationWorkspaceWidget.tsx`). BOTH mounts render the
  * SAME shared `ReconciliationWorkspace` from `@spaarke/communication-components`
@@ -18,7 +18,7 @@
  * `resolveRegarding(row)` (the NFR-10 gate) and the "New record" chooser hand-off come from
  * `useXrmReconciliationHostProps` (`@spaarke/communication-components`), the same wiring the SpaarkeAi widget uses (#3099).
  * This file supplies what differs per host:
- *   - `webApi` — the lazy `Xrm.WebApi` bridge below (`EmailWorkspaceWebApi = IResolverWriteContext['webApi'] &
+ *   - `webApi` — the lazy `Xrm.WebApi` bridge, `createXrmWebApi` (`EmailWorkspaceWebApi = IResolverWriteContext['webApi'] &
  *     IPolymorphicPickerWebApi`).
  *   - `authenticatedFetch` — from `services/authInit` (ADR-028); threaded into
  *     the browse reader's `.eml` render + the Fields/Tasks tabs' queue-feed and
@@ -27,7 +27,7 @@
  *
  * `configId` is intentionally NOT passed — `ReconciliationGrid` defaults to its
  * `NEEDS_REVIEW_CONFIG_ID` placeholder, which task 059 seeds + sets. Fail-closed
- * (NFR-07): the workspace mounts only after `bootstrapAuth()` resolves; on
+ * (NFR-07): the workspace mounts only after the auth bootstrap resolves; on
  * failure it shows a retry state.
  *
  * Web resource: sprk_communicationreconciliation (see package.json build rename).
@@ -37,21 +37,16 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { FluentProvider, Spinner, Text, Button, makeStyles, tokens } from '@fluentui/react-components';
 import {
-  resolveCodePageTheme,
-  setupCodePageThemeListener,
   AppErrorBoundary,
-  AppInsightsService,
-  getXrm,
-  ensureNavigatorSidePane,
-  ThemeToggle,
+  CodePageThemeBarFrame,
   CreateRecordChooserModal,
+  useCodePageBootstrap,
 } from '@spaarke/ui-components';
-import { resolveRuntimeConfig, getAuthProvider, getTelemetryConnectionString } from '@spaarke/auth';
 import {
   ReconciliationWorkspace,
   RECONCILIATION_VIEWS,
   useXrmReconciliationHostProps,
-  type EmailWorkspaceWebApi,
+  createXrmWebApi,
 } from '@spaarke/communication-components';
 import { setRuntimeConfig, getBffBaseUrl } from './config/runtimeConfig';
 import { ensureAuthInitialized, authenticatedFetch } from './services/authInit';
@@ -68,83 +63,12 @@ const useStyles = makeStyles({
     padding: tokens.spacingHorizontalXXL,
     boxSizing: 'border-box',
   },
-  // FR-19 (spaarke-mda-darkmode-theme-r3): a slim right-aligned strip holds the Light/Dark toggle.
-  page: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-  },
-  themeBar: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    flexShrink: 0,
-    paddingInline: tokens.spacingHorizontalS,
-    paddingBlock: tokens.spacingVerticalXXS,
-  },
-  pageContent: {
-    flexGrow: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
 });
 
-/**
- * Builds the `EmailWorkspaceWebApi` bridge from `Xrm.WebApi` — lazily resolved
- * at call time (mirrors EmailPage's `buildXrmWebApi`) so construction never
- * throws even before Xrm is available; only individual calls do, if Xrm truly
- * never becomes available. This single object satisfies BOTH
- * `IResolverWriteContext['webApi']` (the additive regarding write) AND
- * `IPolymorphicPickerWebApi` (the embedded "Change / Link another" picker).
- */
-function buildXrmWebApi(): EmailWorkspaceWebApi {
-  function requireXrmWebApi() {
-    const xrm = getXrm();
-    if (!xrm?.WebApi) {
-      throw new Error(
-        'Xrm.WebApi is not available. The Reconciliation code page requires a Dataverse-hosted context.'
-      );
-    }
-    return xrm.WebApi;
-  }
-
-  return {
-    retrieveMultipleRecords: (entityLogicalName: string, query?: string, maxPageSize?: number) =>
-      requireXrmWebApi().retrieveMultipleRecords(entityLogicalName, query, maxPageSize),
-    retrieveRecord: (entityLogicalName: string, id: string, options?: string) =>
-      requireXrmWebApi().retrieveRecord(entityLogicalName, id, options),
-    updateRecord: (entityLogicalName: string, id: string, data: Record<string, unknown>) =>
-      requireXrmWebApi().updateRecord(entityLogicalName, id, data),
-  };
-}
-
 // Row → review props and row → confirmed regarding live in `@spaarke/communication-components` (UAT Fix #6) and reach this
-// page through `useXrmReconciliationHostProps`; only the host-specific `buildXrmWebApi` bridge stays here.
+// page through `useXrmReconciliationHostProps`; the lazy `Xrm.WebApi` bridge is `createXrmWebApi` from the same package (#3052).
 
-/**
- * Bootstrap auth (config + MSAL + tenant ID). `ReconciliationWorkspace` waits on
- * this promise before mounting (see `Root`) so no reconcile content renders
- * without a resolved auth context (NFR-07).
- */
-async function bootstrapAuth(): Promise<void> {
-  const config = await resolveRuntimeConfig();
-  // Application Insights, so AppErrorBoundary.componentDidCatch routes errors to the
-  // "Failures" pane via reportClientError(). #1537: the connection string is THIS
-  // environment's, from the BFF at runtime (cached) — never a build-time key. Not
-  // awaited and never rejects: a failed lookup means telemetry off, not a broken page.
-  void AppInsightsService.initializeFromRuntime(() => getTelemetryConnectionString(config.bffBaseUrl));
-  setRuntimeConfig(config);
-  await ensureAuthInitialized();
-
-  if (!config.tenantId) {
-    const tenantId = await getAuthProvider().getTenantId();
-    if (tenantId) {
-      setRuntimeConfig({ ...config, tenantId });
-    }
-  }
-}
-
-/** Loading state shown while `bootstrapAuth()` resolves config + MSAL init. */
+/** Loading state shown while the auth bootstrap resolves config + MSAL init. */
 const ReconciliationLoading: React.FC = () => {
   const s = useStyles();
   return (
@@ -157,7 +81,7 @@ ReconciliationLoading.displayName = 'ReconciliationLoading';
 
 /**
  * Fail-closed error state (NFR-07). Rendered instead of `ReconciliationWorkspace`
- * when `bootstrapAuth()` rejects — e.g. no resolvable auth context.
+ * when the auth bootstrap rejects — e.g. no resolvable auth context.
  */
 const ReconciliationAuthError: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
   const s = useStyles();
@@ -176,53 +100,31 @@ const ReconciliationAuthError: React.FC<{ onRetry: () => void }> = ({ onRetry })
 ReconciliationAuthError.displayName = 'ReconciliationAuthError';
 
 function Root() {
-  const s = useStyles();
-  const [theme, setTheme] = React.useState(resolveCodePageTheme);
-  const [ready, setReady] = React.useState(false);
-  const [bootstrapError, setBootstrapError] = React.useState<unknown>(null);
-  const [attempt, setAttempt] = React.useState(0);
-
-  React.useEffect(() => {
-    return setupCodePageThemeListener(() => setTheme(resolveCodePageTheme()));
-  }, []);
-
-  // Global Navigator side pane (spaarke-side-pane-navigation-history-r1):
-  // register the app-level Navigator pane on mount so it docks whenever a user
-  // lands on this code page (modern UCI has no global app-load hook, so every
-  // code-page host registers it). Idempotent + never throws — the shared
-  // ensureNavigatorSidePane() no-ops if the pane already exists.
-  React.useEffect(() => {
-    ensureNavigatorSidePane();
-  }, []);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    setBootstrapError(null);
-    setReady(false);
-    bootstrapAuth()
-      .then(() => {
-        if (!cancelled) setReady(true);
-      })
-      .catch(err => {
-        console.warn('[CommunicationReconciliation] Auth bootstrap failed — workspace unavailable:', err);
-        if (!cancelled) setBootstrapError(err);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt]);
+  // Theme listener, global Navigator side pane (spaarke-side-pane-navigation-history-r1: modern UCI has no global app-load
+  // hook, so every code-page host registers it) and the fail-closed auth bootstrap with its retry (NFR-07), shared with
+  // every other code page (#3052). The page's own runtime-config store and auth initializer are passed in.
+  const {
+    theme,
+    ready,
+    bootstrapError,
+    retry: handleRetry,
+  } = useCodePageBootstrap({
+    label: 'CommunicationReconciliation',
+    registerNavigator: true,
+    setRuntimeConfig,
+    ensureAuthInitialized,
+  });
 
   // Host-specific adapter: the lazy Xrm.WebApi bridge. The Xrm-backed client, review / regarding wiring and the
   // "New record" chooser hand-off come from the shared hook (#3099; ADR-012 — the shared component stays Xrm-agnostic).
-  const webApi = React.useMemo(() => buildXrmWebApi(), []);
+  const webApi = React.useMemo(() => createXrmWebApi('Reconciliation'), []);
   // UAT Fix #3: association-confirm no longer remounts the workspace (which closed the
   // browse shell). ReconciliationWorkspace now refreshes the confirmed row in-place
   // (targeted re-fetch via `dataverseClient`), so the host callback is a no-op — kept only
   // to satisfy the review/workspace `onAssociationsChanged` contract.
   const handleAssociationsChanged = React.useCallback(() => {}, []);
   // The BFF base URL is passed as the getter, not called: the hook's `resolveReview` memo runs on the first render,
-  // before bootstrapAuth() sets the runtime config, and calling it then throws and blanks the page (owner UAT 2026-10-11).
+  // before the auth bootstrap sets the runtime config, and calling it then throws and blanks the page (owner UAT 2026-10-11).
   // No `chatSession`: the code page has no AiSessionProvider, so the hook keeps an ephemeral chat session for the E1c hand-off.
   const { workspaceProps, chooserProps } = useXrmReconciliationHostProps({
     authenticatedFetch,
@@ -230,7 +132,6 @@ function Root() {
     onAssociationsChanged: handleAssociationsChanged,
     webApi,
   });
-  const handleRetry = React.useCallback(() => setAttempt(n => n + 1), []);
 
   let body: React.ReactNode;
   if (bootstrapError) {
@@ -256,12 +157,7 @@ function Root() {
   return (
     <FluentProvider theme={theme} style={{ height: '100%' }}>
       <AppErrorBoundary surfaceName="Reconciliation">
-        <div className={s.page}>
-          <div className={s.themeBar}>
-            <ThemeToggle />
-          </div>
-          <div className={s.pageContent}>{body}</div>
-        </div>
+        <CodePageThemeBarFrame>{body}</CodePageThemeBarFrame>
       </AppErrorBoundary>
     </FluentProvider>
   );

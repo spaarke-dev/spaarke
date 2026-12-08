@@ -113,6 +113,10 @@ public sealed class IntakeRunJobHandlerTests
         // once the first is already inside the AI call. A check-then-set claim lets it in on its stale read.
         var secondHasRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstIsClassifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The first delivery stays inside the AI call until the second has finished (#2067). Otherwise the second's #3688
+        // re-read could run after the first had released its claim: a redelivery of a run awaiting approval, which rightly
+        // completes as a no-op, so the race this test pins (refused while the claim is live) was not always the one run.
+        var oneDeliveryFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
         bed.Dataverse.RunReadGate = () => Interlocked.Increment(ref reads) switch
         {
@@ -121,16 +125,28 @@ public sealed class IntakeRunJobHandlerTests
             _ => Task.CompletedTask,
         };
         bed.AgreementAi.Setup(a => a.ClassifyAsync(It.IsAny<AgreementClassifyRequest>(), It.IsAny<CancellationToken>()))
-            .Callback(() =>
+            .Returns(async () =>
             {
                 Interlocked.Increment(ref bed.ClassifyCalls);
                 firstIsClassifying.TrySetResult();
-            })
-            .ReturnsAsync(IntakeRunTestBed.Classified());
+                // Only the other delivery can finish while this one is inside the call.
+                await oneDeliveryFinished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                return IntakeRunTestBed.Classified();
+            });
 
-        var outcomes = await Task.WhenAll(
-            Task.Run(() => bed.CreateHandler().ProcessAsync(job, CancellationToken.None)),
-            Task.Run(() => bed.CreateHandler().ProcessAsync(job, CancellationToken.None)));
+        async Task<JobOutcome> Deliver()
+        {
+            try
+            {
+                return await bed.CreateHandler().ProcessAsync(job, CancellationToken.None);
+            }
+            finally
+            {
+                oneDeliveryFinished.TrySetResult();
+            }
+        }
+
+        var outcomes = await Task.WhenAll(Task.Run(Deliver), Task.Run(Deliver));
 
         outcomes.Select(o => o.Status).Should().BeEquivalentTo([JobStatus.Completed, JobStatus.Failed],
             "exactly one delivery claims the run; the other's claim write is refused on its stale version and it is retried");

@@ -360,6 +360,10 @@ public static class ChildRecordEndpoints
                 callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id);
         }
 
+        // Create-latency item 2: a create outside a decision commit gets an access window of its own, which the create closes
+        // before its one write; inside a commit (its window serving or suspended) none is opened.
+        using var createWindow = await OpenCreateAccessWindowAsync(user, httpContext, logger, ct).ConfigureAwait(false);
+
         var outcome = await recordCreation.CreateAsync(
                 new RecordCreationRequest(entity, new RecordCreationPayload.WebApi(body))
                 {
@@ -370,8 +374,10 @@ public static class ChildRecordEndpoints
                     MetadataReads = CallerMetadataReadMemo.RequestScope.Of(httpContext),
                     // ISS-010 D1: and its business-unit and team configuration answers (one read each per request).
                     OwnerConfigurationReads = RecordOwnerLookupCache.ForRequest(httpContext),
+                    AccessWindowClosedAtWrite = createWindow,
                 },
-                // ISS-010 C: inside a decision commit's access window, the caller's client answers its access GETs from the window.
+                // ISS-010 C: inside an access window (a decision commit's, or this create's own), the caller's client answers its
+                // access GETs from the window.
                 RecordCreationPrincipal.ForCaller(DecisionAccessWindow.Of(httpContext)?.CallerClient(user) ?? user, CallerObjectId(httpContext)),
                 ct)
             .ConfigureAwait(false);
@@ -394,6 +400,34 @@ public static class ChildRecordEndpoints
             entity, id, outcome.Isolated, outcome.Warnings.Count);
         return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
             outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+    }
+
+    /// <summary>
+    /// Create-latency design 2026-12-07, item 2 (uac-r2 conditions): the access window of this one create
+    /// (<see cref="DecisionAccessWindow.OpenForCreate"/>), keyed to the caller's own <c>WhoAmI</c> (answered through
+    /// <c>CallerWhoAmIMemo</c>, the same answer step 1 then reads). <see langword="null"/> (nothing opened) when the request already
+    /// holds a window (a decision commit's, serving or suspended), the off switch is off, the caller's client is not the
+    /// <see cref="DataverseUserClient"/> (the only client a window serves), or the caller cannot be named (step 1 then refuses).
+    /// </summary>
+    internal static async Task<DecisionAccessWindow?> OpenCreateAccessWindowAsync(
+        IDataverseUserClient user, HttpContext httpContext, ILogger logger, CancellationToken ct)
+    {
+        if (user is not DataverseUserClient
+            || DecisionAccessWindow.Of(httpContext) is not null // a commit's serving window (a suspended one: OpenForCreate refuses)
+            || !DecisionAccessWindow.IsEnabled(httpContext.RequestServices?.GetService<IConfiguration>(), logger))
+        {
+            return null;
+        }
+
+        try
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            return me.Failure is null ? DecisionAccessWindow.OpenForCreate(httpContext, me.SystemUserId, logger) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return null; // no window: every ask goes to Dataverse, and step 1 answers for the caller as before
+        }
     }
 
     /// <summary>

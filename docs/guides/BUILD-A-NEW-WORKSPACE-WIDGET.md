@@ -957,7 +957,7 @@ Three hypothetical widgets, each walked through §1 to confirm the tree reaches 
 
 ## 12. Deployment considerations — dual-deploy trap (added 2026-07-02 by `spaarke-dataset-grid-framework-r2` FR-09)
 
-When authoring a workspace widget in one code page's source tree that another code page consumes via `resolve.alias` in its `vite.config.ts`, both code pages must be rebuilt + redeployed for a source edit to reach every runtime. The alias resolves at BUILD time — the consumer bundles the source it saw at its last build, not what's on disk today.
+When authoring a workspace widget in one code page's source tree that another code page bundles (an `extraSourceDirs` / `solutionSrc(...)` entry or alias in its `vite.config.ts`, or a `file:` dependency), both code pages must be rebuilt + redeployed for a source edit to reach every runtime. The alias resolves at BUILD time — the consumer bundles the source it saw at its last build, not what's on disk today.
 
 **Full recipe + the live case** (SpaarkeAi ← LegalWorkspace, covered on master by the `deploy-spaarke-ai.yml` path trigger): see [`.claude/skills/code-page-deploy/SKILL.md` — Dual-Deploy Warning section](../../.claude/skills/code-page-deploy/SKILL.md#dual-deploy-warning--aliased-source-pairs-added-2026-07-02-by-spaarke-dataset-grid-framework-r2-fr-09).
 

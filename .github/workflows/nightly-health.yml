@@ -1348,7 +1348,7 @@ jobs:
   # It alerts only when a new cluster is at or above the
   # floor (>= MIN_TOKENS tokens AND >= MIN_LINES lines) and its two files sit in
   # different top-level areas. Area = first 4 path segments under src/client/ and
-  # src/server/ (src/client/pcf/MatterHeader, src/server/api/Sprk.Bff.Api), else the
+  # src/server/ (src/client/pcf/RecordHeader, src/server/api/Sprk.Bff.Api), else the
   # first 3 (src/solutions/SpaarkeAi). The full report (jscpd defaults 50 tokens /
   # 5 lines) is the jscpd-report artifact. Tune the floor only after four weekly
   # reports (OQ-8).

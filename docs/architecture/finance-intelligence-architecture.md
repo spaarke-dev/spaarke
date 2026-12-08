@@ -1,6 +1,6 @@
 # Finance Intelligence Architecture
 
-> **Last Updated**: November 22, 2026 (ebilling-r1 050b)
+> **Last Updated**: December 6, 2026 (ebilling-r1 task 198: finance summary reads counted spend)
 > **Last Reviewed**: 2026-11-22
 > **Reviewed By**: ai-procedure-refactoring-r2
 > **Status**: Current
@@ -21,7 +21,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 | Component | Path | Responsibility |
 |-----------|------|---------------|
 | InvoiceReviewService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceReviewService.cs` | Human review confirmation/rejection workflow; on confirm it creates an Internal invoice submission and enqueues `InvoiceSubmissionProcessing` (ebilling-r1 050a, D-134); it creates no invoice itself |
-| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | Reads the latest snapshot + signals + recent invoices into a Redis-cached summary (snapshots are no longer written: ISS-063, #3832) |
+| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | A matter's Redis-cached summary: counted spend from `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses with the approve record, EB-D-208), budget, variance and velocity with the rollup's own reads and formulas (so they equal the rollup's), and the last 5 invoices. No counted invoice and no Budget row = no financial data; a budget with no counted invoice gives spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275). Active signals are always empty: spend and budget alerts are not available here (owner decision 2026-12-07, EB-D-277; task 201 adds a read). The Copilot tool says so and the matter-summary workflow passes no alert list. Task 198, ISS-063 (#3832) |
 | FinanceRollupService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` | Denormalizes financial fields onto Matter/Project entities for VisualHost |
 | InvoiceSearchService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceSearchService.cs` | Hybrid semantic search (vector + keyword + reranking) via Azure AI Search |
 | FinancialCalculationToolHandler | `src/server/api/Sprk.Bff.Api/Services/Finance/Tools/FinancialCalculationToolHandler.cs` | AI tool handler for finance calculations (ADR-013) |
@@ -40,7 +40,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 
 3. **Extraction and persistence** (`InvoiceSubmissionProcessing` job, ebilling-r1 049): the submission job reads the invoice through `IInvoiceAi.ReadInvoiceAsync` (a Content Understanding custom analyzer; fail-closed), evaluates it, and its persister is the one writer that creates `sprk_invoice` and its lines. The legacy `InvoiceExtraction` job (`InvoiceExtractionJobHandler`, gpt-4o through a by-name playbook, `InvoiceAnalysisService.ExtractInvoiceFactsAsync`, `FinanceExtraction` / PB-013) was deleted by ebilling-r1 task 050b (D-71): nothing enqueues it, no handler is registered for it, and `FinanceOptions.ExtractionDeploymentName` / `InvoiceExtractionPlaybookId` are gone. A message of that type left on a queue now dead-letters as having no handler.
 
-4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceBaseValues.VelocityPercent` (`(current - prior) / prior * 100`; null when prior = 0). Called by the subgrid parent rollup web resource, the finance rollup routes and `SignalReevaluationJob`.
+4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceBaseValues.VelocityPercent` (`(current - prior) / prior * 100`), and the rollup stores `velocity ?? 0`: 0 when prior = 0. The finance summary computes the same figure, rounded to 2 places as the column holds it (`FinanceBaseValues.AsStoredPercent`), and returns null when prior = 0. Called by the subgrid parent rollup web resource, the finance rollup routes and `SignalReevaluationJob`.
 
 5. **Indexing** (`InvoiceIndexing` job): Embeds invoice content into `spaarke-invoices-dev` index (3072-dim `text-embedding-3-large` vectors) with contextual metadata header prepended to each chunk.
 
@@ -71,7 +71,7 @@ Finance visualization uses **denormalized fields** on `sprk_matter` / `sprk_proj
 
 ## Spend Snapshots and Spend Signals (retired)
 
-ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `SpendSnapshotService` (Month + ToDate snapshots of `sprk_billingevent` sums) and `SignalEvaluationService` (BudgetExceeded / BudgetWarning / VelocitySpike spend signals). Nothing enqueued the job, and its sums did not apply the approve-record rule (165b-4) that counted spend now follows. A message of that type left on a queue dead-letters as having no handler. The `sprk_spendsnapshot` and `sprk_spendsignal` tables stay. `FinanceSummaryService` still reads them; since nothing writes them, the summary is tracked as ISS-063 (#3832).
+ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `SpendSnapshotService` (Month + ToDate snapshots of `sprk_billingevent` sums) and `SignalEvaluationService` (BudgetExceeded / BudgetWarning / VelocitySpike spend signals). Nothing enqueued the job, and its sums did not apply the approve-record rule (165b-4) that counted spend now follows. A message of that type left on a queue dead-letters as having no handler. The `sprk_spendsnapshot` and `sprk_spendsignal` tables stay, and no code reads them: task 198 (ISS-063, #3832) moved `FinanceSummaryService` to the shared counted-spend reader and the rollup's figures, and its `ActiveSignals` is empty.
 
 ---
 
@@ -82,10 +82,10 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 - **sprk_billingevent**: canonical financial fact (one per invoice line); `VisibilityState` set deterministically to `Invoiced` by handler code, never by AI
 - **sprk_budget**: 1:N to matter/project across fiscal cycles; total budget = SUM of all records (not TopCount=1)
 - **sprk_spendsnapshot**: pre-computed aggregation; 5-field composite alternate key (no writer since task 197; see "Spend Snapshots and Spend Signals (retired)")
-- **sprk_spendsignal**: threshold alerts (no writer since task 197; `FinanceSummaryService` still reads it, ISS-063)
+- **sprk_spendsignal**: threshold alerts (no writer since task 197; no reader since task 198)
 
-**Budget variance**: positive = under budget; negative = over budget.
-**Velocity**: `(current month - prior month) / prior month * 100`. Null when prior = 0.
+**Budget variance**: positive = under budget; negative = over budget. The finance summary reports 0 when the matter has no Budget row (no budget is recorded, not over budget; task 198 review F1), while the rollup stores `budget - spend` (negative spend) there.
+**Velocity**: `(current month - prior month) / prior month * 100`, month to date: this month so far against the whole of last month (the Copilot tool labels it "this month so far vs last month"). Null when prior = 0 (the rollup stores 0; the finance summary returns null).
 
 ---
 
@@ -109,7 +109,7 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 
 | Cache | Key Pattern | TTL | Invalidation |
 |-------|-------------|-----|-------------|
-| Finance summary (Redis) | `finance:summary:{matterId}` | 5 min (configurable via `FinanceOptions.FinanceSummaryCacheTtlMinutes`) | TTL only (`InvalidateSummaryAsync` has had no caller since task 197) |
+| Finance summary (Redis, `ITenantCache`) | `tenant:{tenantId}:finance-summary:{matterId}:v2` (Redis stores it under the configured instance prefix, e.g. `spaarke:`) | 5 min (configurable via `FinanceOptions.FinanceSummaryCacheTtlMinutes`) | TTL only (`InvalidateSummaryAsync` has no caller). The summary reads base rows, not the rollup's stored columns, so the rollup path does not invalidate it (task 198). Key version 2 since task 198 |
 | Lookup services (IMemoryCache) | By code field | 1 hour | Manual (`ClearCache`) |
 
 Per ADR-009: Redis-first with graceful degradation — cache failures are logged as warnings, never break functionality.
@@ -126,7 +126,7 @@ Per ADR-009: Redis-first with graceful degradation — cache failures are logged
 
 4. **Contextual metadata before vectorization**: A metadata header (`Firm | Matter | Invoice | Date | Total`) must be prepended to each chunk before embedding. Without this, semantic search loses entity context in generic text chunks.
 
-5. **ServiceClient cast required**: `FinanceSummaryService` casts `IDataverseService` to `DataverseServiceClientImpl` for QueryExpression access. Unit tests must mock `IFinanceSummaryService` directly.
+5. **No ServiceClient cast**: since task 198 `FinanceSummaryService` reads through the `IGenericEntityService` members of `IDataverseService` (app-only, the same connection), like the rollup, so it runs on the `SpendWorld` test double (`tests/integration/regression/Ebilling/Issue3832_FinanceSummaryCountedSpendTests.cs`). Endpoint tests still mock `IFinanceSummaryService`.
 
 6. **Spend signals (retired)**: the deterministic-GUID re-evaluation of `sprk_spendsignal` went with `SignalEvaluationService` (task 197); nothing writes spend signals now.
 
