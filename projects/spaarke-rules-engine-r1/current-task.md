@@ -63,6 +63,12 @@ Owner raised:
 - Owner adopted IP review R-01 to R-04 (identity discriminator, wizard-run idempotency + duplicate check, route-completed closed reasons + National phase stage, Planned-right approval facts). Design §8.6 idempotency key updated. IP v0.4.2 / fact contract v1.1.0 pushed (7c78ecd0ee): identity key office + IP type + number + discriminator (BASE/UP/C09/D3/R2); wizard key run id + parent + purpose + office (+class/design) (+ordinal). Adopted engine-side R-24 to R-27 (design §5.3, §8.4, §8.6, §12, §14.2; FR-25).
 - Fact-contract asks (milestone Actions, R17 facts, null distinction) wait for the IP owner's later review: spec U-15.
 
+## Fable reviews (2026-12-07): all three folded in
+
+- Legacy rules → design §12.1 + spec (63b626eafa). Helios IP records → relayed; R-01..R-04 adopted by IP; R-24..R-27 adopted here (a2b8539bf7). Helios docketing → design §12.2, §6.2 + spec FR-01/02/04/05/14/17/18/21/25/26/29/33, NFR-05.
+- New owner questions: U-13 (historical dockets), U-14 (contentious + domain scope). U-15 waits on the IP owner.
+- Tell the owner: Helios tree has hard-coded credentials at six locations (review lists locations only).
+
 ## Next action
 
 Owner (2026-12-07): keep ALL Phase 0 spikes (spec unchanged on that), and approved Fable reviews to fully vet both projects. Three Fable agents running (2026-12-07), output in notes/: review-legacy-rules-2026-12.md (legacy rule DB vs schema/triggers/facts/signal map/US pack sizing), review-helios-docketing-2026-12.md (Helios DocketEngine/IDE/annuity/holiday/intake/volume), review-helios-records-for-ip-module-2026-12.md (for the IP module; relay to its session). Legacy DB decoded to JSON in session scratchpad legacy-json/ (skip tblAppToken/tblUserInfo/Sessions). Then: fold findings into design.md + spec.md, answer U-01, run /project-pipeline.
