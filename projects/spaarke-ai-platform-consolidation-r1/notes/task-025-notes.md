@@ -43,3 +43,6 @@ Built and run in-repo (no `--artifacts-path`, which breaks the repo-root walk), 
 - The POML says "a file named like a module ... or with identical content fails"; the later intake-r1 condition (content identity only) is what is built.
 
 rework: none task 025
+
+## Rework 2026-12-08 (main session): git scope for the copy rule
+acclerator-r1 found that a local accelerator build writes engines into `src/accelerators/build/out/` (gitignored, inside the repo) by design. The disk walk reported 33 hits there, so ArchTests would fail in any worktree after a build. Fix (acclerator-r1's option 1): the real-tree scan takes its candidates from `git ls-files -z --cached --others --exclude-standard` (what git would commit, so untracked-but-not-ignored copies still fail locally), with the disk walk as the fallback when git is unavailable. New control `Copies_GitScope_IgnoredBuildOutputIsNotACopy` (temp `git init`, an ignored build/out copy is not reported, an unignored copy is). Guard class 9/9 in-repo (-c Release). acclerator-r1: OK to merge with this change; the renderer move will be a `git mv`.

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,7 +21,10 @@ namespace Spaarke.ArchTests;
 ///   <c>src/accelerators/core/engines/*.py</c> (line endings and trailing whitespace ignored), whatever its name. The rule is content
 ///   identity, not name (agreed with intake-pipeline-r1, 2026-12-08): a file that only shares a name with an engine, such as
 ///   <c>projects/ebilling-r1/notes/spikes/extraction/probe.py</c>, is not a finding. Engine modules are read from disk each run, so
-///   adding an engine under <c>core/engines</c> needs no change here.</item>
+///   adding an engine under <c>core/engines</c> needs no change here. The real tree is scanned as git sees it (tracked files plus
+///   untracked files that are not ignored, <see cref="GitCandidateFiles"/>), so gitignored local build output, such as the
+///   accelerator build's <c>src/accelerators/build/out/</c> skill folders that hold engines by design, is never a finding
+///   (acclerator-r1, 2026-12-08). Without git the scan walks the disk instead.</item>
 /// </list>
 /// </para>
 /// Owners: intake-pipeline-r1 (the image and its Dockerfile), spaarke-legal-ai-accelerator-r1 / acclerator-r1 (the engines). Check
@@ -248,8 +252,10 @@ public sealed class D7EngineImageSourceGuardTests
     /// Every file under <paramref name="root"/> (outside <see cref="ExcludedFolders"/>) whose normalised content equals an engine
     /// module's in <c>{root}/src/accelerators/core/engines/*.py</c>, as "relative/path (copy of engine.py)"; the engine files themselves
     /// are not reported. An engines folder that cannot be found is itself a problem (the guard would otherwise pass on nothing).
+    /// <paramref name="candidates"/> (repo-relative paths, e.g. from <see cref="GitCandidateFiles"/>) limits the scan to those files;
+    /// <see langword="null"/> walks the disk under <paramref name="root"/>. <see cref="ExcludedFolders"/> apply either way.
     /// </summary>
-    internal static List<string> FindEngineCopies(string root)
+    internal static List<string> FindEngineCopies(string root, IReadOnlyList<string>? candidates = null)
     {
         var enginesPath = Path.Combine(root, EnginesDir.Replace('/', Path.DirectorySeparatorChar));
         if (!Directory.Exists(enginesPath))
@@ -285,7 +291,7 @@ public sealed class D7EngineImageSourceGuardTests
             return found;
         }
 
-        foreach (var info in EnumerateFiles(root))
+        foreach (var info in candidates is null ? EnumerateFiles(root) : CandidateFiles(root, candidates))
         {
             // The listing already carries each file's size, so a file outside every window costs no further file-system call.
             var length = info.Length;
@@ -364,6 +370,65 @@ public sealed class D7EngineImageSourceGuardTests
         }
     }
 
+    /// <summary>The existing files among <paramref name="candidates"/> (repo-relative), outside <see cref="ExcludedFolders"/>.</summary>
+    private static IEnumerable<FileInfo> CandidateFiles(string root, IReadOnlyList<string> candidates)
+    {
+        var excluded = new HashSet<string>(ExcludedFolders.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
+        foreach (var relative in candidates.Distinct(StringComparer.Ordinal))
+        {
+            var segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments[..^1].Any(excluded.Contains))
+            {
+                continue;
+            }
+
+            var info = new FileInfo(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (info.Exists && !info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                yield return info;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The files git would commit under <paramref name="root"/>: tracked files plus untracked files that are not ignored
+    /// (<c>git ls-files -z --cached --others --exclude-standard</c>), repo-relative with <c>/</c>. <see langword="null"/> when git
+    /// cannot be run or <paramref name="root"/> is not a work tree (the caller then walks the disk).
+    /// </summary>
+    internal static IReadOnlyList<string>? GitCandidateFiles(string root)
+    {
+        var (exitCode, output) = RunGit(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+        return exitCode == 0 ? output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : null;
+    }
+
+    private static (int ExitCode, string Output) RunGit(string workingDirectory, params string[] arguments)
+    {
+        try
+        {
+            using var git = Process.Start(new ProcessStartInfo("git", arguments)
+            {
+                WorkingDirectory = workingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            });
+            if (git is null)
+            {
+                return (-1, string.Empty);
+            }
+
+            var error = git.StandardError.ReadToEndAsync();
+            var output = git.StandardOutput.ReadToEnd();
+            error.GetAwaiter().GetResult();
+            git.WaitForExit();
+            return (git.ExitCode, output);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return (-1, string.Empty);
+        }
+    }
+
     /// <summary>Line endings (CRLF), a leading byte-order mark, trailing whitespace on each line and trailing blank lines ignored.</summary>
     private static string Normalise(string text) =>
         string.Join('\n', text.TrimStart('\uFEFF').Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd()))
@@ -390,7 +455,7 @@ public sealed class D7EngineImageSourceGuardTests
     [Fact(DisplayName = "D7-2: no copy of an engine module exists elsewhere in the repository")]
     public void RealRepo_HasNoCopyOfAnEngineModule()
     {
-        var copies = FindEngineCopies(SourceScan.RepoRoot);
+        var copies = FindEngineCopies(SourceScan.RepoRoot, GitCandidateFiles(SourceScan.RepoRoot));
 
         Assert.True(
             copies.Count == 0,
@@ -562,5 +627,25 @@ public sealed class D7EngineImageSourceGuardTests
 
         var missing = Path.Combine(Path.GetTempPath(), "d7-2-none-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
         Assert.Single(FindEngineCopies(missing));
+    }
+
+    [Fact(DisplayName = "D7-2 git scope: gitignored build output holding engines is not reported; tracked and untracked-unignored copies are")]
+    public void Copies_GitScope_IgnoredBuildOutputIsNotACopy()
+    {
+        using var root = new TempRoot().Write($"{EnginesDir}/probe.py", EngineText);
+        Assert.Equal(0, RunGit(root.FullPath, "init", "-q").ExitCode);
+
+        // The accelerator build's local output (gitignored) copies engines into skill folders by design (acclerator-r1, 2026-12-08).
+        root.Write(".gitignore", "src/accelerators/build/out/\n")
+            .Write("src/accelerators/build/out/t0/skills/nda/scripts/probe.py", EngineText)
+            .Write("src/server/vendored_probe.py", EngineText);
+
+        var candidates = GitCandidateFiles(root.FullPath);
+
+        Assert.NotNull(candidates);
+        Assert.Equal(new[] { "src/server/vendored_probe.py (copy of probe.py)" }, FindEngineCopies(root.FullPath, candidates));
+
+        // The disk walk (no git) still sees both: the git scope is what removes the ignored output.
+        Assert.Equal(2, FindEngineCopies(root.FullPath).Count);
     }
 }
