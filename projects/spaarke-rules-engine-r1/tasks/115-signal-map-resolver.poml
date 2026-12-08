@@ -36,6 +36,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 102">Scope: resolver semantics. SignalMapPrecedence numeric order is the order (StructuredCode = 0, lowest wins). Title-phrase and fingerprint entries are capped at yellow; SignalMapTrust ranks Red 0, Yellow 1, Green 2; MatchMode says how to compare. The loader keeps phrase text as authored: case and whitespace folding belongs here. BaseDate = NotificationFiction names the calendar fiction in Fiction. The schema allows overlapping entries for one signal (CM-2): define and test the tie-break, deterministically.</constraint>
     <constraint source="project">Scope: every regular expression in the resolver. Compile with a match timeout (ReDoS guard); a timeout yields `Unresolved` with a diagnostic, never an exception.</constraint>
     <constraint source="project">Scope: title matching. Use a normalised phrase match, never fuzzy matching (fuzzy matching belongs to the AI layer).</constraint>
     <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>

@@ -40,6 +40,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 102">Scope: parameter steps. Resolve a `{op: plus, param: CODE}` step with Model/ParametersDefinition.Resolve(office, date) (office value in force, else ANY, else null; null is a load-time defect, not a silent zero). Convert ParametersPeriod to the date library with DatePeriod.Parse(period.Text). Cycle schedules are Model/ParametersCycleSchedule (all 14 Helios parameters typed); use the one cycle type agreed between 101 and 102 (notes/task-102-content-models.md).</constraint>
     <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
     <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
     <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>

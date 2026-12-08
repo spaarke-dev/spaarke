@@ -4,7 +4,7 @@
     <title>Action/Task type catalog, signal-map entry and parameter models</title>
     <phase>1 Core and US content</phase>
     <gate>startable after 001 and 100</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (typed models and loaders); modifies code files.</rigor-reason>
     <model-tier>sonnet</model-tier>
