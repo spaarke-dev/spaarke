@@ -112,6 +112,8 @@ public static class HandlerIds
     /// (intake customerWorkforceTenantIds = the BFF's WorkforceIdentity:CustomerTenantIds) gets sprk_isexternal = true,
     /// read back. A customer guest is never written, a stored true is never cleared, and an unresolved guest or an H11
     /// guest with no systemuser stops the run at a named manual gate. Records InterStepState.ExternalFlagCleanPass.
+    /// P2-C: after a clean pass, turns on the three external-access switches on a proven-fresh stamp whose access markers
+    /// are field-secured (ExternalAccessSwitchStep); otherwise stops at a named manual gate and writes none.
     /// Runs after H11; H13 waits for it. Model 2: skipped with a logged reason.
     /// </summary>
     public const string H11b = "H11b";

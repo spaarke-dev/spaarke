@@ -201,6 +201,37 @@ public sealed class ArmAppServiceSettingsWriterTests
         failure.Diagnostic.Should().NotContain(SecretLookingValue, "setting values never reach a diagnostic");
     }
 
+    // ---------- P2-C: the read side (H11b reads back the switches it merges) ----------
+
+    [Fact]
+    public async Task ReadAsync_ReturnsOnlyTheNamedSettings_FromBothSlots_AndWritesNothing()
+    {
+        var arm = new FakeAppServiceArm(
+            production: new() { ["Switch__A"] = "true", ["Customer__Id"] = "acme" },
+            staging: new() { ["Switch__A"] = "false", ["Switch__B"] = "true" });
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A", "Switch__B"]),
+            CancellationToken.None);
+
+        var read = result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "true" });
+        read.Slots["staging"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "false", ["Switch__B"] = "true" });
+        arm.Writes.Should().BeEmpty("a read never PUTs");
+    }
+
+    [Fact]
+    public async Task ReadAsync_StagingSlotMissing_FailsNamingTheSlot_WithoutAValue()
+    {
+        var arm = new FakeAppServiceArm(production: new() { ["Switch__A"] = SecretLookingValue }, staging: null);
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A"]), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<AppServiceSettingsReadResult.Failure>().Subject;
+        failure.Diagnostic.Should().Contain("staging slot").And.Contain("404").And.NotContain(SecretLookingValue);
+    }
+
     // ---------- helpers ----------
 
     private static string SitePath =>

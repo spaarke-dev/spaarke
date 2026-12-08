@@ -298,6 +298,12 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
                 // H11's own guest list — every one must have a systemuser, never only the #EXT# rows found.
                 RunInput.Output(nameof(InterStepState.ProvisionedUsers)),
+                // P2-C: the stamp BFF whose external-access switches H11b writes (proven-fresh stamp) or reads (re-run gate).
+                Subscription,
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                // P2-C: set on a run against a provisioned stamp — never proven fresh, so no switch is written.
+                RunInput.Intake("provisionedOn", required: false),
             ],
             [HandlerIds.H12a] =
             [

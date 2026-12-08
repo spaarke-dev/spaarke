@@ -20,16 +20,23 @@
 //   3. Refusals (the script's): customer directories absent, empty, malformed, holding the empty GUID or the stamp's own
 //      directory; and guests to flag while no guest resolves to a customer directory. Graph 403 fails closed with a
 //      remedy naming the missing role (the owner grants it — never L2).
-//   4. Never clears a stored true. Writes nothing but sprk_isexternal = true. Writes no app setting.
+//   4. Never clears a stored true. In Dataverse it writes nothing but sprk_isexternal = true.
+//   5. P2-C, only after a clean Model 1 pass (ExternalAccessSwitchStep): on a PROVEN-fresh stamp whose access markers are
+//      field-secured, turns on the three external-access switches (ExternalAccessSwitches.WrittenByL2) on the stamp
+//      BFF's two slots through H4b's settings writer, then reads them back. A stamp not proven fresh stops at the manual
+//      gate h11b-external-access-switches-owner-go; an unsecured or unreadable marker lock stops at
+//      h11b-access-marker-field-security-unverified. Neither writes. ExternalAccess__FlaggedOfficeEdit__Enabled is never
+//      written by L2 (held until #3861).
 //
-// CLEAN PASS (for P2-C): InterStepState.ExternalFlagCleanPass = true only when H11b completes a Model 1 pass with no
-//   unresolved guest left for review, no missing systemuser and no refusal; false on a Model 2 skip and on every stop.
-//   Read it through GuestExternalFlagCleanPass.IsClean(run).
+// CLEAN PASS: InterStepState.ExternalFlagCleanPass = true only when H11b completes a Model 1 pass with no unresolved
+//   guest left for review, no missing systemuser and no refusal; false on a Model 2 skip and on every stop (a switch
+//   gate included). Read it through GuestExternalFlagCleanPass.IsClean(run).
 //
 // DAG: [H11b] = { H11 } (through H11: H6/H7, so the package's tables exist). H13 names H11b directly.
 // MODEL 2: skipped with a logged reason (completes, not clean). No other Model 2 behaviour.
 // AUTH: the L2 Worker (DefaultAzureCredential, TenantId = the run's tenantId) — the identity H11 makes the guests'
-//   systemusers with (PRQ-C-09) and the one holding the Graph role. No secret.
+//   systemusers with (PRQ-C-09) and the one holding the Graph role. The switch write uses H4b's ArmClient (the shared
+//   UAMI-pinned credential, Owner on the customer subscription). No secret.
 // IDEMPOTENCY: Level 3 key guest-external-flag-{customerId}. A gate is not a completion, so advancing it re-runs H11b,
 //   which re-reads every row and writes only what is still owed.
 // DIAGNOSTICS name a guest by systemuser id / Entra object id only, never by name, email or UPN (D15).
@@ -40,6 +47,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Core.Models;
 using Sprk.Provisioning.ControlPlane.Enqueue;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
@@ -57,7 +65,11 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
 
     private readonly IProvisioningRunRepository _repository;
     private readonly IGuestSystemUserStore _store;
+    /// <summary>Non-secret parameter key carrying the customer's subscription id (the stamp BFF's subscription).</summary>
+    public const string SubscriptionIdParameterKey = "subscriptionId";
+
     private readonly IDomainTenantResolver _resolver;
+    private readonly ExternalAccessSwitchStep _switches;
     private readonly ReservedTenantsOptions _reservedTenants;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<H11bGuestExternalFlagHandler> _logger;
@@ -70,6 +82,9 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         IProvisioningRunRepository repository,
         IGuestSystemUserStore store,
         IDomainTenantResolver resolver,
+        IExternalAccessSwitchDataverseReader switchDataverse,
+        IAppServiceSettingsWriter settingsWriter,
+        IAppServiceSettingsReader settingsReader,
         IOptions<ReservedTenantsOptions> reservedTenants,
         TimeProvider timeProvider,
         ILogger<H11bGuestExternalFlagHandler> logger)
@@ -77,12 +92,16 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(switchDataverse);
+        ArgumentNullException.ThrowIfNull(settingsWriter);
+        ArgumentNullException.ThrowIfNull(settingsReader);
         ArgumentNullException.ThrowIfNull(reservedTenants);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _repository = repository;
         _store = store;
         _resolver = resolver;
+        _switches = new ExternalAccessSwitchStep(switchDataverse, settingsWriter, settingsReader, logger);
         _reservedTenants = reservedTenants.Value;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -139,9 +158,13 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         {
             const string reason = "Model 2: the guest external flag step is a Model 1 step (the customer's core users are B2B " +
                 "guests only on a Model 1 stamp); skipped, nothing read or written. Not a clean pass.";
-            _logger.LogInformation("H11b skipped: runId={RunId} reason={Reason}", envelope.RunId, reason);
+            const string switchReason = "Model 2: no clean flag pass, so no external-access switch is written (deployment " +
+                "guide §7.7 applies to the stamp by hand).";
+            _logger.LogInformation("H11b skipped: runId={RunId} reason={Reason} switches={SwitchReason}",
+                envelope.RunId, reason, switchReason);
             return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: false,
-                new { skipped = true, reason }, cancellationToken).ConfigureAwait(false);
+                new { skipped = true, reason }, cancellationToken,
+                new { outcome = "skipped", reason = switchReason, switchesWritten = 0 }).ConfigureAwait(false);
         }
 
         // (2) Upstream state — each refused before any Dataverse or Graph call.
@@ -159,6 +182,21 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             return await FailMissingAsync(run, etag,
                 "InterStepState.dataverseEnvUrl (H5) is absent: H11b reads the guests' systemusers there.", cancellationToken)
                 .ConfigureAwait(false);
+        }
+        // P2-C: the stamp BFF whose external-access switches H11b writes or reads (H4b's inputs).
+        if (!parameters.TryGetValue(SubscriptionIdParameterKey, out var subscriptionId) || string.IsNullOrWhiteSpace(subscriptionId))
+        {
+            return await FailMissingAsync(run, etag,
+                "Run parameter 'subscriptionId' is absent: H11b writes or reads the stamp BFF's external-access switches there.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        var resourceGroupName = run.InterStepState.ResourceGroupName;
+        var appServiceName = run.InterStepState.AppServiceName;
+        if (string.IsNullOrWhiteSpace(resourceGroupName) || string.IsNullOrWhiteSpace(appServiceName))
+        {
+            return await FailMissingAsync(run, etag,
+                "InterStepState.resourceGroupName / appServiceName (H2a) is absent: H11b writes or reads the stamp BFF's " +
+                "external-access switches there.", cancellationToken).ConfigureAwait(false);
         }
         if (!Guid.TryParse(_reservedTenants.SpaarkeTenantId?.Trim(), out var spaarkeTenant) || spaarkeTenant == Guid.Empty)
         {
@@ -186,8 +224,10 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
 
         try
         {
-            return await RunPassAsync(run, etag, idempotencyKey, envelope, stampTenant.ToString("D"), environmentUrl!,
-                customerTenants, h11Guests, stopwatch, cancellationToken).ConfigureAwait(false);
+            var switchTarget = new ExternalAccessSwitchTarget(environmentUrl!, stampTenant.ToString("D"), subscriptionId.Trim(),
+                resourceGroupName!, appServiceName!);
+            return await RunPassAsync(run, etag, idempotencyKey, envelope, switchTarget, customerTenants, h11Guests, stopwatch,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -207,13 +247,14 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         string etag,
         string idempotencyKey,
         HandlerEnvelope envelope,
-        string tenantId,
-        string environmentUrl,
+        ExternalAccessSwitchTarget switchTarget,
         IReadOnlySet<Guid> customerTenants,
         IReadOnlyList<ProvisionedUserRecord> h11Guests,
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
+        var tenantId = switchTarget.TenantId;
+        var environmentUrl = switchTarget.EnvironmentUrl;
         // (3) Every #EXT# systemuser of the environment.
         var listed = await _store.ListGuestSystemUsersAsync(environmentUrl, tenantId, cancellationToken).ConfigureAwait(false);
         if (listed is GuestSystemUserListOutcome.Failure listFailure)
@@ -416,7 +457,65 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         _logger.LogInformation(
             "H11b guest external flag clean: runId={RunId} guests={Guests} written={Written} durationMs={DurationMs}",
             envelope.RunId, rows.Count, written.Count, stopwatch.ElapsedMilliseconds);
-        return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken).ConfigureAwait(false);
+
+        // (8) P2-C: the flag pass is clean (check 1) — now the external-access switches (checks 2–3, write, read-back).
+        var switches = await _switches.RunAsync(run, switchTarget, cancellationToken).ConfigureAwait(false);
+        switch (switches)
+        {
+            case ExternalAccessSwitchOutcome.Gate gate:
+                return await SwitchGateAsync(run, etag, idempotencyKey, gate, cancellationToken).ConfigureAwait(false);
+            case ExternalAccessSwitchOutcome.Refused refusedSwitch:
+                return await FailAsync(run, etag, refusedSwitch.RejectionCode, refusedSwitch.Diagnostic, null, cancellationToken)
+                    .ConfigureAwait(false);
+            case ExternalAccessSwitchOutcome.Written ws:
+                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, ws.Evidence)
+                    .ConfigureAwait(false);
+            case ExternalAccessSwitchOutcome.OwnerGoComplete done:
+                return await CompleteAsync(run, etag, idempotencyKey, envelope, clean: true, evidence, cancellationToken, done.Evidence)
+                    .ConfigureAwait(false);
+            default:
+                throw new System.Diagnostics.UnreachableException("ExternalAccessSwitchOutcome union changed — update H11b.");
+        }
+    }
+
+    /// <summary>
+    /// A P2-C switch gate: the flag pass was clean, but no switch is written. WaitingOnGate with <paramref name="gate"/>'s
+    /// gate Pending (the other switch gate, if it was Pending, is Verified). Not a completion: advancing the gate re-runs H11b.
+    /// </summary>
+    private async Task<HandlerResult> SwitchGateAsync(
+        ProvisioningRun run,
+        string etag,
+        string idempotencyKey,
+        ExternalAccessSwitchOutcome.Gate gate,
+        CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var element = ToElement(gate.Evidence);
+        run.Status = RunStatus.WaitingOnGate;
+        run.CurrentPhase = HandlerIdentifier;
+        run.ErrorDetail = null;
+        run.InterStepState.ExternalFlagCleanPass = false;
+        SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, now);
+        SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, now);
+        SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo,
+            string.Equals(gate.GateId, GuestExternalFlagGates.SwitchesOwnerGo, StringComparison.Ordinal), element, now);
+        SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity,
+            string.Equals(gate.GateId, GuestExternalFlagGates.AccessMarkerFieldSecurity, StringComparison.Ordinal), element, now);
+        _logger.LogWarning("H11b stopped at a manual gate: runId={RunId} gate={GateId} switchesWritten=0", run.RunId, gate.GateId);
+
+        var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
+        if (replace is ReplaceRunResult.Conflict conflict)
+        {
+            return new HandlerResult.Failure(FailureClass.Resumable, GuestExternalFlagRejectionCodes.ConcurrentWriteConflict,
+                $"Concurrent write advanced run '{run.RunId}' between H11b read and WaitingOnGate write. Winning status: " +
+                $"{conflict.Current.Run.Status}. Resume re-runs H11b.");
+        }
+        if (replace is ReplaceRunResult.NotFound)
+        {
+            return new HandlerResult.Failure(FailureClass.Resumable, GuestExternalFlagRejectionCodes.RunDeletedDuringWrite,
+                $"ProvisioningRun '{run.RunId}' was deleted while H11b was writing WaitingOnGate.");
+        }
+        return new HandlerResult.Success(idempotencyKey);
     }
 
     private sealed record GuestRow(GuestSystemUser User, GuestClass Class, Guid? HomeTenantId, string Reason, GuestAction Action);
@@ -530,10 +629,24 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         HandlerEnvelope envelope,
         bool clean,
         object evidence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        object? switchEvidence = null)
     {
         var completedAt = _timeProvider.GetUtcNow();
         var element = ToElement(evidence);
+        if (switchEvidence is not null)
+        {
+            var switchElement = ToElement(switchEvidence);
+            SetReviewGate(run, GuestExternalFlagGates.SwitchesOwnerGo, pending: false, switchElement, completedAt);
+            SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: false, switchElement, completedAt);
+            run.GateStates[GuestExternalFlagGates.ExternalAccessSwitchesState] = new GateEntry
+            {
+                Status = GateState.Verified,
+                VerifiedAt = completedAt,
+                VerifierHandler = HandlerIdentifier,
+                Evidence = switchElement,
+            };
+        }
         run.MarkPhaseSucceeded(HandlerIdentifier, completedAt);
         run.CompletedPhases.Add(new CompletedPhase
         {

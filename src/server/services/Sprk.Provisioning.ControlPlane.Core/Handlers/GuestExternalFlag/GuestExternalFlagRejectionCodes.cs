@@ -2,8 +2,9 @@
 // GuestExternalFlagRejectionCodes.cs
 //
 // P2 B (H11b) — rejection codes and gate ids of the Model 1 guest external flag step. Each failure is recorded as the
-// failure marker "h11b-{code}" (cleared when H11b later succeeds); the two manual gates are real gates whose verifier is
-// H11b, so POST /api/runs/{id}/gates/{gateId}/advance re-runs the step once a person has acted.
+// failure marker "h11b-{code}" (cleared when H11b later succeeds); the manual gates (two for the flag pass, two for the
+// P2-C switch write) are real gates whose verifier is H11b, so POST /api/runs/{id}/gates/{gateId}/advance re-runs the step
+// once a person has acted.
 // -----------------------------------------------------------------------------
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
@@ -61,6 +62,15 @@ public static class GuestExternalFlagRejectionCodes
 
     /// <summary>The run row was deleted while H11b was in flight.</summary>
     public const string RunDeletedDuringWrite = "external-flag-run-deleted-during-write";
+
+    /// <summary>P2-C: ARM refused the external-access switch merge.</summary>
+    public const string SwitchWriteFailed = "external-flag-switch-write-failed";
+
+    /// <summary>P2-C: a switch did not read back as "true" on both slots, or the read-back failed (never success).</summary>
+    public const string SwitchReadBackMismatch = "external-flag-switch-readback-mismatch";
+
+    /// <summary>P2-C: on a stamp not proven fresh, the external-access settings could not be read.</summary>
+    public const string SwitchSettingsReadFailed = "external-flag-switch-settings-read-failed";
 }
 
 /// <summary>H11b gate ids.</summary>
@@ -81,4 +91,22 @@ public static class GuestExternalFlagGates
 
     /// <summary>Verified gate: H11b's last pass, with its evidence (counts and per-guest rows, ids only).</summary>
     public const string ExternalFlag = "h11b-guest-external-flag";
+
+    /// <summary>
+    /// P2-C manual gate: the stamp is not proven fresh (intake provisionedOn, a business record, or a failed read), so
+    /// H11b writes no external-access switch. A person follows deployment guide §7.7 (report-only heartbeats, then steps
+    /// 6–8, each switch with the owner's go), then advances; the re-check passes, writing nothing, once all three switches
+    /// and step 8 read on, on both slots. Remedy: <see cref="ExternalAccessSwitches.OwnerGoRemedy"/>.
+    /// </summary>
+    public const string SwitchesOwnerGo = "h11b-external-access-switches-owner-go";
+
+    /// <summary>
+    /// P2-C manual gate (uac-r2 condition): an access-marker column is not field-secured, or the state could not be read.
+    /// No switch is written. A person runs Set-AccessMarkerFieldSecurity.ps1 -Apply then -Verify (§7.7 step 5), then
+    /// advances. Remedy: <see cref="ExternalAccessSwitches.FieldSecurityRemedy"/>.
+    /// </summary>
+    public const string AccessMarkerFieldSecurity = "h11b-access-marker-field-security-unverified";
+
+    /// <summary>P2-C verified gate: the switch pass's outcome (setting names, slots written, no values).</summary>
+    public const string ExternalAccessSwitchesState = "h11b-external-access-switches";
 }

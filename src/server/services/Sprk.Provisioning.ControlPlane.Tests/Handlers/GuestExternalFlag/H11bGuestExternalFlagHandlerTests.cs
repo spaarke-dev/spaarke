@@ -6,6 +6,13 @@
 // other, an already-true value left untouched), every refusal of the script, the Graph 403 remedy, an H11 guest with no
 // systemuser (manual gate, never skipped), the clean-pass record P2-C consumes, the Model 2 skip, and the re-run after a
 // gate. Each refusal is a must-fire case; the clean pass is the must-not-fire control.
+//
+// P2-C (the external-access switch write after a clean pass): fresh + secured → the three switches written on both slots
+// and read back (must-not-fire control); an unsecured, unverifiable or unreadable marker lock → the field-security gate,
+// no write; provisionedOn, a business record, or a failed business-record read → the owner-go gate, no write, whose
+// re-check passes (still writing nothing) only once all four settings are on; a not-clean pass and Model 2 → no switch
+// call at all; a read-back mismatch or failure → refusal; a second run after success → no extra write. FakeSettings fails
+// any write naming more than the three switches (the FlaggedOfficeEdit pin on every path).
 // -----------------------------------------------------------------------------
 
 using FluentAssertions;
@@ -14,6 +21,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Core.Models;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
 using Sprk.Provisioning.ControlPlane.Models;
@@ -32,6 +40,9 @@ public sealed class H11bGuestExternalFlagHandlerTests
     private static readonly Guid CustomerTenant = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
     private static readonly Guid OtherTenant = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
     private static readonly string CustomerTenants = $"[\"{CustomerTenant:D}\"]";
+    private const string SubscriptionId = "44444444-4444-4444-8444-444444444444";
+    private const string ResourceGroup = "rg-spaarke-acme-prod";
+    private const string AppService = "spaarke-bff-acme";
 
     // ------------------------------------------------------------------ classification
 
@@ -401,6 +412,340 @@ public sealed class H11bGuestExternalFlagHandlerTests
         GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
     }
 
+    // ------------------------------------------------------------------ P2-C: the external-access switch write
+
+    private static readonly GuestSystemUser SwitchStaff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+    private static readonly GuestSystemUser SwitchOutsider = Guest(2, "bob@lawfirm.com", "bob_lawfirm.com#EXT#@spaarke.onmicrosoft.com");
+
+    private static (H11bGuestExternalFlagHandler Handler, FakeRepository Repo, FakeSwitchDataverse Dataverse, FakeSettings Settings) CleanPass(
+        Action<ProvisioningRun>? arrange = null)
+    {
+        var run = BuildRun(SwitchStaff, SwitchOutsider);
+        arrange?.Invoke(run);
+        var (handler, repo, _, _, dataverse, settings) = BuildWithSwitches(run, SwitchStaff, SwitchOutsider);
+        return (handler, repo, dataverse, settings);
+    }
+
+    private static string Evidence(ProvisioningRun run, string gateId) => run.GateStates[gateId].Evidence!.Value.GetRawText();
+
+    [Fact]
+    public async Task FreshAndSecured_WritesExactlyTheThreeSwitches_OnBothSlots_ReadsThemBack_AndCompletesClean()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+
+        var result = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        settings.Writes.Should().ContainSingle();
+        settings.SlotsWritten.Should().Equal("production", "staging");
+        foreach (var slot in settings.Slots.Values)
+        {
+            slot.Keys.Should().BeEquivalentTo(ExternalAccessSwitches.WrittenByL2);
+            slot.Values.Should().OnlyContain(v => v == "true");
+        }
+        settings.Reads.Should().ContainSingle("the write is read back").Which.Names.Should().BeEquivalentTo(ExternalAccessSwitches.WrittenByL2);
+        dataverse.ProbeCalls.Should().Be(1);
+        dataverse.FieldSecurityCalls.Should().Be(1);
+
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.Running);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeTrue();
+        run.GateStates[GuestExternalFlagGates.ExternalAccessSwitchesState].Status.Should().Be(GateState.Verified);
+        var evidence = Evidence(run, GuestExternalFlagGates.ExternalAccessSwitchesState);
+        evidence.Should().Contain("written").And.Contain(ExternalAccessSwitches.FlaggedUserPlacementWrites);
+        evidence.Should().NotContain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.SwitchesOwnerGo);
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.AccessMarkerFieldSecurity);
+    }
+
+    [Fact]
+    public async Task AnUnsecuredMarkerColumn_StopsAtTheFieldSecurityGate_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Read(ExternalAccessSwitches.ScriptAccessMarkerPairs
+            .Select(p => new AccessMarkerColumnState(p.Table, p.Column, IsSecured: p != ("sprk_communication", "sprk_isinternalonly")))
+            .ToList());
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Writes.Should().BeEmpty("no switch is written while a marker column is not field-secured");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Pending);
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].VerifierHandler.Should().Be(HandlerIds.H11b);
+        var evidence = Evidence(run, GuestExternalFlagGates.AccessMarkerFieldSecurity);
+        evidence.Should().Contain("sprk_communication.sprk_isinternalonly").And.Contain("unsecured");
+        evidence.Should().Contain("Set-AccessMarkerFieldSecurity.ps1 -Apply").And.Contain("-Verify").And.Contain("step 5");
+    }
+
+    [Fact]
+    public async Task AnUnreadableFieldSecurityState_StopsAtTheFieldSecurityGate_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("403 Forbidden");
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty();
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Pending);
+        Evidence(run, GuestExternalFlagGates.AccessMarkerFieldSecurity).Should().Contain("unverifiable").And.Contain("403");
+    }
+
+    [Fact]
+    public async Task AMarkerColumnTheScriptLocks_MissingFromTheMetadata_IsUnverifiable_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Read(ExternalAccessSwitches.ScriptAccessMarkerPairs
+            .Where(p => p.Table != "sprk_communicationthread")
+            .Select(p => new AccessMarkerColumnState(p.Table, p.Column, true)).ToList());
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty();
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Pending);
+    }
+
+    [Fact]
+    public async Task TheFieldSecurityGate_AfterAPersonRanTheScript_WritesTheSwitches_AndVerifiesTheGate()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        var secured = dataverse.FieldSecurity;
+        dataverse.FieldSecurity = new AccessMarkerFieldSecurityReadOutcome.Failure("timed out");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+        settings.Writes.Should().BeEmpty();
+
+        dataverse.FieldSecurity = secured;   // the person ran -Apply then -Verify, then advanced the gate
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().ContainSingle();
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.Running);
+        run.GateStates[GuestExternalFlagGates.AccessMarkerFieldSecurity].Status.Should().Be(GateState.Verified);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ProvisionedOnPresent_IsNotFresh_StopsAtTheOwnerGoGate_NothingWrittenOrCheckedFurther()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass(run =>
+            run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "2026-11-01T00:00:00Z");
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(0, "provisionedOn alone already makes the stamp existing");
+        dataverse.FieldSecurityCalls.Should().Be(0, "the field-security check guards a write, and none is due");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        var evidence = Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo);
+        evidence.Should().Contain("provisionedOn").And.NotContain("2026-11-01", "no intake value reaches the evidence");
+        foreach (var name in ExternalAccessSwitches.OwnerGoSettings)
+        {
+            evidence.Should().Contain(name, "the gate names each setting still owed");
+        }
+        evidence.Should().Contain("\"settingsOwedCount\":4");
+    }
+
+    [Fact]
+    public async Task ABusinessRecordPresent_IsNotFresh_StopsAtTheOwnerGoGate_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.Probe = new BusinessRecordProbeOutcome.Present(["sprk_matters"]);
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty();
+        dataverse.FieldSecurityCalls.Should().Be(0);
+        var run = repo.LastWrittenRun!;
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo).Should().Contain("sprk_matters").And.Contain("business records");
+    }
+
+    [Fact]
+    public async Task ABusinessRecordReadFailure_IsTreatedAsExisting_StopsAtTheOwnerGoGate_NothingWritten()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.Probe = new BusinessRecordProbeOutcome.Failure("GET sprk_matters ($top=1) failed: 503");
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty("a failed read is never 'fresh'");
+        var run = repo.LastWrittenRun!;
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo).Should().Contain("treated as existing");
+    }
+
+    [Fact]
+    public async Task TheOwnerGoGate_ReChecksWithoutWriting_AndPassesOnlyOnceAllFourSettingsAreOnOnBothSlots()
+    {
+        var (handler, repo, dataverse, settings) = CleanPass();
+        dataverse.Probe = new BusinessRecordProbeOutcome.Present(["sprk_documents"]);
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "True");      // a person turned on steps 4, 6 and 7 ...
+        }
+        settings.Slots["staging"][ExternalAccessSwitches.FlaggedOfficeEditNeverWritten] = "true";
+        const string unparsable = "sentinel-value-7f3a";
+        settings.Slots["production"][ExternalAccessSwitches.FlaggedOfficeEditNeverWritten] = unparsable;   // ... step 8 not yet
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var gated = repo.LastWrittenRun!;
+        gated.Status.Should().Be(RunStatus.WaitingOnGate);
+        var evidence = Evidence(gated, GuestExternalFlagGates.SwitchesOwnerGo);
+        evidence.Should().Contain("\"settingsOwedCount\":1").And.Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+        evidence.Should().NotContain(unparsable, "evidence carries setting names, never values");
+
+        settings.SetEverywhere(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten, "true");   // the person turned on step 8
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        settings.Writes.Should().BeEmpty("L2 writes nothing on a stamp that is not proven fresh");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.Running);
+        run.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11b);
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Verified);
+        Evidence(run, GuestExternalFlagGates.ExternalAccessSwitchesState).Should().Contain("owner-go-complete");
+    }
+
+    [Fact]
+    public async Task TheOwnerGoRemedy_NamesTheHeartbeats_Steps6To8_TheLaterFlagRunCase_And3943()
+    {
+        var remedy = ExternalAccessSwitches.OwnerGoRemedy;
+        remedy.Should().Contain("§7.7 steps 6–8").And.Contain("#3943").And.Contain("heartbeat");
+        remedy.Should().Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten).And.Contain("L2 never writes it");
+        remedy.Should().Contain("owner's go").And.Contain("Set-ExternalFlagForB2BGuests.ps1 -Apply").And.Contain("later H11b run");
+        remedy.Should().Contain("existing environment");
+
+        var (handler, repo, _, _) = CleanPass(run => run.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x");
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Evidence!.Value.GetProperty("remedy").GetString()
+            .Should().Be(remedy, "the gate carries the remedy verbatim");
+    }
+
+    [Fact]
+    public async Task ANotCleanFlagPass_WritesNoSwitch_AndMakesNoSwitchCheck()
+    {
+        var staff = Guest(1, "ada@customer.com", "ada_customer.com#EXT#@spaarke.onmicrosoft.com");
+        var mismatched = Guest(2, "eve@customer.com", "eve_elsewhere.com#EXT#@spaarke.onmicrosoft.com");
+        var (handler, repo, _, _, dataverse, settings) = BuildWithSwitches(BuildRun(staff, mismatched), staff, mismatched);
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        repo.LastWrittenRun!.GateStates[GuestExternalFlagGates.GuestUnresolved].Status.Should().Be(GateState.Pending);
+        settings.Writes.Should().BeEmpty();
+        settings.Reads.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(0);
+        dataverse.FieldSecurityCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Model2_WritesNoSwitch_WithALoggedReason()
+    {
+        var run = BuildRun(SwitchOutsider);
+        run.TenancyModel = "Model2";
+        var (handler, repo, _, _, dataverse, settings) = BuildWithSwitches(run, SwitchOutsider);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Writes.Should().BeEmpty();
+        settings.Reads.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(0);
+        Evidence(repo.LastWrittenRun!, GuestExternalFlagGates.ExternalAccessSwitchesState).Should().Contain("skipped").And.Contain("Model 2");
+    }
+
+    [Fact]
+    public async Task AReadBackMismatch_IsARefusal_NeverSuccess()
+    {
+        var (handler, repo, _, settings) = CleanPass();
+        settings.SlotIgnoringWrites = "staging";
+
+        var result = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.SwitchReadBackMismatch);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain(ExternalAccessSwitches.ExternalTeamShareWrites);
+        var run = repo.LastWrittenRun!;
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b);
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AReadBackThatFails_IsARefusal_NeverSuccess()
+    {
+        var (handler, _, _, settings) = CleanPass();
+        settings.ReadFailure = "ARM refused the app-settings read on the staging slot";
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.SwitchReadBackMismatch);
+    }
+
+    [Fact]
+    public async Task ARefusedWrite_IsResumable_AndNotClean()
+    {
+        var (handler, repo, _, settings) = CleanPass();
+        settings.WriteFailure = "ARM refused the app-settings merge on the production slot";
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.SwitchWriteFailed);
+        GuestExternalFlagCleanPass.IsClean(repo.LastWrittenRun!).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ASecondRunAfterSuccess_IsANoOp_WithNoExtraWrite()
+    {
+        var (handler, _, _, settings) = CleanPass();
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+        settings.Writes.Should().ContainSingle();
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Writes.Should().ContainSingle("the completed phase is an idempotent no-op");
+        settings.SlotsWritten.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task AResumedPass_WhoseSwitchesAreAlreadyOn_WritesNoSlot()
+    {
+        var (handler, repo, _, settings) = CleanPass();
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "true");   // a previous attempt wrote them, then lost its completion write
+        }
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.SlotsWritten.Should().BeEmpty("no PUT, so no BFF restart");
+        Evidence(repo.LastWrittenRun!, GuestExternalFlagGates.ExternalAccessSwitchesState).Should().Contain("already-on");
+    }
+
+    [Theory]
+    [InlineData("subscriptionId")]
+    [InlineData("resourceGroupName")]
+    [InlineData("appServiceName")]
+    public async Task AMissingStampBffLocation_IsRefusedBeforeAnyRead(string missing)
+    {
+        var (handler, _, dataverse, settings) = CleanPass(run =>
+        {
+            switch (missing)
+            {
+                case "subscriptionId": run.Parameters.NonSecret.Remove(H11bGuestExternalFlagHandler.SubscriptionIdParameterKey); break;
+                case "resourceGroupName": run.InterStepState.ResourceGroupName = null; break;
+                default: run.InterStepState.AppServiceName = " "; break;
+            }
+        });
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.MissingUpstreamState);
+        settings.Writes.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(0);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static int _next;
@@ -428,7 +773,10 @@ public sealed class H11bGuestExternalFlagHandlerTests
         };
         run.Parameters.NonSecret[H11bGuestExternalFlagHandler.TenantIdParameterKey] = StampTenant;
         run.Parameters.NonSecret[IntakeParameterCatalog.CustomerWorkforceTenantIds] = CustomerTenants;
+        run.Parameters.NonSecret[H11bGuestExternalFlagHandler.SubscriptionIdParameterKey] = SubscriptionId;
         run.InterStepState.DataverseEnvUrl = EnvUrl;
+        run.InterStepState.ResourceGroupName = ResourceGroup;
+        run.InterStepState.AppServiceName = AppService;
         run.InterStepState.ProvisionedUsers = h11Guests
             .Select(g => new ProvisionedUserRecord(g.AzureObjectId!.Value.ToString("D"), "x@example.com",
                 UserProvisioningIntake.B2BGuest, g.SystemUserId.ToString("D")))
@@ -448,16 +796,25 @@ public sealed class H11bGuestExternalFlagHandlerTests
     private static (H11bGuestExternalFlagHandler Handler, FakeRepository Repo, FakeStore Store, FakeResolver Resolver) Build(
         ProvisioningRun run, params GuestSystemUser[] listed)
     {
+        var (handler, repo, store, resolver, _, _) = BuildWithSwitches(run, listed);
+        return (handler, repo, store, resolver);
+    }
+
+    private static (H11bGuestExternalFlagHandler Handler, FakeRepository Repo, FakeStore Store, FakeResolver Resolver,
+        FakeSwitchDataverse Dataverse, FakeSettings Settings) BuildWithSwitches(ProvisioningRun run, params GuestSystemUser[] listed)
+    {
         var repo = new FakeRepository(run, "etag-1");
         var store = new FakeStore(listed);
         var resolver = new FakeResolver();
         resolver.Outcomes["customer.com"] = new DomainTenantOutcome.Resolved(CustomerTenant);
         resolver.Outcomes["lawfirm.com"] = new DomainTenantOutcome.Resolved(OtherTenant);
         resolver.Outcomes["elsewhere.com"] = new DomainTenantOutcome.Resolved(OtherTenant);
-        var handler = new H11bGuestExternalFlagHandler(repo, store, resolver,
+        var dataverse = new FakeSwitchDataverse();
+        var settings = new FakeSettings();
+        var handler = new H11bGuestExternalFlagHandler(repo, store, resolver, dataverse, settings, settings,
             Options.Create(new ReservedTenantsOptions { SpaarkeTenantId = SpaarkeTenant, CiamTenantIds = ["33333333-3333-4333-8333-333333333333"] }),
             TimeProvider.System, NullLogger<H11bGuestExternalFlagHandler>.Instance);
-        return (handler, repo, store, resolver);
+        return (handler, repo, store, resolver, dataverse, settings);
     }
 
     private sealed class FakeRepository(ProvisioningRun run, string etag) : IProvisioningRunRepository
@@ -554,6 +911,111 @@ public sealed class H11bGuestExternalFlagHandlerTests
                 _listed[systemUserId] = current with { IsExternal = true, ETag = etag + "-w" };
             }
             return Task.FromResult<ExternalFlagWriteOutcome>(new ExternalFlagWriteOutcome.Written());
+        }
+    }
+
+    /// <summary>The read-only Dataverse checks. Default: proven fresh (no record) and every marker column secured.</summary>
+    private sealed class FakeSwitchDataverse : IExternalAccessSwitchDataverseReader
+    {
+        public BusinessRecordProbeOutcome Probe { get; set; } = new BusinessRecordProbeOutcome.None();
+
+        public AccessMarkerFieldSecurityReadOutcome FieldSecurity { get; set; } = new AccessMarkerFieldSecurityReadOutcome.Read(
+            ExternalAccessSwitches.ScriptAccessMarkerPairs.Select(p => new AccessMarkerColumnState(p.Table, p.Column, true)).ToList());
+
+        public int ProbeCalls { get; private set; }
+        public int FieldSecurityCalls { get; private set; }
+
+        public Task<BusinessRecordProbeOutcome> ProbeBusinessRecordsAsync(string environmentUrl, string tenantId, CancellationToken ct)
+        {
+            ProbeCalls++;
+            environmentUrl.Should().Be(EnvUrl);
+            tenantId.Should().Be(StampTenant);
+            return Task.FromResult(Probe);
+        }
+
+        public Task<AccessMarkerFieldSecurityReadOutcome> ReadAccessMarkerFieldSecurityAsync(string environmentUrl, string tenantId, CancellationToken ct)
+        {
+            FieldSecurityCalls++;
+            return Task.FromResult(FieldSecurity);
+        }
+    }
+
+    /// <summary>
+    /// The stamp BFF's two slots: H4b's writer (merge, no write when a slot already matches) and its reader. Fails the test
+    /// if anything but the three switches is ever written — the FlaggedOfficeEdit pin holds on every path.
+    /// </summary>
+    private sealed class FakeSettings : IAppServiceSettingsWriter, IAppServiceSettingsReader
+    {
+        public Dictionary<string, Dictionary<string, string>> Slots { get; } = new(StringComparer.Ordinal)
+        {
+            ["production"] = new(StringComparer.Ordinal),
+            ["staging"] = new(StringComparer.Ordinal),
+        };
+
+        public List<AppServiceSettingsWriteRequest> Writes { get; } = [];
+        public List<string> SlotsWritten { get; } = [];
+        public List<AppServiceSettingsReadRequest> Reads { get; } = [];
+        public string? WriteFailure { get; set; }
+        public string? ReadFailure { get; set; }
+
+        /// <summary>The write is accepted but this slot keeps its old values (another writer, a stale slot).</summary>
+        public string? SlotIgnoringWrites { get; set; }
+
+        public void SetEverywhere(string name, string value)
+        {
+            foreach (var slot in Slots.Values)
+            {
+                slot[name] = value;
+            }
+        }
+
+        public Task<AppServiceSettingsWriteResult> MergeAsync(AppServiceSettingsWriteRequest request, CancellationToken ct)
+        {
+            request.SubscriptionId.Should().Be(SubscriptionId);
+            request.ResourceGroupName.Should().Be(ResourceGroup);
+            request.AppServiceName.Should().Be(AppService);
+            request.Settings.Keys.Should().BeEquivalentTo(ExternalAccessSwitches.WrittenByL2,
+                "H11b writes exactly the three switches");
+            request.Settings.Keys.Should().NotContain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+            request.Settings.Values.Should().OnlyContain(v => v == "true");
+            request.ExclusiveListKeys.Should().BeNullOrEmpty();
+            Writes.Add(request);
+            if (WriteFailure is { } failure)
+            {
+                return Task.FromResult<AppServiceSettingsWriteResult>(new AppServiceSettingsWriteResult.Failure(failure));
+            }
+            var written = new List<string>();
+            foreach (var (slotName, slot) in Slots)
+            {
+                if (request.Settings.All(kv => slot.TryGetValue(kv.Key, out var v) && v == kv.Value))
+                {
+                    continue;
+                }
+                written.Add(slotName);
+                if (!string.Equals(slotName, SlotIgnoringWrites, StringComparison.Ordinal))
+                {
+                    foreach (var (k, v) in request.Settings)
+                    {
+                        slot[k] = v;
+                    }
+                }
+            }
+            SlotsWritten.AddRange(written);
+            return Task.FromResult<AppServiceSettingsWriteResult>(new AppServiceSettingsWriteResult.Success(written));
+        }
+
+        public Task<AppServiceSettingsReadResult> ReadAsync(AppServiceSettingsReadRequest request, CancellationToken ct)
+        {
+            Reads.Add(request);
+            if (ReadFailure is { } failure)
+            {
+                return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Failure(failure));
+            }
+            var slots = Slots.ToDictionary(s => s.Key,
+                s => (IReadOnlyDictionary<string, string>)s.Value.Where(kv => request.Names.Contains(kv.Key))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
+                StringComparer.Ordinal);
+            return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Read(slots));
         }
     }
 

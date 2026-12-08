@@ -1,0 +1,195 @@
+// -----------------------------------------------------------------------------
+// DataverseWebApiExternalAccessSwitchReader.cs
+//
+// P2-C (H11b). Production IExternalAccessSwitchDataverseReader — raw Dataverse Web API v9.2 via HttpClient +
+// DefaultAzureCredential, as the L2 Worker identity (the System Administrator application user H11b's store already
+// reads with). GET only; nothing here writes.
+//
+//   Business records:  GET {entityset}?$select={primarykey}&$top=1   for each ExternalAccessSwitches.BusinessRecordTables
+//   Field security:    GET EntityDefinitions?$select=LogicalName&$expand=Attributes($select=LogicalName;$filter=LogicalName eq '{column}')
+//                      per access-marker column (the tables that carry it — the script's (p9) query), then
+//                      GET EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=IsSecured
+//                      per pair, with Consistency: Strong (attribute metadata is cached per server; the script's
+//                      2026-11-14 lesson: plain reads right after a change came back stale).
+//
+// A port of the IsSecured part of scripts/Set-AccessMarkerFieldSecurity.ps1 -Verify. The profile-membership checks of
+// that script stay with the script (step 5 of deployment guide §7.7); ISS-079 (#3940) tracks moving the lock into L2.
+// -----------------------------------------------------------------------------
+
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
+
+namespace Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
+
+/// <inheritdoc cref="IExternalAccessSwitchDataverseReader"/>
+public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessSwitchDataverseReader
+{
+    private readonly HttpClient _httpClient;
+    private readonly Func<string, TokenCredential> _credentialFactory;
+
+    /// <summary>Production constructor (typed HttpClient registration in GuestExternalFlagModule).</summary>
+    public DataverseWebApiExternalAccessSwitchReader(HttpClient httpClient, IOptions<H11UserProvisioningOptions> options)
+        : this(httpClient, options,
+              tenantId => new DefaultAzureCredential(new DefaultAzureCredentialOptions { TenantId = tenantId }))
+    {
+    }
+
+    /// <summary>Test seam constructor — injects the credential factory.</summary>
+    internal DataverseWebApiExternalAccessSwitchReader(
+        HttpClient httpClient,
+        IOptions<H11UserProvisioningOptions> options,
+        Func<string, TokenCredential> credentialFactory)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(credentialFactory);
+        _httpClient = httpClient;
+        _credentialFactory = credentialFactory;
+        _httpClient.Timeout = options.Value.DataverseRequestTimeout;
+    }
+
+    /// <inheritdoc/>
+    public async Task<BusinessRecordProbeOutcome> ProbeBusinessRecordsAsync(
+        string environmentUrl, string tenantId, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(environmentUrl, UriKind.Absolute, out var envUri))
+        {
+            return new BusinessRecordProbeOutcome.Failure($"Environment URL '{environmentUrl}' is not an absolute URI.");
+        }
+
+        try
+        {
+            var token = await AcquireTokenAsync(envUri, tenantId, cancellationToken).ConfigureAwait(false);
+            var present = new List<string>();
+            foreach (var (entitySet, primaryKey) in ExternalAccessSwitches.BusinessRecordTables)
+            {
+                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                    $"/api/data/v9.2/{entitySet}?$select={primaryKey}&$top=1", strong: false, cancellationToken).ConfigureAwait(false);
+                if (!ok)
+                {
+                    return new BusinessRecordProbeOutcome.Failure($"GET {entitySet} ($top=1) failed: {diagnostic}");
+                }
+                if (!root.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
+                {
+                    return new BusinessRecordProbeOutcome.Failure($"GET {entitySet} ($top=1) returned no 'value' array.");
+                }
+                if (values.GetArrayLength() > 0)
+                {
+                    present.Add(entitySet);
+                }
+            }
+            return present.Count == 0 ? new BusinessRecordProbeOutcome.None() : new BusinessRecordProbeOutcome.Present(present);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new BusinessRecordProbeOutcome.Failure("A business-record read timed out.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new BusinessRecordProbeOutcome.Failure($"Dataverse Web API error: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<AccessMarkerFieldSecurityReadOutcome> ReadAccessMarkerFieldSecurityAsync(
+        string environmentUrl, string tenantId, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(environmentUrl, UriKind.Absolute, out var envUri))
+        {
+            return new AccessMarkerFieldSecurityReadOutcome.Failure($"Environment URL '{environmentUrl}' is not an absolute URI.");
+        }
+
+        try
+        {
+            var token = await AcquireTokenAsync(envUri, tenantId, cancellationToken).ConfigureAwait(false);
+            var pairs = new List<(string Table, string Column)>();
+            foreach (var column in ExternalAccessSwitches.AccessMarkerColumns)
+            {
+                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                    "/api/data/v9.2/EntityDefinitions?$select=LogicalName" +
+                    $"&$expand=Attributes($select=LogicalName;$filter=LogicalName%20eq%20'{column}')",
+                    strong: true, cancellationToken).ConfigureAwait(false);
+                if (!ok)
+                {
+                    return new AccessMarkerFieldSecurityReadOutcome.Failure($"Finding the tables that carry {column} failed: {diagnostic}");
+                }
+                if (!root.TryGetProperty("value", out var tables) || tables.ValueKind != JsonValueKind.Array)
+                {
+                    return new AccessMarkerFieldSecurityReadOutcome.Failure($"Finding the tables that carry {column} returned no 'value' array.");
+                }
+                foreach (var table in tables.EnumerateArray())
+                {
+                    if (table.TryGetProperty("Attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Array
+                        && attributes.GetArrayLength() > 0
+                        && table.TryGetProperty("LogicalName", out var name) && name.GetString() is { Length: > 0 } tableName)
+                    {
+                        pairs.Add((tableName, column));
+                    }
+                }
+            }
+
+            var states = new List<AccessMarkerColumnState>(pairs.Count);
+            foreach (var (table, column) in pairs.Distinct().OrderBy(p => p.Table, StringComparer.Ordinal).ThenBy(p => p.Column, StringComparer.Ordinal))
+            {
+                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                    $"/api/data/v9.2/EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=IsSecured",
+                    strong: true, cancellationToken).ConfigureAwait(false);
+                if (!ok)
+                {
+                    return new AccessMarkerFieldSecurityReadOutcome.Failure($"Reading IsSecured of {table}.{column} failed: {diagnostic}");
+                }
+                if (!root.TryGetProperty("IsSecured", out var secured) || secured.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    return new AccessMarkerFieldSecurityReadOutcome.Failure($"{table}.{column} returned no boolean IsSecured.");
+                }
+                states.Add(new AccessMarkerColumnState(table, column, secured.ValueKind == JsonValueKind.True));
+            }
+            return new AccessMarkerFieldSecurityReadOutcome.Read(states);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new AccessMarkerFieldSecurityReadOutcome.Failure("A field-security metadata read timed out.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new AccessMarkerFieldSecurityReadOutcome.Failure($"Dataverse Web API error: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private async Task<(bool Ok, JsonElement Root, string? Diagnostic)> GetJsonAsync(
+        Uri envUri, AccessToken token, string relative, bool strong, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(envUri, relative));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Add("OData-Version", "4.0");
+        request.Headers.Add("OData-MaxVersion", "4.0");
+        if (strong)
+        {
+            request.Headers.TryAddWithoutValidation("Consistency", "Strong");
+        }
+        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return (false, default, $"{(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(body, 300)}");
+        }
+        using var doc = JsonDocument.Parse(body);
+        return (true, doc.RootElement.Clone(), null);
+    }
+
+    private async Task<AccessToken> AcquireTokenAsync(Uri envUri, string tenantId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        var scope = $"{envUri.GetLeftPart(UriPartial.Authority)}/.default";
+        return await _credentialFactory(tenantId).GetTokenAsync(new TokenRequestContext([scope]), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string Truncate(string s, int max)
+        => string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "...[truncated]";
+}

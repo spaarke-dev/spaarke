@@ -42,8 +42,15 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 /// itself (<see cref="MergeAppSettings"/>, which that writer now calls) and the same ArmClient registration.
 /// <i>Cost of doing nothing:</i> H4b ran <c>pwsh -File scripts/…/Configure-AppServiceSettings.generated.ps1</c> on a host
 /// with no pwsh and no <c>scripts/</c> folder, so every live run failed at H4b (G38).
+/// <para>
+/// <b>P2-C (H11b) read side.</b> <see cref="ReadAsync"/> reads named settings from the same two slots, so H11b can read
+/// back the external-access switches it merged through <see cref="MergeAsync"/>. <i>Existing:</i> this class already
+/// reads both slots before it merges; H13's T7 probe reads its own fixed settings. <i>Extension:</i> the read is this
+/// class's own first step exposed for named settings — no second ARM path and no second writer. <i>Cost of doing
+/// nothing:</i> a switch write that ARM accepted but that does not hold the value would be reported as done.
+/// </para>
 /// </remarks>
-public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter
+public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAppServiceSettingsReader
 {
     /// <summary>The deployment slot H4b writes besides production — the slot customer.bicep creates and H9 deploys to.</summary>
     internal const string StagingSlotName = "staging";
@@ -117,6 +124,62 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter
         }
 
         return new AppServiceSettingsWriteResult.Success(written);
+    }
+
+    /// <inheritdoc/>
+    public async Task<AppServiceSettingsReadResult> ReadAsync(
+        AppServiceSettingsReadRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SubscriptionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ResourceGroupName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.AppServiceName);
+        ArgumentNullException.ThrowIfNull(request.Names);
+
+        var site = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
+            request.SubscriptionId, request.ResourceGroupName, request.AppServiceName));
+        var slot = ProductionSlotName;
+        try
+        {
+            var production = await site.GetApplicationSettingsAsync(cancellationToken).ConfigureAwait(false);
+            slot = StagingSlotName;
+            var stagingSlot = (await site.GetWebSiteSlotAsync(StagingSlotName, cancellationToken).ConfigureAwait(false)).Value;
+            var staging = await stagingSlot.GetApplicationSettingsSlotAsync(cancellationToken).ConfigureAwait(false);
+            return new AppServiceSettingsReadResult.Read(new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
+            {
+                [ProductionSlotName] = SelectNamed(production.Value.Properties, request.Names),
+                [StagingSlotName] = SelectNamed(staging.Value.Properties, request.Names),
+            });
+        }
+        catch (RequestFailedException ex)
+        {
+            _logger.LogWarning(ex,
+                "App-settings read failed: appService={AppService} slot={Slot} status={Status} errorCode={ErrorCode}",
+                request.AppServiceName, slot, ex.Status, ex.ErrorCode);
+            return new AppServiceSettingsReadResult.Failure(
+                $"ARM refused the app-settings read on the {slot} slot of App Service '{request.AppServiceName}' " +
+                $"(resource group '{request.ResourceGroupName}', HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): " +
+                FirstLine(ex.Message));
+        }
+    }
+
+    /// <summary>The named settings present in <paramref name="settings"/> (ordinal names); every other setting is dropped.</summary>
+    internal static IReadOnlyDictionary<string, string> SelectNamed(
+        IEnumerable<KeyValuePair<string, string>>? settings,
+        IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        var wanted = new HashSet<string>(names, StringComparer.Ordinal);
+        var selected = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in settings ?? [])
+        {
+            if (wanted.Contains(key))
+            {
+                selected[key] = value;
+            }
+        }
+        return selected;
     }
 
     /// <summary>
