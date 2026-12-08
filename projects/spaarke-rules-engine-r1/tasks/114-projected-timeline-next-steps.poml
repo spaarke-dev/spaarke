@@ -4,7 +4,7 @@
     <title>Projected timeline and possible next steps (pure)</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -100,7 +100,9 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>No table is introduced; callers compute on read (task 420).</notes>
+  <notes>No table is introduced; callers compute on read (task 420).
+Completed 2026-12-08 (sonnet xhigh): Timeline/{TimelineProjector,ProjectionRun,NextStepFinder,ProjectionSettings,ProjectionContext,ProjectedItem,NextStep,TimelineProjection,TimelineJson}.cs replace the Namespace.cs placeholder; no Evaluation/** change (the projection calls Evaluator.Evaluate; later cycle periods re-evaluate the start Action with advanced asset.renewal.* facts, so CyclePlanner/CycleSeries stay the only period calculator). Tests: tests/unit/Spaarke.Rules.Tests/Timeline/ (83). Rules tests 2442/0, RulesPurity 13/13, core build -warnaserror --no-incremental 0 warnings. Red: horizon filters, step limit, cycle retire, stale-expectation report, open-period handling, stage filter, completed-member and miss-remedy logic and the NotApplicable exclusion each mutated, 1 to 8 tests failed per mutation; the OverflowException (horizon, lag), duplicate recorded starts, null stage and null lists tests failed before their fixes. Dispatch rules overrode step 5 (TASK-INDEX not edited). Decisions, known limits K1-K5, owner questions O-114-1..3, hand-offs (420, 601, 508, 418): notes/task-114-projected-timeline.md.
+rework: none task 114</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

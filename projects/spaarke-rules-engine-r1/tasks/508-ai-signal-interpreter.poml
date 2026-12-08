@@ -42,6 +42,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 114">Scope: interpreter prior. Use TimelineProjection.NextSteps and Items (task 114) as the prior for which Actions are expected next on a right.</constraint>
     <constraint source="task 115">Scope: interpreter input. Use SignalMap/SignalResolution as the stable input; its Entry.Scope is the closed candidate set offered to the interpreter: keep it small, never the whole catalog. An ambiguous resolution (IsAmbiguous) passes AlternativeEntryIds as the candidates.</constraint>
     <constraint source="project">Post-checks are pure functions (no I/O, no clock) and fully unit-tested, one test per check including the failing case. Scope: Services/Rules/Intake/Interpreter/PostChecks*.cs.</constraint>
     <constraint source="ADR-043">The AI call goes through the AI execution spine (AnalysisOrchestrationService) and the DOCKET-INTERPRET Action; the closed catalog code list is passed as input. Scope: DocketSignalInterpreter.</constraint>
