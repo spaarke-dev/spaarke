@@ -917,3 +917,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - `createdby` = the job identity, from the existing `GetCurrentIdentityIdAsync`. An unreadable identity closes nothing. The must-fire test is seeded.
   - Closed with status Completed (2), their owner's choice.
   - Conditions: Router and Client lint green; the merge is their owner's go; it rides the next candidate after it merges.
+- **CR2-AGENTPROFILE role gap (specialist-legal-agents-contracts-r2 task 040, already applied on DEV with their owner's go):** Core and Basic users get Read at Basic depth on `sprk_agentprofile` / `sprk_agentprofileversion`. **OK, with conditions:**
+  1. The tables are UserOwned, or an org-owned table is stated as global read.
+  2. The External Collaborator role (and any role 191 marks external) holds nothing on either table, with a must-fire test.
+  3. The rows hold configuration only, never record content; anything else needs record-family ownership and returns to my gate.
