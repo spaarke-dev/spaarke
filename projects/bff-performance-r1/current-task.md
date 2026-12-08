@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none — project initialized, no task started |
-| **Step** | — |
-| **Status** | none |
-| **Next Action** | Pipeline (setup session): commit + push project artifacts, add projects/INDEX.md row, devops-project-sync (Task Count 18), backfill Tasks Planned. Then execution starts at Wave 1 of `tasks/TASK-INDEX.md` (001, 002, 005, 011, 020, 030). The 3-week timebox starts with the first task. |
+| **Task** | Wave 1 (coordinator) — 001, 002, 005, 011 running as parallel agents, each in its own worktree branch; 020 and 030 queued (4-agent cap) |
+| **Step** | Agents running; started 2026-12-08 (3-week timebox starts here) |
+| **Status** | in-progress |
+| **Next Action** | When an agent finishes: launch 020, then 030 (same parallel-run brief). Then review each agent's branch (adversarial review for 011/020/030), merge the branches into work/bff-performance-r1, build the BFF + run scoped tests, mark tasks done in TASK-INDEX.md, push. 001 holds if candidate 66 is not confirmed live on dev; the with-attachments Finish run needs the owner. |
 
 ### Files Modified This Session
 *None*
