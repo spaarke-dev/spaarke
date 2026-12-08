@@ -75,3 +75,22 @@
 **Failure scenario if dropped**: the branch cannot merge (the ArchTests are a required check), or the guard gets an exemption and a seed file could name a table or column that ships to no customer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster entity folders for the IP tables), before the branch merges with task 030.
+
+
+## DEF-5 — Classification is not checked when a right's parent, stage, facts or links change after create (found by task 022)
+
+**Found**: 2026-12-08, task 022. **GitHub Issue**: none yet (the brief for task 022 says no GitHub issues; the main session files it).
+
+**What is covered**: `IpClassificationRules` runs on a right's create and on the typed key-field change (office, IP type, filing type, numbers, family), because those two paths run the right's cores (`IpRightChecks.All`). An office, IP type or filing type change is refused when the combination is invalid; a key change on a right whose filing type needs a fact or link also re-checks them.
+
+**What is not covered**: the columns the classification READS but that are not key fields have no per-table pre-write hook on update (owner decision E1, option A3): the procedural parent (`sprk_parentrightid`), the stage (`sprk_stageid`), the fact columns (`sprk_entitysize`, `sprk_markform`, `sprk_kindofmark`, `sprk_register`) and the right's links. A generic update can therefore:
+- move a Planned right to a Pending stage without the required facts or links (the Planned exemption ends, but nothing checks the move);
+- change a right's parent to a right of a filing type its rule does not allow, or clear a required parent;
+- clear a required fact, or delete a required link, on a Pending right;
+- change a PARENT right's filing type or office through the typed key-field change: the rights that name it as their parent are not re-checked (task 022 re-checks the right being changed, not its children), so a child can be left under a parent its rule no longer allows (a different filing type, or, with the same-office flag, a different office). A fix is a children read in the key-field change (rights by `_sprk_parentrightid_value`) running `Evaluate` on each, refusing the change with the first child's code.
+
+**Failure scenario**: a Madrid IR (`WO-TM-IR`) is created Planned, then set to Pending with no `MADRID-BASIC` link; or a continuation's parent is changed to a provisional. The right is saved, the rules engine reads a right its own rules call invalid (FR-08).
+
+**Proposed fix (needs the owner)**: either (a) task 023's stage change becomes a typed writer-only operation that calls `IpClassificationRules.CheckAsync` on the row as it will be (`IpKeyFieldChange` already loads the stage, parent, facts and links, so the row is built the same way), and the parent joins the key-field change; or (b) a generic update hook, which E1 rejected. Option (a) is small once task 023 decides how the stage moves. The wizard commit (task 037) creates a right whose filing type needs a link as Planned, then links it; it should call `IpClassificationRules.Evaluate` with its planned links before it moves the member to Pending.
+
+**Owner of the next step**: task 023 (stage change) and the owner's decision on the parent.

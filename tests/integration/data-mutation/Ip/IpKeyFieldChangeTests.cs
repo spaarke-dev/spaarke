@@ -27,7 +27,10 @@ public class IpKeyFieldChangeTests
     private static readonly Guid FilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000d3");
     private static readonly Guid Family = Guid.Parse("a0210000-0000-4000-8000-0000000000d4");
     private static readonly Guid MissingFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000d5");
+    private static readonly Guid OtherOffice = Guid.Parse("a0210000-0000-4000-8000-0000000000d6");
+    private static readonly Guid Stage = Guid.Parse("a0210000-0000-4000-8000-0000000000d7");
     private const long Version = 4711;
+    private const long Patent = 100000000;
 
     private readonly ScriptedCaller _caller = new();
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
@@ -44,10 +47,37 @@ public class IpKeyFieldChangeTests
             ["_sprk_familyid_value"] = Family.ToString("D"),
             ["versionnumber"] = Version,
         };
-        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = new Dictionary<string, object?> { ["sprk_identitydiscriminator"] = "UP" };
+        // Task 022: the classification rules read the filing type (here valid at the listed office only), the offices and the right's links.
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = OfficeRow("TT");
+        _caller.Rows[$"sprk_countryregion_refs({OtherOffice:D})"] = OfficeRow("TX");
+        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"] = new Dictionary<string, object?> { ["sprk_lifecycle"] = 659490001 };
+        _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
     }
+
+    /// <summary>A filing type valid at the office TT only (a code list), for a patent, with no parent rule.</summary>
+    private static Dictionary<string, object?> FilingTypeRow(string code, string? requiredFacts, string? requiredLinks = null, long ipType = Patent) => new()
+    {
+        ["sprk_code"] = code,
+        ["sprk_iptype"] = ipType,
+        ["sprk_officecodes"] = "TT",
+        ["sprk_treatygroup"] = 659490005,
+        ["sprk_parentrule"] = 659490000,
+        ["sprk_allowedparentcodes"] = null,
+        ["sprk_parentsameoffice"] = false,
+        ["sprk_requiredlinktypes"] = requiredLinks,
+        ["sprk_requiredfacts"] = requiredFacts,
+        ["sprk_identitydiscriminator"] = "UP",
+    };
+
+    private static Dictionary<string, object?> OfficeRow(string code) => new()
+    {
+        ["sprk_st3code"] = code,
+        ["sprk_officekind"] = 100000000,
+        ["sprk_treatypct"] = true,
+    };
 
     private Task<IResult> Change(object body, string table = "sprk_ipright") =>
         IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
@@ -178,6 +208,86 @@ public class IpKeyFieldChangeTests
         written.RootElement.TryGetProperty(IpIdentity.IdentityNumberColumn, out _).Should().BeFalse("a family carries no right identity");
     }
 
+    // =====================================================================================
+    // Task 022 (FR-08): the classification rules run on the row as it will be
+    // =====================================================================================
+
+    [Fact]
+    public async Task ApplyAsync_MovingARightToAnOfficeWhereItsFilingTypeIsInvalid_Is400_AndWritesNothing()
+    {
+        Problem(await Change(new { sprk_officeid = OtherOffice.ToString("D") }), StatusCodes.Status400BadRequest,
+            IpErrorCodes.FilingTypeInvalidAtOffice);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingTheIpTypeToOneThatTheFilingTypeIsNotFor_Is400_AndWritesNothing()
+    {
+        Problem(await Change(new { sprk_iptype = 100000003 }), StatusCodes.Status400BadRequest, IpErrorCodes.IpTypeMismatch);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ReadsTheColumnsTheClassificationNeeds_WithTheRight()
+    {
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+
+        var select = _caller.Reads.Should().Contain(r => r.StartsWith($"sprk_iprights({RightId:D})?$select=", StringComparison.Ordinal)).Subject;
+        select.Should().Contain("_sprk_stageid_value").And.Contain("_sprk_parentrightid_value").And.Contain("sprk_entitysize");
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.TryGetProperty("sprk_entitysize", out _).Should().BeFalse("context columns are read, never written");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ARequiredFactMissingOnAPendingRight_Is400_AndTheStoredFactLetsTheChangeThrough()
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: "entitySize");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+
+        Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredFactMissing);
+        _caller.Patches.Should().BeEmpty();
+
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_entitysize"] = 100000001;
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ARequiredFactMissingOnAPlannedRight_IsAdmitted()
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: "entitySize");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"]["sprk_lifecycle"] = 659490000;
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ARequiredLinkIsReadFromTheStoredLinks_AMissingOneRefusesTheChange()
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID-BASIC");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+
+        Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
+        _caller.Patches.Should().BeEmpty();
+        _caller.Reads.Should().Contain(r => r.StartsWith("sprk_iprightlinks?", StringComparison.Ordinal) && r.Contains($"_sprk_fromrightid_value eq {RightId:D}"));
+
+        _caller.Rows["sprk_iprightlinks"]["value"] = new[]
+        {
+            new Dictionary<string, object?> { ["sprk_LinkTypeId"] = new Dictionary<string, object?> { ["sprk_code"] = "MADRID-BASIC" } },
+        };
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheLinksCannotBeRead_Is503_AndWritesNothing()
+    {
+        _caller.Faulted.Add("sprk_iprightlinks");
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<ProblemHttpResult>().Which.StatusCode
+            .Should().Be(StatusCodes.Status503ServiceUnavailable, "a failed read of the links is never taken as no links");
+        _caller.Patches.Should().BeEmpty();
+    }
+
     /// <summary>The caller's Dataverse: rows by path, entity sets for the IP tables, and every conditional write.</summary>
     private sealed class ScriptedCaller : IDataverseUserClient
     {
@@ -186,6 +296,8 @@ public class IpKeyFieldChangeTests
             ["sprk_ipright"] = "sprk_iprights",
             ["sprk_ipfamily"] = "sprk_ipfamilies",
             ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
+            ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
+            ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
         };
 
         public Dictionary<string, Dictionary<string, object?>> Rows { get; } = new();

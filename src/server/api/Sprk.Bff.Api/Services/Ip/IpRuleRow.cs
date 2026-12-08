@@ -56,6 +56,14 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
         return new IpRuleRow(table.Trim().ToLowerInvariant(), values);
     }
 
+    /// <summary>
+    /// Task 022: the link-type codes (<c>sprk_iplinktype_ref.sprk_code</c>) of the links the right will have, for the one check that
+    /// needs them (a filing type's required links, FR-08). <c>null</c> = none supplied: the create path's row carries no links
+    /// (links are rows of another table), and a right that needs a link is then created Planned; the key-field change loads the
+    /// stored right's links.
+    /// </summary>
+    internal IReadOnlyCollection<string>? LinkTypeCodes { get; init; }
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 

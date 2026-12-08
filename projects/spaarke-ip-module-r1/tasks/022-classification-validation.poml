@@ -4,7 +4,8 @@
     <title>Classification validation on create and update (FR-08)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 and 016 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
+    <notes>Done 2026-12-08 on branch ip-r1/task-022. See notes/task-022-notes.md. DEF-5 open (parent, stage, facts, links change after create without a check). rework: none task 022</notes>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>

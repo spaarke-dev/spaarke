@@ -920,8 +920,19 @@ internal static class OwnedChildWrite
                 return new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, record.StatusCode, record);
             if (record.Body is not { ValueKind: JsonValueKind.Object } values)
                 return new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, 500, null);
+            // A number or a yes/no comes back as its invariant text ("659490000", "true"), so a rule reading a choice or a flag
+            // (spaarke-ip-module-r1 task 022: filing type, office and stage rows) sees it; an object, an array or null stays null.
             return RegardingPairRead<IReadOnlyDictionary<string, string?>>.Ok(asked.ToDictionary(c => c,
-                c => values.TryGetProperty(c, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null,
+                c => values.TryGetProperty(c, out var v)
+                    ? v.ValueKind switch
+                    {
+                        JsonValueKind.String => v.GetString(),
+                        JsonValueKind.Number => v.GetRawText(),
+                        JsonValueKind.True => "true",
+                        JsonValueKind.False => "false",
+                        _ => null,
+                    }
+                    : null,
                 StringComparer.OrdinalIgnoreCase));
         };
     }
