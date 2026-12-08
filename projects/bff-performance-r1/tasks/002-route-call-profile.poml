@@ -4,7 +4,7 @@
     <title>Generalise DecisionCommitCallProfile into a route call profile</title>
     <phase>0 Baseline and guard</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Test infrastructure only (tags testing, integration-test)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -80,6 +80,8 @@
     <criterion testable="true">Negative: no file under src/ changed.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the two controls; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-08. RouteCallProfile (route-agnostic: Dataverse/Graph/ServiceBus counts by operation, duplicate EntityDefinitions( reads) generalised from DecisionCommitCallProfile, which is now a thin subclass; controls in RouteCallProfileTests. Tests only; nothing under src/ changed. Details: notes/task-002-notes.md. rework: none task 002</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
