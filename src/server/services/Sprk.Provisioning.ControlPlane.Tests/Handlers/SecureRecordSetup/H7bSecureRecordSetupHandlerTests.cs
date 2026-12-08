@@ -325,7 +325,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         result.Should().BeOfType<HandlerResult.Success>().Which.IdempotencyKey.Should().NotContain(v1Hash);
         dv.ProfileUsers[dv.LinkWriterProfileId].Should().BeEquivalentTo(new[] { dv.BffAppUser, dv.MiAppUser });
         dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(
-            dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id));
+            dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t)).Select(t => t.Id));
         dv.Writes.Should().OnlyContain(w => w.StartsWith("AssociateProfile", StringComparison.Ordinal));
     }
 
@@ -643,7 +643,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
-        var (_, externalTeam) = dv.AddExternalCollaboratorsUnit();
+        var externalTeam = dv.Teams.Single(dv.IsExternalCollaboratorsTeam).Id;
         dv.ProfileTeams[dv.ReaderProfileId].Add(externalTeam);
         dv.ProfileTeams[dv.LinkReaderProfileId].Add(externalTeam);
         dv.Writes.Clear();
@@ -665,7 +665,39 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile);
         dv.Writes.Should().BeEmpty();
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=16");
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=17");
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion16_DoesNotShortCircuit_AndCreatesTheExternalCollaboratorsSetup()
+    {
+        // S30: procedure 16 only found the External Collaborators unit. An H7b redelivered within a run that recorded H7b
+        // complete under 16 must not short-circuit: it creates the unit, its default team and the role.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var unit = dv.Units.Single(u => u.Name == "External Collaborators").Id;
+        dv.Units.RemoveAll(u => u.Id == unit);
+        dv.Teams.RemoveAll(t => t.BusinessUnitId == unit);
+        dv.Roles.RemoveAll(r => r.BusinessUnitId == unit);
+        dv.Writes.Clear();
+        var v16Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=16\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v16Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>().Which.IdempotencyKey.Should().NotContain(v16Hash);
+        dv.Writes.Should().Contain("CreateBusinessUnit External Collaborators");
+        dv.Roles.Should().ContainSingle(r => r.Name == "Spaarke External Collaborator");
     }
 
     [Theory]

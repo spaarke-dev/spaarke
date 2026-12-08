@@ -308,7 +308,95 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         dv.DecisionReaderRoleId = dv.AddRole(dv.CustomerUnitId, "Spaarke Decision Record Reader", parentRootRoleId: dv.RootDecisionReaderRoleId);
         dv.WriterDecisionReaderRoleId = dv.AddRole(dv.WriterUnitId, "Spaarke Decision Record Reader", parentRootRoleId: dv.RootDecisionReaderRoleId);
         dv.RolePrivileges[dv.RootDecisionReaderRoleId][Guid.NewGuid()] = ("prvReadsprk_DecisionRecord", "Global");
+        dv.SeedExternalCollaboratorMetadata(ExternalCollaboratorRoleDefinition.Embedded);
         return dv;
+    }
+
+    // ---- S30: the External Collaborators metadata (every table of config/external-collaborator-role.json) ----
+
+    /// <summary>S30: table metadata by logical name; absent = no such table.</summary>
+    internal Dictionary<string, SecureSetupTableMetadata> TableMetadata { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>S30: <c>privilege</c> rows by name (platform privileges and prvWriteUser).</summary>
+    internal List<SecureSetupPrivilegeDefinition> NamedPrivileges { get; } = [];
+
+    private static readonly string[] PrivilegeTypes = ["Create", "Read", "Write", "Delete", "Append", "AppendTo", "Assign", "Share"];
+
+    /// <summary>
+    /// S30: what a package import leaves in metadata for every table the definition names — the lineage and never tables
+    /// user-owned (every depth grantable), the catalogs organization-owned (Global only) — and every platform privilege with
+    /// the lowest depth the file declares for it (a privilege the platform injects on role create keeps the injected id),
+    /// plus prvWriteUser (Local and up).
+    /// </summary>
+    internal void SeedExternalCollaboratorMetadata(ExternalCollaboratorRoleDefinition definition)
+    {
+        foreach (var table in definition.Lineage.Select(g => g.LogicalName).Concat(definition.Never))
+        {
+            AddTableMetadata(table, "UserOwned");
+        }
+        foreach (var table in definition.Catalogs.Select(g => g.LogicalName))
+        {
+            AddTableMetadata(table, "OrganizationOwned");
+        }
+        foreach (var grant in definition.Platform)
+        {
+            var injected = InjectedOnCreate.Where(i => i.Name == grant.PrivilegeName).Select(i => i.Id).FirstOrDefault();
+            NamedPrivileges.Add(new SecureSetupPrivilegeDefinition(injected == Guid.Empty ? Guid.NewGuid() : injected, grant.PrivilegeName,
+                string.Empty, grant.Depth == "Basic", grant.Depth is "Basic" or "Local", grant.Depth != "Global", true));
+        }
+        NamedPrivileges.Add(new SecureSetupPrivilegeDefinition(Guid.NewGuid(), "prvWriteUser", string.Empty, false, true, true, true));
+    }
+
+    /// <summary>S30: a table in metadata with the eight privilege types (the Read privilege reuses S5's where it has one).</summary>
+    internal void AddTableMetadata(string table, string ownership)
+    {
+        var org = ownership == "OrganizationOwned";
+        var privileges = PrivilegeTypes.Select(type =>
+        {
+            var existing = type == "Read" && TableReadPrivileges.TryGetValue(table, out var reads) && reads.Count == 1 ? reads[0] : null;
+            return new SecureSetupPrivilegeDefinition(existing?.Id ?? Guid.NewGuid(), existing?.Name ?? $"prv{type}{table}", type,
+                !org, !org, !org, true);
+        }).ToArray();
+        TableMetadata[table] = new SecureSetupTableMetadata(table, ownership, privileges);
+    }
+
+    /// <summary>S30: a privilege by name, from table metadata or the named rows.</summary>
+    internal SecureSetupPrivilegeDefinition Privilege(string name)
+        => TableMetadata.Values.SelectMany(m => m.Privileges).Concat(NamedPrivileges).First(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// S30: the External Collaborators unit, default team and role exactly as config/external-collaborator-role.json defines
+    /// them (scripts/Set-ExternalCollaboratorRole.ps1 -Apply's end state): the role in the unit, isinherited 1, every declared
+    /// privilege at its depth and nothing else.
+    /// </summary>
+    internal (Guid UnitId, Guid DefaultTeamId, Guid RoleId) AddExternalCollaboratorsSetup()
+    {
+        var definition = ExternalCollaboratorRoleDefinition.Embedded;
+        var (unitId, teamId) = AddExternalCollaboratorsUnit();
+        var roleId = AddRole(unitId, "Spaarke External Collaborator");
+        RoleIsInherited[roleId] = 1;
+        foreach (var grant in definition.Lineage)
+        {
+            foreach (var access in grant.Access)
+            {
+                var p = TableMetadata[grant.LogicalName].Privileges.Single(x => x.PrivilegeType == access);
+                RolePrivileges[roleId][p.Id] = (p.Name, "Basic");
+            }
+        }
+        foreach (var grant in definition.Catalogs)
+        {
+            foreach (var access in grant.Access)
+            {
+                var p = TableMetadata[grant.LogicalName].Privileges.Single(x => x.PrivilegeType == access);
+                RolePrivileges[roleId][p.Id] = (p.Name, "Global");
+            }
+        }
+        foreach (var grant in definition.Platform)
+        {
+            var p = NamedPrivileges.Single(x => x.Name == grant.PrivilegeName);
+            RolePrivileges[roleId][p.Id] = (p.Name, grant.Depth);
+        }
+        return (unitId, teamId, roleId);
     }
 
     /// <summary>A systemuser in <paramref name="unitId"/>;<paramref name="isApplicationUser"/> false = an interactive user (no application id).</summary>
@@ -365,6 +453,10 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         Units.Add(new SecureSetupBusinessUnit(unitId, "External Collaborators", parentId ?? RootUnitId));
         return (unitId, AddTeam(unitId, "External Collaborators", isDefault: true));
     }
+
+    /// <summary>S30: whether <paramref name="team"/> is the default team of a unit named "External Collaborators" (in no profile).</summary>
+    internal bool IsExternalCollaboratorsTeam(SecureSetupTeam team) =>
+        team.IsDefault && Units.Any(u => u.Id == team.BusinessUnitId && u.Name == "External Collaborators");
 
     /// <summary>#3780: renames an existing unit (e.g. the customer's or the root) — Dataverse keeps its id.</summary>
     internal void RenameUnit(Guid unitId, string name)
@@ -775,6 +867,18 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     {
         Read(nameof(ListRoleCopiesAsync));
         return Task.FromResult<IReadOnlyList<SecureSetupRole>>(Roles.Where(r => r.ParentRootRoleId == rootRoleId).ToArray());
+    }
+
+    public Task<SecureSetupTableMetadata?> GetTableMetadataAsync(SecureRecordSetupTarget target, string logicalName, CancellationToken cancellationToken)
+    {
+        Read(nameof(GetTableMetadataAsync));
+        return Task.FromResult(TableMetadata.TryGetValue(logicalName, out var metadata) ? metadata : null);
+    }
+
+    public Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(SecureRecordSetupTarget target, IReadOnlyCollection<string> names, CancellationToken cancellationToken)
+    {
+        Read(nameof(FindPrivilegesByNameAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupPrivilegeDefinition>>(NamedPrivileges.Where(p => names.Contains(p.Name)).ToArray());
     }
 
     // ---------------- writes ----------------

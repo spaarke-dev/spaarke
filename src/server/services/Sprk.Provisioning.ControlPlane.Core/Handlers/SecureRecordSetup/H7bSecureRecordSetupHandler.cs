@@ -103,8 +103,12 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      out of S11/S16 and the verify demand and refused in any field-security profile at S24 (two units of the name
     ///      refuse). As for 15, the bump covers a redelivery of H7b's queue message within the same run that recorded H7b
     ///      complete under 15.
+    /// 17 = S30 (owner decision 2026-12-08): H7b creates the External Collaborators unit, its default team and the
+    ///      "Spaarke External Collaborator" role on every stamp from config/external-collaborator-role.json (only what is
+    ///      missing; a wrong shape refuses at a manual gate). The definition's hash is part of the set hash, so a change to
+    ///      the file re-runs H7b too.
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=16";
+    internal const string ProcedureVersion = "secure-setup-procedure=17";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
@@ -226,6 +230,7 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         try
         {
             roleSet = _roleSet();
+            _ = ExternalCollaboratorRoleDefinition.Embedded;   // S30: a missing or invalid definition fails here, before any call
         }
         catch (InvalidOperationException ex)
         {
@@ -332,12 +337,13 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         return $"secure-setup-{customerId}-{setHash}";
     }
 
-    /// <summary>The set's hash, salted with <see cref="ProcedureVersion"/>.</summary>
+    /// <summary>The set's hash and the External Collaborator definition's (S30), salted with <see cref="ProcedureVersion"/>.</summary>
     internal static string ComputeSetHash(SecureRecordOwnerRoleSet roleSet)
     {
         ArgumentNullException.ThrowIfNull(roleSet);
         var bytes = System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(ProcedureVersion + "\n" + roleSet.RoleName + "\n" + roleSet.BusinessUnitName + "\n" + roleSet.SetHash()));
+            System.Text.Encoding.UTF8.GetBytes(ProcedureVersion + "\n" + roleSet.RoleName + "\n" + roleSet.BusinessUnitName + "\n" + roleSet.SetHash() +
+                "\n" + ExternalCollaboratorRoleDefinition.Embedded.SetHash()));
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
