@@ -85,3 +85,4 @@ Our answer (intake-r1): approved with one amendment. The positions path is a **n
 - `NullAgreementAi`: implements the new method(s) by throwing `FeatureDisabledException`.
 - Conditions: our NDA and intake tests stay green unchanged; we review the facade diff before merge; specialist tells us before its PR goes up (our Phase 1 is still open).
 - This is a facade contract change, so it went to the owner for confirmation (root §6).
+- 2026-12-08 later: reviewed specialist's facade diff 3c73a097f3 (work/specialist-legal-agents-contracts-r2) and APPROVED it. Our NDA path is unchanged: PlanFrame passes the same literals, the review_basis key order is unchanged, and replan uses the pinned topic set. Our only test change is one additive Capabilities row. Asked for full ArchTests + Sprk.Bff.Api.Tests before the PR, and for consolidation to be told about the PlaybookRunRecordStore #1576 filter. Specialist tells us before its PR opens.
