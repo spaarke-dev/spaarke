@@ -1,0 +1,104 @@
+# Task 155: email documents created or linked after C exists copy C's filing (incl. #3879)
+
+Started 2026-12-08 on the owner's "Yes, start #3879". Worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create`, from origin/master d2b48b089e (contains #3907 / task 158 at 77481bba14).
+
+## 1. Re-scope: what task 158 already did
+
+Task 158 added THE create-time helper `EmailDocumentFilingMirror.CreateFiling` (`Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs`). It derives a document's filing from C exactly as the mirror and the backfill do: Resolved only (Q1), C's full filing (Q2), the owner through `ResolveOwnerAsync(ForChild)`, and the Access Permission through `DecideNewDocumentAccessPermission` (M6). It writes all of that in one create, and when filing cannot be decided the document is created unfiled with a retry entry.
+
+| 155 path (POML) | State on master | 155 scope |
+|---|---|---|
+| Inbound archive + attachments (`IncomingCommunicationProcessor`) | Routed through the helper (`IncomingCommunicationProcessor.cs` ~1611; 158) | Done. ACs 1-2 are covered by 158's tests. No change. |
+| Send-time attachments (`CommunicationService`) | Routed through the helper (`CreateEmailDocumentAsync` ~4157; 158) | Done. AC 3 is covered by 158's tests. No change. |
+| Outbound archive + on-demand archive | Routed through the helper (158) | Done |
+| **Office save .eml** (`OfficeService.SaveAsync` → `OfficeDocumentPersistence.CreateDocumentWithSpePointersAsync`) | Direct lookup from the PICK (`DocumentAssociationMap.TryApply`), owner and container from the pick, `sprk_relatedcommunication` = C | **#3879: in scope** |
+| **Office save attachment children** (`UploadFinalizationWorker` ~1584-1604) | Same: pick lookup, parent's owner | **In scope** |
+| **Office standalone attachment** (`OfficeService` ~742-767, task 143) | Same | **In scope** |
+| Worker fallback create (`UploadFinalizationWorker` ~776-824, "should not happen in production") | Same | In scope; it takes the same filing the save decided (carried in the payload) |
+| `CrossPathLink.FindAndLinkArchiveDocumentsAsync` | Writes `sprk_relatedcommunication` only | **In scope** |
+| `EmailArchiveCommunicationLinkSweepJob` | Writes `sprk_relatedcommunication` only (Apply) | **In scope** |
+| `MessageAttachmentMaterializer` (chat/ACS) | Out (R11) | Out; AC "chat/ACS unchanged" |
+| Invoice submission documents | Excluded by the helper (`IsSubmissionDocument`) | AC "unchanged" |
+
+Field-mapping-r1 task 080 (email-document lookups refused as mapping targets) is merged (#3685) and live on dev, so escalation trigger 2 does not fire.
+
+## 2. The Office save today (code-mapper, file:line on d2b48b089e)
+
+`OfficeService.SaveAsync`:
+1. Capture C (`CaptureWithOutcomeAsync` :698).
+2. `ReconciledEmailFiling.FileIfUnfiledAsync` (:706). This runs only when the save reconciled to an EXISTING C (`ReconciledToExisting`):
+   - an unfiled C, with Write on it → filed to the pick;
+   - filed to the pick alone and Suggested → confirmed (task 140);
+   - otherwise C is never moved.
+3. `ResolveEmailCommunicationAsync` (:798).
+4. Owner from the PICK (`DocumentOwnershipOf(targetType, targetId, C)` :822-835).
+5. Container from the pick (`ResolveContainerAsync(request)` :928).
+6. Upload.
+7. The .eml create (`OfficeDocumentPersistence` :400): the `TryApply(pick)` direct lookup and `ApplyEmailCommunicationOutcome(C)`.
+
+The worker's attachment children use the same pick lookup and the parent's owner. `SaveResponse.EmailFiling` (task 131) reports what was done to C but never names a record.
+
+## 3. Design (proposed)
+
+**One computation.** The Office save uses the helper's own decision (`CreateFiling.PlanAsync`) and does not compute C's filing a second time. With a probe document (the .eml as it will be built, holding no filing link), the plan gives C's filing columns, the owner and the Access Permission.
+
+**When the plan is Filed (C is a Resolved email filed to X, which may differ from the pick Y):**
+- the .eml and every child take C's filing:
+  - the primary in the direct lookup, the others in `sprk_related{type}` (owner 2026-12-05, option A);
+  - the plan's owner;
+  - the plan's Access Permission and inheritance record;
+  - `sprk_relatedcommunication` = C on every child (R9).
+- The SPE container is X's primary record's (ordering: C's filing → container → owner → upload).
+- The create's field-mapping source is X: the record actually written.
+- C is never moved (Q3).
+- **M5:** before anything is written, `CallerRecordAccessProbe` as the user must answer Read + AppendTo on EVERY record the slots name. Any "no" refuses the whole save with the same body as a non-existent target, and nothing is written. **S15:** that covers a secure X the caller cannot read; `sprk_createdbyperson` is never written there.
+- The response tells the pane where the email is filed. This needs a new additive field (§5 question). Per S16, it names X only when the caller can Read X.
+
+**When the plan is not Filed:**
+- **New capture.** The save created C, so `ReconciledEmailFiling` does not apply. If the new C is Resolved to the pick, the plan is Filed to the pick and the result is the same as today. If it is not Resolved, the behaviour is the open owner question D3 below. Escalation trigger 1 fires if this changes where a new capture's file lands, so the recommendation keeps the pick.
+- **C unconfirmed (Suggested, Pending Review, Ambiguous, Unresolved, no status) or unfiled:** open owner question D3.
+
+**Mechanics.**
+- The typed create (`CreateDocumentRequest` → `DataverseServiceClientImpl.CreateDocumentAsync`) stays the Office creator, so field-mapping-r1's guards G1-G6 stay whole.
+- `CreateDocumentRequest` gains the related filing lookups beside `Association` (new member, `[JsonIgnore]` per G4). Its §11 justification: the existing `Association` + `RelatedServiceRequestId` cannot carry C's several records; extension is preferred to a second creator; without it the Office .eml cannot be created with C's full filing in one write.
+- After the create, the helper's post-create steps run for the Office row too: the re-filed-meanwhile check / retry entry, and the secure sharee mirror. They are exposed from `CreateFiling` and not re-implemented.
+
+**Linkers (`CrossPathLink`, sweep job).** These link an EXISTING archive. When C is a Resolved email and the archive is an unfiled follower, the link also puts the helper's "unfiled at create" entry in C's marker (the helper's own `AddCreateEntryAsync`). The 158 retry then files it with C's filing (one computation; no second writer). An archive already filed to a record is filed on its own and is left (158 rule (2), owner 2026-12-06).
+- Known limit: the retry writes only while `EmailDocumentFilingAlignment__WritesEnabled` is on, the same switch as all of 158.
+- Alternative if uac-r2 prefers: write C's filing in the link's own update.
+
+## 4. NotPermitted (M6 / AC 13)
+
+An Office save whose C is filed to records the caller lacks Read or AppendTo on is refused as a whole, with the non-existent-target body. Nothing is created: no job row, no upload, no document, and no change to C. This is the same refusal shape as an inaccessible pick today.
+
+## 5. Owner decisions
+
+- **D3, decided 2026-12-08 (owner): "Keep the user's pick".**
+  - When C is not a confirmed (Resolved) email, the Office save files its new documents to the pick, as today.
+  - The known limit stands: a later confirm of C to another record leaves them on the pick, and 158's dry run counts them.
+  - New captures are unchanged, so escalation trigger 1 does not fire.
+- **D4, proceeding under Q3 (owner 2026-12-04, "the pane says where it is filed"):**
+  - It is an additive response member, written only when the plan was Filed to a record other than the pick and the caller holds Read on it (S16).
+  - It is otherwise omitted.
+  - The pane text stays task 157's.
+
+## 5a. Questions as asked
+
+- **D3, an Office save when C is NOT confirmed.** Cases: C Suggested or under review on another record Z, or C left unfiled because the user may not change it, or a new capture that is not Resolved.
+  - **(A, recommended)** Keep today's behaviour: the new documents are filed to the record the user picked. Q1 governs only what is copied from C, and the user's pick is their own filing of the document. A new capture's documents never change (trigger 1).
+    - Known limit: if C is later confirmed to Z, these documents stay on the pick, because they are filed on their own (158 rule). 158's dry run counts them.
+  - **(B)** Create them unfiled with a retry entry, so they follow C once it is confirmed (strict Q1 alignment). The user's pick is not kept on the documents.
+- **D4, the response field naming X** (Q3: the pane says where it is filed). It needs an additive `SaveResponse` member, e.g. `emailFiledTo { entityType, id, name }`. It is written only when the plan was Filed to a record other than the pick and the caller can Read it (S16), and omitted otherwise. The pane text stays task 157's.
+
+## 6. Test scope (closed set, per ACs)
+
+- Office save, C Resolved to X, pick Y: C is unchanged; .eml + children carry X (direct + related), X's container and owner; the mapping source is X; the response names X.
+- Office save, new capture to Y: unchanged (lookup, container, owner, mapping source Y).
+- M5 / S15: a slot naming a record the caller lacks Read or AppendTo on → refused with the non-existent-target body; nothing written; a secure X the caller cannot read → nothing created, no `sprk_createdbyperson`.
+- M6: a hand-Restricted C → the document is Restricted, `sprk_relatedcommunication` = C, team owner, hidden from a contact of the record before any reconciler pass. C Standard with an inherited Restricted value → Restricted.
+- NotPermitted as defined in §4.
+- CrossPathLink + sweep: linking an unfiled archive to a Resolved C files it with C's filing; an already filed archive is left; a Suggested C writes nothing.
+- Chat/ACS and invoice-submission documents are unchanged.
+- D3 per the owner's answer.
+
+Anything beyond that gets a one-line justification here.
