@@ -59,15 +59,15 @@ foreach ($s in $set, $linkSet) { if ((Invoke-Dv "${s}?`$select=createdon&`$top=1
 Write-Host "Preconditions OK: $($user.fullname) ($uid) is enabled, not an administrator, holds [$($roles -join ', ')] and no IP role, and is not in '$IpTeamName'." -ForegroundColor Green
 Write-Host 'Plan (writes only with -Apply, after the owner approves it in chat):' -ForegroundColor Cyan
 @(
-    "1. create ONE test inventor and ONE test inventor link (no right or family), both OWNED BY the test user so a business-unit-scoped read is not what hides them with values in the six secured columns",
-    "2. assign role '$IpUserRoleName' ($roleId) DIRECTLY to the user  -> read the row as the user: all six secured columns EMPTY, names present",
+    "1. assign role '$IpUserRoleName' ($roleId) DIRECTLY to the user  -> read the row as the user: all six secured columns EMPTY, names present",
+    "2. create ONE test inventor and ONE test inventor link (no right or family), both OWNED BY the test user so a business-unit-scoped read is not what hides them with values in the six secured columns",
     "3. add the user to team '$IpTeamName' ($teamId)                    -> read again: all six carry their values",
     "4. undo: remove the user from the team, remove the direct role, delete both rows, confirm both tables are empty again"
 ) | ForEach-Object { Write-Host "  $_" }
 if (-not $Apply) { Write-Host 'DRY RUN: nothing was written.' -ForegroundColor Yellow; exit 0 }
 
 # ── The proof ────────────────────────────────────────────────────────────────────────────────────────────────────
-$results = [System.Collections.Generic.List[string]]::new(); $failed = $false; $id = $null; $linkId = $null; $roleAssigned = $false; $inTeam = $false
+$results = [System.Collections.Generic.List[string]]::new(); $failed = $false; $step = 'start'; $id = $null; $linkId = $null; $roleAssigned = $false; $inTeam = $false
 function Read-AsUser([string]$RowId, [string]$LinkRowId) {
     $inv = Invoke-Dv "$set($RowId)?`$select=sprk_name,$($secured[0..3] -join ',')" -Extra @{ MSCRMCallerID = $uid }
     $lnk = Invoke-Dv "$linkSet($LinkRowId)?`$select=sprk_name,$($secured[4..5] -join ',')" -Extra @{ MSCRMCallerID = $uid }
@@ -77,22 +77,29 @@ function Read-AsUser([string]$RowId, [string]$LinkRowId) {
     }
 }
 try {
+    $step = 'assign the role'
+    Invoke-Dv "systemusers($uid)/systemuserroles_association/`$ref" 'POST' @{ '@odata.id' = "${base}roles($roleId)" } | Out-Null; $roleAssigned = $true
+    Start-Sleep -Seconds 20   # the new owner must hold a read privilege on the table before a row can be assigned to them
+    $step = 'create the test inventor'
     $r = Invoke-Dv $set 'POST' @{ sprk_name = 'IP026 MASK PROOF'; 'ownerid@odata.bind' = "/systemusers($uid)"; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'mask proof'; sprk_employeeid = 'MASK-026' } @{ Prefer = 'return=representation' }
     $id = $r.sprk_ipinventorid
+    $step = 'create the test inventor link'
     $l = Invoke-Dv $linkSet 'POST' @{ sprk_name = 'IP026 MASK PROOF link'; 'ownerid@odata.bind' = "/systemusers($uid)"; 'sprk_InventorId@odata.bind' = "/$set($id)"; sprk_asfiledaddress = 'mask proof'; sprk_asfilednationality = 'ZZ' } @{ Prefer = 'return=representation' }
     $linkId = $l.sprk_ipinventorlinkid
 
-    Invoke-Dv "systemusers($uid)/systemuserroles_association/`$ref" 'POST' @{ '@odata.id' = "${base}roles($roleId)" } | Out-Null; $roleAssigned = $true
     Start-Sleep -Seconds 20   # role and profile caches
+    $step = 'read as the role holder'
     $a = Read-AsUser $id $linkId
     if ($a.Named -and $a.Filled -eq 0) { $results.Add('PASS  role holder outside the profile reads the row, with the secured columns empty') } else { $failed = $true; $results.Add("FAIL  role holder outside the profile: names present: $($a.Named), secured columns filled: $($a.Filled)") }
 
+    $step = 'add to the team'
     Invoke-Dv "teams($teamId)/teammembership_association/`$ref" 'POST' @{ '@odata.id' = "${base}systemusers($uid)" } | Out-Null; $inTeam = $true
     Start-Sleep -Seconds 20
+    $step = 'read as the team member'
     $b = Read-AsUser $id $linkId
     if ($b.Filled -eq 6) { $results.Add("PASS  member of '$IpTeamName' reads all six secured values") } else { $failed = $true; $results.Add("FAIL  team member reads $($b.Filled) of 6 secured values") }
 }
-catch { $failed = $true; $results.Add("FAIL  stopped: $($_.Exception.Message)") }
+catch { $failed = $true; $detail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $_.ErrorDetails.Message.Substring(0, [Math]::Min(400, $_.ErrorDetails.Message.Length)) } else { $_.Exception.Message }; $results.Add("FAIL  stopped at step '$step': $detail") }
 finally {
     if ($inTeam) { try { Invoke-Dv "teams($teamId)/teammembership_association($uid)/`$ref" 'DELETE' | Out-Null } catch { try { Invoke-Dv "teams($teamId)/teammembership_association/`$ref?`$id=${base}systemusers($uid)" 'DELETE' | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not remove the user from the team: $($_.Exception.Message)") } } }
     if ($roleAssigned) { try { Invoke-Dv "systemusers($uid)/systemuserroles_association/`$ref?`$id=${base}roles($roleId)" 'DELETE' | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not remove the role: $($_.Exception.Message)") } }

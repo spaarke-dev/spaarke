@@ -1,6 +1,6 @@
 # Task 026: Inventor and ownership write rules with inheritance flags (FR-13)
 
-Rigor FULL. Branch `ip-r1/task-026` (from `work/spaarke-ip-module-r1` at cabb367b11). BFF code on the branch only; nothing deployed, no dev Dataverse writes (the masking proof is pending the owner's OK, below).
+Rigor FULL. All 7 acceptance criteria met. Branch `ip-r1/task-026` (from `work/spaarke-ip-module-r1` at cabb367b11). BFF code on the branch only; nothing deployed. The one dev write set was the masking proof (owner OK 2026-12-08), fully undone.
 
 ## What was built
 
@@ -30,8 +30,8 @@ Rigor FULL. Branch `ip-r1/task-026` (from `work/spaarke-ip-module-r1` at cabb367
 
 ## Deferred (notes/defer-issues.md)
 
-- **DEF-5**: a single create cannot see its siblings, so a duplicate order is caught only by the set rule (callers with a list: wizard, import, propagation); generic updates of party rows skip the party rules (no per-table update hook, E1). Options listed; the owner decides.
-- **DEF-6**: shares adding up to more than 100 (the code's own doc mentions it) need a period model first.
+- **DEF-6**: a single create cannot see its siblings, so a duplicate order is caught only by the set rule (callers with a list: wizard, import, propagation); generic updates of party rows skip the party rules (no per-table update hook, E1). Options listed; the owner decides.
+- **DEF-7**: shares adding up to more than 100 (the code's own doc mentions it) need a period model first.
 
 ## Placement Justification (CLAUDE.md §10)
 
@@ -54,22 +54,26 @@ Delta -0.086 MB (master is ahead of the branch base; the task adds a few KB of I
 
 Negative-case fixture entries added for the four codes plus a positive control (`neg-party-both-targets`, `neg-party-no-target`, `neg-inventor-order-duplicate`, `neg-share-over-100`, `neg-ownership-to-before-from`, `pos-ownership-valid`); they use `input.row` / `input.links` and `via: party-core-check | party-set-check`.
 
-## Column-security proof (acceptance 7): PENDING OWNER OK
+## Column-security proof (acceptance 7): PASS (2026-12-08, dev, owner OK "Yes, run it in dev")
 
-Not run: adding a user to the team or role is a dev write the owner has not approved. Prepared:
+Run: `pwsh scripts/Test-IpInventorColumnMasking.ps1 -Apply`, Test User 1 (testuser1@spaarke.com, not an administrator; Spaarke Basic User, Office Add In User, Core User; no IP role; in no IP team before the run).
 
-- **Pre-flight (read only, run 2026-12-08)**: `Test User 1` (testuser1@spaarke.com, `8d7bad7a-e39e-f011-bbd3-7c1e5217cd7c`) is enabled, holds Spaarke Basic User, Spaarke Office Add In User and Spaarke Core User (not an administrator), is in no IP team, holds no IP role.
-- **Command** (dry run, reads only): `pwsh scripts/Test-IpInventorColumnMasking.ps1`
-- **After the owner's yes in chat**: `pwsh scripts/Test-IpInventorColumnMasking.ps1 -Apply`. It (1) creates one test inventor and one test inventor link (no right or family), owned by the test user; (2) assigns `Spaarke IP User` directly and reads both rows as the user (`MSCRMCallerID`): the six secured columns must be empty, the names present; (3) adds the user to team `Spaarke IP Users` and reads again: all six carry their values; (4) removes the team membership, the role and both rows and checks that both tables are empty again, the user is out of the team and holds no IP role.
-- The write branch of the script (steps 1 to 4) has not been run; only the preconditions and the plan have. If it fails halfway, its final line says what to undo by hand.
+| Reading | Result |
+|---|---|
+| Test User 1 holds `Spaarke IP User` directly, is not in the team (so not in the profile path): reads the test inventor and test inventor link | rows readable (names present); all six secured columns EMPTY (nationality, residence, mailing address, employee id on the inventor; address and nationality as filed on the link) |
+| Test User 1 added to team `Spaarke IP Users` (a profile member): same two rows | all six secured columns carry their values |
+| Undo | team membership and direct role removed, both test rows deleted |
 
+Read back by a separate query after the run: Test User 1 holds Spaarke Basic User, Spaarke Office Add In User and Spaarke Core User only (no `Spaarke IP User`); is not a member of `Spaarke IP Users` (its only team is `Spaarke Business Unit 1`); `sprk_ipinventors` and `sprk_ipinventorlinks` hold 0 rows.
+
+First-run history (the write branch had never run): the first two `-Apply` runs stopped at "create the test inventor" with a 403, and the script's undo left dev clean each time (read back: no IP role, tables empty). The first run created the rows, owned by the test user, before assigning the role; the script was reordered to assign the role first and wait 20 s (a row cannot be assigned to an owner who holds no read privilege on the table). The second run still got a 403 at the same step, while a direct probe with the same payload (role, 20 s, create with owner) succeeded, so the second 403 looks like role-propagation timing; its exact cause was not established. The third run passed with no change to that part. The script now names the failing step and prints the Dataverse error body, so a repeat 403 can be read. If it recurs, raise the wait after the role assignment.
 ## Review results
 
 - **Adversarial verifier** (one full pass, opus): the row cores, value-type handling, inheritance and the fact-contract definition of current owners held. Findings fixed in this task:
   - F1: the proof script never assigned `$linkSet` (dry run silently skipped the link-table emptiness check; `-Apply` would have failed before any role or team change). Fixed, plus `Set-StrictMode`, a property-presence read for masked columns, and the names-present check.
   - F2: the script header and the fixture README were out of date. Fixed.
   - Re-check scope: the script's parse and dry run (read-only) were re-run against dev: preconditions and plan print, nothing written.
-  - F4 reported, not fixable inside this task: DEF-5 (order uniqueness has no single-row path; generic updates skip the party rules). The owner decides the option; no GitHub issue was filed (the owner asked for none in wave 5).
+  - F4 reported, not fixable inside this task: DEF-6 (order uniqueness has no single-row path; generic updates skip the party rules). The owner decides the option; no GitHub issue was filed (the owner asked for none in wave 5).
 - **Known limits**: K1 dates compare by the day as written (one client, Date columns). K3 a right's copy still flagged `sprk_inheritedfromfamily` reports `Inherited = true`, which matches FR-13's "marked inherited"; task 061 maps it to the fact contract's `inherited`.
 - **code-review / adr-check**: ADR-002 (server-side, fail closed: unreadable shares and dates are refused), ADR-010 (static, no DI), ADR-015 (no values in refusals; a test proves it), ADR-019 (codes from `IpErrorCodes`, file untouched), ADR-038 (domain KEEP path, no mocks). No violation.
 - **Class grep (9.5 rule 6)**: the repeatable pattern is "a numeric column read as `IpRuleRow.Number` (long only) that a JSON body can send as a double"; `IpPartyRules` reads decimals itself. Other IP cores read whole numbers and choices only, so no other match in the task's files.
