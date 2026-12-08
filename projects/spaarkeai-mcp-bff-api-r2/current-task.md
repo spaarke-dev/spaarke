@@ -11,8 +11,11 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-## Task 041: D2 merged, waiting for the dev deploy (owner "Yes, do D2", 2026-12-08)
-- **#3946 merged 16:23:01Z as b0d5d5e94f.** It is not in candidate 67 (875882bc14, master base 20dc923205), which uac-r2 started deploying ~17:45Z. Asked uac-r2 to put b0d5d5e94f or later in the next candidate (owner go in uac-r2's session). C:\wtd2 removed.
+## Task 041: run E done; F6 found (owner "Yes, do D2", 2026-12-08)
+- D2 (#3946, b0d5d5e94f) live in candidate 68 (`4db44d0870`, LIVE ~22:02Z, GATE PASS). Run E 22:21–23:08Z: get_matter_summary 7/8 ✅; get_briefing 1/4, compose_email 1/4 (unnamed prompts → M365 briefing / Outlook MCP App). Table: `notes/routing-eval-summary.md` "Run E".
+- **F6 (root cause of task tools 0/8):** Copilot's tool list lacks `spaarke_list_tasks` and `spaarke_create_task`, the only tools with an integer `enum` (`priority`). Proposed fix: priority as integer + min/max + labels in the description, a contract test (no non-string enum on a model-visible tool), PR, dev deploy via uac-r2 (owner go), then run F (P/Q, R/S). Waiting for the owner's go to fix here.
+- Escalate to owner (task 041 rule): get_briefing and compose_email stay below 80% after two fixes; options: known limit for unnamed prompts, or skills.
+- Owner clean-up from run E: three Outlook drafts (T1, T3, T4), not sent.
 - Branch `fix/mcp-r2-routing-d2`, commit 031dfa9e41. Titles and descriptions only, for list_tasks, create_task, get_matter_summary, get_briefing, compose_email, find_records and get_portfolio. Table in `notes/routing-eval-summary.md` "Description fixes (D2)". MCP, ledger and eval unit tests: 2,815 passed.
 - **Next:** CI green → merge → dev deploy through uac-r2 (owner go per SHA, in uac-r2's session) → run E (P/Q, R/S, H, B, T rows, same row method) → score. If list_tasks or create_task are still below 80%, escalate (the second fix is spent). The next lever is a `spaarke-tasks` Copilot skill; uploading it is the owner's.
 - Consolidation-r1 PR #3944 (tasks 010–013) includes the cancel-as-starter change that I agreed to. DEF-001 #3941 (refuse a detached start that has no tid) is deferred to the owner; my stated conditions are an isError with AuthUnavailable, no run row, a contract test, and the same rule on REST.

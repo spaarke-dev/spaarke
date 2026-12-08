@@ -126,4 +126,20 @@ The approach: Copilot picks a tool by matching the prompt against tool titles an
 
 Every description is ≤ 1,024 characters (951–1,013). The two tests that pin titles are updated.
 
+## Run E — 2026-12-08 (after D2)
+
+22:21–23:08Z, Copilot Chat, dev candidate 68 (`4db44d0870`, D2 live), the owner's account, the Dataverse source read off in every chat. Same method as run D. Evidence: the answer page (consent prompts, "Content from Spaarke MCP" lines), with App Insights `MCP tool … completed` lines. Stopped after P2/Q2, because the task tools turned out to be missing from Copilot's tool list (finding F6 below), so the P/Q and R/S rows cannot measure routing.
+
+| Tool | Run D | Run E | Target met | Rows |
+|---|---|---|---|---|
+| `get_matter_summary` | 6/8 | **7/8** | ✅ (88%) | H3, H5, H6, H7 → `find_records`, then `get_matter_summary` (D2's follow-on pointer). H4, H8 → `get_matter_summary` directly. H2 → asked where to deliver, then `find_records` → `get_matter_summary`. H1 → asked where to deliver, then answered from mail (no Spaarke call) ❌ |
+| `get_briefing` | 2/4 | 1/4 | ❌ | B4 ✅ (widget). B1, B2, B3 → Copilot's own Microsoft 365 briefing |
+| `compose_email` | 1/4 | 1/4 | ❌ | T2 ✅ (widget). T1, T3, T4 → the Outlook MCP App's draft (three Outlook drafts, not sent: owner clean-up) |
+| `list_tasks` | 0/8 | not measurable | — | P1 → mail. P2 → `find_records`, then "the Spaarke connection returned an error" with no request reaching the BFF; Q2 the same |
+| `create_task` | 0/8 | not run | — | Blocked by F6 |
+
+**F6 — `list_tasks` and `create_task` are not in Copilot's tool list (root cause of 0/8 in runs C, D and E).** Asked at 23:00Z to call `spaarke_list_tasks`, Copilot answered that the function "could not be discovered". Its list of callable Spaarke tools (23:01Z) has every model-visible tool, including `get_task` and `complete_task`, but not `list_tasks` or `create_task`. Those two are the only tools whose input schema has an **integer `enum`** (the `priority` argument: `"type": "integer", "enum": [...]`); string enums (find_records, list_documents, search_documents) are kept. So Copilot appears to drop a tool whose schema it cannot take, and no description could fix that. Fix: describe `priority` as an integer with `minimum`/`maximum` and the labels in its description (the server already validates the value), with a contract test that no model-visible tool has a non-string enum. Then re-run P/Q and R/S (run F). This is a defect, not a third description fix.
+
+**Briefing and email.** Unnamed prompts still go to Microsoft 365's own briefing and the Outlook MCP App. Both tools route when the prompt names Spaarke or the matter's Spaarke content (B4, T2; run C's named email rows were 4/4). After two description fixes they stay below 80%, so per task 041 they go to the owner: accept as a known limit for unnamed prompts, or add skills (`spaarke-email` exists; a briefing skill does not).
+
 **If run E still misses for the task tools:** the tools that come with a Copilot skill route well: `show_decisions` scored 7/8 with `spaarke-decisions`, and `compose_email` 4/4 on named prompts with `spaarke-email`. The task tools have no skill. A `spaarke-tasks` skill in the Copilot package is the next lever. It stays on the same route and connector, so Q2 allows it, but it needs a package upload, which is the owner's (copilot-tenant R1–R8). That is for the owner to decide at escalation.
