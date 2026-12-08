@@ -113,6 +113,7 @@
     <criterion testable="true">Ownership split (agreed 2026-12-08): the preview asks the engine seam for each member's Tasks preview and shows it per member; with no engine (stub) the preview shows none and still succeeds.</criterion>
     <criterion testable="true">Access (uac-r2 condition §1, notes/engine-identity-uac-r2-conditions-2026-12.md): the preview checks the user's access per right and family it reads; a right the user cannot read is left out entirely (not returned with nulled facts, nothing reveals it exists). Must-fire and must-not-fire test: a user without access to right X sees nothing of X in the preview.</criterion>
     <criterion testable="true">Filing-type choice (task 016 notes, 2026-12-08): when a generic and an office-specific filing type are both valid for a member (e.g. XX-PAT-NP and US-PAT-NS at US), the preview proposes the office-specific one; test with the US national stage.</criterion>
+    <criterion testable="true">Absent everywhere (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): no total, page count, "N more" or summary counts a record the reader cannot access; test that an outsider's result equals an insider's minus the walled items, with nothing counting them.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -111,6 +111,7 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Engine identity (OQ-2, owner 2026-12-08) is settled as in task 062; the OQ-2 escalation trigger no longer fires.</criterion>
     <criterion testable="true">Walled families (uac-r2 conditions §2b, §3b, §3d, notes/engine-identity-uac-r2-conditions-2026-12.md): a renewal row and its tasks written in the background on a walled family are owned by the Secure team (must-fire test) and on an ordinary family by the family's team (must-not-fire); ownership is resolved at write time, never cached across a run. If a needed privilege is missing from the BFF app user, stop for an owner go (no self-grant).</criterion>
+    <criterion testable="true">Stored outputs (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): renewal rows and tasks written about a walled right are children of that right, owned through RecordOwnershipResolver (Secure Record team when the source is secure), with sprk_createdbyperson set only when a person started the chain; no combined multi-record row is stored.</criterion>
   </acceptance-criteria>
 
   <execution>

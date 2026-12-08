@@ -95,6 +95,7 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Fact contract 1.3.0: the read model emits renewal.lastRecordedPeriod, renewal.lastPaidPeriod, renewal.lastPaidOn, renewal.openPeriodNumber and parentChain, and every code in contract style (upper snake case, e.g. US_PROVISIONAL_BENEFIT, UTILITY_MODEL, IN_FORCE); tested against tests/fixtures/ip-module.</criterion>
     <criterion testable="true">Batch reads (uac-r2 conditions §1 and §4, notes/engine-identity-uac-r2-conditions-2026-12.md): in a user request the read model checks access per right and omits unreadable rights entirely; in a background run it may read walled rights, and its results flow only into writes on the same family or into outputs that obey §3c. Must-fire and must-not-fire tests for both.</criterion>
+    <criterion testable="true">Absent everywhere (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): no total, page count, "N more" or summary counts a record the reader cannot access; test that an outsider's result equals an insider's minus the walled items, with nothing counting them.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -112,6 +112,7 @@
     <criterion testable="true">Filtering by Trademark shows only trademark rights.</criterion>
     <criterion testable="true">New calls openCreateWizard with sprk_createiprightwizard.</criterion>
     <criterion testable="true">Negative: no hard-coded colour; no Xrm.WebApi write; the Console build and tests pass.</criterion>
+    <criterion testable="true">Absent everywhere (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): no total, page count, "N more" or summary counts a record the reader cannot access; test that an outsider's result equals an insider's minus the walled items, with nothing counting them. Applies to the Console IP lists and counts.</criterion>
   </acceptance-criteria>
 
   <execution>

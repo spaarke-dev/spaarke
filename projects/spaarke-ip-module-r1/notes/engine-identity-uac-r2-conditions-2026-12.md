@@ -39,6 +39,11 @@ The pattern to copy is `SignalReevaluationJob` and `TodoGenerationService`.
 - **(c)** Nothing emitted outside the family may carry walled content to people outside the wall. That covers docket views, impact previews, release reports, notifications, provider instructions and Decision Records (secure-if-any applies through their subject). **Owner, 2026-12-08: walled records are treated like any other record.** The engine runs on all records, walled or not, unless a user switches it off. Each output shows a person only the records they can access, so walled items are left out with no aggregate count.
 - **(d)** If a family enters or leaves a wall during a run, the resolver decides at write time and the reconciler corrects. Ownership is never cached across a run.
 
+### §3c carried into code (uac-r2, 2026-12-08; reviewed with the task 030 plumbing)
+
+1. **Absent everywhere.** No total, page count, rank gap, "N more" or summary text counts a walled item. Notifications and digests are built per recipient after trimming. Test: an outsider's result equals an insider's result minus the walled items, with nothing that counts them.
+2. **Stored outputs inherit the source's access.** Anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through `RecordOwnershipResolver` (the Secure Record team when the source is secure), with `sprk_createdbyperson` only when a person started it. An output combining several records is trimmed per reader at read time and never stored as a combined row.
+
 ## 4. Background fact reads
 
 The engine's fact reads in a background run see walled rights, by design. Their results may flow only into writes on the same family, or into outputs that obey §3c.
