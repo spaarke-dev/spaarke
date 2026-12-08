@@ -50,18 +50,18 @@ internal static class GoldenDateCorpus
     /// the value just before the roll (golden <c>expected.computed</c>), <see cref="DateResult.Rolled"/> the value after it
     /// (<c>expected.rolled</c>). <paramref name="calendarKnownAt"/> overrides the scenario's as-of instant (recalculation checks).
     /// </summary>
-    public static DateResult Compute(GoldenScenario scenario, Instant? calendarKnownAt = null)
+    public static DateResult Compute(GoldenScenario scenario, Instant? calendarKnownAt = null, CalendarBinding? binding = null)
     {
         var chain = DateChain.Empty;
         foreach (var step in scenario.Chain.EnumerateArray())
         {
-            chain = Apply(chain, step, step.GetProperty("op").GetString()!, scenario, calendarKnownAt ?? scenario.CalendarKnownAt);
+            chain = Apply(chain, step, step.GetProperty("op").GetString()!, scenario, calendarKnownAt ?? scenario.CalendarKnownAt, binding);
         }
 
         return chain.ToResult();
     }
 
-    private static DateChain Apply(DateChain chain, JsonElement step, string op, GoldenScenario scenario, Instant? calendarKnownAt)
+    private static DateChain Apply(DateChain chain, JsonElement step, string op, GoldenScenario scenario, Instant? calendarKnownAt, CalendarBinding? binding)
     {
         var saveAs = OptionalString(step, "as");
         switch (op)
@@ -113,10 +113,10 @@ internal static class GoldenDateCorpus
                 return chain.ShiftDays(step.GetProperty("days").GetInt32(), saveAs);
 
             case "notificationFiction":
-                return ApplyFiction(chain, step, scenario);
+                return ApplyFiction(chain, step, scenario, binding);
 
             case "roll":
-                return ApplyRoll(chain, step, scenario, calendarKnownAt);
+                return ApplyRoll(chain, step, scenario, calendarKnownAt, binding);
 
             case "plusBusinessDays":
                 _ = DateOperators.PlusBusinessDays(chain.Current ?? default, step.GetProperty("days").GetInt32(), step.GetProperty("calendar").GetString()!);
@@ -131,7 +131,7 @@ internal static class GoldenDateCorpus
         }
     }
 
-    private static DateChain ApplyRoll(DateChain chain, JsonElement step, GoldenScenario scenario, Instant? calendarKnownAt)
+    private static DateChain ApplyRoll(DateChain chain, JsonElement step, GoldenScenario scenario, Instant? calendarKnownAt, CalendarBinding? binding)
     {
         var mode = step.GetProperty("mode").GetString() switch
         {
@@ -146,17 +146,17 @@ internal static class GoldenDateCorpus
         }
 
         var asOf = calendarKnownAt ?? throw new InvalidOperationException(scenario.Id + ": a roll needs inputs.calendarKnownAt (corpus README).");
-        return chain.Roll(mode, Calendars.AsOf(step.GetProperty("calendar").GetString()!, asOf));
+        return chain.Roll(mode, (binding?.Set ?? Calendars).AsOf(binding?.Map(step.GetProperty("calendar").GetString()!) ?? step.GetProperty("calendar").GetString()!, asOf));
     }
 
-    private static DateChain ApplyFiction(DateChain chain, JsonElement step, GoldenScenario scenario)
+    private static DateChain ApplyFiction(DateChain chain, JsonElement step, GoldenScenario scenario, CalendarBinding? binding)
     {
         var goldenKind = step.GetProperty("kind").GetString()!;
         var expectedKind = GoldenFictionKinds.TryGetValue(goldenKind, out var kind)
             ? kind
             : throw new NotSupportedException(scenario.Id + ": golden fiction kind '" + goldenKind + "' is not mapped.");
         var calendar = scenario.CalendarRefs
-            .Select(id => Calendars.Find(id)!)
+            .Select(id => (binding?.Set ?? Calendars).Find(binding?.Map(id) ?? id)!)
             .Single(c => c.DefinesNotificationFiction(FixtureFictionCode));
         var documentDate = Anchor.From(step.GetProperty("documentDate").GetString()!, scenario.Dates);
         var receivedDate = OptionalString(step, "receivedDate") is { } received ? Anchor.From(received, scenario.Dates) : null;
@@ -309,3 +309,9 @@ internal sealed record GoldenScenario(
     /// <summary>True when the chain has a roll step.</summary>
     public bool HasRoll => Operators.Contains("roll", StringComparer.Ordinal);
 }
+
+/// <summary>
+/// Runs a scenario against another calendar set than the fixtures (task 204: the production calendars): <paramref name="Map"/>
+/// turns a golden calendar id (FIX-USPTO) into the id in <paramref name="Set"/> (USPTO).
+/// </summary>
+internal sealed record CalendarBinding(CalendarSet Set, Func<string, string> Map);
