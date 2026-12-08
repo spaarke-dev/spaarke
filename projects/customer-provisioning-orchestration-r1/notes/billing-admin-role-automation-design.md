@@ -125,7 +125,8 @@ The owner approved building all three pieces ("Yes, build all three"). Mapping m
    and to H9's InterStepState.
 6. **Fresh or re-run:** H4b detects a fresh stamp by the absence of the intake key `provisionedOn`.
    `upgradeOfProvisionedOn` switches no handler.
-7. **P1 is in build** (an implementer agent on branch `feat/billing-admin-role-grants-file`): the file is
+7. **P1 MERGED** (#3925, merge `d2b48b089e`, 2026-12-08, owner "Yes, merge #3925"; P3 is now unblocked and builds on
+   the P2 branch because it runs after H11b): the file is
    `config/billing-admin-role-grants.json`, read by the script and the ArchTests, with a new guard test.
 
 ## uac-r2 gate rulings (2026-12-08)
