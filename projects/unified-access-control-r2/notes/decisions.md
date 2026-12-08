@@ -932,3 +932,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Before master: "edge ⇒ live column" enforced mechanically (deploy probe or edge held).
   - Later: 045 baseline-pass store method; 036c unknown = denied and the batch row owner.
   - The `AddImportBatchState` exemption is accepted until 036c.
+- **CR2-AGENTPROFILE (480ab614b1): APPROVED, 2026-12-08.**
+  - Verified:
+    - Read at Basic only on both tables, for Core User and Basic User (role XML, plus feature-role-privileges rows pinned to Basic).
+    - Both tables are on the external never list (guard and config).
+  - Matter-layer rows stay owned by the BFF. Condition for task 030: every BFF path that returns or applies a Matter-layer row checks the caller's access to its sprk_matter and fails closed. A must-fire test covers this. These rows are never shared or assigned.
+- **data-onboarding:**
+  - All six 036a+036b fix-now findings were accepted.
+  - Condition 9 goes through a read-only pre-deploy metadata probe in `Deploy-BffApi.ps1`. It takes its column list from `RecordFamilyEdges` and stops the deploy when a column is missing. It comes to this gate as its own PR, with must-fire and must-not-fire tests.
