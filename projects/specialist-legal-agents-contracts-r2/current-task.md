@@ -13,8 +13,8 @@
 |-------|-------|
 | **Task** | 010 ✅ (`3c73a097f3`; intake-r1 approved the facade diff 2026-12-08). No PR: merge gate. Before any PR: full ArchTests + full Sprk.Bff.Api.Tests, and tell intake-r1 first |
 | **Step** | Verified 2026-12-08: focused tests 1093 passed, 0 failed; ArchTests 3092 passed + #1576 fix (guard 39/39); opus adversarial review fixed in scope; publish size +0.01 MB (42.17 MB); no vulnerable packages; restricted scan clean |
-| **Status** | 002, 003, 010, 011 ✅; 012 🔄 (step 5 now unblocked by 010); 001 🔄 (schema location agreement with acclerator-r1); 013 🔄 (steps 3–5); 014 unblocked |
-| **Next Action** | Task 012 step 5: the review id on the MCP contract-review tool result through `ReviewRunStart.WithProfile` (ReviewId lives on the MCP tool result, never on the facade). Then task 013 steps 3–5 |
+| **Status** | 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 001 🔄 (schema location, acclerator-r1); 014 🔄 (step 1 proposal sent; waiting on intake-r1 and acclerator-r1) |
+| **Next Action** | Task 014 steps 2–6 once intake-r1 agrees the operation contract (`notes/shared-change-notice-014-engine-operations-2026-12-08.md`) and acclerator-r1 answers the renderer CLI question. Then task 020 (all its dependencies are built; it also carries 012 step 5 and 013 steps 3–5) |
 
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done.
@@ -31,6 +31,7 @@
 | From | What | Sent |
 |---|---|---|
 | intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Facade diff approved 2026-12-08. Owed to them: notice before any PR opens. They relay any owner amendment of the shape | 2026-12-08 |
+| intake-r1 | Task 014 operation contract: A (engine side), B (BFF side), queue choice (same queue routed by operation, recommended); python-docx in the image | 2026-12-08 |
 | Owner | Key Vault secret `Agent-Run-Header-Hash-Key` and app setting `AgentRuns__HeaderHashKey` (Key Vault reference); go for task 040 (DEV columns incl. `sprk_profilehash`, plus the `agreement-position-plan` Action and Binding rows) | 2026-12-08 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Agree schema location `src/accelerators/core/schemas/agent-positions.schema.json` (closes 001); fix 66 joined seed positions (FR-12); doc-check engines (024); renderer placement (014) | 2026-12-06 |
 | acclerator-r1 | PR (B) widening `review_basis.side` in both `edit-plan.schema.json` copies (intake reviews); they notify on open and merge | 2026-12-08 |

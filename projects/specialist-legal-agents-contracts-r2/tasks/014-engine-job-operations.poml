@@ -4,7 +4,7 @@
     <title>Engine-job operations markup, library-grid, export-playbook (both sides)</title>
     <phase>2 Server core</phase>
     <gate>intake-r1 agrees the operation contract</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs and .py code in intake-owned files</rigor-reason>
     <model-tier>sonnet</model-tier>
