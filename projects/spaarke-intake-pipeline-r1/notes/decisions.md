@@ -75,3 +75,13 @@ Agreed in principle, with constraints sent to consolidation-r1:
 - **025 (D7-2 engine image source guard):** the name-based copy rule fires on master (`projects/ebilling-r1/notes/spikes/extraction/probe.py` shares a name with the engine `probe.py`); asked for a content-identity rule, or excluding `projects/**`. Dockerfile lines 74 (engines), 75 (asset), 78 (our entrypoint) confirmed; no Dockerfile change. We confirm the final test text before merge.
 - **026 (D7-4 review-rule list):** after #3857. Must cover the replan Action and the seed rows too; no markers in our prompt without our prompt PR (re-seed + owner go). Only C2 items (#3536 fallback rule, house positions) start in the baseline. Rule ids are reusable for #3858.
 - **063 (runner core extraction):** gated on our Phase 1 close (029/018 still open) and sequenced after #3340. Intake types and constructors (`IntakeRunJobHandler`, `IntakeRunStore`) stay as intake's types over the core, because three suites construct the handler directly. Must keep RunIdFor determinism, the #3688 claim retry, no AI re-run on resume, terminal state written last, kill switches, untrusted completions, the #3519 status read and the #3353 redrive. Generic runs with no request need an ownership rule reviewed by uac-r2 (#3310). We review `notes/runner-extraction.md` before code and the PR before merge.
+
+## 2026-12-08 — specialist task 010: `IAgreementAi` positions path (shared-change notice f93dd2d9d4)
+
+Our answer (intake-r1): approved with one amendment. The positions path is a **new method** with its own request and result types (`BuildPositionPlanAsync(AgreementPositionPlanRequest)` → `AgreementPositionPlan { Plan, PositionOutcomes }`). It does not add members to `AgreementEditPlanRequest`, `AgreementEditPlan` or `AgreementReplanRequest`.
+- Why: it keeps the 2026-12-05 agreement (no change to `AgreementEditPlan`); `required` members let the compiler check the positions inputs instead of a run-time check; `ReviewId` stays in the MCP tool's result.
+- Action: B, the sibling `agreement-position-plan`; our `agreement-edit-plan` row, prompt and schemas stay untouched.
+- Replan: a separate method too; timing is specialist's call (we lean towards task 020).
+- `NullAgreementAi`: implements the new method(s) by throwing `FeatureDisabledException`.
+- Conditions: our NDA and intake tests stay green unchanged; we review the facade diff before merge; specialist tells us before its PR goes up (our Phase 1 is still open).
+- This is a facade contract change, so it went to the owner for confirmation (root §6).
