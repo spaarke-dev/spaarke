@@ -55,7 +55,7 @@ Owner raised:
 
 ## Coordination (2026-12-07)
 
-- Onboarding R1 now loads the OLD DOCKET (migrated sprk_event, sprk_source=Migration, sprk_legacytypelabel) plus a signed legacy docket crosswalk; design §8.4 step 5 and FR-25 updated. Answers sent: crosswalk targets event types now, Task type codes + ruleKey/memberKey once the first US release bundle exists; build identity = same bulk-work profile, decided by Phase 0 M5 / D-DK-19; WP-7 amendment + invariant-registry contract REVIEWED and answered 2026-12-07 (Q-R1: bulk entry + new EngineRun principal; agree in principle, conditional on amendment scope covering engine runs; see spec U-07 status). Awaiting onboarding's reply.
+- Onboarding R1 now loads the OLD DOCKET (migrated sprk_event, sprk_source=Migration, sprk_legacytypelabel) plus a signed legacy docket crosswalk; design §8.4 step 5 and FR-25 updated. Answers sent: crosswalk targets event types now, Task type codes + ruleKey/memberKey once the first US release bundle exists; build identity = same bulk-work profile, decided by Phase 0 M5 / D-DK-19; WP-7 amendment + invariant-registry contract REVIEWED and answered 2026-12-07 (Q-R1: bulk entry + new EngineRun principal; agree in principle, conditional on amendment scope covering engine runs; see spec U-07 status). Onboarding applied both conditions (contract rev. 2, verified). Engine = 5 is our schema task's; owners come through the BFF batch owner route. Still open: field-mapping-r1's review and the owner's approval of the amendment.
 - IP session task 001 waits on the OWNER's OK to create spike tables in dev and delete them after.
 
 ## Next action
