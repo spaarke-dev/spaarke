@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="wave 4b fix A">Scope: timeline endpoint. Serialize the new ProjectionDiagnosticKind ExpectedMilestoneRecorded (last enum value; add it to any closed list or contract test). An item from an expected Action can be Computed when the milestone date is already recorded; do not derive DateBasis from the item source.</constraint>
     <constraint source="task 206">Scope: window opening. O-114-3: the maintenance-fee payment window opening (due date minus 6 months, not rolled) is today only in the trace; if the timeline or next steps show it, take it from the intent once the core carries it there, never recompute it in the host.</constraint>
     <constraint source="task 114">Scope: projected timeline endpoint. Build ProjectionContext and ProjectionSettings, call Spaarke.Rules.Timeline.TimelineProjector.Project, serialize with TimelineJson (canonical). Every item is typed Projected and carries no intent fields; nothing from the projection may reach a write path. Notes: notes/task-114-projected-timeline.md (known limits: out-of-coverage rolls are omitted with a diagnostic; cycles anchored on a derived expiry count from the base date).</constraint>
     <constraint source="task 109">Scope: timeline endpoint. Future renewal periods come from CycleSeries via task 114; no endpoint-side period arithmetic.</constraint>
