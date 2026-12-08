@@ -574,7 +574,10 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
         // The run is in the table before this start's reservation is released (the dedupe and the cap both rely on it).
         var run = new DetachedRun(
-            Guid.NewGuid(), Guid.Empty, callerOid, _time.GetUtcNow(), analysisId: null, documentIds: [], new RunSubject(subject, hostEntity));
+            Guid.NewGuid(), Guid.Empty, callerOid, _time.GetUtcNow(), analysisId: null, documentIds: [], new RunSubject(subject, hostEntity))
+        {
+            TenantId = tenantId,
+        };
         _runs[run.RunId] = run;
 
         var launch = new Launch(null, http.User, bearer, http.TraceIdentifier, callerOid, _time, _lifetime.ApplicationStopping);
@@ -877,6 +880,17 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             return new PlaybookRunCancelResult(false, run);
         }
 
+        // The run reads its stop under its OWN principal's tenant. When this instance holds the run, that tenant is known: a run that
+        // carries none, or another tenant than the caller's, would never see the stop, so the cancel is a fault, not "Cancelled".
+        // (A run held by another instance is read from its durable status, which has no tenant: see the task 013 notes, Known limits.)
+        if (_runs.TryGetValue(runId, out var live)
+            && !string.Equals(live.TenantId, TenantResolution.ResolveTenantId(http.User), StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, Phase: {Phase}, CorrelationId: {CorrelationId}",
+                CancelUnavailableOutcome, runId, run.Phase.ToString(), http.TraceIdentifier);
+            throw new InvalidOperationException($"{CancelUnavailableOutcome}: the stop of run {runId:D} cannot reach the run's tenant.");
+        }
+
         if (!await PlaybookRunRecordStore.RequestCancelAsync(http, runId, cancellationToken).ConfigureAwait(false))
         {
             // No tenant claim or no cache: the stop cannot reach the run. A fault, not "not running" (the host answers "could not cancel").
@@ -1119,7 +1133,10 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     private DetachedRun Register(PlaybookStreamEvent first, Launch launch)
     {
         var run = new DetachedRun(
-            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request!.AnalysisId, launch.Request.DocumentIds);
+            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request!.AnalysisId, launch.Request.DocumentIds)
+        {
+            TenantId = TenantResolution.ResolveTenantId(launch.User),
+        };
         _runs[run.RunId] = run;
         return run;
     }
@@ -1302,6 +1319,12 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         public Guid PlaybookId { get; }
 
         public string StartedByOid { get; }
+
+        /// <summary>
+        /// Task 013: the tenant of the principal the run acts as (null when it carries none). The run reads its starter's stop under this
+        /// tenant, so a cancel recorded under another tenant (or for a run with none) would never reach it.
+        /// </summary>
+        public string? TenantId { get; init; }
 
         public DateTimeOffset StartedAt { get; }
 

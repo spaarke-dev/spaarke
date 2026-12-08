@@ -44,6 +44,11 @@
    - Legacy-mode (no-node) playbooks do not read the stop.
    - A run that finishes between the owner read (which answered Running) and its own next check ends normally. Its stop key expires unread.
    - App-only (System) runs are never cancellable this way. That is by design: the cancel checks the starter first.
+   - **A run whose principal has no `tid`** (follow-up, mcp-r2 review). The run reads its stop under its own principal's tenant.
+     - When this instance holds the run, `DetachedRun.TenantId` records that tenant in memory; the start itself is unchanged. If the run has no tenant, or a different one from the caller's, `CancelAsCallerAsync` now throws `playbook_run_cancel_unavailable` (the route returns 500, "could not cancel") instead of answering `Cancelled=true`.
+     - When another instance holds the run, the cancel reads the durable status, which has no tenant, so the run's tenant cannot be known at cancel time. That cancel still answers `Cancelled=true`, but the run completes. This is pinned by a test as a known limit.
+     - I could not show that every token carries `tid`. The default workforce scheme is `AddMicrosoftIdentityWebApi` (`AuthorizationModule.cs:60`), and its CIAM guard explicitly handles a tid-less token (`AuthorizationModule.cs:238`, `:257-262`). Binding starts do refuse a caller with no tenant (`DetachedPlaybookRunner.cs:553-554`), so Binding runs are not exposed.
+     - Closing the remote case would need the run's tenant in shared state: a start-time write or a row column. Both are outside 013's scope.
 6. **Reason code value.** `GetPlaybookRunTool`'s existing free-form `reasonCode` field can now carry `playbook.run-cancelled`. The MCP output shape is unchanged. This is an FYI for mcp-r2 in the shared-change notice, not an MCP contract change.
 7. **Extra files touched, all required by the new interface member or the changed route:**
    - the test doubles `MatterSummaryWorld.ScriptedRuns` (throws `NotSupportedException`) and `PlaybookRunToolsContractTests.LinkThrows` (delegates);
@@ -65,6 +70,10 @@
   - An unknown id, an empty id, or a caller with no oid gives null.
   - The cap slot is freed after the cancel.
   - With no cache, the cancel throws `playbook_run_cancel_unavailable`.
+  - Follow-up for mcp-r2:
+    - A run started through the real `spaarke_run_playbook` tool is cancelled through `CancelAsCallerAsync` from a different HttpContext and principal instance for the same oid and tid. It stops before step Three and ends with `playbook.run-cancelled`.
+    - A tid-less run held locally gives a fault: no stop is written and the run completes.
+    - A tid-less run held remotely is pinned as the known limit.
 - `DetachedBindingRunTests`: a cross-instance cancel of a Binding run. The non-starter gets null. The result is dropped with no patch, the record's last write is Cancelled with `playbook.run-cancelled`, and a second cancel answers `Cancelled=false`.
 - `PlaybookRunPersistenceTests` (the real engine and the real record store): a stop arriving during node 1 or node 2 gives 1 or 2 executor calls. The token is never cancelled, the run ends `RunCancelled` with no `RunCompleted`, and both the status and the row are Cancelled. A stop recorded for another run id does not stop this one.
 - `PlaybookRunCancelRouteTests` (new class in `PlaybookRunEndpointsTests.cs`; the real route, the real facade and test auth):
@@ -80,6 +89,7 @@
 
 - BFF and test project build: 0 warnings, 0 errors.
 - The filtered run (all touched test classes plus `Issue3615`, `PlaybookOrchestrationServiceTests`, the MCP playbook tool contract and auth tests, and the MatterSummary tests): 389 passed, 0 failed.
+- Follow-up commit: the filtered set has 392 passed, 0 failed (3 new tests).
 - `tests/Spaarke.ArchTests`: 3093 passed, 0 failed. The first run caught that a Permanent ledger reason must cite a handler file:line; the cancel entry now cites `DetachedPlaybookRunner.cs` and `PlaybookRunRecordStore.cs`.
 - Live verification was not run. It needs a deploy, which is task 016.
 - Publish size: no new package or project reference, so the delta is about 0, well within the 60 MB cap.

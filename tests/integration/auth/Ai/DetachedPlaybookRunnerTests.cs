@@ -854,6 +854,80 @@ public sealed class DetachedPlaybookRunnerTests
         string.Join("\n", world.Logs.Entries).Should().NotContain(PlaybookRunWorld.TokenSecret);
     }
 
+    [Fact(DisplayName = "013 cancel: a run spaarke_run_playbook started (detached) is cancelled through CancelAsCallerAsync by the same user on ANOTHER HttpContext and principal instance; it stops before the next step and ends Cancelled (playbook.run-cancelled)")]
+    public async Task Cancel_ARunStartedByTheMcpTool_FromAnotherContextOfTheSameUser_StopsBeforeTheNextStep()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c004");
+        var steps = new SteppedRun();
+        world.Script = SteppedRunReadingTheStop(world, steps, runId);
+
+        var startContext = world.CallerContext(traceId: "trace-013-mcp-start");
+        var started = await world.RunToolAsync(startContext, new { playbookId, documentIds = new[] { documentId }, idempotencyKey = "cancel-013" });
+        started.IsError.Should().NotBe(true, started.StructuredContent?.ToString());
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        var cancelContext = world.CallerContext(traceId: "trace-013-rest-cancel");
+        ReferenceEquals(cancelContext, startContext).Should().BeFalse();
+        ReferenceEquals(cancelContext.User, startContext.User).Should().BeFalse("a different principal instance for the same oid and tid");
+        var cancel = await world.Runs.CancelAsCallerAsync(cancelContext, runId, CancellationToken.None);
+        cancel!.Cancelled.Should().BeTrue();
+
+        steps.StepTwoGate.SetResult();
+        var ended = await world.ReadFinishedAsync(runId);
+        ended.Phase.Should().Be(PlaybookRunPhase.Cancelled);
+        ended.ReasonCode.Should().Be(PlaybookRunReasonCodes.Cancelled);
+        steps.Started.Should().Equal(["One", "Two"]);
+    }
+
+    /// <summary>The caller's principal as a token with an oid and NO tenant claim would give it.</summary>
+    private static System.Security.Claims.ClaimsPrincipal WithoutTenant(string oid) =>
+        new(new System.Security.Claims.ClaimsIdentity(new[] { new System.Security.Claims.Claim("oid", oid) }, "Test"));
+
+    [Fact(DisplayName = "013 cancel edge: a run this instance holds whose principal has NO tid cannot read a stop, so a cancel by its starter (who has a tid) is a fault (playbook_run_cancel_unavailable), not Cancelled=true; nothing is recorded and the run completes")]
+    public async Task Cancel_ALocalRunWithNoTenant_IsAFault_NotCancelled()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c005");
+        var steps = new SteppedRun();
+        world.Script = SteppedRunReadingTheStop(world, steps, runId);
+
+        var started = await world.Runs.StartAsCallerAsync(
+            world.CallerContext(principal: WithoutTenant(PlaybookRunWorld.CallerOid)), playbookId, [documentId], null, null, CancellationToken.None);
+        started.Outcome.Should().Be(PlaybookRunStartOutcome.Started);
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        var act = () => world.Runs.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().StartWith(DetachedPlaybookRunner.CancelUnavailableOutcome);
+        CancelWrites(world).Should().BeEmpty();
+        steps.StepTwoGate.SetResult();
+        (await world.ReadFinishedAsync(runId)).Phase.Should().Be(PlaybookRunPhase.Completed);
+    }
+
+    [Fact(DisplayName = "013 cancel KNOWN LIMIT (pinned): a run with NO tid held by ANOTHER instance is read from its durable status, which carries no tenant; the cancel answers Cancelled=true but the run cannot read the stop and completes")]
+    public async Task Cancel_ARemoteRunWithNoTenant_IsAKnownLimit()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, documentId) = world.AllowedRun();
+        var runId = Guid.Parse("00000000-0013-4013-8013-00000000c006");
+        var steps = new SteppedRun();
+        world.Script = SteppedRunReadingTheStop(world, steps, runId);
+
+        await world.Runs.StartAsCallerAsync(
+            world.CallerContext(principal: WithoutTenant(PlaybookRunWorld.CallerOid)), playbookId, [documentId], null, null, CancellationToken.None);
+        await steps.StepTwoInFlight.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        StoreRunning(world, runId, playbookId, PlaybookRunWorld.CallerOid);
+
+        var cancel = await SecondInstance(world).CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+
+        cancel!.Cancelled.Should().BeTrue("instance B cannot know the run's tenant (task 013 notes, Known limits)");
+        steps.StepTwoGate.SetResult();
+        (await world.ReadFinishedAsync(runId)).Phase.Should().Be(PlaybookRunPhase.Completed, "the run reads under its own (absent) tenant");
+    }
+
     [Fact(DisplayName = "013 cancel ADR-008: a caller who did not start the run gets not-found from the facade on either instance; nothing is recorded and the run completes")]
     public async Task Cancel_ByANonStarter_IsNotFound_AndTheRunContinues()
     {
