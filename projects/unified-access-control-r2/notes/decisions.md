@@ -699,3 +699,18 @@ Applies to rows 2, 5, 6, 12 and 14 of their `notes/invariant-registry-contract.m
   - not in the Secure Record BU;
   - never a BFF caller, and never in `AccessConferringRoles`;
   - row 2 also rejects the task 141 contact identity columns and the workforce link field.
+
+## 2026-12-08 ~03:35Z: provisioning-r1 P2/P3 (L2 port of the 191 setup), uac-r2 gate rulings
+
+- **Ruling 1:** create the External Collaborators unit, team and role on EVERY stamp (placement serves 191's flagged users, not only eBilling).
+  - Port the script's must-fire guards. The JSON is the single source; OQ-2 is still open.
+  - Idempotent: a wrong shape is refused at a manual gate, never repaired in place.
+  - The unit is never the Secure Record BU or the customer BU. Defaults stay the owner's, in provisioning-r1.
+- **Ruling 2:** port the Model 1 flag step as is: same classes and refusals, never clearing, unresolved → manual gate.
+  - Added: a mismatch between the email domain and the UPN domain, or a missing domain, is unresolved, never "customer".
+  - `CrossTenantInformation.ReadBasic.All` for the L2 Worker is acceptable; it is an owner-OK live Entra step.
+  - Two adversarial passes.
+- **Ruling 3:** no census endpoint.
+  - A re-run of an existing stamp never turns the switches on; it stops at a manual gate (heartbeats + the owner's go per switch).
+  - "Fresh" means no `provisionedOn` AND no business records; if either is unclear, it counts as existing.
+- **Item 5:** prove the BFF contains #3786 by ANCESTRY of `e92d589816` from the manifest SHA. An unknown SHA fails closed.
