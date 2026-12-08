@@ -367,7 +367,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Alerts: the answer says "Spend and budget alerts: not available here." It never says "no alerts". The real alerts come with task 201.
 - Known, not part of this PR: the stored finance fields do not refresh on approve (task 199). Use Recalculate or a subgrid change until then.
 
-## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): ontology-r1 PASS; set to merge when CI is green (your go 2026-12-07). Test after it is in a dev BFF (uac-r2 candidate, your go there)
+## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): MERGED to master 2026-12-08 (3b22ef8c0d). Not yet in a dev BFF; test after a uac-r2 candidate carrying 3b22ef8c0d is live (your go in uac-r2's session)
 
 - [ ] Approve an invoice on a matter. Reopen the matter (no Recalculate, no subgrid change): "Total Spend to Date", "Invoice Count" and "Remaining Budget" already include it.
 - [ ] Same for an invoice filed under a project: the project's fields update.
@@ -375,7 +375,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
-## AM. Financials section control (task 200, PR #3915): set to merge when CI is green (your go 2026-12-07); not deployed. Test after the dev deploy and form placement (both need your go)
+## AM. Financials section control (task 200, PR #3915): MERGE PAUSED. After your merge go, two commits were added: a lint fix and a chart dark-mode fix. It needs your go again. Not deployed. Test after the dev deploy and form placement (both need your go)
 
 New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
 

@@ -3204,3 +3204,27 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 **Estimated effort**: half a day with tests and a schema change. **Blockers**: none. **Related**: task 198, #3832.
 
 ---
+
+### ISS-066 — VisualHost charts ignore dark mode (react-charting reads Fluent v8 theme)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-07 |
+| **Source** | ebilling-r1 task 200 adversarial review, finding 8, and the chart-theme bridge built for it (found in passing; VisualHost belongs to another project) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3921 |
+
+**Description**: `@spaarke/visuals` charts (BarChart, LineChart, DonutChart and the rest) wrap `@fluentui/react-charting` v5. It styles through Fluent v8 `styled()` and reads its theme from the v8 Customizer context or the global default light theme, never from the Fluent v9 `FluentProvider`. Failure mode: under a dark or high-contrast v9 theme, VisualHost's axis text, gridlines and tooltip keep v8 light colours (axis text #323130), which can be unreadable on a dark background. Task 200 added an opt-in `ChartThemeBridge` to `@spaarke/visuals` (commit 12a4023f65, PR #3915). It is a v8 `ThemeProvider` with a `createTheme` palette mapped to v9 token CSS variables, and renders no DOM. Only RecordSection uses it so far.
+
+**Entry-points**:
+- `src/client/shared/Spaarke.Visuals/src/components/ChartThemeBridge.tsx` (the bridge).
+- `src/client/shared/Spaarke.Visuals/src/components/BarChart.tsx` (wraps VerticalBarChart).
+- `src/client/pcf/VisualHost/control` (the host that would wrap its charts).
+- `src/client/pcf/RecordSection/control/TimelineFieldCell.tsx` (reference usage).
+
+**Suggested fix**: wrap VisualHost's chart rendering in `ChartThemeBridge`, or make the bridge the default inside `@spaarke/visuals` once VisualHost's owner agrees. Then check light, dark and high contrast in the browser, including whether SVG `fill="var(--token)"` bar colours resolve.
+
+**Estimated effort**: 2–4 hours, including a visual check. **Blockers**: PR #3915 must merge first (it adds the bridge). **Related**: ADR-012, ADR-021, PR #3915.
+
+---
