@@ -134,3 +134,8 @@ OQ-2 is agreed by the owner and unified-access-control-r2 with binding condition
 ## 12. IP filing-type reference list (2026-12-08)
 
 IP task 016 exported 47 filing types (IP commit ce84261759, `scripts/seed-data/reference/sprk_ipfilingtype_ref.json`; table with routes, parent rules and offices in IP `notes/task-016-notes.md`). Codes keep the hyphen style (the key). All 5 filing-type codes used in `content/docketing/**` today are on the list. XX-TM-REREG and XX-DES-REREG name HK/SG, which are not seeded offices yet. Link-type, stage and closed-reason lists follow from IP task 017. Folded into tasks 200, 203, 205-209.
+
+## 13. Owner answers relayed 2026-12-08 (IP commit 23c4aa427a)
+
+- **U-22 / uac-r2 §3c, walled records:** treated like any other record. The engine evaluates all records, walled or not, unless a user switches the scope off or to monitor only. Every output (docket views, impact previews, release and simulation reports, notifications, Decision Records) shows each person only the records they can access; a walled item is simply absent, with no aggregate count. Folded into 401-403, 405, 407, 413, 414 (condition b), 419, 601, 603.
+- **Filing-type subtype:** empty for trademark and design filing types. Trademark and design rules match on route or kind, never on subtype; a migrated rule that needs one is reported as a gap. Folded into 200, 203, 205-209.

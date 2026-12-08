@@ -1,6 +1,6 @@
 # Owner questions — spaarke-rules-engine-r1
 
-> **Owner answers 2026-12-08:** U-06 **hold** (302/303 stay blocked) · #3933 / 305 **hold** · 005 schema gaps MS-01..MS-24 **accepted as proposed** · D-DK-17 = JPS **yes** · U-11 calibration gate **yes**. Section B working decisions and section C remain open.
+> **Owner answers 2026-12-08:** U-06 **hold** (302/303 stay blocked) · #3933 / 305 **hold** · 005 schema gaps MS-01..MS-24 **accepted as proposed** · D-DK-17 = JPS **yes** · U-11 calibration gate **yes**. U-22 (relayed by ip-module-r1, IP commit 23c4aa427a): walled records are evaluated like any other unless a user switches them off; every output shows each person only what they can access, **no aggregate count**. Section B working decisions and section C remain open.
 
 > Consolidated 2026-12-08 after Waves 1–3a. Ranked: what blocks work first, then decisions already taken with a working default (confirm or override), then content/legal questions for later. Detail lives in the note named on each row.
 
@@ -45,5 +45,5 @@
 - **OQ-110-1..6** static-analysis readings (closure path, creation-time asset dates, terminal members in `firstCompletes`, IP code lists, `ruleOutput` anchors in R1, default severities).
 - **Q-105-3** `action.<name>` = a fact declared by the trigger's Action type only.
 - **CM-1..6** schema gaps (`notes/task-102-content-models.md`): baseDate registration/filing-receipt values, fee type, integer `1.0`, code namespaces.
-- **Earlier:** U-03, U-04, U-05 (trust order, A recommended), U-07, U-08, U-09 (`sprk_blockid`), U-12–U-15, U-17 (ADR-038 KEEP paths for `Spaarke.Rules.Tests` and `Spaarke.Rules.Migration.Tests`), U-19 (OQ-2), U-20, U-21 (assign email for engine Tasks), U-22 (secure aggregate in simulation counts; uac-r2 made the same omit-vs-one-count choice apply to every engine output emitted outside a walled family), SV-10 (`authored-draft`), task 008 Q1–Q3, volume Q1–Q6, confirm live `sprk_eventset` = 0 rows.
+- **Earlier:** U-03, U-04, U-05 (trust order, A recommended), U-07, U-08, U-09 (`sprk_blockid`), U-12–U-15, U-17 (ADR-038 KEEP paths for `Spaarke.Rules.Tests` and `Spaarke.Rules.Migration.Tests`), U-19 (OQ-2), U-20, U-21 (assign email for engine Tasks), SV-10 (`authored-draft`), task 008 Q1–Q3, volume Q1–Q6, confirm live `sprk_eventset` = 0 rows.
 - **Security:** the Helios tree has hard-coded credentials at six locations (`notes/review-helios-docketing-2026-12.md` §6.6) — rotate them at the source.
