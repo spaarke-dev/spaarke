@@ -25,3 +25,14 @@ The build never writes live: it stages, reconciles against the legacy docket (ma
 ## To fold once the owner decides
 
 Docket-build tasks and the live evaluation job tasks (the batch-flag check on the live path). Not folded yet.
+
+## Update 2026-12-08: D-ON-21 trigger policy (onboarding)
+
+Onboarding replaced the Off flag with a per-batch declarative **trigger policy** (per table: status in, date field >= cutoff, type in / not in). Rows the policy does not make live are baselined at release (ontology-r1 Baselined Signals); live rows evaluate normally. Proposal: `spaarke-data-onboarding-r1/notes/trigger-policy-and-importer-identity.md`. Our reply:
+
+1. **The policy limits the build.** No engine Tasks for baselined rows, because a Task later fires reminders, which is a live process. Build options (nothing / open future deadlines / auto-accept per IP type) only narrow; widening means changing the policy.
+2. **Two dates.** The policy's record-date cutoff filters assets; the build's cutover instant (open from cutover, past due goes to the verify list) defaults to the batch release time.
+3. **Snapshot.** The build run records the policy id and version; idempotency key becomes (asset, release, cutover, policy version); live evaluation reads the same version. A later policy edit shows up as a new diff, not a silent change.
+4. **Closed predicate set**, evaluated in the BFF job layer (not the pure core), so it is reproducible and the explanation can name the excluding rule.
+
+Fold into the docket-build and live-evaluation tasks after the owner approves D-ON-21.
