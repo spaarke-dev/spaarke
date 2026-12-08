@@ -871,3 +871,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   4. **`sprk_stagedby` = last stager only: not accepted** unless a re-stage replaces the entire staged set.
      - Recommended: four-eyes checks the approver against `sprk_createdbyperson` on every stage run of the batch.
      - A stage run with no person refuses the approval.
+- **Decision Record budget lookups (data-onboarding 046 / ontology, 2026-12-08):** register `sprk_decisionrecord.sprk_regardingbudget` and `.sprk_regardingbudgetrevision` as ordinary secure-if-any lineage lookups, via `Regarding("sprk_budget", "sprk_budgetrevision")`. Budget and revision are already lineage children of matter and project.
+  - Their PR adds the entries; I gate it.
+  - Register only once the columns are live on dev, and land the entries no later than the writer that sets them.
+  - The writer stamps the typed core through CoreAncestorResolver. Ownership goes through RecordOwnershipResolver.
+  - Guards are code-derived, plus a test that a record on a budget or revision under a Secure matter resolves as secure.
+  - `sprk_memo` is dropped from the flag tables; no action from me.
