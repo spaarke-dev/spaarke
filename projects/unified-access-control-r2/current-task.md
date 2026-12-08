@@ -6,16 +6,16 @@
 > - Master is ahead of this branch on project files: read master's TASK-INDEX and README for task status.
 > - Private details only in `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-07 ~16:30Z (uac-r2, context-handoff).
+> **Last Updated**: 2026-12-08 ~03:10Z (uac-r2, after the candidate 66 deploy).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization reviews; two adversarial passes for auth or security work. |
-| **Live** | Dev BFF `b841ac0897` (candidate 65, C:/wtdep65) since 2026-12-07 05:36:57Z; GATE PASS. Rollback `4ade5f9186` (C:/wtdep64). |
-| **Next candidate (66)** | **The owner chose to WAIT for task 158 (#3907).** Then: build = live b841ac0897 + origin/master in a fresh short worktree, commit "candidate 66: live X + master Y", Release build, and ask the owner for a go on the exact SHA. It carries #3912 (8489a2081b, create latency; send field-mapping-r1 the SHA and go-live time so they can re-time the matter create), spa-r4 #3854 (deploy the BFF before the SPA), ebilling #3848 + #3886 (send ebilling-r1 the SHA for checklist AJ/AK), and #3871 (`IsFallback`; must reach dev before or with the next SpaarkeAi deploy). After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
-| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. The 191 F3 search re-check is due after ~22:00Z 2026-12-07. |
+| **Live** | Dev BFF `5e9f2c610c` (candidate 66 = live b841ac0897 + master 84a331bb24, C:/wtdep66) since 2026-12-08 ~03:01:40Z, owner go in this session; GATE PASS (only the known failures: catalog 503, secure census; the deploy-swap logger BadImageFormatException as on earlier deploys). LIVE/GATE notices sent; the specialist-legal-agents-r1 and mcp-r2 notices were NOT sent (a session on this machine claims those names; owner asked). Rollback `b841ac0897` (C:/wtdep65). |
+| **Next candidate (67)** | Carries task 158 (#3907) once it merges: build = live 5e9f2c610c + origin/master in a fresh short worktree, Release build, owner go on the exact SHA. After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
+| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. The 191 F3 search re-check is now due (it was due after ~22:00Z 2026-12-07). field-mapping-r1 re-times the matter create on 66, then asks for the Console sprk_spaarkeai deploy (its session). |
 
 ## Gates in flight
 
@@ -28,7 +28,8 @@
   - Item 6: the PR names my 3 approved guard widenings and records field-mapping-r1's agreement on `RecordFamilyReader`.
   - The `ReconciledEmailFiling` question is withdrawn: the owner ruled on it 2026-12-06 (K5 corrected, #3878 closed).
   - Next: they merge master (38 behind), CI runs, they send the full fix diff → I run the scoped re-check → PASS → the owner's merge go.
-- **#3912: MERGED 8489a2081b** (owner go in field-mapping-r1, 2026-12-07; my re-check PASS 289e5dcb1e). #3905 merged 3c611e76a2, #3900 merged e2be1b02a9.
+- **#3912: MERGED 8489a2081b and LIVE on dev in candidate 66.** #3905 3c611e76a2 also live. #3900 e2be1b02a9 is a Console bundle; field-mapping-r1 deploys it from its own session.
+- **data-onboarding-r1 WP-7 bulk entry (design):** my positions are recorded (ef56fdd310). Q-U1: declined, counter-proposal is a BFF batch owner route over `ResolveOwnerAsync`. Secure rows are refused, by effective secure. Q-U2: enqueue `AssignedAccessCreateGrant` per root. Q-U3: BFF single path, or drop. Their PRs come to my gate.
 - **provisioning-r1, L2 Billing Administrator role step plus piece 2** (placement switches and the Model 1 flag step): the conditions are in decisions (fecd061892, 67050d34f5). The PRs come to my gate, with two adversarial passes for the flag step. The owner is asked in provisioning-r1's session about the defaults.
 - **ebilling task 121:** live on dev and accepted (234950cc78).
 - **messaging-communication-app-r4** (the session I started: `messaging-attachments`, local_8e5ba0a4-…): its project is set up (#3887), tasks 001 and 020 are done, and 021–024 wait for the owner. Message attachments follow their message's filing (#3880, owner 2026-12-07; word-add-in-r1 builds that after 158). #3881: a message send silently drops attachments.
