@@ -4,7 +4,7 @@
     <title>Static analysis I: structural, code and reference checks</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -100,7 +100,7 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Run each check against the migrated drafts only after 203; use fixtures here.</notes>
+  <notes>Run each check against the migrated drafts only after 203; use fixtures here. Done 2026-12-08 (not committed, TASK-INDEX.md and current-task.md left to the coordinator): 27 checks SA101-SA149, AnalysisReport/Checks/Settings/Input, 113 case-table cases (62 must-fire, 51 must-not-fire) plus registry, settings, determinism and spike-draft tests; 160 Analysis tests, 1506 Rules tests, RulesPurity 13, Spaarke.Rules build 0 warnings. See projects/spaarke-rules-engine-r1/notes/task-110-static-analysis.md for decisions (narrow reading of no closure path, SA131 creation-time date list assumption, IP lists not hard-coded), the spike-drafts result (10 rules clean; one SA131 with a derived catalog), hand-offs (111, 200, 303, 203) and owner questions OQ-110-1..6. Out-of-scope observation: the draft US signal map names Actions ACTION.* while the draft rules use dotted codes (tasks 202/203/209). rework: none task 110</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

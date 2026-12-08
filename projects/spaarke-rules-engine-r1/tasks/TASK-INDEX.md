@@ -48,7 +48,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 107 | Evaluator core, `DeadlineFamily` and task blocks | 1 | 🔲 [open] | 011, 104, 105, 106 | W04a | true | opus / high | FULL | backend, unit-test | FR-03–05 | startable after deps |
 | 108 | `Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | U-15 facts on fixtures |
 | 109 | `CycleSchedule` | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | startable after 107 |
-| 110 | Static analysis I: structural, code and reference checks | 1 | 🔲 [open] | 102, 105 | W04a | true | sonnet / xhigh | FULL | backend, unit-test | FR-06, FR-08 | startable after deps |
+| 110 | Static analysis I: structural, code and reference checks | 1 | ✅ [done] | 102, 105 | W04a | true | sonnet / xhigh | FULL | backend, unit-test | FR-06, FR-08 | startable after deps |
 | 111 | Static analysis II: overlap, gap, cycles, field-write conflicts | 1 | 🔲 [open] | 105, 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-08 | startable after deps |
 | 112 | Explanation renderer | 1 | ✅ [done] | 101, 106 | W04a | true | sonnet / high | FULL | backend, unit-test | FR-09 | startable after deps |
 | 113 | Property, metamorphic and mutation test suites | 1 | 🔲 [open] | 107, 109 | W06a | true | opus / high | FULL | testing, unit-test | FR-03, NFR-10 | startable after deps |

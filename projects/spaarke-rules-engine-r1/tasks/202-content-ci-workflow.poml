@@ -35,6 +35,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 110">Scope: Action vocabulary. The task 004 draft US signal map names Actions ACTION.* while rules use dotted codes (only 5 of 10 rule triggers appear in the map): reconcile to one Action code vocabulary in the catalog. US.TM.REGISTERED must be a milestone Action recording asset.dates.registration (SA131 finding on US-TM-RENEWAL-S8-S9).</constraint>
     <constraint source="task 105">Scope: release validation. Load catalog, parameters and calendars, then validate at the Publish stage (RuleValidator), and call ContentReleaseValidator.CheckCatalog and CheckSignalMaps once per release. Run Ajv (JSON Schema draft 2020-12) over every content file in the CLI/CI: the core has no JSON Schema engine (owner question Q-105-1; ADR-029), and the typed model reports only the first schema error per document. UpdatableFields is caller-supplied until U-05 is decided.</constraint>
     <constraint source="project">Scope: `.github/workflows/**` (hot path). Run `/conflict-check` before the PR. Do not edit any existing workflow; a path-filtered new workflow is cheaper than a tier-1 step.</constraint>
     <constraint source="project">Scope: required-check status. Ship as advisory, not a required check, and ask the owner before making it required (owner CI policy "PR + advisory CI").</constraint>
