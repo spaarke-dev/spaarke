@@ -167,3 +167,59 @@ Status here: relayed, not yet confirmed in this session. Tasks 016 and 031 follo
 ## 2026-12-08 — intake-pipeline-r1: workflow input hardening
 
 Both image-build workflows are fixed in PR #3926. The input now passes through env: and is validated against an allow-list pattern, failing closed. The public PR text names only the validation. The merge waits for the owner. This closes our side of the private report; nothing further is owed by this project.
+
+## 2026-12-08 — ebilling-r1: F1 re-check PASSED (ed175a28e6, head 59d0cefab7)
+
+No changes needed; the review covered the fix diff only. The bicep container gets the same per-container role. ListAllAsync absorbs only ContainerNotFound, which is safe because blob pass B only deletes orphans; any other fault, including other 404s, still fails the pass (A1-4). The tests cover the case that must fire and the two that must not. The role check defaults to four containers.
+
+**Open:** create the DEV `onboarding-reports` container (owner OK) BEFORE any BFF carrying this code deploys. Uploads fail until then. **Send ebilling-r1 the master PR link when it opens.**
+
+## 2026-12-08 — provisioning-r1: customer.bicep onboarding wiring (task 018)
+
+Accepted. Dropped `onboardingJobName` and `onboardingJobEnvironmentName` at its request, so the file has 62/64 outputs. L2 never passes onboarding parameters, and forwarding `dataverseEnvUrl` is a later L2 change that provisioning owns. H2a Incremental mode with the conditional modules excluded reads as Ignore, not drift. Do not rename existing outputs. ACME needs the owner's OK for anything. **Send provisioning-r1 the PR number** so it can review the customer.bicep hunk. Details are in `notes/018-onboarding-bicep-modules-notes.md`.
+
+## 2026-12-08 — field-mapping-r1: BulkRecordWriter vs Task 061 (FR-27) census; Upsert (task 014)
+
+This is a view only. Nothing is committed or waived until the owner approves the WP-3 amendment.
+
+**Census: A, not B.** B cannot excuse root or platform tables (sprk_matter, sprk_project, task, contact, account). It would also imply a second copy of the invariants, which breaks the "one owner per invariant" rule (root CLAUDE.md §17).
+
+A is acceptable when all four hold:
+1. The registry calls the SAME code as `RecordCreationService`, extracted and not re-implemented:
+   - `CreateTimeFieldMapping.ApplyFillOnly`;
+   - `IRecordOwnershipResolver.ResolveOwnerAsync` record-first, failing closed;
+   - the core-ancestor stamp;
+   - `MappingSourceCopyGate.DecideAsync`;
+   - the FR-08 bounds (C1–C3, `AccessModelSourceColumns`, `IsCopyInvariantColumn`).
+
+   Keep `RecordCreationServiceFileNames` exact if the code moves out of the partials.
+2. The table list is `RecordTableRules.All` only. The writer refuses unregistered tables and every `GenericCreateRefused` table (Signal, Decision Record and the other writer-only tables).
+3. The new route names ONE file (`BulkRecordWriter.cs`), with a reason, an ADR citation, must-fire controls (a second create path in that file; the same shape in another file) and a must-not-fire control.
+4. A guard proves that every CreateMultiple/UpsertMultiple call is reached only after the registry has run on that chunk.
+
+**Who edits:** we edit `RecordOwnerAssignmentCensusTests.cs` ourselves. It is shared with uac-r2's Task 146. The Task 061 diff goes to field-mapping-r1 for review, the rest to uac-r2.
+
+**Operation:** keep `Create | Update(storedRow)`. The writer classifies each row after a keyed read: no stored row is Create, a stored row is Update(storedRow). UpsertMultiple is the transport only. Under Update, FR-02 "not supplied" is judged against the stored row, which matches the Repair pass rule; a caller value still wins.
+
+**To settle in the contract:**
+- (a) An existing row's owner is not rewritten by the load; owner moves follow the Repair pass's forward-only rules (confirm with uac-r2).
+- (b) The race between snapshot and write: use rowversion / If-Match, or a known limit that loads run exclusive per environment.
+- (c) FR-04 assumes a caller: state whose identity the Read probe and the C1 check run as for a migration load, and that a refusal fails closed.
+
+## 2026-12-08 — uac-r2 ruling: BulkRecordWriter census = existing `Seam` disposition; Upsert resolved before checks (task 014)
+
+**Census: `Seam`.** No new disposition and no waiver.
+- (a) The writer refuses any row with no `ownerid` bind before it builds the target, for every table, and fails closed with a stable code in the report. It binds the owner it was handed and never strips or replaces it. Census entry: `new OwnerSeam("BulkRecordWriter.cs", "<target-building method>", RefusesAndBindsTheOwner)`.
+- (b) Task 015 adds a pure row-5 check: `ownerid` must equal the batch owner route's answer for that source key, taken from the reference snapshot. A missing answer or a refusal rejects the row.
+- (c) An UnscannedWriters entry for the BFF batch owner route file, guarded by `EveryUnscannedWriterRoutesThroughTheResolver`.
+- (d) We fix the scanner misresolution in our branch. A member-access argument like `request.Table` must not resolve to an unrelated `const Table`. Only a bare identifier or a `Type.Const` it can find counts; anything else is the "computed table" known limit, and the file must then be in Seams or UnscannedWriters. Must-fire and must-not-fire seeds are required, and uac-r2 reviews the diff.
+- Until 015 lands, the seam refuses every row, so 014 merges green and fail-closed.
+- Why not the others: A has no teeth before 015. B needs the owner's sign-off and becomes unnecessary. C copies the invariant, and the shared library can't reach the resolver anyway.
+
+**Upsert: resolve it before checks.** The chunk keyed read is mandatory. Each row becomes Create (key absent) or Update(storedRow). If the stored row can't be read, the row is rejected as undecided.
+- Row 5: on Update, the writer drops `ownerid`. A load never re-owns a record.
+- Row 6: on Update, a stored row that is effectively secure is rejected `invariant.I-2.secure_single_path`; unknown counts as secure. A changed filing-parent lookup is a reparent, rejected in R1 as `invariant.I-2.reparent_single_path` (the #3907 lesson).
+- Row 12: created roots enqueue AssignedAccessCreateGrant. On Update, any changed Assigned * column is rejected in R1; an unchanged value is fine.
+- Race: the batch lease plus landing-key ownership (this batch's source keys only) closes it. The contract must state that the lease is what makes read-then-send safe.
+
+**Asked:** add this to contract rev. 4 §2.1 and rows 5, 6 and 12, and send uac-r2 the diff. uac-r2 tells field-mapping-r1 that Task 061 gets the same answer.
