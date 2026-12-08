@@ -91,7 +91,8 @@
     <criterion testable="true">With scope off, an engine renewal write is refused with an outcome code and no row; with monitor only, the row is written without the instruction-deadline task.</criterion>
     <criterion testable="true">Negative: abandon without a reason is refused; a user without access to the family gets 403.</criterion>
     <criterion testable="true">BFF builds; tests pass with the stub engine; publish-size delta recorded.</criterion>
-  </acceptance-criteria>
+  <criterion testable="true">Renewal-completion raise (fact contract 1.2.0 §2.4, owner 2026-12-08): a terminal outcome (paid, paid by another channel) raises IpRenewalCompletion with outcomeKind COMPLETED; abandoned or a resolved DO_NOT_RENEW raises LAPSE_INSTRUCTED; not payable, cancelled and on hold raise nothing. With the stub engine, an auto-paid series reaches period 3 with no user action; completing the due-date task sets the outcome to Paid and raises once; a repeated raise is a no-op.</criterion>
+</acceptance-criteria>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

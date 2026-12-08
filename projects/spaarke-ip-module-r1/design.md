@@ -606,6 +606,8 @@ Only the next period is a row (§9.3), so an instruction about future periods ca
 
 - **Resolution** when a period becomes the next row: the right's own instruction → its procedural parent's (EP → validation, WO → national phase) → the family default → Ask each time.
 - **Pay automatically** records the pay decision with actor = standing instruction and creates no instruction task (FR-22). **Do not renew** records abandon through the same Decision Record path.
+- **Every terminal outcome raises the period's Action** (owner 2026-12-08, from the rules engine): paid or paid by another channel raises the completion Action (e.g. `PAT.ANNUITY.PAID`, base = paid date), which starts the next period; abandoned or do not renew raises the lapse-instructed Action. A period counts as **recorded** when its row has a terminal outcome (fact contract 1.2.0 §2.4, settles OQ-5). Without this, an auto-paid series would stop after one period.
+- **Due with the grant fee**: the engine anchors that period on the grant-fee or issue-fee Action, not a date; the forecast shows "with grant fee" until that Action exists.
 - **No per-period exception table.** A one-off exception is made when that period becomes the next row, as a decision on a real record. Forecast views show, per projected period, the instruction that would apply.
 - **Inherited paid terms** (pre-grant EP years, PCT) are a computation and stay in the engine's `CycleSchedule` rules. The fact read exposes the resolved instruction and the parent's last paid period (fact contract 1.2.0).
 
