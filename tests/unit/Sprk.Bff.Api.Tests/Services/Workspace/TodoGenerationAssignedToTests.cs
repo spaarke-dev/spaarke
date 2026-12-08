@@ -414,6 +414,25 @@ public class TodoGenerationAssignedToTests
         failed.Should().BeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task Rule4_ApproverReadCutOff_CreatesNothingForThoseInvoices()
+    {
+        // A result with more rows than it holds would be a partial set: the invoice must not look approver-less.
+        InvoicesUnderReview((InvoiceId, "INV-710"));
+        PendingPortionWithApprovers(InvoiceId, ApproverA);
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == EligibleRelationship), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity>
+            {
+                new(EligibleRelationship, Guid.NewGuid()) { ["sprk_invoiceapprovalid"] = PortionId, ["contactid"] = ApproverA },
+            })
+            { MoreRecords = true });
+
+        var (_, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Should().BeEmpty("a cut-off approver read fails the batch rather than handing the invoice to the default person");
+        failed.Should().BeGreaterThan(0);
+    }
+
     private static bool Holds(ConditionExpression c, Entity row)
     {
         var actual = !row.Contains(c.AttributeName) ? null

@@ -795,7 +795,8 @@ public sealed class TodoGenerationService : IScheduledJob
     /// and creates nothing (ADR-018: the same flag in endpoints and background work).</para>
     /// <para><b>Who each to-do is for.</b> The eligible approvers stored on the invoice's Pending approval portion (the N:N
     /// <see cref="Finance.EligibleApproverResolver.EligibleRelationship"/>, the set the "Invoices to review" view lists and
-    /// <c>EligibleApproverRefreshJob</c> keeps current), read app-only at generation time: one to-do per approver, the
+    /// <c>EligibleApproverRefreshJob</c> keeps current), read app-only at generation time through the resolver's batched
+    /// <see cref="Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync"/>: one to-do per approver, the
     /// approver as the supplied assignee. Only contacts in that set are named, and naming one grants nothing: the to-do's
     /// owner and the assignee's sight of it come from the invoice family, as for every generated to-do. With no stored
     /// approver the invoice gets one to-do with the default assignee (<see cref="AssignedToDefaults"/>, unchanged).</para>
@@ -836,7 +837,10 @@ public sealed class TodoGenerationService : IScheduledJob
             IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> approvers;
             try
             {
-                approvers = await ReadEligibleApproversAsync(batch.Select(i => i.Id).ToList(), ct);
+                // The one reader of "who is an approver" (uac-r2 review of #3942): the resolver's batched read of the
+                // stored set, which throws on a fault or a cut-off result rather than returning part of it.
+                approvers = await Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync(
+                    _dataverse!, batch.Select(i => i.Id).ToList(), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -890,72 +894,6 @@ public sealed class TodoGenerationService : IScheduledJob
         return (created, skipped, failed);
     }
 
-    /// <summary>
-    /// The eligible approvers stored for each invoice's Pending approval portion(s), read app-only: the portions of
-    /// <paramref name="invoiceIds"/> first, then their rows of the N:N. An invoice with no Pending portion, or a portion with
-    /// no stored approver, is absent from the result. Several Pending portions of one invoice are merged into one set.
-    /// </summary>
-    private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> ReadEligibleApproversAsync(
-        IReadOnlyList<Guid> invoiceIds, CancellationToken ct)
-    {
-        // One unpaged read each, the shape EligibleApproverResolver.ReadStoredAsync uses for the same N:N (no order, no
-        // paging cookie on the intersect). A batch of ApproverReadBatchSize invoices has at most that many portions and
-        // stays far inside one 5000-row result; if a result is ever cut off, the read fails rather than returning a partial
-        // set, because a missing approver would otherwise fall back to the default person.
-        var portionQuery = new QueryExpression(Finance.EligibleApproverResolver.ApprovalEntity)
-        {
-            ColumnSet = new ColumnSet(Finance.EligibleApproverResolver.ApprovalInvoice),
-            Criteria = new FilterExpression(LogicalOperator.And),
-        };
-        portionQuery.Criteria.AddCondition(
-            Finance.EligibleApproverResolver.ApprovalStatus, ConditionOperator.Equal,
-            Finance.Submission.InvoiceSubmissionPersister.ApprovalStatusPending);
-        portionQuery.Criteria.AddCondition(
-            Finance.EligibleApproverResolver.ApprovalInvoice, ConditionOperator.In, invoiceIds.Cast<object>().ToArray());
-        var portions = (await ReadWholeResultAsync(portionQuery, ct))
-            .Select(e => (PortionId: e.Id, InvoiceId: e.GetAttributeValue<EntityReference>(Finance.EligibleApproverResolver.ApprovalInvoice)?.Id));
-
-        var invoiceOfPortion = portions
-            .Where(p => p.InvoiceId is { } id && id != Guid.Empty)
-            .ToDictionary(p => p.PortionId, p => p.InvoiceId!.Value);
-        if (invoiceOfPortion.Count == 0)
-        {
-            return new Dictionary<Guid, IReadOnlyList<Guid>>();
-        }
-
-        var linkQuery = new QueryExpression(Finance.EligibleApproverResolver.EligibleRelationship)
-        {
-            ColumnSet = new ColumnSet(
-                Finance.EligibleApproverResolver.IntersectApprovalColumn, Finance.EligibleApproverResolver.IntersectContactColumn),
-            Criteria = new FilterExpression(LogicalOperator.And),
-        };
-        linkQuery.Criteria.AddCondition(
-            Finance.EligibleApproverResolver.IntersectApprovalColumn, ConditionOperator.In,
-            invoiceOfPortion.Keys.Cast<object>().ToArray());
-        var links = (await ReadWholeResultAsync(linkQuery, ct))
-            .Select(e => (PortionId: e.GetAttributeValue<Guid>(Finance.EligibleApproverResolver.IntersectApprovalColumn),
-                          ContactId: e.GetAttributeValue<Guid>(Finance.EligibleApproverResolver.IntersectContactColumn)));
-
-        return links
-            .Where(l => l.ContactId != Guid.Empty && invoiceOfPortion.ContainsKey(l.PortionId))
-            .GroupBy(l => invoiceOfPortion[l.PortionId])
-            .ToDictionary(
-                g => g.Key,
-                g => (IReadOnlyList<Guid>)g.Select(l => l.ContactId).Distinct().OrderBy(id => id).ToList());
-    }
-
-    /// <summary>One unpaged read that must be complete: a cut-off result throws instead of returning part of the rows.</summary>
-    private async Task<IReadOnlyList<Entity>> ReadWholeResultAsync(QueryExpression query, CancellationToken ct)
-    {
-        var result = await _dataverse!.RetrieveMultipleAsync(query, ct);
-        if (result.MoreRecords)
-        {
-            throw new InvalidOperationException(
-                $"TodoGeneration Rule 4: the {query.EntityName} read returned more rows than one result holds.");
-        }
-
-        return result.Entities.ToList();
-    }
 
     // ──────────────────────────────────────────────────────────────────────────
     // Rule 5: Assigned tasks (standalone — no regarding parent)
