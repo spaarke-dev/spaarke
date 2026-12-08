@@ -200,6 +200,9 @@ row. Mapping master then settled where things live:
    - H11b writes the switches only on a proven-fresh stamp. "No business records" implies no secure container and so no
      Office-edit grant, which is what makes leaving step 8 off safe there.
    - The re-run gate's remedy names §7.7 steps 6–8, so an existing environment gets step 8 from a person.
-8. **`EmailDocumentFilingAlignment__WritesEnabled`** (word-add-in-r1 task 158, #3907 merged as `77481bba14`): added to
-   the H4b catalog as a literal `false` in the same PR (it touches the same manifest as the FlaggedOfficeEdit pin).
-   Absent already means report-only in the BFF; turning it on is a separate owner go per environment.
+8. **`EmailDocumentFilingAlignment__WritesEnabled`** (word-add-in-r1 task 158, #3907 merged as `77481bba14`): L2 never
+   writes it, the same as FlaggedOfficeEdit. A first draft added it to the H4b catalog as a literal `false`, but H4b
+   re-merges catalog literals on every run, so that would reset a person's owner-approved `true` on the next run. It was
+   reverted (P2 branch `6772bc9f54`) and replaced by a guard test that fails if either person-set key appears in the
+   catalog or in any L2 settings write (`40ee1cd753`, `FlaggedOfficeEditNeverWrittenGuardTests`). Absent already means
+   report-only in the BFF; turning it on is a separate owner go per environment, set by a person.
