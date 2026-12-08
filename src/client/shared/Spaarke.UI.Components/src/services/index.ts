@@ -215,6 +215,7 @@ export { sendCommunication, SendCommunicationError } from './communicationApi';
 export type {
   SendCommunicationOptions,
   SendCommunicationResult,
+  SendMessageResult,
   ICommunicationApiClientOptions,
   ICommunicationAssociation,
   CommunicationBodyFormat,

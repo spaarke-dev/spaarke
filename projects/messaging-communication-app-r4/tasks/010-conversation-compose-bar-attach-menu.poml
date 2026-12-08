@@ -4,7 +4,7 @@
     <title>ConversationComposeBar attach menu reusing the email composer's attachment pieces</title>
     <phase>2 Client (composer and hosts)</phase>
     <gate>after 003 and 004 (needs the attachmentsNotAttached contract from notes/task-004-notes.md; 004 need not be merged)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx/.ts in the shared UI library (tags frontend, react, fluent-ui); implements new UI behaviour.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -160,7 +160,10 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>The hosts' ui-tests run after tasks 011–013; this task's jest tests are the binding proof. PCF consumers deep-import through the shim in src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/uiComponentsShim.ts — keep new exports importable that way.</notes>
+  <notes>The hosts' ui-tests run after tasks 011–013; this task's jest tests are the binding proof. PCF consumers deep-import through the shim in src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/uiComponentsShim.ts — keep new exports importable that way.
+
+COMPLETED 2026-12-08. Attach menu on ConversationView's compose bar (local file + Spaarke document picker + AttachmentList chips). The email composer's attach pipeline is lifted into the shared hook EmailComposer/useComposerAttachments.ts, which email and conversations both use (no fork). Send outcomes: a pre-flight refusal keeps the text and files; attachmentsNotAttached files stay marked "Not attached" and are resent on the next Send; a record-less Message (communicationId null) counts as sent with its files not attached; a full success clears the chips and discards the temporary uploads. Attachment-only sends allowed. Caps 150 files / 35 MB / 25 MB per file plus the communication allow-list (the POML's "5 attachments" is superseded). New optional ConversationViewProps onUploadLocalAttachment and onLookupRecord: options are hidden unless a host passes them. One adversarial review; fix round 1 fixed: record-less Message shown as failure, unmount mid-send deleting in-flight uploads (holdUploads), chips carried across threads (key on the compose bar; the text draft also resets), duplicate chip ids (module counter), a vacuous test, and a stale partial notice. jest: affected 99 suites 1355/1355; package 9035/9035 tests (5 suites fail on the known @spaarke/auth build gap); tsc 0 new errors; ESLint 0 errors. Side check filed #3930 (CommunicationMessageActions PCF ignores attachmentsNotAttached) and #3931 (TimelineComposeBox drops attachments silently, pre-existing). OPEN for 011-013: the gate mechanism (step 8), recommended a messageAttachments flag in GET /api/config featureFlags (default off); not decided. Not browser-tested (themes, PCF Menu): host tasks 011-013 run UI tests. Detail: notes/task-010-notes.md.
+rework: fix-round-1 task 010</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
