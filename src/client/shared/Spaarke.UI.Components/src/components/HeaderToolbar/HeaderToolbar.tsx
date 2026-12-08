@@ -22,7 +22,7 @@
  */
 
 import * as React from 'react';
-import { Button, CounterBadge, Tooltip, makeStyles, shorthands, tokens } from '@fluentui/react-components';
+import { Button, CounterBadge, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
 import { ChevronDown20Regular, ChevronRight20Regular, Sparkle20Regular } from '@fluentui/react-icons';
 
 import type { IHeaderToolbarProps, IHeaderToolbarSlot } from './types';
@@ -41,7 +41,7 @@ const useStyles = makeStyles({
     minWidth: 0,
     minHeight: '24px',
     boxSizing: 'border-box',
-    ...shorthands.gap(tokens.spacingHorizontalS),
+    gap: tokens.spacingHorizontalS,
     // Neutral surface + text so the toolbar inherits page theming and
     // adapts to light / dark / high-contrast via semantic tokens.
     backgroundColor: tokens.colorNeutralBackground1,
@@ -76,10 +76,10 @@ const useStyles = makeStyles({
     alignItems: 'center',
     maxWidth: '100%',
     minWidth: 0,
-    ...shorthands.gap(tokens.spacingHorizontalXS),
-    ...shorthands.padding(0),
-    ...shorthands.border(0),
-    ...shorthands.borderRadius(tokens.borderRadiusMedium),
+    gap: tokens.spacingHorizontalXS,
+    padding: 0,
+    border: 0,
+    borderRadius: tokens.borderRadiusMedium,
     backgroundColor: 'transparent',
     color: 'inherit',
     font: 'inherit',
@@ -122,7 +122,7 @@ const useStyles = makeStyles({
     // XS (2px) which was uncomfortably tight now that count badges are visible.
     // `paddingInlineEnd: spacingHorizontalM` (8px) insets the whole icon strip
     // from the trailing edge so the badges don't kiss the container edge.
-    ...shorthands.gap(tokens.spacingHorizontalS),
+    gap: tokens.spacingHorizontalS,
     paddingInlineEnd: tokens.spacingHorizontalM,
   },
 
