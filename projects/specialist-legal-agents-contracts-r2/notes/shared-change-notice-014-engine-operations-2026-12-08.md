@@ -64,3 +64,16 @@ Options:
 - Merge before umbrella task 031 and owner go. The engine image build and deploy ride with task 041 (owner per-SHA go, through uac-r2).
 
 Please reply with agreement or changes. Intake: A, B and the queue question. acclerator-r1: C.
+
+## Addendum (same day): a fourth operation, `review-segment`
+
+**Gap in the table above.** Starting task 020 showed that a contract review needs clause segmentation first, exactly as your `edit-plan` step does (`NdaIntakeHarness.EditPlanAsync` reads `clauses.json` from the `segment` result). Under B, every `segment` completion goes to your handler, which accepts intake runs only, so a review's segmentation would be dropped.
+
+**Proposal:** add `review-segment` to `ContractEngineOperations`. It runs `core/engines/segment_clauses.py` on `{runId}/in/source.docx` with the same arguments and limits as your `segment`, and writes `clauses.json` to `out/review-segment/{attempt}/`. Only the name differs, so:
+- routing stays by operation name alone, and your handler never sees a contract run;
+- your `segment` and its step keys are untouched;
+- the engine is byte-identical; the wrapper reuses your `segment` code path in `engines.py`.
+
+**Alternative we rejected:** one `segment` operation, with the completion processor routing by looking up whether the run id is a `sprk_playbookrun` or a `sprk_processingjob`. That costs a Dataverse read on every completion and makes routing depend on data.
+
+**Effect on us:** task 020 becomes start-then-status (NFR-04; CAPABILITY-INDEX row 40). The review checks the profile, practice, type and side, writes the run row, stages the source and dispatches `review-segment`. The completion handler then calls `IAgreementAi.BuildPositionPlanAsync` with the clauses and records the outcomes. 020 now depends on this task.

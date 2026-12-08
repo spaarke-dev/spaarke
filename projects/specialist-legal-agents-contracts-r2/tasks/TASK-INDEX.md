@@ -17,7 +17,7 @@
 | 013 | Ratchet input to RiskTierResolver; grounding trim and caller-Read loading | 2 | 🔄 [wip] | 003 | W2a | opus / high | FULL |
 | 014 | Engine-job operations markup, library-grid, export-playbook (both sides) | 2 | 🔄 [wip] | none (intake-r1 agreement) | W2a | sonnet / high | FULL |
 | 012 | Run record, review id, route code and keyed header hashes | 2 | 🔄 [wip] | 002, 011 | W2b | opus / high | FULL |
-| 020 | General contract review with SIDE_MISMATCH | 3 | 🔲 [open] | 002, 010, 011, 012, 013 | W3a | sonnet / xhigh | FULL |
+| 020 | General contract review with SIDE_MISMATCH (start-then-status) | 3 | 🔲 [open] | 002, 010, 011, 012, 013, 014 | W3a | sonnet / xhigh | FULL |
 | 021 | Redline summary through the markup operation (start-then-status) | 3 | 🔲 [open] | 010, 012, 014, 020 | W3b | sonnet / xhigh | FULL |
 | 022 | Key-term compare across agreements | 3 | 🔲 [open] | 012, 014, 020 | W3b | sonnet / high | FULL |
 | 023 | Obligations and deadlines into events after confirmation | 3 | 🔲 [open] | 012, 013, 020 | W3b | sonnet / xhigh | FULL |
@@ -41,13 +41,13 @@
 | W1 | 001, 002, 003 | none | scripts/legal-agents + accelerator schema (001); solution XML (002); Services/Ai/AgentProfiles (003) | yes | all three POMLs completed; `dotnet build` green; 001 and 003 tests pass |
 | W2a | 010, 011, 013, 014 | W1 done; intake-r1 agreement for 010 and 014 | PublicContracts agreement files; AgentProfiles store + McpToolCatalog; Gate; intake engine contract + job | no | — (external reviews) |
 | W2b | 012 | 011 | PlaybookRuns | no | — |
-| W3a | 020 | W2 done | first MCP agreement tool | no | — |
+| W3a | 020 | W2 done, incl. 014 (review-segment) | first MCP agreement tool | no | — |
 | W3b | 021, 022, 023, 024, 025 | 020 | one tool and one Action each; one-line additive catalogue registration each | no | — (024 waits on accelerator engines) |
 | W4 | 030, 032 | W3 done | endpoints; plugin folder | no | — |
 | W4b | 031, 033 | 030; 032 | code page; eval script | no | — |
 | Deploy | 040 → 041 → 042 → 043 → 044 | owner gates | live | no | — |
 
-**Critical path:** 001 → 010 → 020 → 021 → 040 → 041 → 043 → 044 → 090.
+**Critical path:** 001 → 010 → 014 → 020 → 021 → 040 → 041 → 043 → 044 → 090.
 
 ## Gates and external conditions
 

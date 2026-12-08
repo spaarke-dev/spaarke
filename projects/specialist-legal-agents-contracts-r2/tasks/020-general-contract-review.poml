@@ -13,7 +13,7 @@
     <parallel-group>W3a</parallel-group>
     <parallel-safe>false</parallel-safe>
     <parallel-reason>Sets the MCP tool pattern the other functions copy</parallel-reason>
-    <deps>002,010,011,012,013</deps>
+    <deps>002,010,011,012,013,014</deps>
     <tags>bff-api, ai, mcp, testing</tags>
     <estimated-effort>4 hours</estimated-effort>
   </metadata>
@@ -39,6 +39,7 @@
       <dependency task="011" status="pending">Prerequisite task output</dependency>
       <dependency task="012" status="pending">Prerequisite task output</dependency>
       <dependency task="013" status="pending">Prerequisite task output</dependency>
+      <dependency task="014" status="pending">The review-segment engine operation (segmentation for a contract run; notes/shared-change-notice-014-engine-operations-2026-12-08.md, Addendum)</dependency>
     </dependencies>
   </context>
 
@@ -87,13 +88,15 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Run /conflict-check; read the McpToolCatalog naming convention</step>
-    <step order="2">Implement ReviewAgreementTool: resolve profile (011), map practice to type, check side, call IAgreementAi with positions and tier, record run (012)</step>
-    <step order="3">Return SIDE_MISMATCH when the requested side is not a side the positions are written for</step>
-    <step order="4">Tests per type with golden fixtures; side mismatch; outcomes count; route code present</step>
-    <step order="5">dotnet build and dotnet test</step>
-    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
-    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+    <step order="1">Run /conflict-check; read the McpToolCatalog naming convention and CAPABILITY-INDEX row 40 (start-then-status)</step>
+    <step order="2">Start path (ReviewAgreementTool): resolve the caller's profile (011; NO_PROFILE / CALLER_UNRESOLVED), map practice to type, check side (SIDE_MISMATCH), load the document under the caller's Read through IRetrievalAccessTrim and refuse before any model call (013 steps 4-5), write the run row (012), stage source.docx and dispatch the review-segment engine operation (014). Return the review id, route code and a pending status (012 step 5)</step>
+    <step order="3">Completion path: on the review-segment completion, call IAgreementAi.BuildPositionPlanAsync with the clauses, the compiled positions, type, side, profile version and model tier; record the outcomes on the run. Pass CompiledAgentProfile.GateFloor into ConfirmationPolicyEngine.Evaluate before any side effect (013 step 3) and decide the chat-path floor (SideEffectGateAIFunction.EvaluatePolicy). Add the positions replan method (deferred from 010)</step>
+    <step order="4">Status path: a status tool returns the review id, outcomes for every position in force and the route code, or the pending/failed state</step>
+    <step order="5">Return SIDE_MISMATCH when the requested side is not a side the positions are written for, before any dispatch or model call</step>
+    <step order="6">Tests per type with golden fixtures (committed clauses.json made by segment_clauses.py from the accelerator golden docx); side mismatch; outcomes count; route code present; re-run the ADR-013 boundary ArchTests</step>
+    <step order="7">dotnet build and dotnet test</step>
+    <step order="8">Update tasks/TASK-INDEX.md: set this task's status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; also close 012 and 013 if their remaining steps are done; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="9">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
   </steps>
 
   <escalation>
