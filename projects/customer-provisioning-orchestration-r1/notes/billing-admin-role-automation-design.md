@@ -191,3 +191,14 @@ row. Mapping master then settled where things live:
    deployment guide §7.7 step 5, then resume), and no switch is written. Tests: unsecured → gate, no write; secured →
    written; unreadable → gate. uac-r2's per-environment checklist is §7.7 of the deployment guide (their PR #3939); the
    H-steps cite it.
+7. **§7.7 step 8 (uac-r2, 2026-12-08; #3939 merged as `616e73475f`).** `ExternalAccess__FlaggedOfficeEdit__Enabled`
+   also switches on the membership sync's removal of every container role a flagged user holds on a secure container
+   (#3943 will separate the two). An environment that existed before the checklist needs it ON after step 6, with the
+   owner's go; a fresh stamp (no Office-edit grant ever made) may leave it off. For L2:
+   - L2 still never writes it (decision above).
+   - H11b writes the switches only on a proven-fresh stamp. "No business records" implies no secure container and so no
+     Office-edit grant, which is what makes leaving step 8 off safe there.
+   - The re-run gate's remedy names §7.7 steps 6–8, so an existing environment gets step 8 from a person.
+8. **`EmailDocumentFilingAlignment__WritesEnabled`** (word-add-in-r1 task 158, #3907 merged as `77481bba14`): added to
+   the H4b catalog as a literal `false` in the same PR (it touches the same manifest as the FlaggedOfficeEdit pin).
+   Absent already means report-only in the BFF; turning it on is a separate owner go per environment.
