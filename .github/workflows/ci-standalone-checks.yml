@@ -539,7 +539,8 @@ jobs:
   # Also three ribbon and publish script suites that no job ran before (2026-12-08): tests/scripts/Test-NativeCreateSurfaces.Tests.ps1
   # (field-mapping-server-write-path-r1: the generator output and the surface config agree for every NativeCreate table),
   # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
-  # All three read checked-in files and fixtures under infrastructure/dataverse/ribbon (hence that sparse path) and talk to nothing.
+  # All three read checked-in files only and talk to nothing: fixtures under infrastructure/dataverse/ribbon, the SpaarkeMaster
+  # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
     name: Owner teams script tests (Pester)
@@ -554,6 +555,12 @@ jobs:
             config
             tests/scripts
             infrastructure/dataverse/ribbon
+            src/dataverse/solutions/SpaarkeMaster/Entities
+            src/dataverse/solutions/SpaarkeMaster/WebResources
+            src/dataverse/solutions/SpaarkeMaster/Other
+            src/client/webresources/js
+            src/server/api/Sprk.Bff.Api/Services/RecordCreation
+            projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
       - name: Pester
         shell: pwsh

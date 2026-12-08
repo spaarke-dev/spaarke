@@ -1841,7 +1841,7 @@ Describe 'parameter guards (each throws before any network call)' {
     ) {
         $r = Get-ChildProcessResult (@('-TablesPath', (Join-Path $script:Fx 'tables-spaarkecore.json')) + $Arguments)
         $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -Match 'SpaarkeCore.*sourceSolutions'
+        $r.Output | Should -Match '(?s)SpaarkeCore.*sourceSolutions'   # (?s): the error view wraps lines on narrow consoles (CI)
         $r.Output | Should -Not -Match 'APPLY to'
         $r.Output | Should -Not -Match 'DRY RUN PASSED'
     }
