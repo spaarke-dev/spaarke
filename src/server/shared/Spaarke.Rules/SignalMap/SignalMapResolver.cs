@@ -15,8 +15,11 @@ namespace Spaarke.Rules.SignalMap;
 /// pattern; (3) the longer code prefix; (4) an entry naming the signal's office before an <c>ANY</c> entry; (5) an entry restricted
 /// to the signal's filing type before an unrestricted one; (6) the entry in force since the later date (the newer edition of the
 /// office's list); (7) the lower entry id, ordinal; (8) the earlier position in the input. The first six steps are the CM-2 rule for
-/// overlapping entries; steps 7 and 8 only make the choice repeatable. When entries still tied after step 6 map to different Action
-/// types the result is <see cref="SignalResolution.IsAmbiguous"/> with trust red, so a person decides.</para>
+/// overlapping entries; steps 7 and 8 only make the choice repeatable. When entries still tied after step 6 differ in any effect
+/// (Action type, base date, fiction, extracted facts or trust cap) the result is <see cref="SignalResolution.IsAmbiguous"/> with
+/// trust red, so a person decides; tied entries with the same effect are interchangeable and not ambiguous. The ordering
+/// (<see cref="SignalRank"/>), the match key and the effect comparison (<see cref="SignalEntryRules"/>) are shared with the
+/// content-release overlap check (<c>ContentReleaseValidator</c>, RV112 and RV114), so what that check reports is what this resolver does.</para>
 /// <para><b>Matching.</b> A code or form number matches by its whole value (ordinal, case-sensitive) or, for a prefix entry, as a
 /// code prefix. A title phrase and a fingerprint match as a whole phrase after <see cref="SignalPhrase"/> folding, for both the
 /// exact and the phrase mode: there is no containment and no fuzzy match (fuzzy matching belongs to the AI layer). An entry applies
@@ -34,28 +37,23 @@ public sealed class SignalMapResolver
 
     private const int MaxRejectedDiagnostics = 5;
 
-    private enum Field
-    {
-        Code,
-        Form,
-        Title,
-        Fingerprint,
-    }
-
     private sealed class Indexed
     {
         internal required SignalMapEntry Entry { get; init; }
 
         internal required int Seq { get; init; }
 
-        internal required Field Field { get; init; }
+        internal required SignalField Field { get; init; }
 
         internal int PrefixLength { get; init; }
 
         internal Regex? Pattern { get; init; }
     }
 
-    private readonly record struct Candidate(Indexed Item, SignalConfidence Confidence, bool OfficeNamed, bool FilingNamed);
+    private readonly record struct Candidate(Indexed Item, SignalConfidence Confidence, bool OfficeNamed, bool FilingNamed)
+    {
+        internal SignalRank Rank => new(Item.Entry.Precedence, Confidence, Item.PrefixLength, OfficeNamed, FilingNamed, Item.Entry.Effective.From);
+    }
 
     private readonly Dictionary<string, List<Indexed>> _codes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Indexed>> _forms = new(StringComparer.Ordinal);
@@ -114,11 +112,11 @@ public sealed class SignalMapResolver
             return Unresolved(new SignalDiagnostic("OFFICE-REQUIRED", "The signal names no office.", null));
         }
 
-        var values = new Dictionary<Field, string>();
-        AddValue(values, Field.Code, input.Code);
-        AddValue(values, Field.Form, input.FormNumber);
-        AddValue(values, Field.Title, input.Title);
-        AddValue(values, Field.Fingerprint, input.TemplateFingerprint);
+        var values = new Dictionary<SignalField, string>();
+        AddValue(values, SignalField.Code, input.Code);
+        AddValue(values, SignalField.Form, input.FormNumber);
+        AddValue(values, SignalField.Title, input.Title);
+        AddValue(values, SignalField.Fingerprint, input.TemplateFingerprint);
         if (values.Count == 0)
         {
             return Unresolved(new SignalDiagnostic("NO-SIGNAL", "The signal has no code, form number, title or fingerprint.", null));
@@ -128,10 +126,10 @@ public sealed class SignalMapResolver
         var rejected = new List<SignalDiagnostic>();
 
         // Exact code and form number, and whole folded phrases: a dictionary lookup each.
-        Look(_codes, values, Field.Code, value => value, SignalConfidence.Exact, input, candidates, rejected);
-        Look(_forms, values, Field.Form, value => value, SignalConfidence.Exact, input, candidates, rejected);
-        Look(_titles, values, Field.Title, SignalPhrase.Fold, SignalConfidence.Exact, input, candidates, rejected);
-        Look(_fingerprints, values, Field.Fingerprint, SignalPhrase.Fold, SignalConfidence.Exact, input, candidates, rejected);
+        Look(_codes, values, SignalField.Code, value => SignalEntryRules.ValueKey(SignalField.Code, value), SignalConfidence.Exact, input, candidates, rejected);
+        Look(_forms, values, SignalField.Form, value => SignalEntryRules.ValueKey(SignalField.Form, value), SignalConfidence.Exact, input, candidates, rejected);
+        Look(_titles, values, SignalField.Title, value => SignalEntryRules.ValueKey(SignalField.Title, value), SignalConfidence.Exact, input, candidates, rejected);
+        Look(_fingerprints, values, SignalField.Fingerprint, value => SignalEntryRules.ValueKey(SignalField.Fingerprint, value), SignalConfidence.Exact, input, candidates, rejected);
 
         // Prefix entries.
         foreach (var item in _prefixes)
@@ -175,23 +173,26 @@ public sealed class SignalMapResolver
 
         candidates.Sort(Compare);
         var best = candidates[0];
-        var conflicting = candidates
+        var tied = candidates
             .Skip(1)
             .TakeWhile(c => CompareRank(c, best) == 0)
-            .Where(c => !string.Equals(c.Item.Entry.ActionTypeCode, best.Item.Entry.ActionTypeCode, StringComparison.Ordinal))
+            .Where(c => !SignalEntryRules.SameEffect(c.Item.Entry, best.Item.Entry))
+            .ToList();
+        var conflicting = tied
             .Select(c => c.Item.Entry.Id)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
 
         var ambiguous = conflicting.Count > 0;
-        var trust = ambiguous ? SignalMapTrust.Red : CapTrust(best.Item.Entry);
+        var trust = ambiguous ? SignalMapTrust.Red : SignalEntryRules.CapTrust(best.Item.Entry);
         var notes = ambiguous
             ? new List<SignalDiagnostic>
             {
                 new(
                     "AMBIGUOUS",
-                    "Entry " + best.Item.Entry.Id + " and " + string.Join(", ", conflicting) + " tie on every rule and map to different Action types.",
+                    "Entry " + best.Item.Entry.Id + " and " + string.Join(", ", conflicting) + " tie on every rule and differ in "
+                        + string.Join(", ", tied.SelectMany(c => SignalEntryRules.EffectDifferences(best.Item.Entry, c.Item.Entry)).Distinct(StringComparer.Ordinal)) + ".",
                     best.Item.Entry.Id),
             }
             : [];
@@ -201,7 +202,7 @@ public sealed class SignalMapResolver
 
     private static SignalResolution Unresolved(SignalDiagnostic diagnostic) => SignalResolution.Unresolved([diagnostic]);
 
-    private static void AddValue(Dictionary<Field, string> values, Field field, string? raw)
+    private static void AddValue(Dictionary<SignalField, string> values, SignalField field, string? raw)
     {
         if (!string.IsNullOrWhiteSpace(raw))
         {
@@ -211,8 +212,8 @@ public sealed class SignalMapResolver
 
     private void Look(
         Dictionary<string, List<Indexed>> index,
-        Dictionary<Field, string> values,
-        Field field,
+        Dictionary<SignalField, string> values,
+        SignalField field,
         Func<string, string> key,
         SignalConfidence confidence,
         SignalInput input,
@@ -234,12 +235,12 @@ public sealed class SignalMapResolver
         var entry = item.Entry;
 
         // A channel that knows the code kind keeps entries of other code kinds out silently: they are another code space.
-        if (item.Field == Field.Code && input.CodeKind is { } kind && entry.SignalKind != kind)
+        if (item.Field == SignalField.Code && input.CodeKind is { } kind && entry.SignalKind != kind)
         {
             return;
         }
 
-        var officeNamed = ContainsOffice(entry.Scope.Offices, input.Office.Trim(), out var officeFits);
+        var officeNamed = SignalEntryRules.NamesOffice(entry.Scope.Offices, input.Office.Trim(), out var officeFits);
         var filingNamed = entry.Scope.FilingTypeCodes.Count > 0;
         var fits = officeFits
             && (input.Source is null || string.Equals(entry.Source, input.Source.Trim(), StringComparison.Ordinal))
@@ -260,57 +261,8 @@ public sealed class SignalMapResolver
         candidates.Add(new Candidate(item, confidence, officeNamed, filingNamed));
     }
 
-    /// <summary>True when the scope lists the office by name; <paramref name="fits"/> is also true for <c>ANY</c>.</summary>
-    private static bool ContainsOffice(IReadOnlyList<string> offices, string office, out bool fits)
-    {
-        var named = false;
-        var any = false;
-        foreach (var candidate in offices)
-        {
-            if (string.Equals(candidate, office, StringComparison.OrdinalIgnoreCase))
-            {
-                named = true;
-            }
-            else if (string.Equals(candidate, "ANY", StringComparison.Ordinal))
-            {
-                any = true;
-            }
-        }
-
-        fits = named || any;
-        return named;
-    }
-
-    /// <summary>Steps 1 to 6 of the precedence order. Zero means the two candidates tie on every rule.</summary>
-    private static int CompareRank(Candidate a, Candidate b)
-    {
-        var result = a.Item.Entry.Precedence.CompareTo(b.Item.Entry.Precedence);
-        if (result != 0)
-        {
-            return result;
-        }
-
-        result = a.Confidence.CompareTo(b.Confidence);
-        if (result != 0)
-        {
-            return result;
-        }
-
-        result = b.Item.PrefixLength.CompareTo(a.Item.PrefixLength);
-        if (result != 0)
-        {
-            return result;
-        }
-
-        result = b.OfficeNamed.CompareTo(a.OfficeNamed);
-        if (result != 0)
-        {
-            return result;
-        }
-
-        result = b.FilingNamed.CompareTo(a.FilingNamed);
-        return result != 0 ? result : b.Item.Entry.Effective.From.CompareTo(a.Item.Entry.Effective.From);
-    }
+    /// <summary>Steps 1 to 6 of the precedence order (<see cref="SignalRank"/>). Zero means the two candidates tie on every rule.</summary>
+    private static int CompareRank(Candidate a, Candidate b) => SignalRank.Compare(a.Rank, b.Rank);
 
     /// <summary>The full order: the rank, then entry id (ordinal), then position. Never returns zero for two different candidates.</summary>
     private static int Compare(Candidate a, Candidate b)
@@ -325,82 +277,32 @@ public sealed class SignalMapResolver
         return result != 0 ? result : a.Item.Seq.CompareTo(b.Item.Seq);
     }
 
-    private static SignalMapTrust CapTrust(SignalMapEntry entry)
-    {
-        var titleLike = entry.SignalKind is SignalMapKind.TitlePhrase or SignalMapKind.TemplateFingerprint
-            || entry.Precedence == SignalMapPrecedence.TitlePhrase;
-        return titleLike && entry.MaxTrust > SignalMapTrust.Yellow ? SignalMapTrust.Yellow : entry.MaxTrust;
-    }
-
-    private static Field? FieldOf(SignalMapKind kind) => kind switch
-    {
-        SignalMapKind.IfwDocumentCode or SignalMapKind.TransactionCode or SignalMapKind.NotificationType
-            or SignalMapKind.StatusCode or SignalMapKind.LegalEventCode => Field.Code,
-        SignalMapKind.FormNumber => Field.Form,
-        SignalMapKind.TitlePhrase => Field.Title,
-        SignalMapKind.TemplateFingerprint => Field.Fingerprint,
-        _ => null,
-    };
-
-    /// <summary>The problem with an entry the resolver cannot index, or null.</summary>
-    private static string? EntryProblem(SignalMapEntry entry, bool patternRule)
-    {
-        if (FieldOf(entry.SignalKind) is null)
-        {
-            return "unknown signal kind";
-        }
-
-        if (string.IsNullOrWhiteSpace(entry.Value))
-        {
-            return "empty value";
-        }
-
-        var fiction = !string.IsNullOrWhiteSpace(entry.Fiction);
-        if (entry.BaseDate == SignalMapBaseDate.NotificationFiction ? !fiction : entry.Fiction is not null)
-        {
-            return entry.BaseDate == SignalMapBaseDate.NotificationFiction
-                ? "a notification-fiction base date must name its fiction"
-                : "a fiction is allowed only with a notification-fiction base date";
-        }
-
-        if (!patternRule)
-        {
-            var titleLike = FieldOf(entry.SignalKind) is Field.Title or Field.Fingerprint;
-            if (titleLike ? entry.MatchMode == SignalMapMatchMode.Prefix : entry.MatchMode == SignalMapMatchMode.Phrase)
-            {
-                return "a " + (titleLike ? "title phrase or fingerprint" : "code or form number") + " cannot use the " + entry.MatchMode.ToString().ToLowerInvariant() + " match mode";
-            }
-        }
-
-        return null;
-    }
-
     private void AddEntry(SignalMapEntry entry, int seq)
     {
-        if (EntryProblem(entry, patternRule: false) is { } problem)
+        if (SignalEntryRules.Problem(entry, patternRule: false) is { } problem)
         {
             _buildDiagnostics.Add(new("ENTRY-INVALID", "Entry " + entry.Id + " is left out: " + problem + ".", entry.Id));
             return;
         }
 
-        var field = FieldOf(entry.SignalKind)!.Value;
+        var field = SignalEntryRules.FieldOf(entry.SignalKind)!.Value;
         var value = entry.Value.Trim();
         switch (field)
         {
-            case Field.Code or Field.Form when entry.MatchMode == SignalMapMatchMode.Prefix:
+            case SignalField.Code or SignalField.Form when entry.MatchMode == SignalMapMatchMode.Prefix:
                 _prefixes.Add(new Indexed { Entry = entry, Seq = seq, Field = field, PrefixLength = value.Length });
                 break;
-            case Field.Code:
+            case SignalField.Code:
                 Add(_codes, value, new Indexed { Entry = entry, Seq = seq, Field = field });
                 break;
-            case Field.Form:
+            case SignalField.Form:
                 Add(_forms, value, new Indexed { Entry = entry, Seq = seq, Field = field });
                 break;
-            case Field.Title:
-                Add(_titles, SignalPhrase.Fold(value), new Indexed { Entry = entry, Seq = seq, Field = field });
+            case SignalField.Title:
+                Add(_titles, SignalEntryRules.ValueKey(field, value), new Indexed { Entry = entry, Seq = seq, Field = field });
                 break;
             default:
-                Add(_fingerprints, SignalPhrase.Fold(value), new Indexed { Entry = entry, Seq = seq, Field = field });
+                Add(_fingerprints, SignalEntryRules.ValueKey(field, value), new Indexed { Entry = entry, Seq = seq, Field = field });
                 break;
         }
     }
@@ -408,7 +310,7 @@ public sealed class SignalMapResolver
     private void AddPattern(SignalPatternRule rule, int seq, TimeSpan timeout)
     {
         var entry = rule.Entry;
-        if (EntryProblem(entry, patternRule: true) is { } problem)
+        if (SignalEntryRules.Problem(entry, patternRule: true) is { } problem)
         {
             _buildDiagnostics.Add(new("ENTRY-INVALID", "Pattern rule of entry " + entry.Id + " is left out: " + problem + ".", entry.Id));
             return;
@@ -431,7 +333,7 @@ public sealed class SignalMapResolver
             return;
         }
 
-        _patterns.Add(new Indexed { Entry = entry, Seq = seq, Field = FieldOf(entry.SignalKind)!.Value, Pattern = regex });
+        _patterns.Add(new Indexed { Entry = entry, Seq = seq, Field = SignalEntryRules.FieldOf(entry.SignalKind)!.Value, Pattern = regex });
     }
 
     private static void Add(Dictionary<string, List<Indexed>> index, string key, Indexed item)

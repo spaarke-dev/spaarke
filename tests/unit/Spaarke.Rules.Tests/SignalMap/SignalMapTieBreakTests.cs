@@ -59,12 +59,12 @@ public class SignalMapTieBreakTests
         Assert.Equal("US-PAT-10000", resolver.Resolve(Code("ACPA")).Entry!.Id);
     }
 
-    [Fact(DisplayName = "CM-2: tied entries that map to the same Action are not ambiguous")]
-    public void TiedEntriesWithSameActionAreNotAmbiguous()
+    [Fact(DisplayName = "CM-2: tied entries with the same effect (Action, base date, fiction, facts, trust cap) are not ambiguous")]
+    public void TiedEntriesWithSameEffectAreNotAmbiguous()
     {
         var resolver = Resolver(
             Entry("US-PAT-0010", "NOA", action: "US.PAT.NOA.MAILED"),
-            Entry("US-PAT-0011", "NOA", action: "US.PAT.NOA.MAILED", trust: SignalMapTrust.Green));
+            Entry("US-PAT-0011", "NOA", action: "US.PAT.NOA.MAILED"));
 
         var result = resolver.Resolve(Code("NOA"));
 
@@ -72,6 +72,36 @@ public class SignalMapTieBreakTests
         Assert.Equal("US-PAT-0010", result.Entry!.Id);
         Assert.Equal(SignalMapTrust.Yellow, result.Trust);
         Assert.Empty(result.AlternativeEntryIds);
+    }
+
+    [Fact(DisplayName = "CM-2: tied entries with the same Action but another base date are ambiguous (red), not silently the lower id")]
+    public void TiedEntriesWithSameActionButOtherBaseDateAreAmbiguous()
+    {
+        var resolver = Resolver(
+            Entry("US-PAT-0010", "CTNF", action: "US.PAT.NONFINAL", baseDate: SignalMapBaseDate.MailDate),
+            Entry("US-PAT-0011", "CTNF", action: "US.PAT.NONFINAL", baseDate: SignalMapBaseDate.NotificationFiction, fiction: "EPO.R126"));
+
+        var result = resolver.Resolve(Code("CTNF"));
+
+        Assert.True(result.IsAmbiguous);
+        Assert.Equal(SignalMapTrust.Red, result.Trust);
+        Assert.Equal("US-PAT-0010", result.Entry!.Id);
+        Assert.Equal(["US-PAT-0011"], result.AlternativeEntryIds);
+        Assert.Contains("base date", Assert.Single(result.Diagnostics).Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "CM-2: tied entries with the same Action but another trust cap are ambiguous (red)")]
+    public void TiedEntriesWithOtherTrustCapAreAmbiguous()
+    {
+        var resolver = Resolver(
+            Entry("US-PAT-0010", "NOA", action: "US.PAT.NOA.MAILED", trust: SignalMapTrust.Yellow),
+            Entry("US-PAT-0011", "NOA", action: "US.PAT.NOA.MAILED", trust: SignalMapTrust.Green));
+
+        var result = resolver.Resolve(Code("NOA"));
+
+        Assert.True(result.IsAmbiguous);
+        Assert.Equal(SignalMapTrust.Red, result.Trust);
+        Assert.Equal(["US-PAT-0011"], result.AlternativeEntryIds);
     }
 
     [Fact(DisplayName = "CM-2: an entry that names the office beats an ANY-office entry, without ambiguity")]

@@ -35,6 +35,8 @@ BeforeAll {
                     $attr = $f.Attrs["$($Matches.t).$($Matches.c)"]
                     if (-not $attr) { New-NotFound $Path }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.PicklistAttributeMetadata*') {
+                        # A test can make the options read of one column find nothing (the 404 a metadata read gives after its retries).
+                        if (@($f.FailOptionsRead) -contains "$($Matches.t).$($Matches.c)") { New-NotFound $Path }
                         return [pscustomobject]@{ OptionSet = [pscustomobject]@{ IsGlobal = $false; Name = 'x'; Options = @($attr.Options | ForEach-Object {
                                         [pscustomobject]@{ Value = $_.Value; Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = $_.Label } } } }) } }
                     }
@@ -330,6 +332,73 @@ Describe '-Apply refuses an existing choice whose value+label pairs differ from 
     It 'does not change the shared helper (the ebilling scripts keep its behaviour)' {
         $module = Get-Content -Raw (Join-Path $script:RepoRoot 'scripts' 'ebilling' 'EbillingSchema.psm1')
         $module | Should -Not -Match 'Get-ChoiceGap'
+    }
+}
+
+Describe 'a failed options read is reported as such, and labels are compared case-sensitively (review of wave 3a)' {
+    BeforeEach {
+        # Get-DvOrNull re-reads a 404 three times, 3 s apart; the fake's 404 is permanent, so do not wait.
+        Mock Start-Sleep {} -ModuleName EbillingSchema
+    }
+
+    It '-Verify says the options could not be read, not that the column has none (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.FailOptionsRead = @('sprk_event.sprk_familystatus')
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_event.sprk_familystatus options could not be read'
+        $r.Out | Should -Not -Match 'has options \[\]'
+    }
+
+    It '-Apply stops with an error (exit 1, not an owner-decision escalation) and writes nothing when the options read fails (must fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 100000000; Label = 'Active' }, @{ Value = 100000001; Label = 'Dormant' }, @{ Value = 100000002; Label = 'Superseded' }) }
+        $global:Fake.FailOptionsRead = @('sprk_event.sprk_familystatus')
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_event.sprk_familystatus options could not be read'
+        $r.Out | Should -Not -Match 'ESCALATION'
+        $r.Out | Should -Not -Match 'has options \[\]'
+        $global:Fake.Writes.Count | Should -Be 0
+        $global:Fake.Publishes.Count | Should -Be 0
+    }
+
+    It 'still reports a column that really has no options as having none (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'].Options = @()
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_familystatus has options \[\], expected \[100000000=Active, 100000001=Dormant, 100000002=Superseded\]'
+        $r.Out | Should -Not -Match 'could not be read'
+    }
+
+    It '-Verify reports labels that differ from the plan only in case (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'].Options = @(
+            @{ Value = 100000000; Label = 'active' }, @{ Value = 100000001; Label = 'DORMANT' }, @{ Value = 100000002; Label = 'Superseded' })
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_familystatus has options \[100000000=active, 100000001=DORMANT, 100000002=Superseded\]'
+    }
+
+    It '-Apply stops with exit 2 on labels that differ only in case, and writes nothing (must fire)' {
+        New-Fake
+        $global:Fake.Attrs['sprk_event.sprk_familystatus'] = @{ Type = 'Picklist'; Options = @(
+                @{ Value = 100000000; Label = 'active' }, @{ Value = 100000001; Label = 'Dormant' }, @{ Value = 100000002; Label = 'Superseded' }) }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'ESCALATION'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It 'passes exactly the planned labels, with the same case (must not fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
     }
 }
 

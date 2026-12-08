@@ -183,13 +183,13 @@ public static class DiagnosticCodes
     /// <summary>A signal-map entry extracts a fact its Action type does not declare (SV-24).</summary>
     public const string SignalMapUndeclaredFact = "RV111";
 
-    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates but map it to different Action types (CM-2).</summary>
+    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates, tie on every resolver rule, and differ in an effect (Action type, base date, fiction, extracted facts or trust cap): the resolver would return red and list both (CM-2).</summary>
     public const string SignalMapConflict = "RV112";
 
     /// <summary>One code is both an Action type and a Task type of the release (CM-6).</summary>
     public const string CodeUsedAsActionAndTask = "RV113";
 
-    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates and map it to the same Action type: one is redundant (CM-2).</summary>
+    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates and the resolver does not need a person to choose: they are interchangeable (one is redundant), or the resolver settles them by longer prefix, office before ANY, filing-type restriction or newer edition, which is deliberate precedence (CM-2).</summary>
     public const string SignalMapDuplicate = "RV114";
 
     /// <summary>Every code, in code order.</summary>
@@ -243,9 +243,9 @@ public static class DiagnosticCodes
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
-        Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "One signal maps to different Action types in overlapping scope and dates."),
+        Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),
         Info(CodeUsedAsActionAndTask, nameof(CodeUsedAsActionAndTask), ContentSeverity.Error, "One code is both an Action type and a Task type."),
-        Info(SignalMapDuplicate, nameof(SignalMapDuplicate), ContentSeverity.Warning, "One signal maps to the same Action type twice in overlapping scope and dates."),
+        Info(SignalMapDuplicate, nameof(SignalMapDuplicate), ContentSeverity.Warning, "Two signal-map entries overlap and the resolver settles them (interchangeable, or deliberate precedence)."),
     ];
 
     /// <summary>The catalog entry of <paramref name="code"/>, or null.</summary>

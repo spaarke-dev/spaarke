@@ -282,22 +282,27 @@ function Add-SpecColumn($Spec) {
     }
 }
 
-# The options of a local choice column as value + label pairs (read only). Empty when the column or its options cannot be read.
+# The options of a local choice column as value + label pairs (read only), as an array (empty when the column genuinely has none), or
+# $null when the options could not be read (the metadata read found nothing after its retries). The caller must tell the two apart: an
+# empty list is a finding about the column, a failed read says nothing about it. The unary comma keeps an empty array from vanishing
+# into $null on return.
 function Get-ChoiceOptions([string]$Column) {
     $pk = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options,IsGlobal)" -Retries 3
-    if (-not $pk) { return @() }
-    return @($pk.OptionSet.Options | Sort-Object Value | ForEach-Object {
+    if (-not $pk -or -not $pk.OptionSet) { return $null }
+    return , @($pk.OptionSet.Options | Sort-Object Value | ForEach-Object {
             [pscustomobject]@{ Value = [int]$_.Value; Label = [string]$_.Label.UserLocalizedLabel.Label }
         })
 }
 
-# Pure. The gap for a choice column given the options read, or $null. The options must be exactly the planned value + label pairs
-# (values 100000000 upward in the planned order, as Add-LocalChoice creates them): the same labels on other values would pass a
-# label-only check and still break every consumer that stores the value.
+# Pure. The gap for a choice column given the options read ($null = the read failed, see Get-ChoiceOptions), or $null when there is none.
+# The options must be exactly the planned value + label pairs (values 100000000 upward in the planned order, as Add-LocalChoice creates
+# them): the same labels on other values would pass a label-only check and still break every consumer that stores the value. Labels are
+# compared case-sensitively (-cnotin; -notin ignores case): 'active' is not the planned 'Active' and consumers display the label.
 function Get-ChoiceGap($Spec, $Options) {
+    if ($null -eq $Options) { return "$Table.$($Spec.Column) options could not be read (the metadata read returned nothing), so they were not compared with the plan" }
     $want = @(for ($i = 0; $i -lt $Spec.Labels.Count; $i++) { '{0}={1}' -f (100000000 + $i), $Spec.Labels[$i] })
     $have = @($Options | ForEach-Object { '{0}={1}' -f $_.Value, $_.Label })
-    if ($have.Count -ne $want.Count -or @($have | Where-Object { $_ -notin $want }).Count -gt 0) {
+    if ($have.Count -ne $want.Count -or @($have | Where-Object { $_ -cnotin $want }).Count -gt 0) {
         return "$Table.$($Spec.Column) has options [$($have -join ', ')], expected [$($want -join ', ')]"
     }
     return $null
@@ -323,7 +328,10 @@ function Get-IntentKeyGap($Keys) {
 function Assert-ExistingChoicesMatch {
     foreach ($s in @($Specs | Where-Object { $_.Kind -eq 'Choice' })) {
         if (-not (Get-Attr $Table $s.Column)) { continue }
-        $choiceGap = Get-ChoiceGap $s (Get-ChoiceOptions $s.Column)
+        $options = Get-ChoiceOptions $s.Column
+        # A failed read is an error (exit 1, nothing written, re-run), not an owner decision: it says nothing about the options.
+        if ($null -eq $options) { throw "$(Get-ChoiceGap $s $null). Nothing was written; re-run when the metadata is readable." }
+        $choiceGap = Get-ChoiceGap $s $options
         if ($choiceGap) { throw [EscalationException]::new("$choiceGap. Editing or removing options needs an owner decision.") }
     }
 }

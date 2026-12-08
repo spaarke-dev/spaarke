@@ -1,5 +1,6 @@
 using System.Globalization;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.SignalMap;
 
 namespace Spaarke.Rules.Validation;
 
@@ -48,13 +49,17 @@ public static class ContentReleaseValidator
 
     /// <summary>
     /// Checks the release's signal maps against its catalogs. Per entry (SV-24, through <see cref="SignalMapCatalogCheck"/>): the
-    /// target Action type exists and declares every fact the entry extracts. Across all entries (CM-2): two entries that read the
-    /// same signal (same data source, kind, match mode and value; phrases compared with case and spacing folded) in overlapping
-    /// scope and dates are a conflict when they map to different Action types, and a redundancy when they map to the same one.
-    /// Prefix entries of different lengths are NOT compared: which prefix wins is the resolver's rule (task 115).
+    /// target Action type exists and declares every fact the entry extracts. Across all entries (CM-2): every pair of entries that
+    /// one signal can match is run through the same key, ordering and effect comparison the resolver uses
+    /// (<c>SignalEntryRules</c>, <c>SignalRank</c>, <c>SignalOverlap</c>), and the result is what the resolver would do:
+    /// <list type="bullet">
+    /// <item><description><see cref="DiagnosticCodes.SignalMapConflict"/> (error): the pair ties on every rule and differs in any effect (Action type, base date, fiction, extracted facts, trust cap), so the resolver returns red and lists the other entry.</description></item>
+    /// <item><description><see cref="DiagnosticCodes.SignalMapDuplicate"/> (warning): the resolver settles the pair by steps 3 to 6 (longer prefix, office named before <c>ANY</c>, filing-type-restricted before unrestricted, newer edition), which is deliberate precedence content may rely on, or the two are identical in effect (one is redundant).</description></item>
+    /// </list>
+    /// Pairs the resolver settles by its first two steps (a code beats a title, an exact entry beats a prefix entry) are layering, not
+    /// overlap, and are not reported; entries of different fields (code, form number, title, fingerprint) are never compared.
+    /// A signal that does not name its source, IP type or code kind matches every one, so those three never keep two entries apart.
     /// </summary>
-    /// <param name="catalog">The release's catalogs.</param>
-    /// <param name="maps">The signal maps, each keyed by its file name (may be empty strings).</param>
     public static RuleValidationReport CheckSignalMaps(CatalogSet catalog, IReadOnlyList<KeyValuePair<string, SignalMapDocument>> maps)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -69,38 +74,67 @@ public static class ContentReleaseValidator
             }
         }
 
-        var groups = new Dictionary<string, List<(string Source, int Index, SignalMapEntry Entry)>>(StringComparer.Ordinal);
-        var order = new List<string>();
+        // Entries the resolver would not index are left out, as the resolver leaves them out. Non-prefix entries can only meet an
+        // entry with the same field and value key; prefix entries meet other prefix entries of the same field. A prefix entry against
+        // a non-prefix one is settled by confidence (step 2) and never reported, so that pair is not enumerated.
+        var byKey = new Dictionary<string, List<Located>>(StringComparer.Ordinal);
+        var prefixes = new Dictionary<SignalField, List<Located>>();
         foreach (var (source, map) in maps)
         {
             for (var i = 0; i < map.Entries.Count; i++)
             {
                 var entry = map.Entries[i];
-                var key = Number((int)entry.SignalKind) + "|" + Number((int)entry.MatchMode) + "|" + entry.Source + "|" + SignalText(entry);
-                if (!groups.TryGetValue(key, out var group))
+                if (SignalOverlap.KeyOf(entry) is not { } key)
                 {
-                    group = [];
-                    groups.Add(key, group);
-                    order.Add(key);
+                    continue;
                 }
 
-                group.Add((source, i, entry));
-            }
-        }
-
-        foreach (var key in order)
-        {
-            var group = groups[key];
-            for (var later = 1; later < group.Count; later++)
-            {
-                for (var earlier = 0; earlier < later; earlier++)
+                var self = new Located(source, i, entry);
+                List<Located>? peers;
+                if (key.Prefix)
                 {
-                    if (Overlaps(group[earlier].Entry, group[later].Entry))
+                    if (!prefixes.TryGetValue(key.Field, out peers))
                     {
-                        findings.Add(Overlap(group[earlier], group[later]));
-                        break;
+                        peers = [];
+                        prefixes.Add(key.Field, peers);
                     }
                 }
+                else
+                {
+                    var bucket = Number((int)key.Field) + "|" + key.Key;
+                    if (!byKey.TryGetValue(bucket, out peers))
+                    {
+                        peers = [];
+                        byKey.Add(bucket, peers);
+                    }
+                }
+
+                // The earlier entry the later one clashes with: an ambiguous pair first, else the first redundant or settled pair.
+                Located? clash = null;
+                SignalOverlapResult? clashResult = null;
+                foreach (var earlier in peers)
+                {
+                    var result = SignalOverlap.Analyze(earlier.Entry, entry);
+                    if (result.Kind == SignalOverlapKind.Ambiguous)
+                    {
+                        clash = earlier;
+                        clashResult = result;
+                        break;
+                    }
+
+                    if (clash is null && result.Kind is SignalOverlapKind.Identical or SignalOverlapKind.Settled)
+                    {
+                        clash = earlier;
+                        clashResult = result;
+                    }
+                }
+
+                if (clash is { } found && clashResult is not null)
+                {
+                    findings.Add(Overlap(found, self, clashResult));
+                }
+
+                peers.Add(self);
             }
         }
 
@@ -119,43 +153,44 @@ public static class ContentReleaseValidator
         return new RuleDiagnostic(code, content.Severity, string.Empty, content.Pointer, content.Message, content.Code, content.Source);
     }
 
-    private static RuleDiagnostic Overlap((string Source, int Index, SignalMapEntry Entry) earlier, (string Source, int Index, SignalMapEntry Entry) later)
+    private readonly record struct Located(string Source, int Index, SignalMapEntry Entry);
+
+    private static RuleDiagnostic Overlap(Located earlier, Located later, SignalOverlapResult result)
     {
-        var sameAction = string.Equals(earlier.Entry.ActionTypeCode, later.Entry.ActionTypeCode, StringComparison.Ordinal);
         var where = earlier.Source.Length == 0 ? "entry '" + earlier.Entry.Id + "'" : "entry '" + earlier.Entry.Id + "' of " + earlier.Source;
+        var ambiguous = result.Kind == SignalOverlapKind.Ambiguous;
+        string message;
+        if (ambiguous)
+        {
+            message = "entry '" + later.Entry.Id + "' and " + where + " read the same signal in overlapping scope and dates, tie on every resolver rule, and differ in "
+                + string.Join(", ", result.Differences) + " (Action types '" + later.Entry.ActionTypeCode + "' and '" + earlier.Entry.ActionTypeCode + "'): the resolver would return red and list both";
+        }
+        else if (result.Kind == SignalOverlapKind.Identical)
+        {
+            message = "entry '" + later.Entry.Id + "' repeats " + where + ": the same signal, scope and dates give the same result twice";
+        }
+        else
+        {
+            message = "entry '" + later.Entry.Id + "' overlaps " + where + ": the resolver settles it by " + StepName(result.Step) + " (deliberate precedence, not an error)";
+        }
+
         return new RuleDiagnostic(
-            sameAction ? DiagnosticCodes.SignalMapDuplicate : DiagnosticCodes.SignalMapConflict,
-            sameAction ? ContentSeverity.Warning : ContentSeverity.Error,
+            ambiguous ? DiagnosticCodes.SignalMapConflict : DiagnosticCodes.SignalMapDuplicate,
+            ambiguous ? ContentSeverity.Error : ContentSeverity.Warning,
             string.Empty,
             "/entries/" + Number(later.Index),
-            sameAction
-                ? "entry '" + later.Entry.Id + "' repeats " + where + ": the same signal, scope and dates map to Action type '" + later.Entry.ActionTypeCode + "' twice"
-                : "entry '" + later.Entry.Id + "' maps the same signal, in overlapping scope and dates, to '" + later.Entry.ActionTypeCode + "'; " + where + " maps it to '" + earlier.Entry.ActionTypeCode + "'",
+            message,
             later.Entry.Id,
             later.Source);
     }
 
-    /// <summary>The comparison text of a signal: exact and prefix are ordinal; a phrase folds case and whitespace.</summary>
-    private static string SignalText(SignalMapEntry entry)
+    private static string StepName(int step) => step switch
     {
-        if (entry.MatchMode != SignalMapMatchMode.Phrase)
-        {
-            return entry.Value;
-        }
-
-        var words = entry.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return string.Join(' ', words).ToUpperInvariant();
-    }
-
-    private static bool Overlaps(SignalMapEntry a, SignalMapEntry b) =>
-        OfficesOverlap(a.Scope.Offices, b.Scope.Offices)
-        && a.Scope.IpTypes.Any(t => b.Scope.IpTypes.Contains(t))
-        && (a.Scope.FilingTypeCodes.Count == 0 || b.Scope.FilingTypeCodes.Count == 0 || a.Scope.FilingTypeCodes.Intersect(b.Scope.FilingTypeCodes, StringComparer.Ordinal).Any())
-        && a.Effective.From <= (b.Effective.To ?? NodaTime.LocalDate.MaxIsoValue)
-        && b.Effective.From <= (a.Effective.To ?? NodaTime.LocalDate.MaxIsoValue);
-
-    private static bool OfficesOverlap(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
-        a.Contains("ANY", StringComparer.Ordinal) || b.Contains("ANY", StringComparer.Ordinal) || a.Intersect(b, StringComparer.Ordinal).Any();
+        3 => "the longer code prefix (step 3)",
+        4 => "the entry that names the signal's office before an ANY entry (step 4)",
+        5 => "the entry restricted to the signal's filing type before an unrestricted one (step 5)",
+        _ => "the entry in force since the later date (step 6)",
+    };
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 }

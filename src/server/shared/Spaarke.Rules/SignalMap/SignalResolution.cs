@@ -35,7 +35,7 @@ public sealed record SignalDiagnostic(string Id, string Message, string? EntryId
 /// <param name="Entry">The matched signal-map entry (it carries the Action type code, base date and fiction, facts to extract and scope), or null when unresolved.</param>
 /// <param name="Confidence">How the entry matched, or null when unresolved.</param>
 /// <param name="Trust">The highest gate colour the signal can earn: the entry's cap, never above yellow for a title phrase or fingerprint, and red when ambiguous or unresolved. A channel may only lower it further (an email never earns green).</param>
-/// <param name="IsAmbiguous">True when overlapping entries (CM-2) tie on every rule and map to different Action types. The first by entry id is returned, with <see cref="Trust"/> red, so a person decides.</param>
+/// <param name="IsAmbiguous">True when overlapping entries (CM-2) tie on every rule and differ in any effect (Action type, base date, fiction, extracted facts or trust cap). The first by entry id is returned, with <see cref="Trust"/> red, so a person decides.</param>
 /// <param name="AlternativeEntryIds">The other tied entries when ambiguous, ordinal order (empty otherwise).</param>
 /// <param name="Diagnostics">Notes, in a fixed order. Always set when unresolved.</param>
 public sealed record SignalResolution(
