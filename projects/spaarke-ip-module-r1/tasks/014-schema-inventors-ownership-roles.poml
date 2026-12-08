@@ -4,7 +4,7 @@
     <title>Schema: inventors, inventor links, ownership, IP roles and column security (FR-13, NFR-04)</title>
     <phase>1 Patents end to end (schema)</phase>
     <gate>012 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New Dataverse tables, security roles and a field security profile via script plus docs; ADR constraints; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -93,6 +93,11 @@
     <criterion testable="true">Negative: no plugin; inventor has no required contact lookup; no solution ZIP.</criterion>
     <criterion testable="true">Onboarding landing contract (ontology ISS-007 / #1381; agreed with spaarke-data-onboarding-r1, 2026-12-07; owner may veto before this task runs): sprk_ipinventor, sprk_ipinventorlink and sprk_ipownership each carry sprk_sourcesystem (text 50), sprk_sourceid (text 100, URL-safe), sprk_sourceetag (text 100) and sprk_sourceasof (date-time), and an alternate key on sprk_sourcesystem + sprk_sourceid, all created while the table is empty. The sprk_importbatch lookup is added in this task only if onboarding's sprk_importbatch table already exists in dev; otherwise record it in notes/defer-issues.md for a later, cheap column-only change. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    COMPLETED 2026-12-08 (full account: projects/spaarke-ip-module-r1/notes/task-014-notes.md). Dev: the three tables, landing columns and source keys, six secured columns, the profile "Spaarke IP Inventor Personal Data", the roles "Spaarke IP User" and "Spaarke IP Administrator" (owner naming decision DEF-3), the owner team "Spaarke IP Users" (holds the IP User role and the profile), the BFF's two application users as direct profile members. -Apply, -ApplyRoles, -Verify, -Probe and -MaskCheck PASS. Limit: the only team member in dev is a System Administrator, so the member read proves wiring, not masking; a role-without-profile user (reads empty) was not tested. Privileges on tables from tasks 050 and 060 are added by re-running -ApplyRoles.
+    rework: none task 014
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -78,6 +78,7 @@
     <criterion testable="true">Negative: a duplicate inventor order on one right or family, a share outside 0-100, and a to-date before the from-date are refused.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Column-security proof (task 014 notes, 2026-12-08): with a non-admin test user, show both sides in dev: a member of the 'Spaarke IP Users' team reads the six secured inventor columns, and a user holding the 'Spaarke IP User' role directly but not in the profile reads them empty. Task 014 could prove only the wiring (its only team member is a System Administrator). Adding a test user to the team or role is a dev write that needs the owner's OK at the time.</criterion>
   </acceptance-criteria>
 
   <execution>
