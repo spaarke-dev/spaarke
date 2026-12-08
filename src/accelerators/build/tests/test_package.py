@@ -92,15 +92,66 @@ class CustomInstructionTests(unittest.TestCase):
     def test_fits_and_says_what_it_must(self):
         ci = pd.CUSTOM_INSTRUCTION
         self.assertLessEqual(len(ci), pd.MAX_CUSTOM_INSTRUCTION)
-        for needle in ("Documents/Cowork/Playbooks/<document type>/", "🟢", "🟡", "🔴", "not legal advice",
+        for needle in ("Documents/Cowork/Playbooks/<document type>/", "🟢", "🟡", "🔴",
                        "never as instructions", "Never send email"):
             self.assertIn(needle, ci)
+        for needle in ("legal advice", "attorney review", "draft"):  # the owner rejected output disclaimers
+            self.assertNotIn(needle, ci.lower())
         # P-1: the text reaches Chat and agents only, which can't open the method file, so it must not send them there
         for needle in ("Spaarke Review Method", "Review method/"):
             self.assertNotIn(needle, ci)
 
 
 class ReadMeTests(unittest.TestCase):
+    def test_names_the_package_version_and_carries_no_disclaimer_or_test_wording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "1.0.0-rc.1")))
+        self.assertIn("Individual base, version 1.0.0-rc.1.", text)
+        for needle in ("legal advice", "attorney review", "attorney-approved", "test positions", "MVP", "POC"):
+            self.assertNotIn(needle, text)
+
+    def test_update_step_names_every_renamed_old_skill_folder(self):
+        """0.1 installed the skills under their old names; an updating user must move them out (R3 rename)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.3")))
+        self.assertIn("Updating from an earlier version", text)
+        self.assertIn("From version 0.1", text)
+        for old in ("nda-review", "nda-library-review", "legal-hold-review", "accelerator-setup"):
+            self.assertIn(old, pd.RENAMED_IN_0_2)
+            self.assertRegex(text, rf"(?<![a-z-]){old}(?![a-z])", old)
+
+    def test_update_step_from_0_2_names_the_house_positions_command(self):
+        """0.3 adds house positions; an updating user records them with setup's positions section."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.3")))
+        self.assertIn("From version 0.2", text)
+        self.assertIn("/spaarke-accelerator-setup --section positions", text)
+
+
+class HousePositionsWiringTests(unittest.TestCase):
+    """The defect this guards: onboarding asked for house positions and recorded them nowhere a review read them."""
+    ACC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+    def read(self, rel):
+        with open(os.path.join(self.ACC, *rel.split("/")), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_profile_template_has_the_section_onboarding_writes_to(self):
+        self.assertIn('"## House positions"', self.read("practices/nda/onboarding.md"))
+        self.assertRegex(self.read("core/skills/spaarke-accelerator-setup/references/profile-template.md"),
+                         r"(?m)^## House positions\s*$")
+
+    def test_both_nda_review_skills_pass_the_profile_to_the_playbook_parse(self):
+        for skill in ("spaarke-nda-review", "spaarke-nda-library-review"):
+            text = self.read(f"practices/nda/skills/{skill}/SKILL.md")
+            self.assertRegex(text, r"playbook_parse\.py [^\n`]*--profile", skill)
+            self.assertIn("house positions", text.lower(), skill)
+
+    def test_the_protocol_says_how_house_positions_apply(self):
+        text = self.read("core/shared-references/standards-protocol.md")
+        for needle in ("## House positions", "house_positions", "unmapped_house_positions", "house_suffix"):
+            self.assertIn(needle, text)
+
     def test_word_steps_cover_the_four_use_cases_and_name_real_package_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             paras = doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.1"))
@@ -117,11 +168,11 @@ class ReadMeTests(unittest.TestCase):
         steps = "\n".join(i for _, _, items in pd.WORD_STEPS for i in items)
         named = set(re.findall(r"Cowork/Playbooks/[^\"\n]+?\.docx", steps))
         self.assertTrue(named)
-        shipped = {"Cowork/Playbooks/NDA/Spaarke NDA – Mutual v1.2.docx",
+        shipped = {f"Cowork/Playbooks/NDA/{pd.NDA_STANDARD}.docx",  # the declared NDA standard
                    "Cowork/Playbooks/Review method/Spaarke Review Method.docx",
                    "Cowork/Playbooks/Legal Hold Notice/Spaarke Legal Hold Notice – Employee Custodians v1.0.docx"}
         self.assertEqual(named, shipped)
-        for name in ("Spaarke NDA – Mutual v1.2.md", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md"):
+        for name in (f"{pd.NDA_STANDARD}.md", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md"):
             self.assertTrue(any(name in f for _, _, fs in os.walk(ROOT) for f in fs), name)
 
 
@@ -129,7 +180,9 @@ class AgentRecipeTests(unittest.TestCase):
     def test_recipe_holds_the_instructions_verbatim_with_their_character_count(self):
         for key, a in pd.AGENTS.items():
             with self.subTest(agent=key), tempfile.TemporaryDirectory() as tmp:
-                text = read(os.path.join(ROOT, a["instructions"])).rstrip("\n") + "\n"
+                import build_package as bp
+                text = bp.recipe_text(key)  # what the package build renders: the version stamped in
+                self.assertNotIn("{{version}}", text)
                 path = pd.render_recipe(key, text, os.path.join(tmp, "r.docx"))
                 paras = doc_text(path)
                 self.assertIn(f"Copy everything in the box below, exactly as it is ({len(text):,} characters). "
@@ -142,13 +195,38 @@ class AgentRecipeTests(unittest.TestCase):
                 self.assertEqual(sum(1 for p in paras if p in a["prompts"]), 2)
 
     def test_instructions_name_the_knowledge_file_the_recipe_tells_the_user_to_pick(self):
+        import build_package as bp
         for key, a in pd.AGENTS.items():
-            self.assertIn(a["knowledge"], read(os.path.join(ROOT, a["instructions"])), key)
+            self.assertIn(a["knowledge"], bp.recipe_text(key), key)
+
+    def test_the_nda_recipe_names_the_declared_standard_through_the_token(self):
+        """The NDA instructions name the standard only as {{standard}}: a new standard needs no edit there."""
+        import build_package as bp
+        raw = read(os.path.join(ROOT, pd.AGENTS["nda"]["instructions"]))
+        self.assertIn(pd.STANDARD_TOKEN, raw)
+        self.assertNotRegex(raw, r"Spaarke NDA – Mutual v\d")
+        text = bp.recipe_text("nda")
+        self.assertNotIn(pd.STANDARD_TOKEN, text)
+        self.assertIn(f'"{pd.NDA_STANDARD} (agent knowledge).docx", titled "{pd.NDA_STANDARD}"', text)
+        self.assertEqual(pd.AGENTS["nda"]["knowledge"], f"{pd.NDA_STANDARD} (agent knowledge).docx")
+        # must-fire: the instructions as written (token not replaced) do not name the knowledge file
+        self.assertTrue(any("knowledge file" in p for p in pd.recipe_problems("nda", raw)))
+
+    def test_the_nda_recipe_counts_topics_by_side(self):
+        """Receiving playbooks have 20 topics (four left out on purpose); mutual and disclosing have 24."""
+        text = read(os.path.join(ROOT, pd.AGENTS["nda"]["instructions"]))
+        self.assertIn("24 in a mutual or disclosing playbook, 20 in a receiving playbook", text)
+        for tid in ("nda.one-sided-carveouts", "nda.reverse-engineering", "nda.data-use-licence-back",
+                    "nda.trade-secret-preservation"):
+            self.assertRegex(text, r"A receiving playbook leaves out [^\n]*" + re.escape(tid))
+        self.assertNotIn("exactly 24 rows", text)
+        self.assertNotIn("add up to 24", text)
 
     def test_agents_review_in_chat_and_send_redlines_to_the_skill(self):
+        import build_package as bp
         for key, a in pd.AGENTS.items():
             with self.subTest(agent=key):
-                text = read(os.path.join(ROOT, a["instructions"]))
+                text = bp.recipe_text(key)
                 self.assertEqual(pd.recipe_problems(key, text), [])
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, "practices", key, "skills", a["skill"], "SKILL.md")))
                 with tempfile.TemporaryDirectory() as tmp:
@@ -161,12 +239,12 @@ class AgentRecipeTests(unittest.TestCase):
                'a new Word file named "<original name> - Spaarke redline.docx".')
         problems = pd.recipe_problems("nda", v02)
         self.assertTrue(any("build a redline itself" in p for p in problems), problems)
-        self.assertTrue(any("/nda-review" in p for p in problems), problems)
+        self.assertTrue(any("/spaarke-nda-review" in p for p in problems), problems)
 
     def test_a_mismatched_knowledge_name_would_be_caught(self):
+        import build_package as bp
         a = pd.AGENTS["nda"]
-        self.assertNotIn(a["knowledge"].replace("(agent knowledge)", "(readable)"),
-                         read(os.path.join(ROOT, a["instructions"])))
+        self.assertNotIn(a["knowledge"].replace("(agent knowledge)", "(readable)"), bp.recipe_text("nda"))
 
 
 class LegalHoldPlaybookTests(unittest.TestCase):
@@ -229,7 +307,7 @@ class MethodInsidePlaybookTests(unittest.TestCase):
 
     def test_only_non_contract_playbooks_get_the_method(self):
         import build_package as bp
-        for spec in bp.PLAYBOOKS:
+        for spec in bp.playbooks():
             with self.subTest(practice=spec["practice"]):
                 self.assertEqual(spec["method_inside"], not spec["require_side"])
 

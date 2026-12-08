@@ -204,6 +204,7 @@ When about to do the thing on the left, read the document on the right first. �
 | Choose `Xrm.WebApi` vs the BFF | `docs/standards/DATA-ACCESS-DECISION-CRITERIA.md` |
 | Create an SPE container type | `docs/architecture/SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md`. 🔒 Types are permanent, capped at 25 per tenant and cannot be deleted; creation is delegated-only |
 | Provision or deploy a customer environment | `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`, `/provision-environment`, and §9's Key Vault rule |
+| Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant | `.claude/constraints/copilot-tenant.md` (rules R1–R8). 🔒 Register row before upload; the owner makes every admin-portal change |
 | Create a new code page, or add the Navigator side pane to an entity | `docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md`. Registering the Navigator (`ensureNavigatorSidePane()`) is a standard code-page build step |
 | Touch field mapping or set-regarding | `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md` |
 | Build or configure a data grid | `docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md` |

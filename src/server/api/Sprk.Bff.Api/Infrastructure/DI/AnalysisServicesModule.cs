@@ -134,6 +134,26 @@ public static class AnalysisServicesModule
             Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.MatterTypeIndexSyncOptions.SectionName).GetValue("Enabled", true));
 
+        // GitHub #3351 — removes the chunks of documents deleted in Dataverse from the knowledge and discovery indexes (a delete made in
+        // the model-driven app reaches no BFF code). Same shape as the job above: UNCONDITIONAL, resolves the AI-gated services from its
+        // own scope and skips the run when they are absent; every six hours; the kill switch is DeletedDocumentIndexSweep:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName).GetValue("Enabled", false));
+
+        // GitHub #3492 — documents stamped with an index search no longer reads are marked not indexed and queued for indexing
+        // again through the enqueuer above. Same shape: UNCONDITIONAL, skips the run when AI search is absent; once a day; on by
+        // default (owner decision), kill switch StaleIndexNameReindex:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName).GetValue("Enabled", true));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped
@@ -185,6 +205,18 @@ public static class AnalysisServicesModule
         });
         services.AddSingleton<Services.Ai.Metering.AiSpendLimit>();
 
+        // spaarkeai-mcp-bff-api-r2 task 030 (FR-05, FR-14; ADR-052 amendment 2026-11-26) — IPlaybookRunAi, the one detached
+        // caller run. UNCONDITIONAL per ADR-032 F.1: its consumers (the MCP run tools) are registered whenever MCP is on, and it
+        // degrades itself (it resolves the engine and HandoffUrlBuilder per call from the caller's scope; under compound-OFF the
+        // Null engine refuses and the start answers Unavailable). Singleton: its run table must outlive a request scope.
+        services.AddSingleton<Services.Ai.PublicContracts.IPlaybookRunAi, Services.Ai.PlaybookRuns.DetachedPlaybookRunner>();
+
+        // spaarkeai-mcp-bff-api-r2 task 037a (D-037-engine) — IAnalysisStartAi, THE analysis create shared by
+        // POST /api/ai/analysis/create, spaarke_start_analysis and the Copilot playbook start (IPlaybookRunAi above).
+        // UNCONDITIONAL like its consumers (ADR-032 F.1). Singleton: stateless, it reads every collaborator from the
+        // caller's request services, as the route does.
+        services.AddSingleton<Services.Ai.PublicContracts.IAnalysisStartAi, Services.Ai.AnalysisStartService>();
+
         // task 024 (ADR-013 / BFF §10 bullet 3) — IFileSummarizeAi PublicContracts facade.
         // TRULY UNCONDITIONAL, mirroring the always-mapped
         // WorkspaceFileEndpoints.MapWorkspaceFileEndpoints (the non-AI /api/workspace/files/summarize
@@ -233,6 +265,17 @@ public static class AnalysisServicesModule
         // "Registered UNCONDITIONALLY" but the code placed it inside the compound gate — this
         // hoist reconciles code with the documented intent.
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam, Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>();
+
+        // GitHub #1548 (D-98) — the recipient access check every live appnotification write through NotificationActionCore
+        // passes (IActionSeam above; the CreateNotification executor is dead under D-100 and does not ask). UNCONDITIONAL, like
+        // the seam that resolves it (§10 F.1): its dependencies are AddExternalAccess's (CallerRecordAccessProbe,
+        // SecureShareNoAccessGuard, AppOnlyExternalVisibility; unconditional in Program.cs), AddNotificationsModule's
+        // ISystemUserIdentityResolver (unconditional), AddCommunicationModule's IDirectThreadAccessService (unconditional),
+        // AddCoreAncestorResolver (above, unconditional) and IGenericEntityService. SCOPED: the guard and the visibility seam are
+        // scoped, and its memo must last one run only; the singleton seam resolves it from a scope of its own per call
+        // (NotificationRecipientAccessLease).
+        // Concrete (ADR-010: one implementation). §11 justification: the class's own doc comment.
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
 
         var documentIntelligenceEnabled = configuration.GetValue<bool>("DocumentIntelligence:Enabled");
         if (documentIntelligenceEnabled)
@@ -465,6 +508,12 @@ public static class AnalysisServicesModule
         // Registered here (not a new module) per CLAUDE.md §11 — mirrors the NotificationService B1
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
+
+        // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
+        // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by
+        // DailyBriefingEndpoints.RenderForCallerAsync (the MCP briefing tool). It has no AI dependency, so it is registered here, not behind
+        // the compound AI gate: the tool resolves it before the composite (which is the Null peer when AI is off) answers its 503.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>();
 
         // B4 — IChatDataverseRepository + ChatDataverseRepository
         // (deps: IGenericEntityService, ILogger — all unconditional).
@@ -810,6 +859,13 @@ public static class AnalysisServicesModule
             new Sprk.Bff.Api.Services.Ai.Narrators.NullDailyBriefingCollector(
                 sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCollector>>()));
 
+        // MatterSummaryWorkflow Null peer (task 032b): the coded-workflow assembly scan binds every workflow into the
+        // registry, and the real workflow's AnalysisActionService is compound-ON only; this keeps the DI graph valid and
+        // throws FeatureDisabledException (ai.matter-summary.disabled) if ever invoked.
+        services.AddTransient<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>(sp =>
+            new Sprk.Bff.Api.Services.Ai.Workflows.NullMatterSummaryWorkflow(
+                sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>>()));
+
         // DailyBriefingCompositeService Null peer (FR-P3-04, task 043) — the /render,
         // /narrate, /email endpoints map unconditionally and inject the concrete composite;
         // this mirror keeps minimal-API parameter inference valid on the compound-OFF path
@@ -923,6 +979,13 @@ public static class AnalysisServicesModule
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.IEntityNameScrubber,
                               Sprk.Bff.Api.Services.Ai.Narrators.EntityNameScrubber>();
         services.AddTransient<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingNarrator>();
+
+        // MatterSummaryWorkflow (spaarkeai-mcp-bff-api-r2 task 032b) — the coded capability behind Action SUM-MATTER@v1
+        // (sprk_workflowclass = MatterSummaryWorkflow), resolved by class reference through ICodedWorkflowRegistry. Registered
+        // here like DailyBriefingNarrator: it depends on AnalysisActionService (typed HttpClient, compound-ON only), so the
+        // compound-OFF branch registers NullMatterSummaryWorkflow under the same concrete type (AddNullObjectsForCompoundOff).
+        // Transient for the same typed-HttpClient reason as the narrator.
+        services.AddTransient<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>();
 
         // R7 Wave 11 T118 (2026-06-30) — DailyBriefingCollector: live-query collector that
         // backs the new POST /api/ai/daily-briefing/render endpoint. Bypasses appnotification
@@ -1357,6 +1420,11 @@ public static class AnalysisServicesModule
         services.AddScoped<Sprk.Bff.Api.Services.Ai.Insights.Routing.IInsightsActionRouter,
                            Sprk.Bff.Api.Services.Ai.Insights.Routing.InsightsActionRouter>();
 
+        // spaarkeai-mcp-bff-api-r2 task 005 (FR-13): the durable run record PlaybookOrchestrationService writes on the
+        // run's own path and reads when a run is not in memory. Concrete only (ADR-010): its test seam is
+        // IGenericEntityService. Registered beside its only consumer, so the compound-OFF branch never needs a peer
+        // (NullPlaybookOrchestrationService does not take it; ADR-032 F.1 static scan: no endpoint injects it).
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore>();
         services.AddScoped<IPlaybookOrchestrationService, PlaybookOrchestrationService>();
         services.AddHttpClient<IPlaybookSharingService, PlaybookSharingService>();
         // NotificationService promoted to unconditional registration (task 011 Phase 1b Tier 1, D-09 §2 B1).
@@ -1501,6 +1569,12 @@ public static class AnalysisServicesModule
         // (500 instead of the contract-specified 503). Null peer (NullInsightsAi) is
         // registered in AddNullObjectsForCompoundOff. Scoped to match transitive lifetime.
         services.AddScoped<IInsightsAi, InsightsOrchestrator>();
+
+        // Task 032a (spaarkeai-mcp-bff-api-r2, FR-10): the caller-scoped read of a record's persisted topic value behind
+        // IInsightsAi.ReadRecordTopicAsCallerAsync. Concrete, no interface (ADR-010); consumed only by InsightsOrchestrator (above), so it
+        // sits behind the same compound-AI-ON gate and needs no Null peer (NullInsightsAi covers the OFF path). Its dependencies are
+        // IDataverseUserClient and CallerRecordAccessProbe (unconditional) and TopicRegistryTtlLookup (AddInsightsCache, same gate).
+        services.AddScoped<RecordTopicReader>();
     }
 
 

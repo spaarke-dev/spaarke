@@ -125,6 +125,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     public const string SignalREnabledParameterKey = "signalrEnabled";
 
     /// <summary>
+    /// Non-secret parameter key carrying the eBilling opt-in (#2232 / #1915) — validated by
+    /// <see cref="Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule"/> (the rule POST /api/runs applied) and
+    /// sent as customer.bicep's <c>deployEbilling</c>. Absent = <c>false</c>.
+    /// </summary>
+    public const string EbillingEnabledParameterKey = "ebillingEnabled";
+
+    /// <summary>
     /// Non-secret parameter key carrying an ISO-8601 timestamp for
     /// <c>sprk_dataverseenvironment.sprk_provisionedon</c>. When present +
     /// non-empty, H2a runs in upgrade mode (spec.md FR-34 / design.md §14A.5).
@@ -311,6 +318,75 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         var signalrEnabled = TryGetNonEmpty(parameters, SignalREnabledParameterKey, out var signalRaw)
             && bool.TryParse(signalRaw, out var signalParsed)
             && signalParsed;
+        // eBilling opt-in (#2232 / #1915) — the rule POST /api/runs applied, re-checked here as defence in depth (a run
+        // stored before the rule existed, or a Model 2 run): refused before anything is deployed. A run's parameters
+        // are fixed once stored, so resuming cannot clear this — the diagnostic says to cancel and start a new run
+        // (FailureClass has no Terminal member; Resumable + that wording is the fixed-intake idiom).
+        if (Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeRule.Validate(run.TenancyModel, parameters)
+            is Sprk.Provisioning.ControlPlane.Core.Models.EbillingIntakeOutcome.Invalid ebillingInvalid)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, ebillingInvalid.RejectionCode,
+                $"Run parameter '{EbillingEnabledParameterKey}': {ebillingInvalid.Diagnostic} Nothing has been deployed. " +
+                "A run's parameters are fixed once it is created, so resuming this run fails the same way: cancel this " +
+                "run and start a new one with a corrected value.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        var ebillingSent = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw);
+        var ebillingEnabled = ebillingSent && string.Equals(ebillingRaw, "true", StringComparison.Ordinal);
+
+        // (6.1) eBilling on a run against an existing stamp: an absent ebillingEnabled deploys deployEbilling=false,
+        //       and the redeploy replaces the App Service's app settings — a stamp that has eBilling would silently
+        //       lose it. When the stamp already has its Content Understanding account, the operator must say which they
+        //       mean. An explicit 'false' proceeds (turning eBilling off deliberately). Checked before any deploy;
+        //       an ARM fault fails closed.
+        //       Model 1 only: EbillingIntakeRule refuses ebillingEnabled on a Model 2 stamp, which can never have the
+        //       account, so a Model 2 run makes no ARM lookup.
+        var isRunAgainstExistingStamp = TryGetNonEmpty(parameters, ProvisionedOnParameterKey, out _)
+            || TryGetNonEmpty(parameters, IntakeParameterCatalog.UpgradeOfProvisionedOn, out _);
+        if (tenancyModel == Sprk.Provisioning.ControlPlane.Core.Models.TenancyModel.Model1
+            && isRunAgainstExistingStamp && !ebillingSent)
+        {
+            var cuAccountName = Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstandingAccount
+                .Name(envelope.CustomerId, environmentName);
+            var stampResourceGroup = StampResourceGroupName(envelope.CustomerId, environmentName);
+            bool stampHasEbilling;
+            try
+            {
+                stampHasEbilling = await _nameAvailabilityProbe.ExistsInResourceGroupAsync(
+                        subscriptionId, stampResourceGroup,
+                        new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, cuAccountName),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // An HTTP timeout is a TaskCanceledException while the run's token is live: an ARM fault, not a shutdown.
+                _logger.LogWarning(ex,
+                    "H2a eBilling upgrade check could not read ARM:runId={RunId} customerId={CustomerId} account={Account}",
+                    envelope.RunId, envelope.CustomerId, cuAccountName);
+                return await FailAsync(run, etag, FailureClass.Resumable,
+                    BicepDeployRejectionCodes.EbillingUpgradeCheckFailed,
+                    $"Could not check whether the stamp has its eBilling Content Understanding account '{cuAccountName}' " +
+                    $"in resource group '{stampResourceGroup}': {ex.GetType().Name}: {ex.Message}. This run does not send " +
+                    $"'{EbillingEnabledParameterKey}', and deploying without knowing could remove eBilling from the stamp. " +
+                    "Nothing has been deployed. Resume once ARM is reachable and the control-plane (L2) identity can read " +
+                    $"the stamp: an HTTP 403 means it lacks Reader access on resource group '{stampResourceGroup}' " +
+                    "(a stamp's Owner grant on the subscription covers it).",
+                    cancellationToken).ConfigureAwait(false);
+            }
+            if (stampHasEbilling)
+            {
+                return await FailAsync(run, etag, FailureClass.Resumable,
+                    BicepDeployRejectionCodes.EbillingFlagRequiredOnUpgrade,
+                    $"The stamp has its eBilling Content Understanding account '{cuAccountName}' (resource group " +
+                    $"'{stampResourceGroup}'), but this run does not send '{EbillingEnabledParameterKey}'. Deploying would " +
+                    "send deployEbilling = false and replace the App Service's app settings, so the stamp would lose " +
+                    "eBilling. Nothing has been deployed. A run's parameters are fixed once it is created: cancel this run " +
+                    $"and start a new one with '{EbillingEnabledParameterKey}' = 'true' to keep eBilling, or 'false' to " +
+                    "turn it off deliberately.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
         // ISH-08: optional OpenAI region override (see OpenAiLocationParameterKey doc).
         // Absence => null => Bicep parameter default (westus3) wins.
         var openAiLocation = TryGetNonEmpty(parameters, OpenAiLocationParameterKey, out var openAiLoc)
@@ -327,7 +403,8 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             EnvironmentName: environmentName,
             Location: location,
             SignalREnabled: signalrEnabled,
-            OpenAiLocation: openAiLocation);
+            OpenAiLocation: openAiLocation,
+            EbillingEnabled: ebillingEnabled);
 
         // (7) Structural pre-flight on the resolved template — model-version pin + Key Vault
         //     reference identity. Pure JSON checks; fail fast before ARM traffic. Only Inspect is
@@ -402,7 +479,7 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             {
                 var nameCheckRequest = new ResourceNameAvailabilityRequest(
                     SubscriptionId: subscriptionId,
-                    Names: BuildGloballyNamespacedNameChecks(envelope.CustomerId, environmentName),
+                    Names: BuildGloballyNamespacedNameChecks(envelope.CustomerId, environmentName, ebillingEnabled),
                     ResourceGroupName: StampResourceGroupName(envelope.CustomerId, environmentName));
                 var nameResult = await _nameAvailabilityProbe
                     .CheckAvailabilityAsync(nameCheckRequest, cancellationToken).ConfigureAwait(false);
@@ -594,6 +671,12 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     ///     because F10 found Azure reserves names ending in <c>-sb</c>. Until task
     ///     245a this check probed <c>sprk-{customerId}-{env}-sb</c> — a name the
     ///     template never creates, so it verified nothing.)
+    /// When <paramref name="ebillingEnabled"/> is true (customer.bicep <c>deployEbilling</c>), two
+    /// more names, mirroring PRQ-C-03 and customer.bicep exactly:
+    ///   - eBilling storage: <c>take(toLower(replace('sprk{customerId}{env}bill', '-', '')), 24)</c>
+    ///     (customer.bicep <c>ebillingStorageAccountName</c>)
+    ///   - Content Understanding subdomain: <c>sprk-{customerId}-{env}-cu</c>
+    ///     (customer.bicep <c>contentUnderstandingName</c>; the account's custom subdomain)
     /// Key Vault is omitted for now (see <see cref="ResourceNameKind.KeyVault"/>
     /// enum comment — Azure.ResourceManager.KeyVault not currently a project
     /// dependency). Exposed <c>internal</c> so unit tests can validate the
@@ -601,7 +684,8 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
     /// </summary>
     internal static IReadOnlyList<ResourceNameCheckEntry> BuildGloballyNamespacedNameChecks(
         string customerId,
-        string environmentName)
+        string environmentName,
+        bool ebillingEnabled = false)
     {
         var baseName = $"sprk{customerId}{environmentName}";
         // Storage: lowercase + no hyphens + 24-char cap (customer.bicep line 141).
@@ -612,11 +696,20 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         // ('spaarke-${customerId}-${environmentName}-sbus'); 50-char cap per ARM
         // is well within the customerId (≤8) + env-name budget.
         var sbName = $"spaarke-{customerId}-{environmentName}-sbus";
-        return new[]
+        var checks = new List<ResourceNameCheckEntry>
         {
-            new ResourceNameCheckEntry(ResourceNameKind.StorageAccount, storageName),
-            new ResourceNameCheckEntry(ResourceNameKind.ServiceBusNamespace, sbName),
+            new(ResourceNameKind.StorageAccount, storageName),
+            new(ResourceNameKind.ServiceBusNamespace, sbName),
         };
+        if (ebillingEnabled)
+        {
+            checks.Add(new(ResourceNameKind.StorageAccount, TruncateTo(
+                $"{baseName}bill".ToLowerInvariant().Replace("-", string.Empty, StringComparison.Ordinal),
+                24)));
+            checks.Add(new(ResourceNameKind.CognitiveServicesSubdomain,
+                Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain.ContentUnderstandingAccount.Name(customerId, environmentName)));
+        }
+        return checks;
     }
 
     /// <summary>The stamp's resource group — exactly customer.bicep's <c>resourceGroupName</c> (<c>rg-spaarke-{customerId}-{env}</c>).</summary>
@@ -684,6 +777,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         Check(outputs.OntologyWriterObjectId, nameof(BicepDeployOutputs.OntologyWriterObjectId));
         // ISS-022: required only when SignalR was deployed — H4b's keyless connection string needs the host.
         if (outputs.SignalRDeployed) Check(outputs.SignalRHostName, nameof(BicepDeployOutputs.SignalRHostName));
+        // eBilling: required only when deployed — H4b needs the Content Understanding endpoint, H4b the file store's.
+        if (outputs.EbillingDeployed)
+        {
+            Check(outputs.EbillingFileStoreBlobEndpoint, nameof(BicepDeployOutputs.EbillingFileStoreBlobEndpoint));
+            Check(outputs.ContentUnderstandingEndpoint, nameof(BicepDeployOutputs.ContentUnderstandingEndpoint));
+            Check(outputs.ContentUnderstandingName, nameof(BicepDeployOutputs.ContentUnderstandingName));
+        }
         return missing;
     }
 
@@ -795,6 +895,11 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         run.InterStepState.OntologyWriterObjectId = outputs.OntologyWriterObjectId;
         // ISS-022: set only when SignalR was deployed; null otherwise, so H4b writes no SignalR setting.
         run.InterStepState.SignalRHostName = outputs.SignalRDeployed ? outputs.SignalRHostName : null;
+        // eBilling (#2232 / #1915): the flag always; the endpoints only when deployed (null otherwise), so H4b writes no
+        // eBilling setting and H4b skips the Content Understanding setup on a stamp without eBilling.
+        run.InterStepState.EbillingDeployed = outputs.EbillingDeployed;
+        run.InterStepState.EbillingFileStoreBlobEndpoint = outputs.EbillingDeployed ? outputs.EbillingFileStoreBlobEndpoint : null;
+        run.InterStepState.ContentUnderstandingEndpoint = outputs.EbillingDeployed ? outputs.ContentUnderstandingEndpoint : null;
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)

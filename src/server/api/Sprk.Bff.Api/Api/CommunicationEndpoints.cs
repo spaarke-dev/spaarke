@@ -92,7 +92,9 @@ public static class CommunicationEndpoints
             // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
             appOnlyEntities: entities).ConfigureAwait(false);
 
-        if (result is Microsoft.AspNetCore.Http.HttpResults.NoContent)
+        // spaarkeai-word-add-in-r1 task 154: a 409 refile_unfinished re-filed the communication too (only its email documents lag
+        // behind, marked for task 158's pass), so the filing changed exactly as on a 204.
+        if (result is Microsoft.AspNetCore.Http.HttpResults.NoContent || IsRefileUnfinished(result))
         {
             await Sprk.Bff.Api.Services.Signals.FiledCommunicationSignalTrigger
                 .EnqueueIfClassifiedOnMatterAsync(entities, signalTrigger, id, logger, before)
@@ -101,6 +103,13 @@ public static class CommunicationEndpoints
 
         return result;
     }
+
+    /// <summary>Task 154: whether <paramref name="result"/> is the re-file's 409 <c>refile_unfinished</c> (the communication's
+    /// change was written; its email documents were not all re-filed with it).</summary>
+    internal static bool IsRefileUnfinished(IResult result) =>
+        result is Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult problem
+        && problem.ProblemDetails.Extensions.TryGetValue("reasonCode", out var code)
+        && string.Equals(code as string, EmailDocumentFilingMirror.UnfinishedReasonCode, StringComparison.Ordinal);
 
     public static IEndpointRouteBuilder MapCommunicationEndpoints(this IEndpointRouteBuilder app)
     {
@@ -170,8 +179,8 @@ public static class CommunicationEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // GET /{id}/status was DELETED by unified-access-control-r2 task 161 (owner round 10 item 1): it had no caller
-        // anywhere in the repository and is in no published API description (src/solutions/CopilotAgent/
-        // spaarke-bff-openapi.yaml publishes only /send from this group), and it answered any signed-in caller with
+        // anywhere in the repository and is in no published API description (the legacy Copilot agent OpenAPI
+        // document, since removed, published only /send from this group), and it answered any signed-in caller with
         // any communication's status, Graph message id, sent time and sender, read app-only (sweep finding S-79).
         // A deleted route cannot be mis-gated later; CommunicationRecordAuthorizationContractTests pins its absence.
 
@@ -1175,8 +1184,9 @@ public static class CommunicationEndpoints
         // through the SAME caller-scoped helper as the Office suggestions route (task 161): a record the caller cannot
         // read is removed before the ladder decides, so neither its id nor a status computed with it is returned.
         var (message, context) = await communicationService.ReconstructEnvelopeAsync(id, ct);
+        // recordTypes: null — this route returns the projection only (no names or numbers), so no number column is read.
         var scoped = await SuggestionCandidateAccess.EvaluateForCallerAsync(
-            id, message, context, associationResolver, userClient, logger, ct);
+            id, message, context, associationResolver, userClient, recordTypes: null, logger, ct);
         return TypedResults.Ok(scoped.Suggestions);
     }
 

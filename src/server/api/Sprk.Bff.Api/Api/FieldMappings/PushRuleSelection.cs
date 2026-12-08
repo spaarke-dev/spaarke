@@ -1,5 +1,6 @@
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Membership;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
 namespace Sprk.Bff.Api.Api.FieldMappings;
@@ -29,15 +30,24 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// <see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.AppOnly"/>): the push writes as its caller, but the
 /// rule is configuration, not the caller's own edit. Each such rule is counted with the skipped rules and named, by its target
 /// column, in a warning with fixed text (<see cref="TypedWriterTargetWarning"/>); the rest of the push proceeds.</para>
+/// <para><b>One-time Copy rules</b> (#2181): a plain-data Copy rule (not an Assigned-To column, not a display copy, not a
+/// typed-writer target, not a filing column (<see cref="IsFilingColumn"/>)) whose Sync Mode is not Manual Refresh is skipped and counted, and also named, by its target column, in a
+/// warning with fixed text (<see cref="OneTimeRuleWarning"/>) and in <see cref="Selected.OneTimeRuleColumns"/>, so an
+/// administrator can see which rule did nothing and why. No other skipped rule is named as One-time.</para>
 /// </remarks>
 internal static class PushRuleSelection
 {
     /// <summary>The rules to apply, in the order given, and how many of the profile's rules were not applied.</summary>
     internal sealed record Selected(IReadOnlyList<FieldMappingRuleEntity> Rules, int SkippedCount)
     {
-        /// <summary>DI-053: one warning per rule not applied because its target is a typed-writer column
-        /// (<see cref="TypedWriterTargetWarning"/>), in the order given. Each is counted in <see cref="SkippedCount"/>.</summary>
+        /// <summary>One warning per rule named as not applied, in rule order: a rule whose target is a typed-writer column
+        /// (DI-053, <see cref="TypedWriterTargetWarning"/>), and a plain-data Copy rule whose Sync Mode is not Manual Refresh
+        /// (<see cref="OneTimeRuleWarning"/>). Each is counted in <see cref="SkippedCount"/>.</summary>
         public IReadOnlyList<string> Warnings { get; init; } = [];
+
+        /// <summary>The target columns, as stored on the rule, of the plain-data Copy rules not applied because their Sync Mode
+        /// is not Manual Refresh (each also named in <see cref="Warnings"/>): in rule order, distinct case-insensitively.</summary>
+        public IReadOnlyList<string> OneTimeRuleColumns { get; init; } = [];
     }
 
     /// <summary>
@@ -57,6 +67,7 @@ internal static class PushRuleSelection
         ArgumentNullException.ThrowIfNull(isAssignedToColumn);
         var selected = new List<FieldMappingRuleEntity>();
         var warnings = new List<string>();
+        var oneTimeColumns = new List<string>();
         var skipped = 0;
         foreach (var rule in rules)
         {
@@ -85,12 +96,25 @@ internal static class PushRuleSelection
             var assignedTo = isAssignedToColumn(targetEntity, rule.TargetField ?? string.Empty);
             var applies = assignedTo ? includeAssignedTo : rule.SyncMode == SyncMode.ManualRefresh;
             if (applies)
+            {
                 selected.Add(rule);
-            else
-                skipped++;
+                continue;
+            }
+
+            skipped++;
+            if (!assignedTo && !string.IsNullOrWhiteSpace(rule.TargetField) && !IsFilingColumn(targetEntity, rule.TargetField))
+            {
+                // A plain-data Copy rule whose Sync Mode is not Manual Refresh (One-time, the column default, or not set) is
+                // copied at create only. Named, by its target column, so the administrator can see which rule did nothing
+                // and why. Assigned-To, display-copy, non-Copy, typed-writer and filing rules are never named here: a filing
+                // column stays One-time by its class (re-filing is not a push's job), so "set Manual Refresh" would be wrong.
+                warnings.Add(OneTimeRuleWarning(rule.TargetField));
+                if (!oneTimeColumns.Contains(rule.TargetField, StringComparer.OrdinalIgnoreCase))
+                    oneTimeColumns.Add(rule.TargetField);
+            }
         }
 
-        return new Selected(selected, skipped) { Warnings = warnings };
+        return new Selected(selected, skipped) { Warnings = warnings, OneTimeRuleColumns = oneTimeColumns };
     }
 
     /// <summary>
@@ -111,6 +135,12 @@ internal static class PushRuleSelection
     internal static string TypedWriterTargetWarning(string targetField, string refusalCode) =>
         $"Field-mapping rule targeting \"{targetField}\" was skipped: that field is managed by the server and cannot be " +
         $"set by a field-mapping rule ({refusalCode}).";
+
+    /// <summary>The warning naming a Copy rule skipped because its Sync Mode is not Manual Refresh: the target column only,
+    /// never a value, with fixed text.</summary>
+    internal static string OneTimeRuleWarning(string targetField) =>
+        $"Field-mapping rule targeting \"{targetField}\" was not pushed: its Sync Mode is One-time, so it is copied only when a " +
+        "record is created. Set the rule's Sync Mode to Manual Refresh to push it.";
 
     /// <summary>
     /// The one Assigned-To classifier: whether (table, column) is listed for that table in <paramref name="registry"/>
@@ -148,6 +178,23 @@ internal static class PushRuleSelection
     internal static bool IsDisplayCopy(string? table, string? column) =>
         MembershipOptionsDefaults.DisplayCopyColumns.TryGetValue(Normalize(table), out var columns)
         && columns.Contains(Normalize(column));
+
+    /// <summary>Whether (table, column) is a filing column of the table: the lookup column of a Filing edge whose child is the
+    /// table, or the regarding pair's type column when the table has a pair edge (<see cref="RecordFamilyEdges.All"/>). The same
+    /// source as the Filing class of <c>scripts/Set-FieldMappingRuleSyncMode.ps1</c> (held to it by
+    /// <c>SyncModeMigrationClassDataTests</c>), which keeps such a rule at One-time. Such a rule is not named as a One-time skip.</summary>
+    internal static bool IsFilingColumn(string? table, string? column)
+    {
+        var t = Normalize(table);
+        var c = Normalize(column);
+        if (t.Length == 0 || c.Length == 0)
+            return false;
+
+        var edges = RecordFamilyEdges.All.Where(e =>
+            e.FamilyKind == RecordFamilyEdges.FamilyKind.Filing && Normalize(e.ChildTable) == t).ToList();
+        return edges.Any(e => Normalize(e.LookupColumn) == c)
+            || (edges.Any(e => e.EdgeKind == RecordFamilyEdges.EdgeKind.Pair) && Normalize(RecordFamilyEdges.PairTypeColumn) == c);
+    }
 
     private static string Normalize(string? name) => (name ?? string.Empty).Split('@')[0].Trim().ToLowerInvariant();
 }

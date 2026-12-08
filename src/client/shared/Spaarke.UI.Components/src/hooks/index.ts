@@ -13,6 +13,7 @@ export * from './useInlineAiActions';
 export * from './useSlashCommands';
 export * from './useTwoPanelLayout';
 export * from './useTheme';
+export * from './useEmailDarkColours';
 export * from './useUiScale';
 
 // Document command-bar actions (open in web / desktop, download, delete, email a link, send to index)

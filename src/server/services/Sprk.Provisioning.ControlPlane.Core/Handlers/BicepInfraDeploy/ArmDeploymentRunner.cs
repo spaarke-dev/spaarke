@@ -427,6 +427,8 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
             ["environmentName"] = new { value = request.EnvironmentName },
             ["location"] = new { value = request.Location },
             ["signalrEnabled"] = new { value = request.SignalREnabled },
+            // eBilling (#2232 / #1915): always sent, so an upgrade run that omits ebillingEnabled deploys false explicitly.
+            ["deployEbilling"] = new { value = request.EbillingEnabled },
         };
         if (Sprk.Provisioning.ControlPlane.Core.Models.TenancyModelParser.Parse(request.TenancyModel)
             == Sprk.Provisioning.ControlPlane.Core.Models.TenancyModel.Model1)
@@ -458,6 +460,9 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
         "appServiceName", "appServiceStagingSlotName", "openAiEndpoint", "aiSearchEndpoint", "cosmosAccountEndpoint",
         "keyVaultName", "keyVaultUri", "serviceBusEndpoint", "redisEndpoint", "contentSafetyEndpoint", "storagePrimaryEndpoint",
         "ontologyWriterIdentityClientId", "ontologyWriterIdentityObjectId",
+        // eBilling (#2232 / #1915): always declared (empty when deployEbilling is false). A template published before they
+        // existed would deploy no eBilling resources while the run asked for them — refused before deploying instead.
+        "ebillingDeployed", "ebillingFileStoreBlobEndpoint", "contentUnderstandingEndpoint", "contentUnderstandingName",
     ];
 
     /// <summary>
@@ -527,6 +532,11 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
             OntologyWriterClientId = hasRoot ? ReadString(root, "ontologyWriterIdentityClientId") : string.Empty,
             OntologyWriterObjectId = hasRoot ? ReadString(root, "ontologyWriterIdentityObjectId") : string.Empty,
             SignalRDeployed = hasRoot && ReadBool(root, "signalrEnabled"),
+            // eBilling: customer.bicep emits '' for the three strings when deployEbilling is false.
+            EbillingDeployed = hasRoot && ReadBool(root, "ebillingDeployed"),
+            EbillingFileStoreBlobEndpoint = hasRoot ? ReadString(root, "ebillingFileStoreBlobEndpoint") : string.Empty,
+            ContentUnderstandingEndpoint = hasRoot ? ReadString(root, "contentUnderstandingEndpoint") : string.Empty,
+            ContentUnderstandingName = hasRoot ? ReadString(root, "contentUnderstandingName") : string.Empty,
             // customer.bicep emits '' when signalrEnabled=false (signalr.?outputs.signalrHostName ?? '').
             SignalRHostName = hasRoot ? ReadString(root, "signalrHostName") : string.Empty,
         };

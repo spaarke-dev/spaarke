@@ -3,14 +3,17 @@
  * the shared `WorklistLanePanel` / `buildLaneView` -> `createWorklistService` -> the paged fetch -> the MCP shim. The only doubles are
  * the HOST (`callServerTool`) and its `openLink`; `onOpenWizard` is the event task 032 consumes.
  *
- * Stated contract (acceptance criteria):
- *  - header 'Decide', the count and 'Items that need your decision'; category cards with count and oldest age (a click filters rows);
- *    rows grouped by matter with reason and age; counts equal `spaarke_show_decisions`' per-category counts for the same data
- *  - Start review walks every non-billing item across pages with an 'n of N' label (item 200 of 200 reached); a non-billing row
- *    raises `onOpenWizard`
- *  - a billing row reads 'Finding', links to sprk_invoicereviewpage (invoiceId, lineId only when present, encoded once), has no decide
- *    action, never raises `onOpenWizard`, and is skipped by Start review
- *  - negative: a billing row with no usable invoice id, or with no console base, has no link and no decide action
+ * Stated contract (acceptance criteria; ISS-013 made the lane cards only):
+ *  - header 'Decide', the count and 'Items that need your decision'; category cards with count and oldest age (a click filters what
+ *    Start review walks); counts equal `spaarke_show_decisions`' per-category counts for the same data
+ *  - the lane shows no Show / Hide items toggle and no rows, and stores nothing in the browser
+ *  - Start review walks every non-billing item across pages with an 'n of N' label (item 200 of 200 reached); each step raises
+ *    `onOpenWizard`
+ *  - a view of billing items only (the 'Invoice decisions' card): Start review walks the INVOICES, opening each invoice's Invoice Review
+ *    page through the host (invoiceId, lineId only when present, encoded once), one stop per invoice, with the review bar's Previous /
+ *    Next; it never raises `onOpenWizard` and does not wait for a free wizard slot
+ *  - a view with any non-billing item keeps the wizard walk and skips the billing items
+ *  - negative: an invoice with no usable id, or with no console base, has no link and no wizard opens
  *  - loading, empty and error states; an isError result shows the server's message
  */
 import { readFileSync } from 'node:fs';
@@ -37,7 +40,6 @@ import {
 installResponseStandIn();
 
 const TODAY = new Date(2026, 9, 9, 10, 30);
-const LANE_OPEN_KEY = 'spaarke.worklist.laneOpen';
 
 interface Mounted {
   onOpenWizard: jest.Mock<void, [OpenWizardEvent]>;
@@ -65,20 +67,16 @@ function renderLane(callTool: CallServerTool, props: Partial<DecideLaneProps> = 
 
 const lane = () => screen.getByTestId('worklist-lane-Decide');
 const ready = () => screen.findByTestId('decide-lane');
-const lines = () => within(lane()).getAllByTestId('issue-line');
-const lineIds = () => lines().map(l => l.getAttribute('data-signal-id'));
 const card = (label: string) => within(lane()).getByRole('button', { name: new RegExp(`^${label},`) });
 const cardLabels = () =>
   within(within(lane()).getByRole('group', { name: 'Decide filters' }))
     .getAllByRole('button')
     .map(b => b.getAttribute('aria-label') ?? '');
 const startReview = () => fireEvent.click(screen.getByTestId('lane-start-Decide'));
-
-beforeEach(() => {
-  window.localStorage.clear();
-  // The list starts collapsed (D-195) and is remembered per device: these tests look at rows, so the lane is open.
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
+const position = () => screen.getByTestId('decide-review-position');
+/** The Invoice Review link for `invoiceId` (lower-case guid), with the line only when given. */
+const invoiceLink = (invoiceId: string, lineId?: string) =>
+  `${CONSOLE_BASE}/main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId%3D${invoiceId}${lineId ? `%26lineId%3D${lineId}` : ''}`;
 
 // ---- the 70-item lane: 3 matters, 2 billing items ------------------------------------------------------------------------------
 
@@ -189,35 +187,48 @@ describe('the lane renders the Console lane', () => {
     }
   );
 
-  it('groups rows by matter, in the order read, with the reason and the age on each row', async () => {
+  it('shows cards only: no Show / Hide items toggle, no list region, no row, and nothing in browser storage (ISS-013)', async () => {
+    const setItem = jest.spyOn(Storage.prototype, 'setItem');
+    const getItem = jest.spyOn(Storage.prototype, 'getItem');
     renderLane(pagingHost(seventyItems()).callTool);
     await ready();
 
-    const cards = within(lane()).getAllByTestId('matter-card');
-    expect(cards.map(c => c.getAttribute('aria-label'))).toEqual([
-      `${MATTERS.a.name}, 30 items`,
-      `${MATTERS.b.name}, 25 items`,
-      `${MATTERS.c.name}, 15 items`,
-    ]);
-    expect(within(cards[0]).getByTestId('matter-card-detail')).toHaveTextContent(MATTERS.a.number);
+    expect(within(lane()).getByRole('group', { name: 'Decide filters' })).toBeInTheDocument();
+    expect(screen.getByTestId('lane-start-Decide')).toBeEnabled();
+    expect(screen.queryByTestId('lane-toggle-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lane-region-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lane-showing-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('matter-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('issue-line')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('billing-finding')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /show items|hide items/i })).not.toBeInTheDocument();
 
-    const first = within(cards[0]).getAllByTestId('issue-line')[0];
-    expect(first).toHaveTextContent('Subject 1');
-    expect(first).toHaveTextContent('Rule 1'); // the reason (the rule's short name)
-    expect(within(first).getByTestId('issue-timing')).toHaveTextContent('3d');
+    // A card only filters: still no list, still no toggle.
+    fireEvent.click(card('Chase a reply'));
+    expect(screen.queryByTestId('lane-region-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lane-toggle-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('issue-line')).not.toBeInTheDocument();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(getItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+    getItem.mockRestore();
   });
 
-  it('clicking a card filters the rows to it and clicking it again returns to All', async () => {
+  it('clicking a card filters what Start review walks and clicking it again returns to All; the count describes the whole lane', async () => {
     renderLane(pagingHost(seventyItems()).callTool);
     await ready();
 
     fireEvent.click(card('Chase a reply'));
-    expect(lines()).toHaveLength(14);
-    expect(screen.getByTestId('lane-showing-Decide')).toHaveTextContent('Showing 14 of 70');
+    expect(card('Chase a reply')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('lane-count-Decide')).toHaveTextContent('70'); // the count describes the whole lane
+    startReview();
+    expect(position()).toHaveTextContent('1 of 14');
 
     fireEvent.click(card('Chase a reply'));
-    expect(lines()).toHaveLength(68); // 70 minus the 2 billing rows, which are not standard lines
+    expect(card('Chase a reply')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('decide-review-bar')).not.toBeInTheDocument(); // the walked list was the old view's
+    startReview();
+    expect(position()).toHaveTextContent('1 of 68'); // 70 minus the 2 billing items, which the wizard does not walk
   });
 
   it('reads every page before it is shown, so the counts are the lane’s, not the first page’s', async () => {
@@ -241,39 +252,37 @@ describe('the lane renders the Console lane', () => {
   });
 });
 
-describe('a non-billing row opens the wizard (task 032 consumes the event)', () => {
+describe('Start review raises the wizard event (task 032 consumes it)', () => {
   it('raises onOpenWizard with the signal id, its core, and the non-billing visible list in order', async () => {
     const rows = seventyItems();
-    const { onOpenWizard } = renderLane(pagingHost(rows).callTool);
+    const { onOpenWizard, openLink } = renderLane(pagingHost(rows).callTool);
     await ready();
 
-    fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === rows[40].signalId)!);
+    startReview();
 
     expect(onOpenWizard).toHaveBeenCalledTimes(1);
     const event = onOpenWizard.mock.calls[0][0];
-    expect(event.signalId).toBe(rows[40].signalId);
+    expect(event.signalId).toBe(rows[0].signalId);
     // The paged read carries no record type, so the event names none (and not the shared parser's placeholder).
-    expect(event.core).toEqual({ recordId: B });
+    expect(event.core).toEqual({ recordId: A });
     expect(event.core).not.toHaveProperty('recordType');
     const nonBilling = rows.filter(r => !r.invoiceReview).map(r => r.signalId);
     expect(event.visibleList).toEqual(nonBilling);
     expect(event.total).toBe(68);
-    expect(event.position).toBe(nonBilling.indexOf(rows[40].signalId) + 1);
+    expect(event.position).toBe(1);
+    expect(openLink).not.toHaveBeenCalled(); // the view has non-billing items: the wizard walk, not the invoice walk
   });
 
-  it('opens within the filter: the wizard browses only what the card shows', async () => {
+  it('walks within the filter: the wizard browses only what the card selects', async () => {
     const rows = seventyItems();
     const { onOpenWizard } = renderLane(pagingHost(rows).callTool);
     await ready();
     fireEvent.click(card('Other'));
-    fireEvent.click(lines()[0]);
-    expect(onOpenWizard.mock.calls[0][0].visibleList).toEqual(rows.slice(50, 55).map(r => r.signalId));
-  });
-
-  it('rows are native buttons, so Enter and Space operate them (NFR-07)', async () => {
-    renderLane(pagingHost(seventyItems()).callTool);
-    await ready();
-    expect(lines().every(l => l.tagName === 'BUTTON')).toBe(true);
+    startReview();
+    const event = onOpenWizard.mock.calls[0][0];
+    expect(event.signalId).toBe(rows[50].signalId);
+    expect(event.core).toEqual({ recordId: B });
+    expect(event.visibleList).toEqual(rows.slice(50, 55).map(r => r.signalId));
   });
 });
 
@@ -349,17 +358,6 @@ describe('Start review walks the whole lane across pages', () => {
     expect(screen.queryByTestId('decide-review-bar')).not.toBeInTheDocument();
   });
 
-  it('opening another row during a review moves the label to that row', async () => {
-    const rows = seventyItems();
-    const { onOpenWizard } = renderLane(pagingHost(rows).callTool);
-    await ready();
-    startReview();
-    fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === rows[40].signalId)!);
-    // rows[40] is the 39th decidable item (two billing rows come before it)
-    expect(screen.getByTestId('decide-review-position')).toHaveTextContent('39 of 68');
-    expect(onOpenWizard.mock.calls.at(-1)?.[0]).toMatchObject({ signalId: rows[40].signalId, position: 39, total: 68 });
-  });
-
   it('starts on the first decidable item when the lane begins with a billing item', async () => {
     const rows = [
       row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
@@ -373,118 +371,170 @@ describe('Start review walks the whole lane across pages', () => {
   });
 });
 
-describe('billing Work Items link out only (EB-D-194, D-208)', () => {
+describe('billing Work Items are walked as invoices, never in the wizard (EB-D-194, D-208, ISS-013)', () => {
+  const I2 = guid('b', 2);
+  const I3 = guid('b', 3);
+  /** One non-billing item, then billing items on three invoices: two findings on INVOICE (one with a line) and one each on I2 and I3. */
   const billingLane = () => [
-    row(1, {
+    row(1, { core: A, workType: 'chaseReply' }),
+    row(2, {
       core: A,
       workType: 'approveOrRebudget',
       invoiceReview: { invoiceId: INVOICE.toUpperCase(), lineId: `{${LINE.toUpperCase()}}` },
     }),
-    row(2, { core: A, workType: 'chaseReply' }),
-    row(3, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
+    row(3, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: I2 } }),
+    row(4, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
+    row(5, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: I3 } }),
   ];
 
-  it("reads 'Finding' and has no decide action: it is not a standard line, and clicking it opens no wizard", async () => {
+  it('shows no billing row at all: no Finding, no link, no list, however the lane is filtered', async () => {
+    renderLane(pagingHost(billingLane()).callTool);
+    await ready();
+    expect(screen.queryByTestId('billing-finding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('billing-finding-link')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open in Invoice Review/ })).not.toBeInTheDocument();
+    fireEvent.click(card('Invoice decisions'));
+    expect(screen.queryByTestId('billing-finding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('issue-line')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lane-region-Decide')).not.toBeInTheDocument();
+  });
+
+  it('a view with a non-billing item keeps the wizard walk: billing items are skipped and opened nowhere', async () => {
     const rows = billingLane();
     const { onOpenWizard, openLink } = renderLane(pagingHost(rows).callTool);
     await ready();
-
-    const findings = within(lane()).getAllByTestId('billing-finding');
-    expect(findings.map(f => f.getAttribute('data-signal-id'))).toEqual([rows[0].signalId, rows[2].signalId]);
-    for (const finding of findings) {
-      expect(within(finding).getByTestId('billing-finding-label')).toHaveTextContent('Finding');
-      expect(within(finding).queryByRole('button')).not.toBeInTheDocument(); // no decide action
-      fireEvent.click(finding);
-    }
-    expect(lineIds()).toEqual([rows[1].signalId]); // only the non-billing row is a line
-    expect(onOpenWizard).not.toHaveBeenCalled();
+    startReview();
+    expect(onOpenWizard).toHaveBeenCalledTimes(1);
+    expect(onOpenWizard.mock.calls[0][0]).toMatchObject({ signalId: rows[0].signalId, total: 1 });
+    expect(onOpenWizard.mock.calls[0][0].visibleList).toEqual([rows[0].signalId]);
+    expect(position()).toHaveTextContent('1 of 1');
     expect(openLink).not.toHaveBeenCalled();
   });
 
-  it('links to sprk_invoicereviewpage with lower-case guids, lineId only when present, encoded once, opened by the host', async () => {
-    const rows = billingLane();
-    const { onOpenWizard, openLink } = renderLane(pagingHost(rows).callTool);
-    await ready();
-
-    const [withLine, invoiceOnly] = within(lane()).getAllByTestId('billing-finding-link');
-    expect(withLine.tagName).toBe('A'); // keyboard-operable: a real link
-    expect(withLine.getAttribute('href')).toBe(
-      `${CONSOLE_BASE}/main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId%3D${INVOICE}%26lineId%3D${LINE}`
-    );
-    expect(invoiceOnly.getAttribute('href')).toBe(
-      `${CONSOLE_BASE}/main.aspx?pagetype=webresource&webresourceName=sprk_invoicereviewpage&data=invoiceId%3D${INVOICE}`
-    );
-    expect(invoiceOnly.getAttribute('href')).not.toContain('lineId');
-
-    // The widget never navigates itself: the click is cancelled and the host is asked to open the page.
-    const notCancelled = fireEvent.click(withLine);
-    expect(notCancelled).toBe(false);
-    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
-    expect(openLink).toHaveBeenCalledWith(withLine.getAttribute('href'));
-    expect(onOpenWizard).not.toHaveBeenCalled();
-  });
-
-  it('is skipped by Start review and left out of the wizard browse set', async () => {
-    const rows = billingLane();
-    const { onOpenWizard } = renderLane(pagingHost(rows).callTool);
-    await ready();
-    startReview();
-    expect(onOpenWizard.mock.calls[0][0]).toMatchObject({ signalId: rows[1].signalId, total: 1 });
-    expect(onOpenWizard.mock.calls[0][0].visibleList).toEqual([rows[1].signalId]);
-  });
-
-  it('under the Invoice decisions card there is nothing to review here, and no wizard opens', async () => {
-    const { onOpenWizard } = renderLane(pagingHost(billingLane()).callTool);
+  it('under the Invoice decisions card Start review opens the first invoice through the host, with lower-case guids, the line only when present, encoded once', async () => {
+    const { onOpenWizard, openLink } = renderLane(pagingHost(billingLane()).callTool);
     await ready();
     fireEvent.click(card('Invoice decisions'));
-    expect(within(lane()).getAllByTestId('billing-finding')).toHaveLength(2);
     startReview();
-    expect(screen.getByTestId('decide-lane-notice')).toHaveTextContent(
-      'Invoice decisions are decided in Invoice Review'
-    );
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    // The first finding is on INVOICE, with its line: the page opens on that line.
+    expect(openLink).toHaveBeenCalledWith(invoiceLink(INVOICE, LINE));
+    expect(openLink.mock.calls[0][0]).toContain('data=invoiceId%3D');
+    expect(openLink.mock.calls[0][0]).not.toContain('%7B'); // no braces
+    expect(position()).toHaveTextContent('1 of 3'); // three invoices, not four findings
+    expect(screen.getByTestId('decide-review-previous')).toBeDisabled();
     expect(onOpenWizard).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('decide-lane-notice')).not.toBeInTheDocument();
+  });
+
+  it('Next and Previous open the next and previous INVOICE; two findings on one invoice are one step', async () => {
+    const { onOpenWizard, openLink } = renderLane(pagingHost(billingLane()).callTool);
+    await ready();
+    fireEvent.click(card('Invoice decisions'));
+    startReview();
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByTestId('decide-review-next'));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(openLink).toHaveBeenLastCalledWith(invoiceLink(I2)); // the finding of INVOICE's second row is not a stop of its own
+    expect(position()).toHaveTextContent('2 of 3');
+    expect(screen.getByTestId('decide-review-previous')).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('decide-review-next'));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(3));
+    expect(openLink).toHaveBeenLastCalledWith(invoiceLink(I3));
+    expect(position()).toHaveTextContent('3 of 3');
+    expect(screen.getByTestId('decide-review-next')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('decide-review-previous'));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(4));
+    expect(openLink).toHaveBeenLastCalledWith(invoiceLink(I2));
+    expect(position()).toHaveTextContent('2 of 3');
+
+    expect(onOpenWizard).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('decide-lane-notice')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('decide-review-stop'));
     expect(screen.queryByTestId('decide-review-bar')).not.toBeInTheDocument();
   });
 
-  it('negative: a billing row whose invoice id is empty after cleaning has no link and no decide action', async () => {
-    const rows = [row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: '{}' } })];
+  it('a lane of billing items only walks the invoices from All, too', async () => {
+    const rows = billingLane().slice(1);
     const { onOpenWizard, openLink } = renderLane(pagingHost(rows).callTool);
     await ready();
-
-    const finding = within(lane()).getByTestId('billing-finding');
-    expect(within(finding).getByTestId('billing-finding-label')).toHaveTextContent('Finding');
-    expect(within(finding).queryByRole('link')).not.toBeInTheDocument();
-    expect(within(finding).getByTestId('billing-finding-no-link')).toBeInTheDocument();
-    expect(within(finding).queryByRole('button')).not.toBeInTheDocument();
-    fireEvent.click(finding);
+    startReview();
+    await waitFor(() => expect(openLink).toHaveBeenCalledWith(invoiceLink(INVOICE, LINE)));
+    expect(position()).toHaveTextContent('1 of 3');
     expect(onOpenWizard).not.toHaveBeenCalled();
-    expect(openLink).not.toHaveBeenCalled();
   });
 
-  it('negative: with no usable console base a billing row has no link (the widget does not guess a host)', async () => {
+  it('the invoice walk needs no free wizard slot: it opens even while a decision is open, and says nothing about one', async () => {
+    const { onOpenWizard, openLink } = renderLane(pagingHost(billingLane()).callTool, { canOpenWizard: () => false });
+    await ready();
+    fireEvent.click(card('Invoice decisions'));
+    startReview();
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('decide-review-next'));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('decide-lane-notice')).not.toBeInTheDocument();
+    expect(onOpenWizard).not.toHaveBeenCalled();
+  });
+
+  it('negative: with no usable console base the invoice has no link: a notice, no openLink, no wizard', async () => {
     for (const consoleBaseUrl of [null, undefined, 'http://org.crm.dynamics.com', 'not a url']) {
-      const { unmount } = render(<div />);
-      unmount();
       const view = renderLane(pagingHost(billingLane()).callTool, { consoleBaseUrl });
       await ready();
-      expect(within(lane()).queryAllByTestId('billing-finding-link')).toHaveLength(0);
-      expect(within(lane()).getAllByTestId('billing-finding-no-link')).toHaveLength(2);
+      fireEvent.click(card('Invoice decisions'));
+      startReview();
+      expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent('Invoice Review link unavailable');
       expect(view.openLink).not.toHaveBeenCalled();
+      expect(view.onOpenWizard).not.toHaveBeenCalled();
       document.body.innerHTML = '';
     }
   });
 
-  it('says Invoice Review could not be opened when the host refuses or throws', async () => {
+  it('negative: an invoice whose id is empty after cleaning is not a stop; with nothing else to walk the lane says so', async () => {
+    const rows = [row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: '{}' } })];
+    const { onOpenWizard, openLink } = renderLane(pagingHost(rows).callTool);
+    await ready();
+    startReview();
+    expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent(
+      'Invoice decisions are decided in Invoice Review'
+    );
+    expect(screen.queryByTestId('decide-review-bar')).not.toBeInTheDocument();
+    expect(openLink).not.toHaveBeenCalled();
+    expect(onOpenWizard).not.toHaveBeenCalled();
+  });
+
+  it('an invoice whose id is unusable is not a stop; the walk goes on to the next invoice', async () => {
+    const rows = [
+      row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
+      row(2, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: '{}' } }),
+      row(3, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: guid('b', 3) } }),
+    ];
+    const { openLink } = renderLane(pagingHost(rows).callTool);
+    await ready();
+    startReview();
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    expect(position()).toHaveTextContent('1 of 2');
+    fireEvent.click(screen.getByTestId('decide-review-next'));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(openLink).toHaveBeenLastCalledWith(invoiceLink(guid('b', 3)));
+  });
+
+  it('says Invoice Review could not be opened when the host refuses or throws, and the walk stays where it is', async () => {
     const { openLink } = renderLane(pagingHost(billingLane()).callTool);
     await ready();
-    const [link] = within(lane()).getAllByTestId('billing-finding-link');
+    fireEvent.click(card('Invoice decisions'));
 
     openLink.mockResolvedValueOnce(false);
-    fireEvent.click(link);
+    startReview();
     expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent('Invoice Review could not be opened');
+    expect(position()).toHaveTextContent('1 of 3');
 
     openLink.mockRejectedValueOnce(new Error('blocked'));
-    fireEvent.click(link);
+    fireEvent.click(screen.getByTestId('decide-review-next'));
     await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
     expect(await screen.findByTestId('decide-lane-notice')).toHaveTextContent('Invoice Review could not be opened');
   });
@@ -558,7 +608,7 @@ describe('the review bar and the failure notice are in reach (review finding F1)
   const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
   const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & FOLLOWING) !== 0;
 
-  it('puts the review bar directly under the lane header: before the cards and every row, in DOM and tab order', async () => {
+  it('puts the review bar directly under the lane header: before the cards, in DOM and tab order', async () => {
     renderLane(pagingHost(seventyItems()).callTool);
     await ready();
     startReview();
@@ -566,15 +616,14 @@ describe('the review bar and the failure notice are in reach (review finding F1)
     const bar = screen.getByTestId('decide-review-bar');
     expect(lane()).toContainElement(bar);
     expect(follows(screen.getByTestId('lane-start-Decide'), bar)).toBe(true); // after the header
-    expect(follows(bar, within(lane()).getByRole('group', { name: 'Decide filters' }))).toBe(true);
-    expect(follows(bar, screen.getByTestId('lane-region-Decide'))).toBe(true);
-    expect(follows(bar, lines()[0])).toBe(true);
+    const cards = within(lane()).getByRole('group', { name: 'Decide filters' });
+    expect(follows(bar, cards)).toBe(true);
 
-    // Tab order is DOM order here (no tabindex): the bar's controls come before the first row's button.
-    const tabbables = Array.from(lane().querySelectorAll<HTMLElement>('button, a[href]'));
-    const firstRow = tabbables.indexOf(lines()[0]);
+    // Tab order is DOM order here (no tabindex): the bar's controls come before the first card.
+    const firstCard = within(cards).getAllByRole('button')[0];
     for (const id of ['decide-review-previous', 'decide-review-next', 'decide-review-stop']) {
-      expect(tabbables.indexOf(screen.getByTestId(id))).toBeLessThan(firstRow);
+      expect(follows(screen.getByTestId(id), firstCard)).toBe(true);
+      expect(screen.getByTestId(id).hasAttribute('tabindex')).toBe(false);
     }
   });
 
@@ -594,15 +643,16 @@ describe('the review bar and the failure notice are in reach (review finding F1)
     }
   });
 
-  it('shows a failure notice as an alert directly under the header, before the cards and the rows', async () => {
+  it('shows a failure notice as an alert directly under the header, before the cards', async () => {
     const rows = [
       row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
       row(2, { core: A, workType: 'chaseReply' }),
     ];
     const { openLink } = renderLane(pagingHost(rows).callTool);
     await ready();
+    fireEvent.click(card('Invoice decisions'));
     openLink.mockResolvedValueOnce(false);
-    fireEvent.click(within(lane()).getByTestId('billing-finding-link'));
+    startReview();
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Invoice Review could not be opened');
@@ -610,22 +660,22 @@ describe('the review bar and the failure notice are in reach (review finding F1)
     expect(lane()).toContainElement(alert);
     expect(follows(screen.getByTestId('lane-start-Decide'), alert)).toBe(true);
     expect(follows(alert, within(lane()).getByRole('group', { name: 'Decide filters' }))).toBe(true);
-    expect(follows(alert, screen.getByTestId('lane-region-Decide'))).toBe(true);
   });
 
-  it('announces the "nothing to review here" notice as an alert too', async () => {
+  it('announces the "link unavailable" notice as an alert too', async () => {
     renderLane(
-      pagingHost([row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } })]).callTool
+      pagingHost([row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } })]).callTool,
+      { consoleBaseUrl: null }
     );
     await ready();
     fireEvent.click(card('Invoice decisions'));
     startReview();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invoice decisions are decided in Invoice Review');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invoice Review link unavailable');
   });
 });
 
 describe('the wizard event carries the core record id only (review finding F4)', () => {
-  it('a row and every review step name { recordId } with no recordType; a Not filed row names null', async () => {
+  it('every review step names { recordId } with no recordType; a Not filed item names null', async () => {
     const rows = [
       row(1, { core: A, workType: 'chaseReply' }),
       row(2, { core: B, workType: 'chaseReply' }),
@@ -637,91 +687,18 @@ describe('the wizard event carries the core record id only (review finding F4)',
     startReview();
     fireEvent.click(screen.getByTestId('decide-review-next'));
     fireEvent.click(screen.getByTestId('decide-review-next'));
-    fireEvent.click(lines().find(l => l.getAttribute('data-signal-id') === rows[1].signalId)!);
 
-    expect(onOpenWizard.mock.calls.map(([e]) => e.core)).toEqual([
-      { recordId: A },
-      { recordId: B },
-      null,
-      { recordId: B },
-    ]);
+    expect(onOpenWizard.mock.calls.map(([e]) => e.core)).toEqual([{ recordId: A }, { recordId: B }, null]);
     for (const [event] of onOpenWizard.mock.calls) {
       expect(event.core === null || !('recordType' in event.core)).toBe(true);
     }
   });
 });
 
-describe('a billing row leads with the finding and names its link after the row (review finding F1, D-227)', () => {
-  it('shows the rule short name first, the subject second, and names the link after both', async () => {
-    const rows = [
-      row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }),
-      row(2, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: guid('b', 2) } }),
-    ];
-    renderLane(pagingHost(rows).callTool);
-    await ready();
-
-    const [first, second] = within(lane()).getAllByTestId('billing-finding');
-    expect(within(first).getByTestId('billing-finding-text')).toHaveTextContent('Rule 1');
-    expect(within(first).getByTestId('billing-finding-subject')).toHaveTextContent('Subject 1');
-    expect(within(second).getByTestId('billing-finding-text')).toHaveTextContent('Rule 2');
-    expect(within(second).getByTestId('billing-finding-subject')).toHaveTextContent('Subject 2');
-    // The finding comes before the subject in reading order.
-    const text = within(first).getByTestId('billing-finding-text');
-    const subject = within(first).getByTestId('billing-finding-subject');
-    expect(text.compareDocumentPosition(subject) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const firstLink = within(first).getByRole('link', { name: 'Open in Invoice Review: Rule 1, Subject 1' });
-    const secondLink = within(second).getByRole('link', { name: 'Open in Invoice Review: Rule 2, Subject 2' });
-    expect(firstLink).not.toBe(secondLink);
-  });
-
-  it('puts the subject under the finding in one column, apart from the badge, timing and link (review finding F4)', async () => {
-    renderLane(
-      pagingHost([row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } })]).callTool
-    );
-    await ready();
-
-    const finding = within(lane()).getByTestId('billing-finding');
-    const lines = within(finding).getByTestId('billing-finding-lines');
-    const text = within(finding).getByTestId('billing-finding-text');
-    const subject = within(finding).getByTestId('billing-finding-subject');
-    // The two lines are siblings in one container, and nothing else is in it.
-    expect(text.parentElement).toBe(lines);
-    expect(subject.parentElement).toBe(lines);
-    expect(lines.children).toHaveLength(2);
-    expect(lines.parentElement).toBe(finding);
-    // That container is a column, so the subject sits under the finding, not beside it.
-    expect(window.getComputedStyle(lines).flexDirection).toBe('column');
-    // The badge, timing and link stay on the row, outside the column.
-    expect(lines).not.toContainElement(within(finding).getByTestId('billing-finding-label'));
-    expect(lines).not.toContainElement(within(finding).getByTestId('billing-finding-link'));
-  });
-
-  it('names two findings on one invoice apart by their finding (review finding K3b)', async () => {
-    const rows = [
-      row(1, { core: A, workType: 'approveOrRebudget', subjectName: 'INV-1', invoiceReview: { invoiceId: INVOICE } }),
-      row(2, { core: A, workType: 'approveOrRebudget', subjectName: 'INV-1', invoiceReview: { invoiceId: INVOICE } }),
-    ];
-    renderLane(pagingHost(rows).callTool);
-    await ready();
-    expect(within(lane()).getByRole('link', { name: 'Open in Invoice Review: Rule 1, INV-1' })).toBeInTheDocument();
-    expect(within(lane()).getByRole('link', { name: 'Open in Invoice Review: Rule 2, INV-1' })).toBeInTheDocument();
-  });
-
-  it('with no rule short name the subject is the finding, shown once', async () => {
-    const noRule = { ...row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } }) };
-    delete noRule.ruleShortName;
-    renderLane(pagingHost([noRule]).callTool);
-    await ready();
-    expect(within(lane()).getByTestId('billing-finding-text')).toHaveTextContent('Subject 1');
-    expect(within(lane()).queryByTestId('billing-finding-subject')).not.toBeInTheDocument();
-    expect(within(lane()).getByRole('link', { name: 'Open in Invoice Review: Subject 1' })).toBeInTheDocument();
-  });
-});
-
 describe('a new service starts a new lane (review finding K4)', () => {
-  const treeFor = (service: ReturnType<typeof createWorklistService>) => (
+  const treeFor = (service: ReturnType<typeof createWorklistService>, consoleBaseUrl: string | null = CONSOLE_BASE) => (
     <FluentProvider theme={webLightTheme}>
-      <DecideLane service={service} consoleBaseUrl={CONSOLE_BASE} openLink={async () => true} today={TODAY} />
+      <DecideLane service={service} consoleBaseUrl={consoleBaseUrl} openLink={async () => true} today={TODAY} />
     </FluentProvider>
   );
   const serviceOver = (rows: SlimRow[]) =>
@@ -738,12 +715,15 @@ describe('a new service starts a new lane (review finding K4)', () => {
     rerender(treeFor(serviceOver(second)));
     await ready();
     expect(screen.queryByTestId('decide-review-bar')).not.toBeInTheDocument();
-    expect(lineIds()).toEqual([second[0].signalId]);
+    expect(screen.getByTestId('lane-count-Decide')).toHaveTextContent('1');
+    startReview();
+    expect(position()).toHaveTextContent('1 of 1');
   });
 
   it('drops a notice from the old lane', async () => {
     const billingOnly = [row(1, { core: A, workType: 'approveOrRebudget', invoiceReview: { invoiceId: INVOICE } })];
-    const { rerender } = render(treeFor(serviceOver(billingOnly)));
+    // No console base: the invoice has no link, which is a notice.
+    const { rerender } = render(treeFor(serviceOver(billingOnly), null));
     await ready();
     fireEvent.click(card('Invoice decisions'));
     startReview();

@@ -4,7 +4,7 @@
     <title>FR-12: Request status on every stage transition + one opt-in status email per transition from the shared mailbox (app-only, threaded, idempotent)</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:013,010,006</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; adds a new BFF service (.cs) on the job path that sends email; at-least-once idempotency (NFR-01).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -121,7 +121,7 @@
     <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-12; Assumptions; project CLAUDE.md §2 "Approval and return". The Return email with attachments is task 043, not this one. Live sends need the shared-mailbox RBAC (plan §5, R8).</notes>
+  <notes>Spec FR-12; Assumptions; project CLAUDE.md §2 "Approval and return". The Return email with attachments is task 043, not this one. Live sends need the shared-mailbox RBAC (plan §5, R8). COMPLETED 2026-12-01 (merged into the project branch as 0f5fe458a7; built a381bc394c, fixes 900fb3f7cf): IntakeRunStore is the one stage-write owner and notifies from one helper (WriteRequestStageAsync, CompleteTriageAsync, RecordRejectionAsync); marker intake-status:{runId}:{stage}:{cycleKey} via an atomic lease; requester = sprk_requestedby contact; threaded only under a usable Internet-Message-Id from the shared mailbox; failures kept as run-state entries shown in the admin run detail; channel default in IntakeChannels; kill switch IntakePipeline:StatusEmails:Enabled default off. Opus adversarial review: 3 F1 + F4 + F2 fixed; sonnet fix-diff re-check clean. Known limits and deviations: notes/020-status-emails.md. Open owner question: Copilot-door default (OFF). Publish size measured at PR time. rework: fix-round-1 task 020</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

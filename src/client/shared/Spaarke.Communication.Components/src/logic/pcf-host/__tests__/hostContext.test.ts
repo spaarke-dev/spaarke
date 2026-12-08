@@ -33,4 +33,25 @@ describe('createHostContext', () => {
     expect(throwing.getHostRecordId()).toBeUndefined();
     expect(throwing.getHostEntityName()).toBeUndefined();
   });
+
+  it('returns a host form column value through readAttributeValue (#2866)', () => {
+    const values: Record<string, unknown> = { sprk_privacystate: 100000001 };
+    const ctx = createHostContext({ ...readers(undefined), readAttributeValue: name => values[name] });
+    expect(ctx.getHostAttributeValue('sprk_privacystate')).toBe(100000001);
+    expect(ctx.getHostAttributeValue('sprk_missing')).toBeUndefined();
+  });
+
+  it('returns undefined for a column when no reader is given, the value is null, or the probe throws', () => {
+    expect(createHostContext(readers(undefined)).getHostAttributeValue('sprk_privacystate')).toBeUndefined();
+    expect(
+      createHostContext({ ...readers(undefined), readAttributeValue: () => null }).getHostAttributeValue('x')
+    ).toBeUndefined();
+    const throwing = createHostContext({
+      ...readers(undefined),
+      readAttributeValue: () => {
+        throw new Error('x');
+      },
+    });
+    expect(throwing.getHostAttributeValue('sprk_privacystate')).toBeUndefined();
+  });
 });

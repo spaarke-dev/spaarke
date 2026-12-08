@@ -1207,7 +1207,11 @@ public sealed class IncomingCommunicationProcessor
         return fileAttachments;
     }
 
-    private async Task ProcessIncomingAttachmentsAsync(
+    /// <summary>
+    /// Uploads the message's file attachments and creates their <c>sprk_document</c> and <c>sprk_communicationattachment</c>
+    /// rows. Internal (not private) so the test assembly runs the real loop (InternalsVisibleTo), as task 145's same-name test does.
+    /// </summary>
+    internal async Task ProcessIncomingAttachmentsAsync(
         IList<Attachment> graphAttachments, string mailboxEmail, string graphMessageId,
         Guid communicationId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1290,6 +1294,18 @@ public sealed class IncomingCommunicationProcessor
             return;
         }
 
+        // Task 145 (D2): the names already taken under this communication's id, so two attachments of one email that share a name
+        // are stored apart (SpeUploadPath.UniqueFileName, the outbound archive's rule). Graph returns a message's attachments in the
+        // same order every time, so a retry of this message writes the same names again.
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Task 146: how many of the email's attachments carry each own name (case-insensitive, as the stored names are kept
+        // apart), so a repeated name's document carries its stored file's " (n)" and a name that occurs once keeps its own.
+        var ownNameCounts = fileAttachments
+            .Where(a => !string.IsNullOrEmpty(a.Name))
+            .GroupBy(a => a.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
         foreach (var attachment in fileAttachments)
         {
             var fileName = attachment.Name ?? $"attachment_{processedCount + 1}";
@@ -1320,7 +1336,15 @@ public sealed class IncomingCommunicationProcessor
                 // '/' in an attachment name would make Graph create that folder inside the container, so an
                 // inbound email could mint folders in a customer's SPE container by naming an attachment
                 // "a/b.pdf". Folding the id in front does not protect it.
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(fileName)}";
+                // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
+                // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
+                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
+                // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
+                // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
+                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+                var documentName = SpeUploadPath.AttachmentDocumentName(
+                    fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
                 using var stream = new MemoryStream(attachment.ContentBytes!);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ct);
 
@@ -1330,7 +1354,7 @@ public sealed class IncomingCommunicationProcessor
                 {
                     var attachmentDoc = new DataverseEntity("sprk_document")
                     {
-                        ["sprk_documentname"] = TruncateTo(fileName, 200),
+                        ["sprk_documentname"] = TruncateTo(documentName, 200),
                         ["sprk_filename"] = fileName, // AI analyzer reads this for file type detection
                         ["sprk_documenttype"] = new OptionSetValue(100000006), // Email
                         ["sprk_sourcetype"] = new OptionSetValue(659490004), // Email Attachment

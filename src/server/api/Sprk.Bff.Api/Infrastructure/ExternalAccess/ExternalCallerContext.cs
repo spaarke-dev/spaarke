@@ -504,6 +504,36 @@ public sealed class WorkforcePrincipal
     /// </remarks>
     public bool ContactUnreadable { get; init; }
 
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): on a <see cref="WorkforcePrincipalKind.SystemUser"/> principal
+    /// reached through the ADR-028 A9 stored home link, the WorkforceHome contact bound to that same home (tid, oid) — matched
+    /// by its field-secured binding (<see cref="ContactBindingDecision.DecideHomeContact"/>), never a key mirror and never an
+    /// email. Its record grants join this systemuser's composed rights (ADR-028 A5's "∪ contact grants" term), each vetoed as
+    /// that contact's own. Null on every other principal, when no such contact exists, and when it could not be read (fail
+    /// closed: an unreadable link adds nothing). Never the principal's anchor: <see cref="ContactId"/> stays the derived contact.
+    /// </summary>
+    public Guid? LinkedHomeContactId { get; init; }
+
+    /// <summary>
+    /// #3154 review round 2: the linked WorkforceHome contact lookup did NOT end in a clean read — it failed, a column was
+    /// missing, the match was ambiguous, or it threw — so whether a contact shares this user's home sign-in is unknown, not
+    /// "no link". <see cref="LinkedHomeContactId"/> is null then (its grants add nothing), and because a No Access entry
+    /// naming that unknown contact would wall this user off a secure record, the composition removes every secure candidate,
+    /// and every candidate filed under a secure parent, whole (as <see cref="ContactUnreadable"/> fails closed). A clean read
+    /// that finds no contact, or a removed or inactive one, leaves this false. A removal whose marker is not proven
+    /// (<see cref="BindingDecision.RemovedMarkerUnproven"/>) is unknown too (#3154 round 3), so it sets this.
+    /// </summary>
+    public bool LinkedHomeContactUnreadable { get; init; }
+
+    /// <summary>
+    /// #3154 round 3 (decision: a removed or inactive linked contact's walls still bind): the WorkforceHome contact on the
+    /// stored link that is INACTIVE, or removed with a proven marker. It adds NO grants (<see cref="LinkedHomeContactId"/> is
+    /// null then), but it stays a VETO subject exactly as an active linked contact is: a No Access entry naming it, or one of
+    /// its organizations, removes a Secure record whole and cuts the contact terms elsewhere. A wall names a person, so
+    /// dropping it because the row was deactivated would fail open. Null on every other principal.
+    /// </summary>
+    public Guid? LinkedHomeVetoOnlyContactId { get; init; }
+
     /// <summary>The workforce AAD object id (<c>oid</c> claim) the caller was resolved by.</summary>
     public required string Oid { get; init; }
 
@@ -565,16 +595,24 @@ public sealed class WorkforcePrincipalResolution
     /// <summary>Constructs a systemuser outcome (systemuserId + derived contactId + token email).
     /// <paramref name="email"/> is display/audit only (see <see cref="WorkforcePrincipal.Email"/>).
     /// <paramref name="contactUnreadable"/>: the derived contact could not be read (task 132 — see
-    /// <see cref="WorkforcePrincipal.ContactUnreadable"/>); ignored when a contact was derived.</summary>
+    /// <see cref="WorkforcePrincipal.ContactUnreadable"/>); ignored when a contact was derived.
+    /// <paramref name="linkedHomeContactId"/>: #3154, the A9-linked WorkforceHome contact (see
+    /// <see cref="WorkforcePrincipal.LinkedHomeContactId"/>); <see cref="Guid.Empty"/> is read as none.
+    /// <paramref name="linkedHomeVetoOnlyContactId"/>: #3154 round 3, an inactive or removed linked contact that adds no
+    /// grants but stays a veto subject (<see cref="WorkforcePrincipal.LinkedHomeVetoOnlyContactId"/>).</summary>
     public static WorkforcePrincipalResolution ForSystemUser(
         Guid systemUserId, Guid? derivedContactId, string oid, string tenantId, string? email = null,
-        bool contactUnreadable = false)
+        bool contactUnreadable = false, Guid? linkedHomeContactId = null, bool linkedHomeContactUnreadable = false,
+        Guid? linkedHomeVetoOnlyContactId = null)
         => Resolved(new WorkforcePrincipal
         {
             Kind = WorkforcePrincipalKind.SystemUser,
             SystemUserId = systemUserId,
             ContactId = derivedContactId,
             ContactUnreadable = derivedContactId is null && contactUnreadable,
+            LinkedHomeContactId = linkedHomeContactId is { } linked && linked != Guid.Empty ? linked : null,
+            LinkedHomeContactUnreadable = linkedHomeContactUnreadable,
+            LinkedHomeVetoOnlyContactId = linkedHomeVetoOnlyContactId is { } vetoOnly && vetoOnly != Guid.Empty ? vetoOnly : null,
             Oid = oid,
             TenantId = tenantId,
             Email = email ?? string.Empty

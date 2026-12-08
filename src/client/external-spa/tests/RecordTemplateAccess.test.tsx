@@ -90,10 +90,13 @@ const RECORDS = {
 type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
-type ListAnswer =
-  | { value: Array<Record<string, unknown>>; canCreate?: boolean; creatableEventTypes?: unknown }
-  | { throws: ApiError }
-  | 'pending';
+type ListRows = {
+  value: Array<Record<string, unknown>>;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  creatableEventTypes?: unknown;
+};
+type ListAnswer = ListRows | { throws: ApiError } | 'pending';
 
 interface Net {
   documents: ListAnswer;
@@ -109,17 +112,17 @@ interface Net {
 
 // An events list names the types the caller may create (`creatableEventTypes`, task 014); a documents or messages list
 // ignores the member, so every answer carries it. `may` = the right AND two types; `silent` = the BFF said nothing.
-const may = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const may = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: true,
   creatableEventTypes: EVENT_TYPES,
 });
-const mayNot = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const mayNot = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: false,
   creatableEventTypes: EVENT_TYPES,
 });
-const silent = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({ value: rows });
+const silent = (rows: Array<Record<string, unknown>> = []): ListRows => ({ value: rows });
 const fails: ListAnswer = { throws: new ApiError(500, JSON.stringify({ status: 500, title: 'broken' })) };
 
 const all = (a: ListAnswer): Pick<Net, 'documents' | 'messages' | 'events'> => ({
@@ -196,9 +199,22 @@ function installNet(key: RecordKey, net: Net): void {
         return row;
       }
       const list = answer(net.events);
-      return created.length > 0 && list && typeof list === 'object' && 'value' in list
-        ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
-        : list;
+      const listed =
+        created.length > 0 && list && typeof list === 'object' && 'value' in list
+          ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
+          : list;
+      // D-58 (#3744): the BFF answers every event row's own canDelete (the delete route's row decision); this fake answers it as
+      // the list-level answer AND the caller's own stamp, filed nowhere else. A row that names its own is sent as is.
+      if (!listed || typeof listed !== 'object' || !('value' in listed)) return listed;
+      const envelope = listed as { canDelete?: unknown; value: Array<Record<string, unknown>> };
+      return {
+        ...envelope,
+        value: envelope.value.map(row =>
+          'canDelete' in row
+            ? row
+            : { ...row, canDelete: envelope.canDelete === true && row._sprk_createdbycontact_value === ME }
+        ),
+      };
     }
     throw new Error(`unexpected BFF call ${method} ${path}`);
   });
@@ -255,7 +271,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /**
  * Task 009: each section's header actions, by section id (sections without one are left out). Task 034: the Messages thread's
@@ -579,11 +598,17 @@ describe('project: "Your access" is the /me level; a create needs the level and 
     async () => {
       installNet('project', {
         ...all(may()),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(ALL_CREATE));
+      // D-53 (#3469): a Collaborate caller on a project is also offered Invite user (Contacts header), in page order.
+      await waitFor(() =>
+        expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage', 'addEvent'])
+      );
       expect(yourAccess(dialog)).toBe('Collaborate');
     },
     SLOW
@@ -636,11 +661,14 @@ describe('project: "Your access" is the /me level; a create needs the level and 
         documents: may(),
         messages: may(),
         events: mayNot(),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'newMessage']));
+      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage']));
       // The events list has answered once its line is there (no fixed wait). The caller holds Collaborate, so the line
       // must not say "needs Collaborate access": the list's "no" is not the level's (fix round 1 B).
       await waitFor(() => expect(noteOf(dialog, 'tasksEvents')).toBe('You can view these events, but not add one.'));
@@ -803,10 +831,14 @@ describe('delete-own', () => {
     async () => {
       installNet('matter', {
         ...all(mayNot()),
-        events: mayNot([
-          event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-          event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        // The list's own `canDelete` (the delete route would admit the caller) is a separate answer from `canCreate`.
+        events: {
+          ...mayNot([
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: meOf({ writeAccessPerRecord: true }),
       });
       const dialog = await openRecord('matter');
@@ -816,6 +848,26 @@ describe('delete-own', () => {
       expect(within(section).getByRole('button', { name: 'Delete event My hearing' })).toBeTruthy();
       expect(within(section).queryByRole('button', { name: /^Delete event Their/ })).toBeNull();
       expect(actionsOf(dialog)).toEqual(READ_ONLY_TOOLBAR);
+    },
+    SLOW
+  );
+
+  it(
+    "must not fire: the caller's own row is offered no Delete when the list says canDelete is false or says nothing",
+    async () => {
+      for (const canDelete of [false, undefined]) {
+        const own = event(1, 'My hearing', { _sprk_createdbycontact_value: ME });
+        installNet('matter', {
+          ...all(mayNot()),
+          events: { ...mayNot([own]), ...(canDelete === undefined ? {} : { canDelete }) },
+          me: meOf({ writeAccessPerRecord: true }),
+        });
+        const dialog = await openRecord('matter');
+        const section = within(dialog).getByTestId('record-detail-events');
+        await within(section).findByText('My hearing');
+        expect(within(section).queryByRole('button', { name: /^Delete event / }), `canDelete ${canDelete}`).toBeNull();
+        cleanup();
+      }
     },
     SLOW
   );
@@ -1657,11 +1709,14 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
     async () => {
       installNet(key, {
         ...all(mayNot()),
-        events: mayNot([
-          typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
-          typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
-          typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        events: {
+          ...mayNot([
+            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
+            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
+            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: me(),
       });
       const dialog = await openRecord(key);

@@ -52,10 +52,29 @@ export {
   EMAIL_RECORD_LOOKUP_CATALOG,
 } from './createXrmEmailComposeHandlers';
 export type { XrmEmailComposeHandlers, IRecipientPick, RetrieveRecipientRecord } from './createXrmEmailComposeHandlers';
+// Xrm-free template list + render + AI draft over the BFF (ontology task 189): for a host without Xrm (the Office
+// add-ins); the Xrm factory above reuses its render and draft.
+export { createBffEmailComposeHandlers } from './createBffEmailComposeHandlers';
+export type { BffEmailComposeHandlers, BffEmailComposeHandlersOptions } from './createBffEmailComposeHandlers';
 // The whole Xrm-backed host wiring for an Email surface mount (adapters + compose handlers + From + org URL), so
 // the widget, the LegalWorkspace section and the code page cannot drift (#2973).
 export { useXrmEmailHostProps } from './useXrmEmailHostProps';
 export type { XrmEmailHostProps, UseXrmEmailHostPropsOptions } from './useXrmEmailHostProps';
+
+// MCP-backed host (spaarkeai-mcp-bff-api-r2 task 011): the sibling of the Xrm host for a Copilot widget. The host injects
+// a tool-call transport (McpToolCaller) instead of Xrm. The engine gained three optional props it sets (showBcc,
+// showInternalOnly, associationsRemovable), all defaulting to the existing behaviour.
+export type { McpToolCaller, McpToolCallResult } from './mcpToolCaller';
+export { createMcpEmailComposeHandlers, newIdempotencyKey, McpHostRefusal } from './createMcpEmailComposeHandlers';
+export type {
+  McpEmailComposeHandlers,
+  McpEmailRegardingMatter,
+  McpMatterDocument,
+  McpDocumentListOutcome,
+  CreateMcpEmailComposeHandlersOptions,
+} from './createMcpEmailComposeHandlers';
+export { useMcpEmailHostProps } from './useMcpEmailHostProps';
+export type { McpEmailHostProps, UseMcpEmailHostPropsOptions } from './useMcpEmailHostProps';
 
 // Pattern B launcher — opens the standalone Email code page (`sprk_emailpage`)
 // as a centered modal dialog for a specific `sprk_communication` record.
@@ -94,6 +113,9 @@ export { plainTextToHtml, toPlainText } from './composeOnlyText';
 export {
   EMAIL_NOT_SENT_NO_SERVER,
   EMPTY_COMPOSED_EMAIL,
+  attachWizardFilesToEmail,
+  isWizardFileIncluded,
+  setWizardFileIncluded,
   composedEmailFromState,
   discardComposedEmailUploads,
   pendingAttachments,
@@ -105,8 +127,10 @@ export {
 // Task 220 (#2813): a compose-only wizard deletes its Send Email step's unsent uploads when it closes.
 export { holdComposedEmailUploadsDuring, useDiscardComposedEmailUploadsOnClose } from './uploadDiscard';
 export type {
+  IAttachWizardFilesResult,
   IComposedEmail,
   IEmailComposeHandlers,
+  IWizardEmailFile,
   ISendComposedEmailOptions,
   ISendComposedEmailResult,
 } from './composeOnlySend';
@@ -144,6 +168,7 @@ export type {
   IRecordLookupTarget,
   IPickedRecord,
   IEmailTemplateSummary,
+  IEmailTemplateList,
   IEmailTemplateRenderResult,
   IEmailAiDraftAction,
   IEmailAiDraftRequest,

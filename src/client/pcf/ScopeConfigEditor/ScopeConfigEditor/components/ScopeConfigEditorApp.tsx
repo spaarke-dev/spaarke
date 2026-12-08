@@ -130,7 +130,7 @@ export const ScopeConfigEditorApp: React.FC<IScopeConfigEditorAppProps> = ({
   return (
     <div className={styles.root}>
       {renderEditor()}
-      <Text className={styles.versionFooter}>v1.3.0 &bull; Built 2026-07-07</Text>
+      <Text className={styles.versionFooter}>v1.3.2 &bull; Built 2026-12-06</Text>
     </div>
   );
 };

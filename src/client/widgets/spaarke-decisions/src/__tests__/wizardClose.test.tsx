@@ -2,8 +2,8 @@
  * How the decision wizard opens and closes in the widget (task 032 fix round). Each case spies on the host: the commit tool, the paging tool
  * (a lane read) and the display-mode requests.
  *
- *  - Escape closes the wizard without writing (0 commits), reads the lane again in place and gives the focus back to the row, in the dialog
- *    and in master-detail; with choices made it asks before discarding
+ *  - Escape closes the wizard without writing (0 commits), reads the lane again in place and gives the focus back to the lane's Start
+ *    review button (the lane shows cards only, ISS-013), in the dialog and in master-detail; with choices made it asks before discarding
  *  - however the wizard closes, the lane is read again in place; a Work Item found gone says so without asking for anything impossible,
  *    and the lane read on closing no longer lists it
  *  - the widget never asks the host for a display mode, opening or closing (owner decision 2026-11-24: the wizard is the in-frame dialog,
@@ -15,16 +15,16 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { COMPLETE_TOOL, PAGE_TOOL, PLAN_TOOL, wizardHost } from './wizardFixtures';
 import { guid } from './laneFixtures';
 import {
-  LANE_OPEN_KEY,
   button,
   count,
   lane,
-  lineIds,
   mount,
   oneClickItems,
   openItem,
   recordButtonReady,
-  rowOf,
+  reviewPosition,
+  startButton,
+  startReview,
   toLastActionStep,
 } from './wizardHarness';
 
@@ -35,18 +35,13 @@ const MODES: ReadonlyArray<readonly [string, boolean]> = [
   ['master-detail', true],
 ];
 
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
-
 describe('Escape closes the wizard without writing', () => {
   it.each(MODES)(
-    '%s: nothing is committed, the lane is read again and the focus returns to the row',
+    '%s: nothing is committed, the lane is read again and the focus returns to Start review',
     async (_n, mode) => {
       const host = wizardHost(items(), { dialogFails: mode });
       mount(host);
-      await openItem(1);
+      await openItem();
       const readsBefore = host.callsTo(PAGE_TOOL).length;
 
       fireEvent.keyDown(screen.getByTestId('step-found'), { key: 'Escape', code: 'Escape' });
@@ -54,7 +49,7 @@ describe('Escape closes the wizard without writing', () => {
       await waitFor(() => expect(screen.queryByTestId('step-found')).toBeNull());
       expect(host.callsTo(COMPLETE_TOOL)).toHaveLength(0);
       await waitFor(() => expect(host.callsTo(PAGE_TOOL).length).toBeGreaterThan(readsBefore));
-      await waitFor(() => expect(document.activeElement).toBe(rowOf(1)));
+      await waitFor(() => expect(document.activeElement).toBe(startButton()));
       expect(count()).toHaveTextContent('3');
     }
   );
@@ -64,7 +59,7 @@ describe('Escape closes the wizard without writing', () => {
     async (_n, mode) => {
       const host = wizardHost(items(), { dialogFails: mode });
       mount(host);
-      await openItem(1);
+      await openItem();
       await toLastActionStep();
       fireEvent.click(button('Next'));
       const confirm = await screen.findByTestId('step-confirm');
@@ -89,14 +84,14 @@ describe('the lane is read again whenever the wizard closes', () => {
   it.each(MODES)('%s: closing with Close reads it again, in place and without the loading state', async (_n, mode) => {
     const host = wizardHost(items(), { dialogFails: mode });
     mount(host);
-    await openItem(1);
+    await openItem();
     const readsBefore = host.callsTo(PAGE_TOOL).length;
 
     fireEvent.click(button('Close'));
 
     await waitFor(() => expect(host.callsTo(PAGE_TOOL).length).toBeGreaterThan(readsBefore));
     expect(screen.queryByTestId('decide-lane-loading')).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(rowOf(1)));
+    await waitFor(() => expect(document.activeElement).toBe(startButton()));
   });
 
   it('an item found gone says so without asking for anything the user cannot do, and closing reads the lane without it', async () => {
@@ -109,7 +104,7 @@ describe('the lane is read again whenever the wizard closes', () => {
     });
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(rowOf(1));
+    startReview();
     const error = await screen.findByTestId('item-error');
     expect(error).toHaveTextContent('This item is no longer on your list.');
     expect(error).toHaveTextContent('Close this decision to see the list as it is now.');
@@ -120,25 +115,56 @@ describe('the lane is read again whenever the wizard closes', () => {
     fireEvent.click(button('Close'));
 
     await waitFor(() => expect(count()).toHaveTextContent('2'));
-    expect(lineIds()).not.toContain(guid('5', 1));
-    // Its row is gone, so the focus goes to the lane rather than being lost.
-    await waitFor(() => expect(document.activeElement?.contains(lane())).toBe(true));
+    // The review under way is trimmed to what the lane still holds: the item that left it is no longer one of its stops.
+    await waitFor(() => expect(reviewPosition()).toHaveTextContent('1 of 2'));
+    // The lane still has its Start review button, so the focus goes there rather than being lost.
+    await waitFor(() => expect(document.activeElement).toBe(startButton()));
+    expect(lane().contains(document.activeElement)).toBe(true);
   });
+
+  it.each(MODES)(
+    '%s: when the lane empties on closing, the focus leaves the disabled Start review for the lane (#3448 review F2)',
+    async (_n, mode) => {
+      const host = wizardHost(oneClickItems(0), {
+        dialogFails: mode,
+        plan: (signalId, item) => ({
+          structuredContent: { plan: { ...item.plan, signalId }, suppression: null, row: null },
+        }),
+      });
+      mount(host);
+      await screen.findByTestId('decide-lane');
+      startReview();
+      await screen.findByTestId('item-error');
+
+      // The only item was decided elsewhere: the read on closing empties the lane, which disables Start review.
+      host.recorded.set(guid('5', 1), {} as never);
+      fireEvent.click(button('Close'));
+
+      await waitFor(() => expect(count()).toHaveTextContent('0'));
+      await waitFor(() => expect(startButton()).toBeDisabled());
+      await waitFor(() => {
+        const active = document.activeElement as HTMLElement | null;
+        expect(active).not.toBeNull();
+        expect(active).not.toBe(document.body);
+        expect(active).not.toBe(startButton());
+        expect(active!.matches(':disabled')).toBe(false);
+      });
+    }
+  );
 
   it('a Work Item that has left the lane when it is opened says the list has been read again, and reads it', async () => {
     const host = wizardHost(items(), { dialogFails: true });
     mount(host);
     await screen.findByTestId('decide-lane');
-    const row = rowOf(1);
-    // The user's lane still shows it, but the server's no longer does; the lane's own snapshot is replaced by the next read.
-    host.recorded.set(guid('5', 2), {} as never);
+    // The user's lane still holds the first item, but the server's no longer does; the lane's own snapshot is replaced by the next read.
+    host.recorded.set(guid('5', 1), {} as never);
     const readsBefore = host.callsTo(PAGE_TOOL).length;
-    fireEvent.click(rowOf(2));
+    startReview();
     await screen.findByTestId('step-found'); // it opens: the snapshot still has it
+    expect(reviewPosition()).toHaveTextContent('1 of 3');
     fireEvent.click(button('Close'));
     await waitFor(() => expect(host.callsTo(PAGE_TOOL).length).toBeGreaterThan(readsBefore));
-    await waitFor(() => expect(lineIds()).not.toContain(guid('5', 2)));
-    expect(row).toBeDefined();
+    await waitFor(() => expect(reviewPosition()).toHaveTextContent('1 of 2'));
   });
 });
 
@@ -156,7 +182,7 @@ describe('the display mode is never requested (owner decision 2026-11-24)', () =
     async frameMode => {
       const host = wizardHost(items());
       mount(host, withMode(frameMode));
-      await openItem(1);
+      await openItem();
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       expect(screen.getByTestId('wizard-place')).toHaveAttribute('data-place', 'dialog');
       expect(lane()).toBeInTheDocument();
@@ -170,7 +196,7 @@ describe('the display mode is never requested (owner decision 2026-11-24)', () =
   it('Cancel on the last step closes the dialog back to the lane cards, with no display-mode call', async () => {
     const host = wizardHost(items());
     mount(host, withMode('inline'));
-    await openItem(1);
+    await openItem();
     await toLastActionStep();
     fireEvent.click(button('Next'));
     await screen.findByTestId('step-confirm');
@@ -181,8 +207,8 @@ describe('the display mode is never requested (owner decision 2026-11-24)', () =
 
     await waitFor(() => expect(screen.queryByTestId('step-confirm')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('wizard-place')).toHaveAttribute('data-place', 'idle'));
-    expect(lineIds()).toHaveLength(3);
-    await waitFor(() => expect(document.activeElement).toBe(rowOf(1)));
+    expect(reviewPosition()).toHaveTextContent('1 of 3');
+    await waitFor(() => expect(document.activeElement).toBe(startButton()));
     expect(host.callsTo(COMPLETE_TOOL)).toHaveLength(0);
     expect(host.requestDisplayMode).not.toHaveBeenCalled();
   });
@@ -210,7 +236,7 @@ describe('master-detail in a frame too narrow to sit beside the lane', () => {
     mount(host);
     await screen.findByTestId('decide-lane');
     const laneNode = lane();
-    fireEvent.click(rowOf(1));
+    startReview();
     const detail = await screen.findByTestId('wizard-detail');
     await screen.findByTestId('step-found');
 
@@ -225,7 +251,7 @@ describe('master-detail in a frame too narrow to sit beside the lane', () => {
     const host = wizardHost(items(), { dialogFails: true });
     mount(host);
     await screen.findByTestId('decide-lane');
-    fireEvent.click(rowOf(1));
+    startReview();
     const detail = await screen.findByTestId('wizard-detail');
 
     expect(before(lane(), detail)).toBe(true);
@@ -237,7 +263,7 @@ describe('under React StrictMode (the dev build)', () => {
   it.each(MODES)('%s: the wizard opens and stays open, and records once', async (_n, mode) => {
     const host = wizardHost(items(), { dialogFails: mode });
     mount(host, {}, true);
-    await openItem(1);
+    await openItem();
     // Past any effect's second run: a wizard that is going to close itself has done so by now.
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(screen.getByTestId('step-found')).toBeInTheDocument();

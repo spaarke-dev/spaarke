@@ -142,6 +142,35 @@ public class RestrictedFilingShareBarOutcomeTests
 
     // ════════════════════════ AfterFilingAsync: whether the target is Restricted ════════════════════════
 
+    /// <summary>#3707: a message whose own value is Restricted, on a thread with no regarding (filed under nothing for its
+    /// Access Permission), whose "filed under nothing" read faults on the message query or on the thread read.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterFiling_WhenWhetherItIsFiledUnderNothingCannotBeRead_IsUndecided_AndRemovesNothing(bool messageQueryFaults)
+    {
+        var thread = Guid.NewGuid();
+        _world.OrdinaryChild("sprk_communicationthread", thread);
+        var (message, rows) = Message(("sprk_communicationthread", "sprk_communicationthread", thread));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        ShareWith(rows, External);
+        if (messageQueryFaults)
+            _world.FailingRowReadsOf("sprk_communication", message); // the query by id; the walk's id-list read still answers
+        else
+            _world.FailingRowReadsOf("sprk_communicationthread", thread); // the thread's RetrieveAsync
+
+        var outcome = await Bar().AfterFilingAsync(message, CancellationToken.None);
+
+        outcome.TargetRestricted.Should().BeNull("a fault decides nothing");
+        outcome.Complete.Should().BeFalse();
+        outcome.Removed.Should().BeEmpty();
+        RevokeCount.Should().Be(0);
+        rows.Should().OnlyContain(r => Holds(r.Table, r.Id, External));
+        _log.At(LogLevel.Warning).Should().Contain(e => e.Message.Contains("filed under nothing could not be read") && e.Exception != null,
+            "the fault is the 'filed under nothing' read's, not another step's");
+        _log.At(LogLevel.Error).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AfterFiling_WhenFiledUnderNothing_ReportsNotRestrictedAndComplete_AndKeepsEveryShare()
     {
@@ -172,7 +201,8 @@ public class RestrictedFilingShareBarOutcomeTests
     [Fact]
     public async Task AfterFiling_WhenOwnValueIsRestrictedButTheLiveFilingIsStandard_DecidesFromTheFiling()
     {
-        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing.
+        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing
+        // (#3707: a filed message's effective value is its inherited one).
         var (message, rows) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
         ShareWith(rows, External);
@@ -455,6 +485,9 @@ public class RestrictedFilingShareBarOutcomeTests
     [InlineData(InheritedAccessPermission.Standard, null, false)]
     [InlineData(InheritedAccessPermission.Restricted, null, true)]
     [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Restricted, true)]
+    [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Standard, false)]
+    [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Limited, false)]
+    [InlineData(InheritedAccessPermission.Restricted, InheritedAccessPermission.Standard, true)]
     public async Task RestrictedForGrant_IsTheOwnValueOrTheInheritedOne(int filedUnder, int? ownValue, bool expected)
     {
         var (message, _) = Message(FiledUnder(Matter(filedUnder)));
@@ -464,6 +497,59 @@ public class RestrictedFilingShareBarOutcomeTests
         var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
 
         restricted.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Standard)]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    public async Task RestrictedForGrant_WhenTheOwnValueIsNoKnownLevel_IsRestricted_AndWarns(int filedUnder)
+    {
+        // An unknown own option was read as "not Restricted" and fell through to the filing, so under a Standard filing a user
+        // flagged external could be granted. #3705: it ranks as Restricted now, whatever the filing says.
+        var (message, _) = Message(FiledUnder(Matter(filedUnder)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeTrue("an own value that is no known level ranks as Restricted (#3705)");
+        _log.Single(LogLevel.Warning, message, ("Value", 100000099)).Message
+            .Should().Contain("treated as Restricted", "the warning says what the answer does (#1821)");
+    }
+
+    [Fact]
+    public async Task RestrictedForGrant_UnderAParentWhoseValueIsNoKnownLevel_IsRestricted()
+    {
+        // #3705 round 2: every top was read and one ranks as Restricted, so the grant is barred (was undecided).
+        var (message, _) = Message(FiledUnder(Matter(100000099)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeTrue("a parent value that is no known level ranks as Restricted");
+    }
+
+    [Fact]
+    public async Task RestrictedForGrant_UnderAParentThatCannotBeRead_IsUndecided()
+    {
+        var matter = Matter(InheritedAccessPermission.Restricted);
+        var (message, _) = Message(FiledUnder(matter));
+        _world.FailingRowReadsOf("sprk_matter", matter).FailingIdListReadsOf("sprk_matter", matter);
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeNull("a top that was not read is not a decided Restricted");
+    }
+
+    [Fact]
+    public async Task EligibleForGrant_AnExternalCandidate_WhenTheOwnValueIsNoKnownLevel_UnderAStandardRecord_IsNotEligible_AndSettled()
+    {
+        var (message, _) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
+
+        var (eligible, complete) = await Bar().EligibleForGrantAsync(message, [Internal, External], CancellationToken.None);
+
+        eligible.Should().BeEquivalentTo(new[] { Internal }, "only the user flagged external is barred: the value ranks as Restricted");
+        complete.Should().BeTrue("#3705: an unknown own value is a decided Restricted, not an undecided target");
     }
 
     [Theory]

@@ -213,6 +213,122 @@ public class SecureChildNewCommandAgreementTests
         Assert.Equal(server, client);
     }
 
+    private static string NativeCreateGeneratorFile =>
+        Path.Combine(Root, "infrastructure", "dataverse", "ribbon", "NativeCreateRibbons", "Merge-NativeCreateRibbon.ps1");
+
+    /// <summary>
+    /// field-mapping-server-write-path-r1 task 081 (#3643, command-bar standard 2026-12-04; form placement moved by owner decision 2026-12-06):
+    /// the New buttons the native-create merge script writes read "New {label}" (the + icon is the plus; a text "+" showed it twice), the
+    /// form button sits directly after Refresh (group <c>MainTab.ModernClient</c>, Sequence 18-99: Refresh is RefreshModernButton at 17, the
+    /// only platform control in that group; the previous placement, <c>MainTab.Save</c> at 11, was "after Save") and the home-grid
+    /// button is first (group <c>MainTab.Management</c>, Sequence 0-9: the platform New is at 10). Returns what the generator text gets
+    /// wrong; empty means it agrees. The same rules are judged on the real ribbon by <c>scripts/Test-NativeCreateSurfaces.ps1 -Verify</c>.
+    /// </summary>
+    private static string[] NativeCreateGeneratorFindings(string script)
+    {
+        var findings = new List<string>();
+
+        var labels = Regex.Match(script, "Alt\\s*=\\s*\"(?<alt>[^\"]*)\";\\s*LabelText\\s*=\\s*\"(?<label>[^\"]*)\"");
+        if (!labels.Success) findings.Add("the Alt / LabelText text of the New button was not found");
+        else
+        {
+            foreach (var key in new[] { "alt", "label" })
+            {
+                var value = labels.Groups[key].Value;
+                if (value.TrimStart().StartsWith('+')) findings.Add($"{key} is '{value}': a text '+' repeats the + icon");
+                else if (value != "New $label") findings.Add($"{key} is '{value}' (expected \"New $label\")");
+            }
+        }
+
+        void Surface(string name, string group, int min, int max, string meaning)
+        {
+            var m = Regex.Match(script, "Name\\s*=\\s*'" + name + "';\\s*Location\\s*=\\s*\"(?<loc>[^\"]*)\";\\s*Sequence\\s*=\\s*(?<seq>\\d+)");
+            if (!m.Success) { findings.Add($"the {name} surface has no Location and Sequence together"); return; }
+            var expected = group.Replace("{t}", "$t") + ".Controls._children";
+            if (m.Groups["loc"].Value != expected)
+                findings.Add($"the {name} button is placed in '{m.Groups["loc"].Value}' (expected '{expected}': {meaning})");
+            else if (!int.TryParse(m.Groups["seq"].Value, out var seq) || seq < min || seq > max)
+                findings.Add($"the {name} button is at Sequence {m.Groups["seq"].Value} (expected {min}-{max}: {meaning})");
+        }
+
+        Surface("Form", "Mscrm.Form.{t}.MainTab.ModernClient", 18, 99, "directly after Refresh at 17");
+        Surface("Grid", "Mscrm.HomepageGrid.{t}.MainTab.Management", 0, 9, "first, before the platform New at 10");
+
+        // The button's own Sequence follows the surface's (a literal would let the two disagree).
+        var button = Regex.Match(script, "<Button Id=\"\\$id\"[^>]*\\sSequence=\"(?<seq>[^\"]*)\"");
+        if (!button.Success || button.Groups["seq"].Value != "$($s.Sequence)")
+            findings.Add("the Button's Sequence is not the surface's Sequence");
+        // The + icon is the named modern icon "Add" (the Create menu's +). CommandBarNewIcon is not one: the modern bar drew the
+        // fallback puzzle on dev (2026-12-05).
+        if (!script.Contains("ModernImage=\"Add\"", StringComparison.Ordinal))
+            findings.Add("the New button does not carry the + icon (ModernImage Add)");
+        if (script.Contains("ModernImage=\"CommandBarNewIcon\"", StringComparison.Ordinal))
+            findings.Add("the New button uses ModernImage CommandBarNewIcon, which the modern bar draws as the fallback puzzle icon");
+        return findings.ToArray();
+    }
+
+    [Fact]
+    public void TheNativeCreateGenerator_WritesNewLabelsWithoutAPlus_AfterRefreshOnTheForm_AndFirstInTheListView()
+    {
+        var script = File.ReadAllText(NativeCreateGeneratorFile);
+        Assert.Empty(NativeCreateGeneratorFindings(script));
+        Assert.DoesNotContain("+New", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("+New", File.ReadAllText(Path.Combine(Root, "infrastructure", "dataverse", "ribbon", "NativeCreateRibbons", "native-create-surfaces.json")),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheNativeCreateGeneratorCheck_Fires_ForThePlusLabel_AndForAFormNewThatIsNotDirectlyAfterRefresh()
+    {
+        var current = File.ReadAllText(NativeCreateGeneratorFile);
+        string Revert(string text, string from, string to)
+        {
+            Assert.Contains(from, text, StringComparison.Ordinal);   // the fragment to revert exists, so the control is real
+            return text.Replace(from, to, StringComparison.Ordinal);
+        }
+
+        // Must fire: each part of the earlier generator on its own (label "+New {label}"; MainTab.Actions at Sequence 1 on the form and the grid).
+        Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "Alt = \"New $label\"; LabelText = \"New $label\";", "Alt = \"+New $label\"; LabelText = \"+New $label\";")),
+            f => f.Contains("a text '+'", StringComparison.Ordinal));
+        Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab.Actions.Controls._children\"; Sequence = 1")),
+            f => f.StartsWith("the Form button is placed in 'Mscrm.Form.$t.MainTab.Actions.Controls._children'", StringComparison.Ordinal));
+        // Must fire: the previous placement (owner decision 2026-12-06 moved it), the Save group at 11 - directly after Save, not after Refresh - and in any other group.
+        Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab.Save.Controls._children\"; Sequence = 11")),
+            f => f.StartsWith("the Form button is placed in 'Mscrm.Form.$t.MainTab.Save.Controls._children'", StringComparison.Ordinal));
+        foreach (var group in new[] { "Save", "Actions", "Management" })
+            Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab." + group + ".Controls._children\"; Sequence = 50")),
+                f => f.StartsWith("the Form button is placed in 'Mscrm.Form.$t.MainTab." + group + ".Controls._children'", StringComparison.Ordinal));
+        Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.Management.Controls._children\"; Sequence = 5", "MainTab.Actions.Controls._children\"; Sequence = 1")),
+            f => f.StartsWith("the Grid button is placed in 'Mscrm.HomepageGrid.$t.MainTab.Actions.Controls._children'", StringComparison.Ordinal));
+
+        // Must fire: the earlier icon name, which the modern bar drew as the fallback puzzle (dev, 2026-12-05).
+        var earlierIcon = NativeCreateGeneratorFindings(Revert(current, "ModernImage=\"Add\"", "ModernImage=\"CommandBarNewIcon\""));
+        Assert.Contains(earlierIcon, f => f.StartsWith("the New button does not carry the + icon", StringComparison.Ordinal));
+        Assert.Contains(earlierIcon, f => f.StartsWith("the New button uses ModernImage CommandBarNewIcon", StringComparison.Ordinal));
+
+        // Must fire: a form New in the ModernClient group but not after Refresh (Sequence 17 is Refresh itself, 100 and over is out of the range), a grid New not first.
+        foreach (var seq in new[] { "1", "11", "17", "100", "150" })
+        {
+            Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab.ModernClient.Controls._children\"; Sequence = " + seq)),
+                f => f.StartsWith("the Form button is at Sequence " + seq, StringComparison.Ordinal));
+        }
+        Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.Management.Controls._children\"; Sequence = 5", "MainTab.Management.Controls._children\"; Sequence = 10")),
+            f => f.StartsWith("the Grid button is at Sequence 10", StringComparison.Ordinal));
+
+        // Must fire: the earlier generator as a whole, and a Button whose own Sequence is a literal.
+        var earlier = current
+            .Replace("Alt = \"New $label\"; LabelText = \"New $label\";", "Alt = \"+New $label\"; LabelText = \"+New $label\";", StringComparison.Ordinal)
+            .Replace("MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab.Actions.Controls._children\"; Sequence = 1", StringComparison.Ordinal)
+            .Replace("MainTab.Management.Controls._children\"; Sequence = 5", "MainTab.Actions.Controls._children\"; Sequence = 1", StringComparison.Ordinal);
+        Assert.True(NativeCreateGeneratorFindings(earlier).Length >= 3);
+        Assert.NotEmpty(NativeCreateGeneratorFindings(Revert(current, "Sequence=\"$($s.Sequence)\" TemplateAlias", "Sequence=\"1\" TemplateAlias")));
+
+        // Must not fire: the generator as it is, and any form Sequence from 18 to 99 in the ModernClient group.
+        Assert.Empty(NativeCreateGeneratorFindings(current));
+        foreach (var seq in new[] { "18", "50", "99" })
+            Assert.Empty(NativeCreateGeneratorFindings(Revert(current, "MainTab.ModernClient.Controls._children\"; Sequence = 18", "MainTab.ModernClient.Controls._children\"; Sequence = " + seq)));
+    }
+
     /// <summary>
     /// ebilling-r1 task 096b (EB-D-201; before it 164a-1, uac-r2 Q6): tables the script does NOT serve and whose platform "+ New" is
     /// hidden outright in the SpaarkeMaster source (<see cref="BillingEventRibbonFile"/>), because a new row has one server-side owner

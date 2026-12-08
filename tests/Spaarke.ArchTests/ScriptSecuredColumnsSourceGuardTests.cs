@@ -1,0 +1,161 @@
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// ISS-069 (#3753): three column locks that dev got from operator scripts ship in the SpaarkeMaster solution SOURCE, so a new stamp
+/// gets them from the import alone. For each column the source says what the script applies live: <c>IsSecured</c> 1 in the
+/// table's <c>Entity.xml</c>, one row in "Spaarke BFF-Managed Field Readers" (read 4, create 0, update 0) and one in
+/// "Spaarke BFF-Managed Field Writers" (read/create/update 4).
+/// <list type="bullet">
+/// <item>the DocumentNarrowingLinks target of <c>scripts/Set-DocumentPointerFieldSecurity.ps1</c> (read from the script, so a
+/// column added there and not to the source fails here);</item>
+/// <item>the stage column of <c>scripts/Add-ServiceRequestIntakeColumns.ps1</c> (<c>$Table</c>, <c>$StageColumn</c>);</item>
+/// <item><c>sprk_processingjob.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>).</item>
+/// </list>
+/// The platform System Administrator profile also holds a row on each column on dev; it is not in the source (the platform grants
+/// it), as for every other secured column in <c>Other/FieldSecurityProfiles.xml</c>.
+/// Enforced by: these ArchTests (CI and the Stop hook). Must-fire: a column unsecured, a missing row, a row with the wrong grant,
+/// a script column the source lacks. Must-not-fire: the real source.
+/// </summary>
+public class ScriptSecuredColumnsSourceGuardTests
+{
+    private static readonly (string Name, string Read, string Create, string Update)[] Grants =
+    [
+        (InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, "4", "0", "0"),
+        (InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, "4", "4", "4"),
+    ];
+
+    private static string Script(string name) => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", name));
+
+    /// <summary>The (table.column) pairs the three scripts lock for the BFF, read from the scripts where they list them.</summary>
+    internal static IReadOnlySet<string> ScriptPairs(string documentPointerScript, string serviceRequestScript)
+    {
+        var pairs = new HashSet<string>(StringComparer.Ordinal);
+
+        var narrowing = Regex.Match(documentPointerScript,
+            @"^\s*DocumentNarrowingLinks\s*=\s*@\{\s*Table\s*=\s*'([^']+)'\s*;\s*Columns\s*=\s*@\(([^)]*)\)", RegexOptions.Multiline);
+        if (narrowing.Success)
+        {
+            foreach (Match column in Regex.Matches(narrowing.Groups[2].Value, @"'([^']+)'"))
+                pairs.Add($"{narrowing.Groups[1].Value}.{column.Groups[1].Value}");
+        }
+
+        var table = Regex.Match(serviceRequestScript, @"^\$Table\s*=\s*'([^']+)'", RegexOptions.Multiline);
+        var stage = Regex.Match(serviceRequestScript, @"^\$StageColumn\s*=\s*'([^']+)'", RegexOptions.Multiline);
+        if (table.Success && stage.Success)
+            pairs.Add($"{table.Groups[1].Value}.{stage.Groups[1].Value}");
+
+        pairs.Add("sprk_processingjob.sprk_createdbyperson");
+        return pairs;
+    }
+
+    /// <summary>Every way the source differs from the locks. Empty when the source ships them.</summary>
+    internal static List<string> SourceProblems(IReadOnlySet<string> pairs, InvoiceFamilyFieldLockSourceGuardTests.SourceInput source)
+    {
+        var problems = new List<string>();
+        var profiles = source.Profiles.Descendants("FieldSecurityProfile").ToList();
+        foreach (var pair in pairs.Order(StringComparer.Ordinal))
+        {
+            var (table, column) = (pair.Split('.', 2)[0], pair.Split('.', 2)[1]);
+            if (!source.Entities.TryGetValue(table, out var entity))
+            {
+                problems.Add($"{pair}: no Entities/{table}/Entity.xml in the SpaarkeMaster source");
+            }
+            else
+            {
+                var attributes = entity.Descendants("attribute").Where(a => (string?)a.Element("LogicalName") == column).ToList();
+                if (attributes.Count != 1)
+                    problems.Add($"{pair}: {attributes.Count} attribute definitions in Entity.xml, expected 1");
+                else if ((string?)attributes[0].Element("IsSecured") != "1")
+                    problems.Add($"{pair} is IsSecured={(string?)attributes[0].Element("IsSecured") ?? "(none)"} in Entity.xml, expected 1");
+            }
+
+            foreach (var (name, read, create, update) in Grants)
+            {
+                var rows = profiles.Where(p => (string?)p.Attribute("name") == name)
+                    .SelectMany(p => p.Descendants("FieldPermission"))
+                    .Where(r => string.Equals((string?)r.Element("EntityName"), table, StringComparison.OrdinalIgnoreCase)
+                                && string.Equals((string?)r.Element("AttributeName"), column, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (rows.Count != 1)
+                {
+                    problems.Add($"{pair}: '{name}' has {rows.Count} permissions, expected 1");
+                    continue;
+                }
+
+                var actual = ((string?)rows[0].Element("CanRead"), (string?)rows[0].Element("CanCreate"), (string?)rows[0].Element("CanUpdate"));
+                if (actual != (read, create, update))
+                    problems.Add($"{pair}: '{name}' is read={actual.Item1} create={actual.Item2} update={actual.Item3}; expected read={read} create={create} update={update}");
+            }
+        }
+
+        return problems;
+    }
+
+    private static (IReadOnlySet<string> Pairs, InvoiceFamilyFieldLockSourceGuardTests.SourceInput Source) Real()
+    {
+        var pairs = ScriptPairs(Script("Set-DocumentPointerFieldSecurity.ps1"), Script("Add-ServiceRequestIntakeColumns.ps1"));
+        return (pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));
+    }
+
+    [Fact(DisplayName = "ISS-069: the script-applied BFF column locks (document narrowing links, intake stage, processing job creator) ship in SpaarkeMaster")]
+    public void TheSolutionSource_ShipsTheScriptAppliedLocks()
+    {
+        var (pairs, source) = Real();
+        Assert.True(pairs.SetEquals(["sprk_document.sprk_parentdocument", "sprk_document.sprk_relatedcommunication",
+                "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson"]),
+            "the scripts' lists parsed to " + string.Join(", ", pairs.Order(StringComparer.Ordinal)) + " — a list changed or its format did");
+
+        var problems = SourceProblems(pairs, source);
+        Assert.True(problems.Count == 0,
+            "Each column a script locks for the BFF ships locked in SpaarkeMaster: IsSecured=1 in Entity.xml, a 'Spaarke BFF-Managed "
+            + "Field Readers' row (read 4) and a 'Spaarke BFF-Managed Field Writers' row (read/create/update 4) in "
+            + "Other/FieldSecurityProfiles.xml. Without them a new stamp lets any writer change the column. Problems:\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "ISS-069 control: the real source with a column unsecured, a row removed or a wrong grant fails (must fire)")]
+    public void TheRealSource_WithEachDrift_Fails()
+    {
+        var (pairs, source) = Real();
+        Assert.Empty(SourceProblems(pairs, source));
+
+        var document = new XDocument(source.Entities["sprk_document"]);
+        document.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == "sprk_parentdocument").Element("IsSecured")!.Value = "0";
+        var entities = new Dictionary<string, XDocument>(source.Entities, StringComparer.Ordinal) { ["sprk_document"] = document };
+        Assert.Equal(["sprk_document.sprk_parentdocument is IsSecured=0 in Entity.xml, expected 1"],
+            SourceProblems(pairs, source with { Entities = entities }));
+
+        var withoutRow = new XDocument(source.Profiles);
+        RowsOn(withoutRow, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, "sprk_servicerequest", "sprk_intakestage").Single().Remove();
+        Assert.Equal(["sprk_servicerequest.sprk_intakestage: 'Spaarke BFF-Managed Field Writers' has 0 permissions, expected 1"],
+            SourceProblems(pairs, source with { Profiles = withoutRow }));
+
+        var widened = new XDocument(source.Profiles);
+        RowsOn(widened, InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, "sprk_processingjob", "sprk_createdbyperson").Single()
+            .Element("CanUpdate")!.Value = "4";
+        Assert.Equal(["sprk_processingjob.sprk_createdbyperson: 'Spaarke BFF-Managed Field Readers' is read=4 create=0 update=4; expected read=4 create=0 update=0"],
+            SourceProblems(pairs, source with { Profiles = widened }));
+    }
+
+    [Fact(DisplayName = "ISS-069 control: a column added to the script's DocumentNarrowingLinks list and not to the source fails (must fire)")]
+    public void AScriptColumnTheSourceLacks_Fails()
+    {
+        var script = Regex.Replace(Script("Set-DocumentPointerFieldSecurity.ps1"),
+            @"(DocumentNarrowingLinks\s*=\s*@\{[^\r\n]*?Columns\s*=\s*@\()", "$1'sprk_notlocked', ", RegexOptions.Multiline);
+        var pairs = ScriptPairs(script, Script("Add-ServiceRequestIntakeColumns.ps1"));
+        Assert.Contains("sprk_document.sprk_notlocked", pairs);
+
+        var problems = SourceProblems(pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));
+        Assert.Contains("sprk_document.sprk_notlocked: 0 attribute definitions in Entity.xml, expected 1", problems);
+    }
+
+    private static IEnumerable<XElement> RowsOn(XDocument profiles, string profile, string table, string column) =>
+        profiles.Descendants("FieldSecurityProfile")
+            .Where(p => (string?)p.Attribute("name") == profile)
+            .SelectMany(p => p.Descendants("FieldPermission"))
+            .Where(r => (string?)r.Element("EntityName") == table && (string?)r.Element("AttributeName") == column)
+            .ToList();
+}

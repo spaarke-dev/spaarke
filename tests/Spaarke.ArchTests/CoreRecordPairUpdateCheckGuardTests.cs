@@ -61,8 +61,6 @@ public class CoreRecordPairUpdateCheckGuardTests
             "Writes a sprk_event's due date and assignee columns; a fixed column set."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "UpdateReport",
             "Writes a sprk_report row's own columns; a fixed table."),
-        (typeof(Sprk.Bff.Api.Services.Finance.SignalEvaluationService), "UpsertSignalAsync",
-            "Writes a sprk_spendsignal (not sprk_signal); a fixed column set."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "SavePolicyAsync",
             "Writes a sprk_policy's current-version pointer; a fixed column set."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "StampAndMoveAsync",

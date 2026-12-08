@@ -2,15 +2,12 @@
  * Theme Provider for Visual Host PCF
  *
  * Thin wrapper around @spaarke/ui-components themeStorage utilities.
- * Detects and applies Fluent UI v9 themes based on Power Apps theme.
+ * Applies the Fluent UI v9 theme from the stored Spaarke choice.
  * Supports light, dark, and high-contrast modes per ADR-021.
  *
- * Theme priority (per established pattern):
- * 1. localStorage ('spaarke-theme') user preference
- * 2. Power Apps context (fluentDesignLanguage.isDarkTheme)
- * 3. DOM navbar color fallback
- *
- * OS prefers-color-scheme is intentionally NOT consulted (ADR-021).
+ * Theme rule (spec FR-10, spaarke-mda-darkmode-theme-r3): the stored 'spaarke-theme'
+ * choice only. 'dark' is dark; anything else or nothing is light. The URL flag,
+ * the navbar colour, the Power Apps context and the OS are not inputs (ADR-021).
  */
 
 import { webLightTheme, webDarkTheme, teamsHighContrastTheme, Theme } from '@fluentui/react-components';

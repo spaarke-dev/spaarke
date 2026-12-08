@@ -121,6 +121,24 @@ import { documentRow, rowAction } from './documentsGridHarness';
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 60000 };
+
+/**
+ * The service request's Delete button in the record bar. The bar is the labelled variant, so the button is named by its text
+ * ("Delete"); the longer "Delete request" is its accessible description.
+ */
+const deleteRequestButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Delete' },
+    SLOW
+  );
+
+/** The record bar has no Delete button (hide, don't disable): no record-action-delete, and none named Delete in the bar. */
+function expectNoDeleteRequest(dialog: HTMLElement): void {
+  expect(within(dialog).queryByTestId('record-action-delete')).toBeNull();
+  const bar = within(dialog).queryByTestId('record-command-bar');
+  if (bar) expect(within(bar).queryByRole('button', { name: 'Delete' })).toBeNull();
+}
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const ME = guid(7); // the signed-in contact
@@ -147,6 +165,29 @@ interface DocRow {
   createdon: string;
   _sprk_createdbycontact_value?: string;
   _sprk_createdbyperson_value?: string;
+  /** #3433, D-58 (#3744): the row's own delete answer; `unknown` so a malformed value can be sent. A row that does not name it
+   *  gets the server's answer (`withServerRowAnswers`); name it `undefined` to send a row without one. */
+  canDelete?: unknown;
+}
+
+/**
+ * The BFF's per-row `canDelete` (D-58, #3744: written on every document row for every caller), as these fixtures' server answers
+ * it: the list-level answer AND the row being the signed-in caller's own (`ME`'s contact stamp or `SYSTEM_USER`'s person stamp),
+ * filed nowhere else. A row that names its own `canDelete` (even `undefined`) is sent as it is.
+ */
+function withServerRowAnswers<
+  T extends { _sprk_createdbycontact_value?: unknown; _sprk_createdbyperson_value?: unknown },
+>(rows: T[], listCanDelete: boolean | null | undefined): T[] {
+  return rows.map(row =>
+    'canDelete' in row
+      ? row
+      : {
+          ...row,
+          canDelete:
+            listCanDelete === true &&
+            (row._sprk_createdbycontact_value === ME || row._sprk_createdbyperson_value === SYSTEM_USER),
+        }
+  );
 }
 
 const doc = (n: number, name: string, stamps: Partial<DocRow> = {}): DocRow => ({
@@ -232,9 +273,19 @@ function uninstallLayout(): void {
 const reachableButton = (name: string | RegExp): Promise<HTMLElement> =>
   screen.findByRole('button', { name }, { timeout: 5000 });
 
-/** Tabster applies (and lifts) `aria-hidden` on a 250 ms debounce after a modal opens or closes. */
-const MODALIZER_SETTLE_MS = 350;
-const settleModalizer = (): Promise<void> => new Promise(resolve => setTimeout(resolve, MODALIZER_SETTLE_MS));
+/**
+ * Waits for tabster's aria-hidden pass for `dialog` (it runs on a debounce after a modal opens: every top-level element of
+ * the page that does not hold the dialog is then aria-hidden, the record dialog behind it included), then asserts the dialog
+ * itself is not inside an aria-hidden subtree: what a keyboard or screen-reader user needs.
+ */
+async function expectReachableAfterHidePass(dialog: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    const others = Array.from(document.body.children).filter(el => !el.contains(dialog));
+    expect(others.length).toBeGreaterThan(0);
+    for (const other of others) expect(other.getAttribute('aria-hidden')).toBe('true');
+  });
+  expect(dialog.closest('[aria-hidden="true"]')).toBeNull();
+}
 
 /**
  * The shared confirmation modal (ConfirmModal -> SprkModal): its dialog element, AFTER tabster has had its hide pass.
@@ -244,11 +295,10 @@ const settleModalizer = (): Promise<void> => new Promise(resolve => setTimeout(r
 async function confirmDialog(title: RegExp = /^Delete (document|task|event)$/): Promise<HTMLElement> {
   const heading = await screen.findByText(title);
   // ConfirmModal is `dismiss="alert"`, which Fluent renders as an alertdialog.
-  const dialog = heading.closest('[role="dialog"], [role="alertdialog"]');
+  const dialog = heading.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
   if (!dialog) throw new Error('confirmation title is not inside a dialog');
-  await settleModalizer();
-  expect(dialog.getAttribute('aria-hidden')).toBeNull();
-  return dialog as HTMLElement;
+  await expectReachableAfterHidePass(dialog);
+  return dialog;
 }
 
 beforeEach(() => {
@@ -432,7 +482,7 @@ describe('DocumentLibrary on each record type', () => {
   it(
     'a forced upload with no Create right shows the server 403 as an error (no row appears)',
     async () => {
-      bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+      bffApiCall.mockImplementation(async (_path: string, options?: RequestInit) => {
         if (options?.method === 'POST') throw new ApiError(403, problem(403, { reasonCode: 'insufficient_rights' }));
         return { value: [] };
       });
@@ -514,9 +564,9 @@ describe('DocumentLibrary on each record type', () => {
       bffApiCall.mockImplementation(async () => ({ value: mixedDocs() }));
       renderInTheme(<DocumentLibrary root="matters" recordId={MATTER} canUpload={false} canDownload={false} />);
       await documentRow('Mine.pdf');
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
-      expect(screen.queryAllByRole('button', { name: 'Download' })).toHaveLength(0);
-      expect(screen.queryAllByRole('button', { name: 'Version history' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Download(\s|$)/ })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^View version history(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -527,9 +577,9 @@ describe('DocumentLibrary on each record type', () => {
 // ---------------------------------------------------------------------------
 
 describe('delete own document', () => {
-  function installList(rows: DocRow[], onDelete?: () => unknown): void {
+  function installList(rows: DocRow[], onDelete?: () => unknown, canDelete: boolean | null = true): void {
     // The list is the server's: a delete that the server accepts (no throw) is gone from the next read, which is what the
-    // grid's re-read (rowSourceKey bump) shows.
+    // grid's re-read (rowSourceKey bump) shows. `canDelete` is the list's delete-route answer (R4 D-27); null omits it.
     const live = [...rows];
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
       if (options?.method === 'DELETE') {
@@ -538,13 +588,37 @@ describe('delete own document', () => {
         if (at >= 0) live.splice(at, 1);
         return answer;
       }
-      if (/\/documents$/.test(path)) return { value: [...live] };
+      if (/\/documents$/.test(path)) {
+        const value = withServerRowAnswers(live, canDelete);
+        return canDelete === null ? { value } : { value, canDelete };
+      }
       throw new Error(`unexpected BFF call ${path}`);
     });
   }
 
   const renderLibrary = (caller: CallerIdentity | null = asContact) =>
     renderInTheme(<DocumentLibrary root="matters" recordId={MATTER} canUpload canDownload caller={caller} />);
+
+  // R4 review (#2961): a row with no name must not give its actions the name "Delete undefined".
+  it.each([
+    ['an empty name', ''],
+    ['a blank name', '   '],
+    ['no name member', undefined],
+  ])(
+    'a row with %s names its actions by the plain action, never "undefined"',
+    async (_label, name) => {
+      const nameless = { ...doc(7, 'x', { _sprk_createdbycontact_value: ME }), sprk_name: name } as unknown as DocRow;
+      installList([nameless]);
+      renderLibrary();
+
+      const del = await screen.findByRole('button', { name: 'Delete' }, SLOW);
+      expect(del).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'View version history' })).toBeTruthy();
+      expect(screen.queryAllByRole('button', { name: /undefined/ })).toHaveLength(0);
+    },
+    SLOW
+  );
 
   it(
     'shows Delete only on the rows the caller created',
@@ -557,7 +631,136 @@ describe('delete own document', () => {
       expect(deleteDoc('Theirs.pdf')).toBeNull();
       expect(deleteDoc('ByStaff.pdf')).toBeNull();
       expect(deleteDoc('Unstamped.pdf')).toBeNull();
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  // R4 D-27 (#2962): a workforce role that may create but not delete documents. The list says canCreate true and canDelete
+  // false; the delete route would refuse with 403, so no row offers Delete (hidden, not disabled), while Upload stays.
+  it.each([
+    ['canDelete false', false],
+    ['canDelete not said', null],
+  ])(
+    'the list says %s: no row offers Delete, not even the caller own row; Upload stays',
+    async (_label, canDelete) => {
+      installList(mixedDocs(), undefined, canDelete);
+      renderLibrary();
+      await documentRow('Mine.pdf');
+      // The list has answered and the caller is known: give a late Delete the chance to show (hide, never disable).
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(deleteDoc('Mine.pdf')).toBeNull();
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
+      expect(docAction(screen, 'Mine.pdf', 'Download')).not.toBeNull();
+      expect(screen.getByRole('button', { name: /Upload Document/ })).toBeTruthy();
+      expect(deleteCalls()).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  it(
+    'the list says canDelete true: Delete is on the caller own row only, as before',
+    async () => {
+      installList(mixedDocs(), undefined, true);
+      renderLibrary();
+      await documentRow('Mine.pdf');
+
+      expect(await findDeleteDoc('Mine.pdf', screen)).toBeTruthy();
+      for (const other of ['Theirs.pdf', 'ByStaff.pdf', 'Unstamped.pdf']) expect(deleteDoc(other)).toBeNull();
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  // #3433, D-58 (#3744): the BFF answers every row's own canDelete (the delete route's own row decision: the stamp, Read on EVERY
+  // record the document is filed under, and for a Dataverse-decided caller Dataverse's Delete on the row). With the list's
+  // canDelete true and the creator stamp the caller's, only a row whose own canDelete is an explicit true offers Delete; false,
+  // absent, null or anything else hides it, so the creator stamp alone never offers a Delete the route would refuse.
+  it(
+    "a row's own canDelete decides: only an explicit true offers Delete; false, absent, null or malformed hide it",
+    async () => {
+      installList(
+        [
+          doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true }),
+          doc(2, 'Denied.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: false }),
+          doc(3, 'NotSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: undefined }),
+          doc(4, 'NullSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: null }),
+          doc(5, 'Odd.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: 'true' }),
+          doc(6, 'TheirsButTrue.pdf', { _sprk_createdbyperson_value: STAFF, canDelete: true }),
+        ],
+        undefined,
+        true
+      );
+      renderLibrary(asSystemUser);
+      await documentRow('Granted.pdf');
+
+      expect(await findDeleteDoc('Granted.pdf', screen)).toBeTruthy();
+      expect(deleteDoc('Denied.pdf')).toBeNull();
+      expect(deleteDoc('NotSaid.pdf')).toBeNull(); // D-58: a row without its own answer offers no Delete
+      expect(deleteDoc('NullSaid.pdf')).toBeNull();
+      expect(deleteDoc('Odd.pdf')).toBeNull(); // only an explicit true allows
+      expect(deleteDoc('TheirsButTrue.pdf')).toBeNull(); // the row answer never stands in for the creator stamp
+      // Row actions are named for their row since #3612 (#2961): "Delete <document name>".
+      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  // D-58 (#3744): a contact's own upload that staff also filed under a record the contact cannot read. The BFF says false for
+  // that row (DELETE /documents/{id} would answer 403); the contact's other upload, filed only here, says true.
+  it(
+    "the caller's own row the BFF says false (also filed under a record they cannot read) offers no Delete; true does",
+    async () => {
+      installList(
+        [
+          doc(1, 'AlsoUnderAMatter.pdf', { _sprk_createdbycontact_value: ME, canDelete: false }),
+          doc(2, 'OnlyHere.pdf', { _sprk_createdbycontact_value: ME, canDelete: true }),
+          doc(3, 'NoAnswer.pdf', { _sprk_createdbycontact_value: ME, canDelete: undefined }),
+        ],
+        undefined,
+        true
+      );
+      renderLibrary(asContact);
+      await documentRow('OnlyHere.pdf');
+
+      expect(await findDeleteDoc('OnlyHere.pdf', screen)).toBeTruthy();
+      expect(deleteDoc('AlsoUnderAMatter.pdf')).toBeNull();
+      expect(deleteDoc('NoAnswer.pdf')).toBeNull(); // the creator stamp alone never offers Delete
+      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  it(
+    "a row's own canDelete true does not stand in for the list's: no list canDelete, no Delete",
+    async () => {
+      installList(
+        [doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true })],
+        undefined,
+        null
+      );
+      renderLibrary(asSystemUser);
+      await documentRow('Granted.pdf');
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(deleteDoc('Granted.pdf')).toBeNull();
+      expect(screen.queryAllByRole('button', { name: /^Delete\b/ })).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  it(
+    'canDelete true does not stand in for the write verdict: no Upload right, no Delete',
+    async () => {
+      installList(mixedDocs(), undefined, true);
+      renderInTheme(
+        <DocumentLibrary root="matters" recordId={MATTER} canUpload={false} canDownload caller={asContact} />
+      );
+      await documentRow('Mine.pdf');
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -571,7 +774,7 @@ describe('delete own document', () => {
 
       expect(deleteDoc('ByStaff.pdf')).not.toBeNull();
       expect(deleteDoc('Mine.pdf')).toBeNull(); // a contact stamp, and this systemuser has no linked contact
-      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1);
     },
     SLOW
   );
@@ -717,15 +920,22 @@ describe('delete own event', () => {
     ...stamps,
   });
 
-  function install(onDelete?: () => unknown): void {
+  // R4 D-27 / task 090 fix 4: the events list answers a list-level `canDelete` (the delete route's workforce ceiling and, for a
+  // Dataverse-decided caller, the sprk_event Delete privilege); the SPA offers Delete only on a known `true` AND the creator stamp.
+  // `undefined` omits the member (an older BFF that does not say).
+  // D-58 (#3744): each row also carries the BFF's own answer, as the server writes it for every caller: the list-level answer AND
+  // the row being the caller's own, filed nowhere else.
+  function install(onDelete?: () => unknown, answer: { canDelete?: boolean } = { canDelete: true }): void {
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
       if (options?.method === 'DELETE') return onDelete ? onDelete() : undefined;
       if (path === `/api/v1/external/projects/${PROJECT}/events`) {
+        const mine = answer.canDelete === true;
         return {
+          ...answer,
           value: [
-            event(1, 'My call', { _sprk_createdbycontact_value: ME }),
-            event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }),
-            event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }),
+            { ...event(1, 'My call', { _sprk_createdbycontact_value: ME }), canDelete: mine },
+            { ...event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }), canDelete: false },
+            { ...event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: false },
           ],
         };
       }
@@ -744,6 +954,64 @@ describe('delete own event', () => {
       await screen.findByText('My call');
       expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(1);
       expect(deleteButton('Delete event My call')).not.toBeNull();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['canDelete: false (a role ceiling without event Delete)', false],
+    ['no canDelete (an older BFF: not said)', undefined],
+  ])(
+    "hides Delete on the caller's own event when the list says %s",
+    async (_label, canDelete) => {
+      install(undefined, canDelete === undefined ? {} : { canDelete });
+      renderEvents();
+      await screen.findByText('My call');
+      // The list has answered: give a late Delete the chance to show (hide, never disable).
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(screen.queryAllByRole('button', { name: /^Delete event / })).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  // #3433, D-58 (#3744): every event row carries its own canDelete (the delete route's own row decision: the stamp, Read on EVERY
+  // record the event is filed under, and for a Dataverse-decided caller Dataverse's Delete on the row). With the list's canDelete
+  // true and the caller's stamp, only an explicit true offers Delete: false, absent, null or a malformed value hide it.
+  it.each([
+    ['a Dataverse-decided caller', asSystemUser, { _sprk_createdbyperson_value: SYSTEM_USER }],
+    ['a contact', asContact, { _sprk_createdbycontact_value: ME }],
+  ] as Array<[string, CallerIdentity, Record<string, string>]>)(
+    "a row's own canDelete decides for %s: only an explicit true offers Delete on the caller's own event",
+    async (_label, caller, own) => {
+      bffApiCall.mockImplementation(async (path: string) => {
+        if (path === `/api/v1/external/projects/${PROJECT}/events`) {
+          return {
+            canDelete: true,
+            value: [
+              { ...event(1, 'Granted call', own), canDelete: true },
+              // must-fire: the caller created it, but it is also filed under a record they cannot read (the route's 403)
+              { ...event(2, 'Denied call', own), canDelete: false },
+              // must-fire: no answer (an older BFF) offers nothing
+              event(3, 'Unsaid call', own),
+              { ...event(5, 'Null call', own), canDelete: null },
+              { ...event(6, 'Malformed call', own), canDelete: 'true' },
+              { ...event(4, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: true },
+            ],
+          };
+        }
+        throw new Error(`unexpected BFF call ${path}`);
+      });
+      renderEvents(caller);
+      await screen.findByText('Granted call');
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(deleteButton('Delete event Granted call')).not.toBeNull();
+      expect(deleteButton('Delete event Denied call')).toBeNull();
+      expect(deleteButton('Delete event Unsaid call')).toBeNull();
+      expect(deleteButton('Delete event Null call')).toBeNull();
+      expect(deleteButton('Delete event Malformed call')).toBeNull();
+      expect(deleteButton('Delete event Staff call')).toBeNull(); // the row answer never stands in for the creator stamp
+      expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(1);
     },
     SLOW
   );
@@ -903,6 +1171,10 @@ interface DetailNet {
   documents: DocRow[];
   /** The BFF's `canCreate` on the document list; `undefined` omits the member (a BFF that does not say). */
   documentsCanCreate?: boolean;
+  /** The BFF's `canDelete` on the document list (R4 D-27); `undefined` omits the member. */
+  documentsCanDelete?: boolean;
+  /** The BFF's `canDelete` on the event list (R4 task 090 fix 4, the D-27 rule); `undefined` omits the member. */
+  eventsCanDelete?: boolean;
   events: Array<Record<string, unknown>>;
   messages: Array<Record<string, unknown>>;
   onDelete?: (path: string) => unknown;
@@ -935,11 +1207,18 @@ function installDetailNet(key: GridKey, net: DetailNet): void {
       return { entities: [], moreRecords: false };
     }
     if (/\/documents$/.test(path)) {
-      return net.documentsCanCreate === undefined
-        ? { value: [...liveDocuments] }
-        : { value: [...liveDocuments], canCreate: net.documentsCanCreate };
+      return {
+        value: withServerRowAnswers(liveDocuments, net.documentsCanDelete),
+        ...(net.documentsCanCreate === undefined ? {} : { canCreate: net.documentsCanCreate }),
+        ...(net.documentsCanDelete === undefined ? {} : { canDelete: net.documentsCanDelete }),
+      };
     }
-    if (/\/events$/.test(path)) return { value: net.events };
+    if (/\/events$/.test(path))
+      return {
+        // D-58 (#3744): every event row carries the BFF's own answer too, as for documents.
+        value: withServerRowAnswers(net.events, net.eventsCanDelete),
+        ...(net.eventsCanDelete === undefined ? {} : { canDelete: net.eventsCanDelete }),
+      };
     if (/\/messages$/.test(path)) {
       if (options?.method === 'POST') {
         if (!net.onPostMessage) throw new Error(`unexpected message POST ${path}`);
@@ -956,6 +1235,8 @@ function emptyNet(over: Partial<DetailNet> = {}): DetailNet {
     me: { contactId: ME, projects: [{ projectId: PROJECT, accessLevel: 'Collaborate' }] },
     documents: [],
     documentsCanCreate: true,
+    documentsCanDelete: true,
+    eventsCanDelete: true,
     events: [],
     messages: [],
     ...over,
@@ -1004,7 +1285,7 @@ describe('the record detail view', () => {
       expect(await within(dialog).findByRole('button', { name: 'Upload documents' })).toBeTruthy();
       // Delete appears exactly on the caller's rows - once the identity read (/me) has returned.
       await waitFor(() =>
-        expect(within(dialog).getAllByRole('button', { name: /^Delete( event .*)?$/ })).toHaveLength(2)
+        expect(within(dialog).getAllByRole('button', { name: /^Delete( event | )\S/ })).toHaveLength(2)
       );
       expect(deleteDoc('Mine.pdf', within(dialog))!).toBeTruthy();
       expect(within(dialog).getByRole('button', { name: 'Delete event My call' })).toBeTruthy();
@@ -1041,7 +1322,7 @@ describe('the record detail view', () => {
       await waitFor(() => expect(docAction(within(docs), 'Theirs.pdf', 'Download')).toBeTruthy());
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1056,7 +1337,7 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(dialog).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1071,8 +1352,38 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
 
       expect(await within(dialog).findByRole('button', { name: 'Upload documents' })).toBeTruthy();
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
       expect(bffApiCall.mock.calls.map(c => String(c[0]))).toContain(`/api/v1/external/matters/${MATTER}/documents`);
+    },
+    SLOW
+  );
+
+  // R4 D-27 (#2962): a workforce role with Create but not Delete on documents. The Documents section offers Upload and no
+  // Delete on any row (the delete route would answer 403); with canDelete true the caller's own row has it again.
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])(
+    'Matter, canCreate true and canDelete %s: Upload offered, Delete on %i row(s)',
+    async (canDelete, deletes) => {
+      installDetailNet(
+        'matter',
+        emptyNet({ documents: mixedDocs(), documentsCanCreate: true, documentsCanDelete: canDelete })
+      );
+      const dialog = await openDetail('matter');
+      const docs = await within(dialog).findByTestId('record-detail-documents');
+      await within(docs).findByText('Mine.pdf', undefined, SLOW);
+
+      expect(await within(dialog).findByRole('button', { name: 'Upload documents' })).toBeTruthy();
+      if (deletes > 0) {
+        expect(await findDeleteDoc('Mine.pdf', within(docs))).toBeTruthy();
+      } else {
+        // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(deletes);
+      for (const other of ['Theirs.pdf', 'ByStaff.pdf', 'Unstamped.pdf'])
+        expect(deleteDoc(other, within(docs))).toBeNull();
     },
     SLOW
   );
@@ -1089,7 +1400,7 @@ describe('the record detail view', () => {
       expect(docAction(within(docs), 'Theirs.pdf', 'Download')).toBeTruthy();
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -1153,7 +1464,7 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' })).toBeNull();
     },
     SLOW
@@ -1182,11 +1493,11 @@ describe('the record detail view', () => {
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
       // /me has returned once the caller's own Delete shows (canCreate true); with canCreate false there is none to wait for.
       if (offered)
-        await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+        await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
       else {
         // The list has answered and /me has settled: give a late Delete the chance to show (hide, never disable).
         await new Promise(resolve => setTimeout(resolve, 100));
-        expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+        expect(within(docs).queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       }
 
       expect(within(dialog).queryByRole('button', { name: 'Upload documents' }) !== null).toBe(offered);
@@ -1202,7 +1513,7 @@ describe('the record detail view', () => {
       const dialog = await openDetail('sr');
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       // The only Delete in the whole dialog is the caller's own document: nothing deletes the request or a message.
       expect(deleteDoc('Mine.pdf', within(dialog))!).toBeTruthy();
@@ -1270,7 +1581,7 @@ describe('the record detail view', () => {
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       // The confirmation appears on top of the detail view; nothing is sent until Delete is pressed.
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
@@ -1307,7 +1618,7 @@ describe('the record detail view', () => {
       );
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       // First confirmation: Cancel sends nothing and closes it.
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
@@ -1339,7 +1650,7 @@ describe('the record detail view', () => {
       );
       const dialog = await openDetail('matter');
       const docs = await within(dialog).findByTestId('record-detail-documents');
-      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: 'Delete' })).toHaveLength(2));
+      await waitFor(() => expect(within(docs).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(2));
 
       fireEvent.click(deleteDoc('Mine.pdf', within(docs))!);
       fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }));
@@ -1380,14 +1691,14 @@ describe('the record detail view', () => {
       const dialog = await screen.findByRole('dialog');
       await within(dialog).findByTestId('record-detail-fields');
       await within(dialog).findByText('Mine.pdf', undefined, SLOW);
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
       await within(dialog).findByText('2 of 2');
       await within(dialog).findByTestId('record-detail-fields');
       await within(dialog).findByText('Mine.pdf', undefined, SLOW);
       // Delete is still offered on the second record: the identity from the one read is kept.
-      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: 'Delete' })).toHaveLength(1));
+      await waitFor(() => expect(within(dialog).queryAllByRole('button', { name: /^Delete \S/ })).toHaveLength(1));
 
       expect(bffApiCall.mock.calls.filter(c => c[0] === '/api/v1/external/me')).toHaveLength(1);
     },
@@ -1430,14 +1741,13 @@ const hasRelatedRecords = (): ApiError =>
 /** The "Send recall request" box (a nested modal): found once tabster has finished its hide pass. */
 async function recallDialog(): Promise<HTMLElement> {
   const dialog = await screen.findByRole('dialog', { name: 'Send recall request' }, { timeout: 5000 });
-  await settleModalizer();
-  expect(dialog.getAttribute('aria-hidden')).toBeNull();
+  await expectReachableAfterHidePass(dialog);
   return dialog;
 }
 
 /** Requester, a request with no related record: Delete, confirm, and the server's answer. */
 async function deleteTheRequest(dialog: HTMLElement): Promise<void> {
-  fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW));
+  fireEvent.click(await deleteRequestButton(dialog));
   const confirm = await confirmDialog(/^Delete service request$/);
   fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
 }
@@ -1448,7 +1758,7 @@ describe('service request: who sees Delete', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe }));
       const dialog = await openDetail('sr');
-      const button = await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW);
+      const button = await deleteRequestButton(dialog);
       expect(button).toBeTruthy();
       expect(within(dialog).getAllByRole('button', { name: /delete|remove/i })).toHaveLength(1);
       // Nothing is sent until the user confirms.
@@ -1469,7 +1779,7 @@ describe('service request: who sees Delete', () => {
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('No Documents', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-actions')).toBeNull();
     },
     SLOW
@@ -1482,7 +1792,7 @@ describe('service request: who sees Delete', () => {
       const dialog = await openDetail('matter');
       await within(dialog).findByTestId('record-detail-documents');
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
     },
     SLOW
   );
@@ -1509,13 +1819,13 @@ describe('service request: delete', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe }));
       const dialog = await openDetail('sr');
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW));
+      fireEvent.click(await deleteRequestButton(dialog));
       const confirm = await confirmDialog(/^Delete service request$/);
       expect(within(confirm).getByText(/Delete "Request R"\?/)).toBeTruthy();
       fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByText(/^Delete service request$/)).toBeNull());
       expect(deleteCalls()).toHaveLength(0);
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1530,7 +1840,7 @@ describe('service request: delete', () => {
       expect(await within(dialog).findByTestId('record-detail-deleted', undefined, SLOW)).toBeTruthy();
       expect(within(dialog).getByText('This service request was deleted')).toBeTruthy();
       expect(deleteCalls()).toEqual([[SR_ROUTE, { method: 'DELETE' }]]);
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('record-detail-messages')).toBeNull();
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
     },
@@ -1558,7 +1868,7 @@ describe('service request: delete', () => {
       );
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1647,7 +1957,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const docs = await within(dialog).findByTestId('record-detail-documents');
       await within(docs).findByText('No Documents', undefined, SLOW);
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-actions')).toBeNull();
     },
     SLOW
@@ -1658,7 +1968,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: { ...requestedByMe, statecode: 0, statuscode: 1 } }));
       const dialog = await openDetail('sr');
-      expect(await within(dialog).findByRole('button', { name: 'Delete request' }, SLOW)).toBeTruthy();
+      expect(await deleteRequestButton(dialog)).toBeTruthy();
     },
     SLOW
   );
@@ -1697,7 +2007,7 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const error = await within(dialog).findByTestId('delete-own-error', undefined, SLOW);
       expect(error.textContent).toBe(SR_CLOSED_MESSAGE);
       expect(error.textContent).not.toMatch(/try again|stored file/i);
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByRole('button', { name: 'Send recall request' })).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();
@@ -1822,7 +2132,7 @@ describe('service request: 409 has_related_records and the recall request', () =
       // The thread is re-read from the server (never appended from the 201 body).
       await waitFor(() => expect(messageReads().length).toBe(readsBefore + 1));
       // The request now has a message, so the delete (which would 409 again) and the 409 notice are gone.
-      expect(within(dialog).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expectNoDeleteRequest(dialog);
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(messagePosts()).toHaveLength(1);
     },
@@ -1982,7 +2292,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
       expect(await within(dialog).findByTestId('record-detail-deleted', undefined, SLOW)).toBeTruthy();
       const readsAfterDelete = readsOf(SR_2).length;
 
-      await settleModalizer();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
       await within(dialog).findByText('3 of 3');
       await within(dialog).findByTestId('record-detail-fields');
@@ -2055,7 +2364,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
 
       // What the server would now return on the grid's re-read: the request is gone.
       gridSpecs[GRID.sr.configId].rows = [];
-      await settleModalizer();
       fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW);
 
@@ -2070,7 +2378,6 @@ describe('service request: after a delete (review fixes 2026-10-12)', () => {
     async () => {
       installDetailNet('sr', emptyNet({ record: requestedByMe, onDelete: () => undefined }));
       const dialog = await openDetail('sr');
-      await settleModalizer();
       fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW);
       expect(gridMounts.count).toBe(1);

@@ -130,24 +130,6 @@ Spaarke.Commands.Wizards = (function () {
   }
 
   /**
-   * Helper: detect dark mode (parity with ThemeService.getEffectiveDarkMode).
-   * Light fallback if anything is unavailable.
-   */
-  function getTheme() {
-    try {
-      var stored = window.localStorage && window.localStorage.getItem("spaarke_theme");
-      if (stored === "dark" || stored === "light") return stored;
-      var bg = window.getComputedStyle(document.body).backgroundColor || "";
-      var m = bg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)/);
-      if (m) {
-        var lum = (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
-        if (lum < 0.5) return "dark";
-      }
-    } catch (e) { /* ignore */ }
-    return "light";
-  }
-
-  /**
    * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given)
    */
   function openWizardDialog(primaryControl, webresourceName, data, title, options, gridControl) {
@@ -317,8 +299,7 @@ Spaarke.Commands.Wizards = (function () {
         var baseData =
           "parentEntityType=" + encodeURIComponent(ctx.entityType) +
           "&parentEntityId=" + encodeURIComponent(ctx.entityId) +
-          "&parentEntityName=" + encodeURIComponent(parentEntityName) +
-          "&theme=" + getTheme();
+          "&parentEntityName=" + encodeURIComponent(parentEntityName);
         openWizardWithBff(primaryControl, "sprk_documentuploadwizard", baseData, "Upload Documents");
       }).catch(function (err) {
         console.error("[WizardCommands] openDocumentUploadWizard failed:", err);

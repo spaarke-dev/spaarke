@@ -164,12 +164,24 @@ public sealed class H5DataverseEnvAdoptionHandler : IProvisioningHandler
                     cancellationToken).ConfigureAwait(false);
         }
 
+        // (4) eBilling (#2232): the BFF's file store keys its blobs by the environment's Dataverse ORGANIZATION id
+        //     (Finance__FileStore__TenantId, written by H4b) — read from this same WhoAmI answer. Required only on a stamp
+        //     H2a deployed eBilling for (H2a runs before H5); without it H4b would leave the file store unconfigured.
+        var organizationId = (health as DataverseHealthProbeResult.Reachable)?.OrganizationId;
+        if (run.InterStepState.EbillingDeployed == true && string.IsNullOrWhiteSpace(organizationId))
+        {
+            return await FailAsync(run, etag, DataverseEnvAdoptionRejectionCodes.EnvHealthCheckFailed,
+                $"WhoAmI on '{environmentUrl}' answered without an OrganizationId. This stamp has eBilling, whose file store " +
+                "needs the environment's organization id (Finance__FileStore__TenantId); resume to retry.",
+                cancellationToken).ConfigureAwait(false);
+        }
+
         stopwatch.Stop();
         _logger.LogInformation(
             "H5 adopted the Dataverse environment: runId={RunId} customerId={CustomerId} envUrl={EnvUrl} durationMs={DurationMs}",
             envelope.RunId, envelope.CustomerId, environmentUrl, stopwatch.ElapsedMilliseconds);
 
-        return await MarkCompleteAsync(run, etag, idempotencyKey, environmentUrl, envelope, cancellationToken)
+        return await MarkCompleteAsync(run, etag, idempotencyKey, environmentUrl, organizationId, envelope, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -265,6 +277,7 @@ public sealed class H5DataverseEnvAdoptionHandler : IProvisioningHandler
         string etag,
         string idempotencyKey,
         string environmentUrl,
+        string? organizationId,
         HandlerEnvelope envelope,
         CancellationToken cancellationToken)
     {
@@ -283,6 +296,8 @@ public sealed class H5DataverseEnvAdoptionHandler : IProvisioningHandler
 
         // The single H5-owned slot (design.md §6.2), in canonical form.
         run.InterStepState.DataverseEnvUrl = environmentUrl;
+        // eBilling: the environment's organization id from the WhoAmI answer (null when it carried none).
+        run.InterStepState.DataverseOrganizationId = organizationId;
 
         var evidence = JsonDocument.Parse(JsonSerializer.Serialize(new { environmentUrl, adopted = true }))
             .RootElement.Clone();

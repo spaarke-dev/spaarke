@@ -153,7 +153,25 @@ public class CommunicationServiceFooterTests
         body.Should().StartWith("hello there");                 // original body preserved
         body.Should().Contain("Filed with Spaarke re Acme Matter"); // rendered {record-ref}
         body.Should().Contain(Token);                            // rendered {signed-token}
-        body.Should().Contain("<hr");                            // transparent, visible HTML disclosure (ADR-028)
+        body.Should().Contain($"<p style=\"{CommunicationService.HtmlFooterStyle}\">"); // visible, muted disclosure (ADR-028)
+    }
+
+    // Owner feedback 2026-12-03 (mcp-r2 task 049): the footer was a full-width rule plus body-size text. It is now
+    // small grey text, still visible (ADR-028 forbids hidden markup; hidden text is also dropped on reply, losing
+    // the token the TrackingTokenRung reads).
+    [Fact]
+    public async Task SendAsync_HtmlFooter_IsSmallAndMuted_ButNeverHidden()
+    {
+        var sender = new RecordingEmailSender();
+        var sut = BuildSut(sender, new StubTokenSigner(Token), Gate(enabled: true));
+
+        await sut.SendAsync(EmailRequest(withRegarding: true), httpContext: null, CancellationToken.None);
+
+        var body = sender.LastRequest!.Communication.Body;
+        body.Should().NotContain("<hr", "the full-width rule took a lot of space");
+        var footer = body[body.LastIndexOf("<p style=", StringComparison.Ordinal)..];
+        footer.Should().Contain("font-size:8pt").And.Contain("color:#8a8a8a").And.Contain(Token);
+        footer.Should().NotContainAny("display:none", "visibility:hidden", "font-size:0", "mso-hide");
     }
 
     [Theory]

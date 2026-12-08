@@ -522,6 +522,49 @@ public class InvoiceReviewWritePathTests
         _records.StatusOf(documentId).Should().Be(Confirmed);
     }
 
+    /// <summary>
+    /// DI-189 (#3432): the document as the PRODUCTION record read returns it from Dataverse's JSON (<c>versionnumber</c> a BigInt and
+    /// <c>sprk_invoicereviewstatus</c> a choice, both whole JSON numbers; the date an ISO string): an already-rejected document is
+    /// recognised as rejected, so confirm refuses it with nothing submitted or written.
+    /// </summary>
+    [Fact]
+    public async Task Confirm_ADocumentRejectedAsTheRealRecordReadReturnsIt_Is409_AndNothingIsSubmitted()
+    {
+        var request = NewRequest();
+        _records.ExistingDocumentAsRead(request.DocumentId, await RealDocumentRowAsync(Rejected, version: 31));
+        TheIntakeHolds(request.DocumentId);
+
+        var act = () => Sut().ConfirmInvoiceAsync(request, "corr-real-rejected");
+
+        (await act.Should().ThrowAsync<InvoiceReviewException>()).Which.Failure.Should().Be(InvoiceReviewFailure.ReviewDecisionChanged);
+        _intake.Allocations.Should().BeEmpty();
+        _records.Writes.Should().BeEmpty();
+    }
+
+    /// <summary>DI-189 (#3432): a reject of a document read through the production record read writes conditionally on the version it
+    /// read.</summary>
+    [Fact]
+    public async Task Reject_ADocumentAsTheRealRecordReadReturnsIt_WritesConditionallyOnTheVersionRead()
+    {
+        var documentId = Guid.NewGuid();
+        _records.ExistingDocumentAsRead(documentId, await RealDocumentRowAsync(ToReview, version: 31));
+
+        await Sut().RejectInvoiceAsync(new InvoiceReviewRejectRequest { DocumentId = documentId, Notes = "statement" }, "corr-real-reject");
+
+        var write = _records.Writes.Should().ContainSingle().Subject;
+        write.Kind.Should().Be(WriteKind.UpdateIfUnchanged);
+        write.ExpectedVersion.Should().Be(31);
+        write.Fields["sprk_invoicereviewstatus"].Should().Be(Rejected);
+    }
+
+    /// <summary>A <c>sprk_document</c> row read through the production record read from the JSON Dataverse answers.</summary>
+    private static Task<Dictionary<string, object?>> RealDocumentRowAsync(int reviewStatus, long version) =>
+        Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.ReadAllAsync(
+            "sprk_document",
+            $"{{\"@odata.etag\":\"W/\\\"{version}\\\"\",\"versionnumber\":{version},\"sprk_invoicereviewstatus\":{reviewStatus},"
+            + "\"sprk_invoicereviewstatus@OData.Community.Display.V1.FormattedValue\":\"x\",\"sprk_invoicereviewedon\":\"2026-11-30T10:00:00Z\","
+            + "\"sprk_invoicereviewnotes\":\"earlier\",\"_sprk_invoice_value\":null}");
+
     [Fact]
     public async Task Reject_DocumentGone_ThrowsNotFound_WithNoWrite()
     {
@@ -858,6 +901,9 @@ public class InvoiceReviewWritePathTests
                 ["sprk_invoicereviewnotes"] = reviewNotes,
                 ["versionnumber"] = 1L,
             };
+
+        /// <summary>DI-189: a document row exactly as the production record read returned it (its value types untouched).</summary>
+        public void ExistingDocumentAsRead(Guid id, Dictionary<string, object?> row) => _rows[("sprk_document", id)] = new(row);
 
         /// <summary>The Web API answers a date-time column as an ISO string at whole-second precision.</summary>
         private static string AsWebApiDateTime(DateTime value) =>

@@ -509,16 +509,16 @@ foreach ($u in $bffUsers) {
     Report 'INFO' "(p6) BFF app user '$($u.fullname)'$(if ($u.isdisabled) { ' (DISABLED)' }) $adminNote"
 }
 
-# The ontology writer's business unit's default team (scripts/common/OntologyWriterUnit.ps1) is left out of the set that must hold the
-# reader profile, and is a FAIL when it does hold it (reported, never removed).
+# The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are left out of the set that must hold the
+# reader profile, and each is a FAIL when it does hold it (reported, never removed).
 function Test-ReaderOnDefaultTeam([string[]]$OnReader, $ReaderProfileId) {
     $defaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
     if ($defaultTeams.Count -eq 0) { Report 'FAIL' '(p8) no business-unit default team was read - the query is wrong' }
     $split = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $defaultTeams
     $left = @($split.WriterUnitTeams | ForEach-Object { "'$($_.name)' ($($_.teamid))" })
-    Report 'INFO' "(p8) ontology writer business unit: default team left out of the reader profile: $(if ($left.Count) { $left -join ', ' } else { 'none' })"
+    Report 'INFO' "(p8) reserved business units (ontology writer, External Collaborators): default teams left out of the reader profile: $(if ($left.Count) { $left -join ', ' } else { 'none' })"
     foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $Api -Headers $headers -ProfileId $ReaderProfileId -WriterUnitTeams $split.WriterUnitTeams)) {
-        Report 'FAIL' "(p8) the ontology writer business unit's default team '$($w.name)' holds the reader profile - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member"
+        Report 'FAIL' "(p8) the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds the reader profile - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member"
     }
     foreach ($t in $split.ReaderTeams) {
         if ($OnReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'OK' "(p8) reader profile on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }

@@ -123,6 +123,7 @@ internal sealed class WorkforceCeilingDouble : IDataversePrivilegeChecker
         ["sprk_communication"] = AccessRights.Create | AccessRights.Read,
         ["sprk_externalrecordaccess"] = AccessRights.Create | AccessRights.Read | AccessRights.Write,
         ["sprk_gridconfiguration"] = AccessRights.Read,
+        ["sprk_processingjob"] = AccessRights.Read, // intake-pipeline-r1 task 024: GET /servicerequests/{id}/runs returns the intake runs
     };
 
     public WorkforceRoleCeiling Ceiling { get; set; } = WorkforceRoleCeiling.Available(OwnerPrerequisite);

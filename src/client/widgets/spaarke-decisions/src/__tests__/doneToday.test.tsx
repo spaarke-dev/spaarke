@@ -11,21 +11,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { doneTodayOf } from '../lane/doneToday';
 import { COMPLETE_TOOL, wizardHost } from './wizardFixtures';
 import { CONSOLE_BASE } from './laneFixtures';
-import {
-  LANE_OPEN_KEY,
-  count,
-  lane,
-  mount,
-  oneClickItems,
-  openItem,
-  recordButtonReady,
-  toLastActionStep,
-} from './wizardHarness';
-
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
+import { count, lane, mount, oneClickItems, openItem, recordButtonReady, toLastActionStep } from './wizardHarness';
 
 describe('doneTodayOf', () => {
   it('reads closedToday.all, a whole number of at least 0', () => {
@@ -75,7 +61,7 @@ describe('the widget shows "done today" from the opening result', () => {
   it('stops showing the line once a decision is recorded here (the opening figure would be wrong), and the row has left the lane', async () => {
     const host = wizardHost(oneClickItems(2));
     mount(host, { toolResult: { consoleBaseUrl: CONSOLE_BASE, closedToday: { all: 4 } } });
-    await openItem(1);
+    await openItem();
     expect(within(lane()).getByText('4 of 7 done today')).toBeInTheDocument();
 
     fireEvent.click(await toLastActionStep());

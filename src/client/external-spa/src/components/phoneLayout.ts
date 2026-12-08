@@ -11,6 +11,7 @@
  * - {@link usePhoneTouchTargetStyles}: at phone width, every Fluent button, menu item, tab, input and select in the SPA,
  *   portalled dialogs and menus included, is at least 44 x 44px. It selects Fluent's exported class names, so it reaches
  *   the shared components (SprkModal's header, HeaderToolbar, RecordCommandBar, DataGrid) without changing their APIs.
+ *   The SPA's own native buttons (no `fui-` class, {@link CUSTOM_BUTTON_SELECTOR}) get the same 44 x 44px minimum.
  *   Sizes only: no colour, so every theme is unaffected (ADR-021).
  */
 import * as React from 'react';
@@ -59,11 +60,19 @@ export function useIsPhoneWidth(): boolean {
   return isPhone;
 }
 
+/**
+ * D-49 (#3370): a native `<button>` the SPA styles itself (a record section's row or title that opens a child record, a
+ * notification item, a field link). Fluent gives every slot it renders a `fui-` class, so "no `fui-` class" picks
+ * exactly the custom buttons; the Fluent ones are sized by the class rules above. New custom buttons are covered without
+ * a per-site change.
+ */
+export const CUSTOM_BUTTON_SELECTOR = 'button:not([class*="fui-"])';
+
 // Each selector repeats its class so it outranks Fluent's own single-class size rules wherever the stylesheets land.
 // `min-width` wins over Fluent's `max-width` on icon-only buttons, so their width reaches 44px too.
 const twice = (className: string): string => `.${className}.${className}`;
 const TOUCH_TARGET_CSS = `@media ${PHONE_MEDIA_QUERY} {
-  ${twice(buttonClassNames.root)}, ${twice(toggleButtonClassNames.root)} {
+  ${twice(buttonClassNames.root)}, ${twice(toggleButtonClassNames.root)}, ${CUSTOM_BUTTON_SELECTOR} {
     min-height: ${TOUCH_TARGET};
     min-width: ${TOUCH_TARGET};
   }

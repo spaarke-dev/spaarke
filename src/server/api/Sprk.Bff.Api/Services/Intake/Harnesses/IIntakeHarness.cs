@@ -21,8 +21,8 @@ namespace Sprk.Bff.Api.Services.Intake.Harnesses;
 /// the output of an engine job (the NDA segmentation) can wait for it: an external step answers
 /// <see cref="IntakeHarnessStepOutcome.Dispatched"/>, the run waits, and the engine completion (task 014) records the
 /// step's result through <see cref="IntakeRunStore.RecordExternalStepResultAsync"/> and re-enqueues the run.
-/// The NDA harness (task 015) declares <c>segment</c> (Analyse, external), <c>edit-plan</c> (Analyse, AI) and
-/// <c>redline</c> (Build, external).
+/// The NDA harness (task 015) declares <c>target</c> (Analyse), <c>segment</c> (Analyse, external), <c>edit-plan</c>
+/// (Analyse, AI), <c>redline</c> (Build, external) and <c>outputs</c> (Build); an external step is named by its engine operation.
 /// </para>
 /// <para>
 /// <b>Content is by reference</b> (NFR-03, ADR-004 claim-check, ADR-015): requests and step results carry document

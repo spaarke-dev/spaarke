@@ -42,7 +42,7 @@ const MATTER = {
 };
 const FILE_URL = 'https://contoso.sharepoint.com/contentstorage/x/Brief.docx';
 // Task 117: Copy Link copies the document's Spaarke RECORD link, not the stored file's URL.
-const RECORD_URL = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${SAVED_ID}&pagetype=entityrecord&navbar=off`;
+const RECORD_URL = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${SAVED_ID}&pagetype=entityrecord`;
 
 type FakeResponse = { ok: boolean; status: number; text: () => Promise<string>; json: () => Promise<unknown> };
 const json = (ok: boolean, status: number, body: unknown): FakeResponse => ({

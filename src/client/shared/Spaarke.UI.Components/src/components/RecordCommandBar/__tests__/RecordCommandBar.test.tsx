@@ -9,7 +9,7 @@
  */
 
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   FluentProvider,
@@ -245,8 +245,242 @@ describe('RecordCommandBar', () => {
     });
   });
 
+  // ebilling-r1 DEF-074 (#3367, tasks 1-2): labelled variant, passing-state disable, test ids, trailing content.
+  describe('labelled variant', () => {
+    const renderLabelled = (
+      actions: RecordCommandBarAction[],
+      extra: Partial<React.ComponentProps<typeof RecordCommandBar>> = {},
+      theme: Theme = webLightTheme
+    ) =>
+      render(
+        <FluentProvider theme={theme}>
+          <RecordCommandBar actions={actions} ariaLabel="Invoice actions" variant="labelled" {...extra} />
+        </FluentProvider>
+      );
+
+    it('render_Labelled_ShowsTextLabelsOnTheButtons', () => {
+      renderLabelled([
+        makeAction({ id: 'decide', label: 'Decide invoice…', tooltip: 'Decide invoice…' }),
+        makeAction({ id: 'accept', label: 'Accept all clean lines (3)', tooltip: 'Accept all clean lines (3)' }),
+      ]);
+
+      expect(screen.getByRole('toolbar', { name: 'Invoice actions' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Decide invoice…' })).toHaveTextContent('Decide invoice…');
+      expect(screen.getByRole('button', { name: 'Accept all clean lines (3)' })).toHaveTextContent(
+        'Accept all clean lines (3)'
+      );
+      expect(screen.getByTestId('icon-decide')).toBeInTheDocument();
+    });
+
+    it('render_IconVariant_HasNoVisibleTextLabelOnInlineButtons', () => {
+      renderBar([makeAction({ id: 'refresh', label: 'Refresh now', tooltip: 'Refresh record' })]);
+
+      expect(screen.getByRole('button', { name: 'Refresh record' })).not.toHaveTextContent('Refresh now');
+    });
+
+    it('render_DefaultVariant_EqualsExplicitIcon', () => {
+      const actions = [
+        makeAction({ id: 'refresh', tooltip: 'Refresh' }),
+        makeAction({ id: 'd', tooltip: 'D', overflow: true }),
+      ];
+      const implicit = render(
+        <FluentProvider theme={webLightTheme}>
+          <RecordCommandBar actions={actions} ariaLabel="Record actions" />
+        </FluentProvider>
+      );
+      const implicitHtml = (implicit.container.firstElementChild as HTMLElement).innerHTML;
+      implicit.unmount();
+      const explicit = render(
+        <FluentProvider theme={webLightTheme}>
+          <RecordCommandBar actions={actions} ariaLabel="Record actions" variant="icon" />
+        </FluentProvider>
+      );
+
+      expect((explicit.container.firstElementChild as HTMLElement).innerHTML).toBe(implicitHtml);
+      expect(explicit.container.querySelector('[data-variant="labelled"]')).toBeNull();
+    });
+
+    it('click_EnabledLabelledAction_FiresOnClick', async () => {
+      const user = userEvent.setup();
+      const onClick = jest.fn();
+      renderLabelled([makeAction({ id: 'decide', tooltip: 'Decide invoice…', onClick })]);
+
+      await user.click(screen.getByRole('button', { name: 'Decide invoice…' }));
+
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
+
+    it('click_DisabledAction_IsDisabledAndDoesNotFire', async () => {
+      const user = userEvent.setup();
+      const onClick = jest.fn();
+      renderLabelled([makeAction({ id: 'decide', tooltip: 'Decide invoice…', onClick, disabled: true })]);
+
+      const button = screen.getByRole('button', { name: 'Decide invoice…' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await user.click(button);
+
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it('focus_ActionDisabledWhileFocused_KeepsFocus', () => {
+      // A keyboard user presses a command that greys out while its work runs: focus must stay on it, not fall to the page body.
+      const actions = [makeAction({ id: 'decide', tooltip: 'Decide invoice…' })];
+      const view = renderLabelled(actions);
+      const button = screen.getByRole('button', { name: 'Decide invoice…' });
+      button.focus();
+      expect(button).toHaveFocus();
+
+      view.rerender(
+        <FluentProvider theme={webLightTheme}>
+          <RecordCommandBar
+            actions={[{ ...actions[0], disabled: true }]}
+            ariaLabel="Invoice actions"
+            variant="labelled"
+          />
+        </FluentProvider>
+      );
+
+      const after = screen.getByRole('button', { name: 'Decide invoice…' });
+      expect(after).not.toBeDisabled();
+      expect(after).toHaveAttribute('aria-disabled', 'true');
+      expect(after).toHaveFocus();
+    });
+
+    it('render_LabelDiffersFromTooltip_NameIsTheVisibleLabel', () => {
+      renderLabelled([makeAction({ id: 'decide', label: 'Decide', tooltip: 'Decide this invoice now' })]);
+
+      // Label in name (WCAG 2.5.3): the tooltip is a description, not the name.
+      expect(screen.getByRole('button', { name: 'Decide' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Decide this invoice now' })).not.toBeInTheDocument();
+    });
+
+    it('render_DisabledFalseOrOmitted_IsEnabled', () => {
+      renderLabelled([makeAction({ id: 'a', tooltip: 'A', disabled: false }), makeAction({ id: 'b', tooltip: 'B' })]);
+
+      expect(screen.getByRole('button', { name: 'A' })).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('button', { name: 'B' })).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('button', { name: 'A' })).toBeEnabled();
+    });
+
+    it('render_HiddenAndDisabled_HiddenStillWinsAndIsNotInDom', () => {
+      renderLabelled([makeAction({ id: 'a', tooltip: 'A', visible: false, disabled: true })]);
+
+      expect(screen.queryByRole('button', { name: 'A' })).not.toBeInTheDocument();
+    });
+
+    it('click_DisabledIconVariantAction_DoesNotFire', async () => {
+      const user = userEvent.setup();
+      const onClick = jest.fn();
+      renderBar([makeAction({ id: 'refresh', tooltip: 'Refresh', onClick, disabled: true })]);
+
+      const button = screen.getByRole('button', { name: 'Refresh' });
+      expect(button).toBeDisabled();
+      await user.click(button);
+
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it('render_TestId_LandsOnTheLabelledButton', () => {
+      renderLabelled([
+        makeAction({ id: 'decide', tooltip: 'Decide invoice…', testId: 'decide-invoice' }),
+        makeAction({ id: 'plain', tooltip: 'Plain' }),
+      ]);
+
+      expect(screen.getByTestId('decide-invoice')).toBe(screen.getByRole('button', { name: 'Decide invoice…' }));
+      expect(screen.getByRole('button', { name: 'Plain' })).not.toHaveAttribute('data-testid');
+    });
+
+    it('openMenu_OverflowActionWithTestId_UsesTestIdOnTheMenuItem', async () => {
+      const user = userEvent.setup();
+      renderLabelled([
+        makeAction({ id: 'history', tooltip: 'History', overflow: true, testId: 'bulk-accept' }),
+        makeAction({ id: 'delete', tooltip: 'Delete', overflow: true }),
+      ]);
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+      expect(await screen.findByRole('menuitem', { name: 'History' })).toHaveAttribute('data-testid', 'bulk-accept');
+      expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
+        'data-testid',
+        'record-command-bar-item-delete'
+      );
+    });
+
+    it('openMenu_DisabledOverflowAction_DoesNotFire', async () => {
+      const user = userEvent.setup();
+      const onClick = jest.fn();
+      renderLabelled([makeAction({ id: 'history', tooltip: 'History', overflow: true, disabled: true, onClick })]);
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+      const item = await screen.findByRole('menuitem', { name: 'History' });
+      await user.click(item);
+
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it('openMenu_LabelledOverflow_ShowsOnlyOverflowActionsInMenu', async () => {
+      const user = userEvent.setup();
+      const onDownload = jest.fn();
+      renderLabelled([
+        makeAction({ id: 'refresh', tooltip: 'Refresh' }),
+        makeAction({ id: 'download', tooltip: 'Download', overflow: true, onClick: onDownload }),
+      ]);
+
+      expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+      const more = screen.getByRole('button', { name: 'More actions' });
+      expect(more).toHaveAttribute('aria-haspopup', 'menu');
+      await user.click(more);
+      await user.click(await screen.findByRole('menuitem', { name: 'Download' }));
+
+      expect(onDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it('render_NoVisibleOverflowAction_LabelledHasNoMoreActionsControl', () => {
+      renderLabelled([makeAction({ id: 'refresh', tooltip: 'Refresh' })]);
+
+      expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
+    });
+
+    it('render_TrailingContent_RendersInLabelledVariant', () => {
+      renderLabelled([makeAction({ id: 'refresh', tooltip: 'Refresh' })], {
+        trailing: <span data-testid="saving">Saving…</span>,
+      });
+
+      expect(
+        within(screen.getByRole('toolbar', { name: 'Invoice actions' })).getByTestId('saving')
+      ).toBeInTheDocument();
+    });
+
+    it('render_TrailingContent_IsIgnoredByTheIconVariant', () => {
+      render(
+        <FluentProvider theme={webLightTheme}>
+          <RecordCommandBar
+            actions={[makeAction({ id: 'refresh', tooltip: 'Refresh' })]}
+            ariaLabel="Record actions"
+            trailing={<span data-testid="saving">Saving…</span>}
+          />
+        </FluentProvider>
+      );
+
+      expect(screen.queryByTestId('saving')).not.toBeInTheDocument();
+    });
+
+    it('render_LabelledDarkTheme_RendersWithoutConsoleErrors', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        renderLabelled([makeAction({ id: 'refresh', tooltip: 'Refresh' })], {}, webDarkTheme);
+
+        expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+  });
+
   describe('RECORD_ACTION_ICONS (FR-05)', () => {
-    it('iconMap_HoldsExactlyTheFifteenFr05Entries', () => {
+    it('iconMap_HoldsExactlyTheFr05EntriesPlusTheDef074FiveAndInvite', () => {
       const Icons = require('@fluentui/react-icons');
       expect(RECORD_ACTION_ICONS).toEqual({
         refresh: Icons.ArrowClockwise20Regular,
@@ -264,6 +498,14 @@ describe('RecordCommandBar', () => {
         edit: Icons.Edit20Regular,
         changeStatus: Icons.ArrowSwap20Regular,
         reset: Icons.ArrowReset20Regular,
+        // ebilling-r1 DEF-074 (#3367)
+        decide: Icons.Gavel20Regular,
+        accept: Icons.CheckmarkCircle20Regular,
+        disallow: Icons.DismissCircle20Regular,
+        add: Icons.Add20Regular,
+        clearSelection: Icons.Dismiss20Regular,
+        // SPA-r4 D-53 (#3469): a project record's Invite user
+        invite: Icons.PersonAdd20Regular,
       });
       Object.values(RECORD_ACTION_ICONS).forEach(icon => expect(icon).toBeDefined());
       expect(Object.isFrozen(RECORD_ACTION_ICONS)).toBe(true);

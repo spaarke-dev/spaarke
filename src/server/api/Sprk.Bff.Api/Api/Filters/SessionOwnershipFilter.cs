@@ -176,30 +176,11 @@ public static class SessionOwnershipFilterExtensions
                     });
             }
 
-            var session = await sessionManager.GetSessionAsync(
-                tenantId, sessionId, httpContext.RequestAborted);
-
             // Missing, unowned, and owned-by-another are deliberately ONE answer. Distinguishing them
             // would let a caller enumerate which session ids exist.
-            if (session is null
-                || string.IsNullOrEmpty(session.OwnerOid)
-                || !string.Equals(session.OwnerOid, callerOid, StringComparison.Ordinal))
+            var session = await FindOwnedSessionAsync(httpContext, sessionManager, tenantId, sessionId, callerOid);
+            if (session is null)
             {
-                if (session is not null)
-                {
-                    var logger = httpContext.RequestServices
-                        .GetService<ILogger<SessionOwnershipFilterMarker>>();
-
-                    // The log is the ONLY place the three cases are distinguished. An operator
-                    // needs to tell "expired" from "someone probing colleagues' sessions"; a caller
-                    // must not be able to.
-                    logger?.LogWarning(
-                        "Session ownership DENIED: session={SessionId}, tenant={TenantId}, " +
-                        "owned={IsOwned}, corr={CorrelationId}. Answered 404 with errorCode={ErrorCode}.",
-                        sessionId, tenantId, !string.IsNullOrEmpty(session.OwnerOid),
-                        httpContext.TraceIdentifier, NotFoundOrNotOwnedErrorCode);
-                }
-
                 // ADR-019: ProblemDetails with a stable errorCode + correlationId, so a client can
                 // tell THIS 404 from any other on the route, and the response can be joined to the
                 // log line above. See NotFoundOrNotOwnedErrorCode for what this supersedes.
@@ -225,6 +206,40 @@ public static class SessionOwnershipFilterExtensions
             httpContext.Items[OwnedSessionItemKey] = session;
             return null;
         }
+    }
+
+    /// <summary>
+    /// The one session lookup of the ownership rule: the session when it exists AND its non-empty <c>OwnerOid</c> is
+    /// <paramref name="callerOid"/> (ordinal), else <see langword="null"/> (missing, unowned and someone else's are one answer; the log
+    /// line is the only place they differ). Shared with a route that carries the session id in the BODY and so cannot use the route
+    /// filter (spaarke-intake-pipeline-r1 task 022: <c>POST /api/intake/requests</c>), so there is no second lookup to drift.
+    /// </summary>
+    internal static async Task<Sprk.Bff.Api.Models.Ai.Chat.ChatSession?> FindOwnedSessionAsync(
+        HttpContext httpContext, ChatSessionManager sessionManager, string tenantId, string sessionId, string callerOid)
+    {
+        var session = await sessionManager.GetSessionAsync(tenantId, sessionId, httpContext.RequestAborted);
+        if (session is not null
+            && !string.IsNullOrEmpty(session.OwnerOid)
+            && string.Equals(session.OwnerOid, callerOid, StringComparison.Ordinal))
+        {
+            return session;
+        }
+
+        if (session is not null)
+        {
+            var logger = httpContext.RequestServices.GetService<ILogger<SessionOwnershipFilterMarker>>();
+
+            // The log is the ONLY place the three cases are distinguished. An operator
+            // needs to tell "expired" from "someone probing colleagues' sessions"; a caller
+            // must not be able to.
+            logger?.LogWarning(
+                "Session ownership DENIED: session={SessionId}, tenant={TenantId}, " +
+                "owned={IsOwned}, corr={CorrelationId}. Answered 404 with errorCode={ErrorCode}.",
+                sessionId, tenantId, !string.IsNullOrEmpty(session.OwnerOid),
+                httpContext.TraceIdentifier, NotFoundOrNotOwnedErrorCode);
+        }
+
+        return null;
     }
 }
 

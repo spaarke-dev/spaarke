@@ -43,7 +43,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// <c>CommunicationContainerResolver</c> (no secure regarding → <c>Communication:ArchiveContainerId</c>) and the
 /// document-pointer check on the download runs for real (<see cref="SpeScopeFactoryStub"/>).
 /// </remarks>
-public class OutboundAttachmentArchiveTests
+public partial class OutboundAttachmentArchiveTests
 {
     private const string ArchiveContainerId = "drive-archive";
     private const string RootBusinessUnitContainer = "drive-bu-root";

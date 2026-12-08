@@ -116,6 +116,15 @@ function dialogButton(dialog: HTMLElement, name: string): HTMLElement {
   return within(dialog).getByRole('button', { name, hidden: true });
 }
 
+/**
+ * The composer's Cancel right after a nested failure dialog closed. While that dialog was open (longer than Tabster's
+ * 250 ms aria-hidden pass on a loaded run) the composer underneath was `aria-hidden`; Tabster gives it back on its next
+ * pass, so wait for it instead of reading it in the same tick (#1906).
+ */
+function findComposerCancel(): Promise<HTMLElement> {
+  return screen.findByRole('button', { name: 'Cancel' });
+}
+
 function clickClose() {
   // The shell's ×.
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -249,7 +258,7 @@ describe('EmailComposer — documents this session uploaded are deleted when the
     expect(docs.deleteDocument).not.toHaveBeenCalled();
     fireEvent.click(dialogButton(failure, 'OK'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await findComposerCancel());
     await confirmDiscard();
 
     await waitFor(() => expect(docs.deleted()).toEqual(['doc-1']));
@@ -389,7 +398,7 @@ describe('EmailComposer — documents this session uploaded are deleted when the
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
     const failure = await screen.findByRole('alertdialog', { name: failureTitle });
     fireEvent.click(dialogButton(failure, 'OK'));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await findComposerCancel());
     // F4-4: once an attempt may have sent the email, the prompt does not claim it "will not be sent".
     const ask = await screen.findByRole('alertdialog', { name: 'Discard this email?' });
     expect(ask).toHaveTextContent('What you have written will be lost.');
@@ -495,7 +504,7 @@ describe('EmailComposer — documents this session uploaded are deleted when the
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
     const failure = await screen.findByRole('alertdialog', { name: 'Email may not have been sent' });
     fireEvent.click(dialogButton(failure, 'OK'));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await findComposerCancel());
     const ask = screen.queryByRole('alertdialog', { name: 'Discard this email?' });
     if (ask) fireEvent.click(dialogButton(ask, 'Discard'));
 

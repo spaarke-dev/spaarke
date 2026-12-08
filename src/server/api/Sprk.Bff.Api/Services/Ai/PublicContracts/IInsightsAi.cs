@@ -319,4 +319,35 @@ public interface IInsightsAi
     IAsyncEnumerable<AssistantQueryChunk> AssistantQueryStreamAsync(
         AssistantQueryFacadeRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the value an Insights topic persisted on one record, AS THE CALLER (spaarkeai-mcp-bff-api-r2 task 032a, spec FR-10): the
+    /// registry row (<c>sprk_aitopicregistry</c>, <c>sprk_topicname</c> = <paramref name="topicName"/>) names the host table and the
+    /// column, and the column is read through the caller's own Dataverse security context, so Dataverse itself decides who may read it.
+    /// A record that does not exist and one the caller may not read (a 404 or a 403) are one answer,
+    /// <see cref="RecordTopicReadState.NotFound"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Value.</b> The column holds the work-product envelope JSON the persister writes (<c>schemaVersion</c>, <c>generatedAt</c>,
+    /// <c>payload</c> with <c>tldr</c> and <c>summary</c>). A plain-text legacy value, or malformed JSON, comes back as the summary text
+    /// with no date and counts as Stale. The summary is at most <see cref="RecordTopicReadResult.SummaryMaxChars"/> characters.</para>
+    /// <para><b>Freshness.</b> <c>generatedAt</c> against the topic's registry TTL (<c>TopicRegistryTtlLookup</c>; 60 minutes when the
+    /// registry has none).</para>
+    /// <para><b>Faults.</b> A registry row that is missing or malformed, or a Dataverse failure other than 403 or 404, throws
+    /// <see cref="InvalidOperationException"/> (a read that could not be answered is not "not found"). A request with no signed-in caller
+    /// throws <see cref="UnauthorizedAccessException"/>; nothing falls back to an app-only read (ADR-028 A10).</para>
+    /// </remarks>
+    /// <param name="http">The request's <see cref="HttpContext"/> (the caller's identity and token).</param>
+    /// <param name="topicName">The registry topic, e.g. <c>matter-summary</c>.</param>
+    /// <param name="hostEntity">The record's table (logical name, e.g. <c>sprk_matter</c>): it selects the topic's registry row, as the
+    /// work-product writer selects it by the session's host, so the read and the write resolve the same row.</param>
+    /// <param name="recordId">The record (matter) id.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="Configuration.FeatureDisabledException">When the AI kill-switch is OFF (<c>NullInsightsAi</c>, ADR-032).</exception>
+    Task<RecordTopicReadResult> ReadRecordTopicAsCallerAsync(
+        HttpContext http,
+        string topicName,
+        string hostEntity,
+        Guid recordId,
+        CancellationToken cancellationToken = default);
 }

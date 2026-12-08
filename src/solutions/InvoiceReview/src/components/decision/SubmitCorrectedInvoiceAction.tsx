@@ -1,6 +1,7 @@
 /**
- * "Submit corrected invoice" (ebilling-r1 task 095f-2e2b; EB-D-245, design 095f-part2 section 16, option B'): fills one more part of 110's
- * `invoiceActions` slot. For an invoice that is In Review it opens the Create Invoice wizard in Correction mode (the code page, with the
+ * "Submit corrected invoice" (ebilling-r1 task 095f-2e2b; EB-D-245, design 095f-part2 section 16, option B'): the last command of the page's
+ * command bar (DEF-074, #3367: it was part of the footer's `invoiceActions` slot; `useSubmitCorrectedInvoiceCommand` returns it). For an
+ * invoice that is In Review it opens the Create Invoice wizard in Correction mode (the code page, with the
  * invoice id), where the reviewer chooses the corrected PDF, sees the firm invoice number, record and firm of the invoice it replaces
  * (read from the server's correction prefill), and gives the required note. The page refreshes when the wizard closes.
  *
@@ -9,24 +10,27 @@
  * read) is a plain sentence here instead of an empty dialog. The server checks everything again when the corrected PDF is sent
  * (409 `correction_not_allowed`, the uniform 404, the note rules), and the wizard shows those refusals itself.
  *
- * One request at a time: the button is off while the prefill is read and while the wizard is open, so a double click opens one wizard.
+ * One request at a time: the command is disabled while the prefill is read and while the wizard is open (a passing state, owner D1), so a
+ * double click opens one wizard.
  *
  * The words of every refusal are the shared library's (`correctionTargetFromPrefill`, `correctionPrefillErrorMessage`): one copy, the one
  * the wizard itself shows.
  */
 
 import * as React from 'react';
-import { Button } from '@fluentui/react-components';
 import {
   CORRECTION_UNAVAILABLE_ERROR_CODE,
   InvoiceSubmissionError,
+  RECORD_ACTION_ICONS,
   correctionPrefillErrorMessage,
   correctionTargetFromPrefill,
+  type RecordCommandBarAction,
 } from '@spaarke/ui-components';
 import type { InvoiceDecisionApi } from '../../services/decisionApi';
 import type { ApiFailure, InvoiceReview } from '../../services/invoiceReviewApi';
 import { decisionFailureMessage } from '../../services/decisionApi';
 import { useReportDirty } from '../useDirtyCheck';
+import type { CommandAndDialog } from './DecideInvoiceAction';
 
 /** What the host's dialog resolves with. `confirmed: false` means the user backed out of the dialog without finishing (nothing to refresh). */
 export type CorrectionWizardResult = { confirmed?: boolean } | void | undefined;
@@ -34,13 +38,14 @@ export type CorrectionWizardResult = { confirmed?: boolean } | void | undefined;
 /** Opens the Create Invoice wizard code page in Correction mode for one invoice; resolves when the dialog closes. */
 export type OpenCorrectionWizard = (invoiceId: string) => Promise<CorrectionWizardResult>;
 
-export interface SubmitCorrectedInvoiceActionProps {
+export interface SubmitCorrectedInvoiceCommandOptions {
   review: InvoiceReview;
-  /** The page's write access (as DecideInvoiceAction): without it the action is not shown. */
+  /** The page's write access (as the Decide invoice command): without it the command is not shown. */
   canWrite: boolean;
   invoiceId: string;
   api: InvoiceDecisionApi;
-  openCorrectionWizard: OpenCorrectionWizard;
+  /** Absent: the page has no "Submit corrected invoice" command (as before). */
+  openCorrectionWizard: OpenCorrectionWizard | undefined;
   reload: () => Promise<InvoiceReview | null>;
   /** The plain sentence of a refusal shown by the page (null clears it). */
   onNotice: (message: string | null) => void;
@@ -61,14 +66,14 @@ export function correctionReadFailureMessage(f: ApiFailure): string {
   return correctionPrefillErrorMessage(err);
 }
 
-export function SubmitCorrectedInvoiceAction({ review, canWrite, invoiceId, api, openCorrectionWizard, reload, onNotice }: SubmitCorrectedInvoiceActionProps) {
+export function useSubmitCorrectedInvoiceCommand({ review, canWrite, invoiceId, api, openCorrectionWizard, reload, onNotice }: SubmitCorrectedInvoiceCommandOptions): CommandAndDialog {
   const [busy, setBusy] = React.useState(false);
   useReportDirty(busy); // task 195: the correction in flight (its prefill read, its dialog) is a write in progress for the Console modal's browse guard
   // A ref as well as state: two clicks before React re-renders the disabled button are still one request.
   const busyRef = React.useRef(false);
 
   const run = React.useCallback(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || !openCorrectionWizard) return;
     busyRef.current = true;
     setBusy(true);
     onNotice(null);
@@ -99,10 +104,19 @@ export function SubmitCorrectedInvoiceAction({ review, canWrite, invoiceId, api,
     }
   }, [api, invoiceId, onNotice, openCorrectionWizard, reload]);
 
-  if (!canWrite || review.header.status !== 'InReview') return null;
-  return (
-    <Button onClick={() => void run()} disabled={busy} data-testid="submit-corrected-invoice">
-      Submit corrected invoice…
-    </Button>
-  );
+  const SubmitIcon = RECORD_ACTION_ICONS.submitInvoice;
+  const action: RecordCommandBarAction | null =
+    !canWrite || !openCorrectionWizard || review.header.status !== 'InReview'
+      ? null
+      : {
+          id: 'submit-corrected-invoice',
+          label: 'Submit corrected invoice…',
+          tooltip: 'Submit corrected invoice…',
+          icon: <SubmitIcon />,
+          onClick: run,
+          visible: true,
+          disabled: busy,
+          testId: 'submit-corrected-invoice',
+        };
+  return { action, dialog: null };
 }

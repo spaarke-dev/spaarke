@@ -14,7 +14,6 @@
  * filtering it itself, shows the empty / denied / error states inside the section only, and keeps Project, Invoice and
  * Service Request exactly as they were.
  */
-import * as React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -98,7 +97,9 @@ const event = (n: number, name: string, stamps: Record<string, string> = {}) => 
 });
 
 /** What the network answers for the events list: rows, or a refusal / failure to throw. */
-type ListAnswer = { value: Array<Record<string, unknown>>; truncated?: boolean } | { throws: ApiError };
+type ListAnswer =
+  | { value: Array<Record<string, unknown>>; truncated?: boolean; canDelete?: boolean }
+  | { throws: ApiError };
 
 interface Net {
   events: ListAnswer;
@@ -134,7 +135,19 @@ function installNet(key: Key, net: Net): void {
     if (/\/messages$/.test(path)) return { value: [] };
     if (/\/events$/.test(path)) {
       eventReads += 1;
-      return answer(eventReads > 1 && net.eventsNext ? net.eventsNext : net.events);
+      const list = answer(eventReads > 1 && net.eventsNext ? net.eventsNext : net.events);
+      // D-58 (#3744): the BFF answers every event row's own canDelete (the delete route's row decision); this fake answers it as
+      // the list-level answer AND the caller's own stamp, filed nowhere else. A row that names its own is sent as is.
+      if (!list || typeof list !== 'object' || !('value' in list)) return list;
+      const envelope = list as { canDelete?: unknown; value: Array<Record<string, unknown>> };
+      return {
+        ...envelope,
+        value: envelope.value.map(row =>
+          'canDelete' in row
+            ? row
+            : { ...row, canDelete: envelope.canDelete === true && row._sprk_createdbycontact_value === ME }
+        ),
+      };
     }
     throw new Error(`unexpected BFF call ${options?.method ?? 'GET'} ${path}`);
   });
@@ -422,6 +435,7 @@ describe.each([
             event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
             event(3, 'Unstamped hearing'),
           ],
+          canDelete: true, // the list says the delete route would admit this caller (R4 review F1)
         },
       });
       const dialog = await openDetail(key);
@@ -448,11 +462,32 @@ describe.each([
     SLOW
   );
 
+  // R4 review F1 (FR-06/07): the creator is offered Delete only when the list's canDelete is a known true.
+  it.each([
+    ['canDelete: false (a role ceiling without event Delete)', { canDelete: false }],
+    ['no canDelete (an older BFF: not said)', {}],
+  ])(
+    'must-fire: the own row of the creator offers no Delete when the list says %s',
+    async (_label, extra) => {
+      installNet(key, {
+        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], ...extra },
+      });
+      const dialog = await openDetail(key);
+      const section = within(dialog).getByTestId('record-detail-events');
+      await within(section).findByText('My hearing');
+      await waitFor(() => expect(bffApiCall.mock.calls.some(c => c[0] === '/api/v1/external/me')).toBe(true));
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      expect(within(section).queryByRole('button', { name: /^Delete event / })).toBeNull();
+    },
+    SLOW
+  );
+
   it(
     'a refused delete (403) shows an error and the row stays',
     async () => {
       installNet(key, {
-        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })] },
+        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], canDelete: true },
         onDelete: () => {
           throw new ApiError(403, problem(403, { reasonCode: 'sdap.access.deny.delete_own' }));
         },

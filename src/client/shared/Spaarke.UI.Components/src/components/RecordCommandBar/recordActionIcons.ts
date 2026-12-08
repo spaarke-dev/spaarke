@@ -15,6 +15,7 @@
  */
 
 import {
+  Add20Regular,
   ArrowClockwise20Regular,
   ArrowDownload20Regular,
   ArrowReset20Regular,
@@ -22,11 +23,16 @@ import {
   ArrowUpload20Regular,
   CalendarAdd20Regular,
   ChatAdd20Regular,
+  CheckmarkCircle20Regular,
   Delete20Regular,
+  Dismiss20Regular,
+  DismissCircle20Regular,
   Edit20Regular,
+  Gavel20Regular,
   History20Regular,
   Link20Regular,
   Open20Regular,
+  PersonAdd20Regular,
   ReceiptAdd20Regular,
   Send20Regular,
   TaskListAdd20Regular,
@@ -52,6 +58,14 @@ export const RECORD_ACTION_ICONS = Object.freeze({
   changeStatus: ArrowSwap20Regular,
   // R4 task 032 (owner 2026-11-23): the grid's "Clear all" (widths, sort and column filters).
   reset: ArrowReset20Regular,
+  // ebilling-r1 DEF-074 (#3367): the Invoice Review command bar.
+  decide: Gavel20Regular,
+  accept: CheckmarkCircle20Regular,
+  disallow: DismissCircle20Regular,
+  add: Add20Regular,
+  clearSelection: Dismiss20Regular,
+  // spaarke-SPA-external-access-platform-r4 D-53 (#3469): a project record's "Invite user" (Contacts section header).
+  invite: PersonAdd20Regular,
 } as const);
 
 /** An action id that has an icon in {@link RECORD_ACTION_ICONS}. */

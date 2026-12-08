@@ -3,6 +3,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Workers.Office;
 using Sprk.Bff.Api.Workers.Office.Messages;
@@ -15,19 +16,24 @@ namespace Sprk.Bff.Api.Services.Office;
 /// </summary>
 public class OfficeJobQueue
 {
-    private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly ServiceBusOptions _serviceBusOptions;
     private readonly ILogger<OfficeJobQueue> _logger;
 
     // Queue names for Office workers
     private const string UploadFinalizationQueueName = "office-upload-finalization";
 
+    /// <param name="senderCache">
+    /// The shared sender cache (the container supplies it). Null builds a private cache over <paramref name="serviceBusClient"/>
+    /// (standalone construction in unit tests).
+    /// </param>
     public OfficeJobQueue(
         ServiceBusClient serviceBusClient,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        ILogger<OfficeJobQueue> logger)
+        ILogger<OfficeJobQueue> logger,
+        ServiceBusSenderCache? senderCache = null)
     {
-        _serviceBusClient = serviceBusClient;
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _serviceBusOptions = serviceBusOptions.Value;
         _logger = logger;
     }
@@ -103,9 +109,14 @@ public class OfficeJobQueue
                     // (gated on HasAttachments) never ran and attachment child Documents were
                     // never created. Consider both signals.
                     HasAttachments = request.Email.Attachments?.Count > 0
-                        || request.Email.SelectedAttachmentFileNames?.Count > 0,
+                        || request.Email.SelectedAttachmentFileNames?.Count > 0
+                        || request.Email.SelectedAttachments?.Count > 0,
                     Importance = 1, // Normal
-                    SelectedAttachmentFileNames = request.Email.SelectedAttachmentFileNames
+                    SelectedAttachmentFileNames = request.Email.SelectedAttachmentFileNames,
+                    // Task 145: the selection by name AND content when the request sends SelectedAttachments (each Office
+                    // attachment id turned into the attachment's name and the SHA-256 of the bytes the .eml carries for it);
+                    // null otherwise, and the worker selects by SelectedAttachmentFileNames as before.
+                    SelectedAttachments = EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email),
                 }
                 : null,
             AttachmentMetadata = request.ContentType == SaveContentType.Attachment && request.Attachment != null
@@ -154,7 +165,8 @@ public class OfficeJobQueue
         };
 
         // Send to Service Bus
-        var sender = _serviceBusClient.CreateSender(UploadFinalizationQueueName);
+        // The shared per-queue sender: the cache owns its lifetime, so it is not disposed here.
+        var sender = _senderCache.Get(UploadFinalizationQueueName);
 
         var sbMessage = new ServiceBusMessage(JsonSerializer.Serialize(message))
         {
@@ -172,7 +184,6 @@ public class OfficeJobQueue
         };
 
         await sender.SendMessageAsync(sbMessage, cancellationToken);
-        await sender.DisposeAsync();
 
         _logger.LogInformation(
             "Upload finalization job {JobId} queued to Service Bus for {ContentType}",

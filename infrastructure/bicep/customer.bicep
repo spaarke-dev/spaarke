@@ -62,6 +62,9 @@ param openAiLocation string = 'westus3'
 @description('Azure region for the Azure AI Content Safety account (task 246). It must offer BOTH Prompt Shields and Groundedness Detection; per the Microsoft region table (2026-09-18) the US regions with both are westus, eastus, eastus2 and canadaeast. westus2 (the stamp default location) has no Groundedness Detection, so this does NOT follow `location`: default westus, the nearest such region to westus2 (keeps the Prompt Shield call inside its deadline). Split-region like openAiLocation.')
 param contentSafetyLocation string = 'westus'
 
+@description('Azure region for the Azure Content Understanding account and its model deployments (eBilling; #1915). Content Understanding runs in a subset of regions and westus2 (the stamp default location) is NOT one of them, so this does NOT follow `location`: default westus, the nearest GA region to westus2 (the dev resource is there too). Used only when deployEbilling is true. Split-region like contentSafetyLocation.')
+param contentUnderstandingLocation string = 'westus'
+
 // --- Storage Account options ---
 
 @description('SKU for the customer Storage Account')
@@ -155,6 +158,11 @@ param intakeEngineRegistryName string = ''
 @description('Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep).')
 param intakeEngineGrantAcrPull bool = true
 
+// --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---
+
+@description('Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2).')
+param deployEbilling bool = false
+
 // --- Tags ---
 
 // task 249 (D19, 2026-10-02): `createdDate: utcNow(...)` was dropped from the default. A `utcNow()`
@@ -228,6 +236,14 @@ var docIntelligenceName = 'sprk-${customerId}-${environmentName}-docintel'
 
 // Azure AI Content Safety: sprk-{customer}-{env}-contentsafety (task 246; also the custom subdomain).
 var contentSafetyName = 'sprk-${customerId}-${environmentName}-contentsafety'
+
+// eBilling file-store account (deployEbilling only): sprk{customer}{env}bill — a SEPARATE account from the stamp's
+// main one, so its custom file-store role, soft delete and Defender scanning never touch the main account's containers.
+// Lowercase, no hyphens, max 24 chars (sprk + 8 + 'staging' + 'bill' = 23).
+var ebillingStorageAccountName = take(toLower(replace('${baseName}bill', '-', '')), 24)
+
+// Azure Content Understanding (deployEbilling only): sprk-{customer}-{env}-cu (also the custom subdomain).
+var contentUnderstandingName = 'sprk-${customerId}-${environmentName}-cu'
 
 // Azure Managed Redis: sprk-{customer}-{env}-redis (task 128b naming; Managed Redis since task 242).
 var redisCacheName = 'sprk-${customerId}-${environmentName}-redis'
@@ -530,6 +546,61 @@ module contentSafety 'modules/content-safety.bicep' = {
     location: contentSafetyLocation
     sku: 'S0'
     userAssignedIdentityPrincipalId: uami.outputs.principalId
+    tags: tags
+  }
+}
+
+// ============================================================================
+// eBILLING (deployEbilling; closes #2232 per-stamp file store and #1915 / DEF-001 Content Understanding)
+//
+// File store: a NEW storage account (keyless, no containers of its own) and modules/ebilling-file-store.bicep over it
+// — the eBilling containers, the custom role (Storage Blob Data Contributor + blobs/tags/read, assignable only in this
+// RG) granted to the stamp UAMI once per container, blob soft delete 30 days, and Defender on-upload malware scanning on
+// production stamps (EB-D-164: production must scan; dev/staging may not — H4b then writes
+// Finance__FileStore__MalwareScanningEnabled=false so the BFF does not wait for a verdict that never comes).
+// The storage module is passed the same soft-delete retention the file-store module writes on the same blob service.
+//
+// Content Understanding: modules/content-understanding.bicep (AIServices, keyless, gpt-5.2 + text-embedding-3-large).
+// The stamp UAMI gets Content Understanding Reader; the L2 identity (Model 1 only) gets Contributor for H4b, which
+// sets the model defaults and creates the analyzers over the data plane after this deployment.
+// ============================================================================
+
+var ebillingBlobSoftDeleteRetentionDays = 30
+
+module ebillingStorage 'modules/storage-account.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'ebillingStorage-${baseName}'
+  params: {
+    storageAccountName: ebillingStorageAccountName
+    location: location
+    sku: storageSku
+    containers: []
+    enableTestDocumentLifecycle: false
+    disableSharedKeyAccess: true
+    blobSoftDeleteRetentionDays: ebillingBlobSoftDeleteRetentionDays
+    tags: tags
+  }
+}
+
+module ebillingFileStore 'modules/ebilling-file-store.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'ebillingFileStore-${baseName}'
+  params: {
+    storageAccountName: ebillingStorage!.outputs.storageAccountName
+    principalId: uami.outputs.principalId
+    enableMalwareScanning: environmentName == 'prod'
+    blobSoftDeleteRetentionDays: ebillingBlobSoftDeleteRetentionDays
+  }
+}
+
+module contentUnderstanding 'modules/content-understanding.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'contentUnderstanding-${baseName}'
+  params: {
+    contentUnderstandingName: contentUnderstandingName
+    location: contentUnderstandingLocation
+    userAssignedIdentityPrincipalId: uami.outputs.principalId
+    controlPlaneUamiPrincipalId: controlPlaneUamiPrincipalId
     tags: tags
   }
 }
@@ -980,6 +1051,14 @@ output docIntelligenceName string = docIntelligence.outputs.docIntelligenceName
 // AiSafety__ContentSafety__Endpoint. No key output: local auth is disabled. ---
 output contentSafetyEndpoint string = contentSafety.outputs.contentSafetyEndpoint
 output contentSafetyName string = contentSafety.outputs.contentSafetyName
+
+// --- eBilling (deployEbilling) — always declared, empty when off. ArmDeploymentRunner.MapOutputs reads them into
+// BicepDeployOutputs -> InterStepState (H4b's Finance__FileStore__BlobEndpoint / ContentUnderstanding__Endpoint and
+// H4b's Content Understanding data-plane step). No key output: both resources are keyless. ---
+output ebillingDeployed bool = deployEbilling
+output ebillingFileStoreBlobEndpoint string = ebillingFileStore.?outputs.blobEndpoint ?? ''
+output contentUnderstandingEndpoint string = contentUnderstanding.?outputs.contentUnderstandingEndpoint ?? ''
+output contentUnderstandingName string = contentUnderstanding.?outputs.contentUnderstandingName ?? ''
 
 // --- Monitoring: App Insights + Log Analytics (task 128b / Phase C). Raw
 // `connectionString`/`instrumentationKey` are intentionally NOT echoed here —

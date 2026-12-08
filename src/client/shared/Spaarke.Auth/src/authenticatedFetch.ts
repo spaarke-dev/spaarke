@@ -30,7 +30,15 @@ const MAX_RETRIES = 3;
  *   or `auth_exhausted` when the BFF still answers 401 after retries
  */
 export async function authenticatedFetch(url: string, init?: RequestInit): Promise<OkResponse> {
-  const provider = getAuthProvider();
+  let provider: ReturnType<typeof getAuthProvider>;
+  try {
+    provider = getAuthProvider();
+  } catch (err) {
+    // #3491: a call before initAuth() is a start-up defect in the calling page. Nothing is sent
+    // (fail closed); say so in the console, since the caller's UI may only show a generic failure.
+    console.error(`[SpaarkeAuth] authenticatedFetch(${url}) was called before initAuth(); the request was not sent.`);
+    throw err;
+  }
 
   // Resolve relative URLs against the configured BFF base URL
   const resolvedUrl = resolveUrl(url, provider.getConfig().bffBaseUrl);

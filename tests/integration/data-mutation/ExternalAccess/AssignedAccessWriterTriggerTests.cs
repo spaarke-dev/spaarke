@@ -35,7 +35,7 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 /// the written root (not merely that a mock was called), and a twin shows a write that touched no registry column
 /// materializes nothing. KEEP path: <c>tests/integration/data-mutation/**</c> (writes and their side effects).
 /// </summary>
-public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixture
+public sealed partial class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixture
 {
     private const string Attorney1 = "sprk_assignedattorney1";
 
@@ -70,7 +70,8 @@ public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixtu
         OfficeQuickCreateTestWebAppFactory factory, Guid makersContact, List<(string Table, Guid Id)> created,
         Mock<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>? identityOverride = null,
         bool queueFails = false, Action<ExternalGrantRootType, Guid>? alsoAssign = null,
-        Microsoft.Extensions.Logging.ILoggerProvider? logs = null)
+        Microsoft.Extensions.Logging.ILoggerProvider? logs = null,
+        Func<Guid, string, Guid, CancellationToken, Task<AccessRights?>>? makerRights = null)
     {
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
@@ -128,6 +129,10 @@ public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixtu
             // Task 049 Part B: the create queues its "Assigned *" pass; the jobs it queued are recorded here.
             services.RemoveAll<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>();
             services.AddSingleton(QueueThatRecords(queueFails));
+            // Create-latency item 4: the maker's effective-rights read (app-only). Unknown unless a test answers it, so the maker
+            // is granted in the request as before.
+            services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
+            services.AddSingleton(MakerRightsReads(makerRights ?? ((_, _, _, _) => Task.FromResult<AccessRights?>(null))).Object);
         }));
     }
 
@@ -645,7 +650,7 @@ public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixtu
             .ReturnsAsync(DataverseUserResponse.Ok(201, Json($$"""{ "sprk_projectid": "{{createdId:D}}" }""")));
         var handler = new DataverseCreateRecordHandler(
             dataverse.Object, CreateLogger<DataverseCreateRecordHandler>(),
-            new Sprk.Bff.Api.Api.Agent.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
+            new Sprk.Bff.Api.Services.Ai.Handoff.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(), Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), new Mock<IFieldMappingDataverseService>().Object, Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(), Scopes()), Scopes());
 
@@ -669,7 +674,7 @@ public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixtu
             .ReturnsAsync(DataverseUserResponse.Ok(201, Json($$"""{ "sprk_eventid": "{{createdId:D}}" }""")));
         var handler = new DataverseCreateRecordHandler(
             dataverse.Object, CreateLogger<DataverseCreateRecordHandler>(),
-            new Sprk.Bff.Api.Api.Agent.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
+            new Sprk.Bff.Api.Services.Ai.Handoff.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(), Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), new Mock<IFieldMappingDataverseService>().Object, Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(), Scopes()), Scopes());
 
@@ -721,7 +726,7 @@ public sealed class AssignedAccessWriterTriggerTests : TypedToolHandlerTestFixtu
             .Returns(Task.CompletedTask);
         var handler = new DataverseCreateRecordHandler(
             dataverse.Object, CreateLogger<DataverseCreateRecordHandler>(),
-            new Sprk.Bff.Api.Api.Agent.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
+            new Sprk.Bff.Api.Services.Ai.Handoff.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(), Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), appOnly.Object, Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(), Scopes()), Scopes());
 

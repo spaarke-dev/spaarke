@@ -37,6 +37,7 @@ namespace Spaarke.ArchTests;
 public class OntologyWriterUnitScriptGuardTests
 {
     private const string HelperPath = "scripts/common/OntologyWriterUnit.ps1";
+    private const string ExternalCollaboratorConfigPath = "config/external-collaborator-role.json";
     private const string ProcedurePath =
         "src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs";
 
@@ -113,6 +114,39 @@ public class OntologyWriterUnitScriptGuardTests
         Assert.Equal(inProcedure.Groups[1].Value, inHelper.Groups[1].Value);
         Assert.Contains("function Split-DvDefaultTeamsByOntologyWriterUnit", helper, StringComparison.Ordinal);
         Assert.Contains("function Get-DvOntologyWriterUnitTeamsOnProfile", helper, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Owner decision OQ-1 (a), 2026-12-06 (unified-access-control-r2 191d): the External Collaborators unit's default team holds
+    /// NO field-security profile, so the helper's reserved set includes it, named from its one definition
+    /// (<c>config/external-collaborator-role.json</c> <c>businessUnit.name</c>), never a literal that could drift from it.
+    /// </summary>
+    [Fact(DisplayName = "Reserved units: the helper keeps the External Collaborators unit out, named from config/external-collaborator-role.json")]
+    public void TheHelperReservesTheExternalCollaboratorsUnitFromItsDefinition()
+    {
+        var helper = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, HelperPath));
+        var config = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, ExternalCollaboratorConfigPath));
+
+        Assert.Matches(@"""businessUnit""\s*:\s*\{\s*""name""\s*:\s*""[^""]+""", config);
+        Assert.True(ReservesExternalCollaborators(helper), ReservesExternalCollaboratorsFailure);
+    }
+
+    [Fact(DisplayName = "Reserved units: controls — a helper without the External Collaborators read, or with the name typed in, is flagged")]
+    public void ReservedUnitControls()
+    {
+        var helper = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, HelperPath));
+
+        // Must fire: the split no longer resolves the External unit.
+        Assert.False(ReservesExternalCollaborators(helper.Replace(
+            "-Name $ExternalCollaboratorsBusinessUnitName", "-Name $OntologyWriterBusinessUnitName", StringComparison.Ordinal)));
+        // Must fire: the config is no longer read (a typed literal instead).
+        Assert.False(ReservesExternalCollaborators(helper.Replace(
+            "external-collaborator-role.json", "external-collaborators.txt", StringComparison.Ordinal)));
+        // Must fire: the read survives only in a comment.
+        Assert.False(ReservesExternalCollaborators(string.Join('\n', helper.Split('\n')
+            .Select(l => l.Contains("external-collaborator-role.json", StringComparison.Ordinal) ? "# " + l : l))));
+        // Must not fire: the shipped helper.
+        Assert.True(ReservesExternalCollaborators(helper));
     }
 
     [Fact(DisplayName = "Ontology writer unit: negative control — a default-team profile script without the split is flagged")]
@@ -235,6 +269,23 @@ public class OntologyWriterUnitScriptGuardTests
 
     private static string StripComments(string content) =>
         LineComment.Replace(BlockComment.Replace(content, string.Empty), string.Empty);
+
+    private const string ReservesExternalCollaboratorsFailure =
+        "scripts/common/OntologyWriterUnit.ps1 must read the External Collaborators unit's name from config/external-collaborator-role.json " +
+        "(businessUnit.name) and resolve that unit in Split-DvDefaultTeamsByOntologyWriterUnit (owner decision OQ-1 (a), 2026-12-06)";
+
+    /// <summary>
+    /// The helper's code (comments stripped) reads <c>businessUnit.name</c> from the External Collaborators definition, and the split
+    /// resolves a reserved unit by that name.
+    /// </summary>
+    private static bool ReservesExternalCollaborators(string helper)
+    {
+        var code = StripComments(helper);
+        return code.Contains("'external-collaborator-role.json'", StringComparison.Ordinal)
+            && code.Contains(".businessUnit.name", StringComparison.Ordinal)
+            && Regex.IsMatch(code, @"Get-DvReservedBusinessUnitId\s[^\r\n]*-Name \$ExternalCollaboratorsBusinessUnitName\b")
+            && Regex.IsMatch(code, @"\$ExternalCollaboratorsBusinessUnitName = Get-DvExternalCollaboratorsBusinessUnitName\b");
+    }
 
     private static bool IsInScope(string content)
     {

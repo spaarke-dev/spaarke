@@ -52,6 +52,15 @@ public static class CommunicationTemplateEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
+        app.MapGet("/api/communications/templates", ListTemplatesAsync)
+            .RequireAuthorization()
+            .WithName("ListCommunicationTemplates")
+            .WithTags("Communications")
+            .WithDescription("List the email templates the caller can read, for the email composer's template picker (hosts without Xrm, e.g. the Office add-ins). The list is a Dataverse query run AS the caller, ordered by name and capped at 500 (truncated = true when more than 500 exist). An unresolved caller or a Dataverse refusal is a 403; Dataverse unavailable is a 503.")
+            .Produces<CommunicationTemplateListResponse>(StatusCodes.Status200OK)
+            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
+
         return app;
     }
 
@@ -305,6 +314,223 @@ public static class CommunicationTemplateEndpoints
             return l;
         return value.GetDecimal();
     }
+
+    /// <summary>The most templates one list returns; more than that many rows sets <see cref="CommunicationTemplateListResponse.Truncated"/>.</summary>
+    internal const int TemplateListLimit = 500;
+
+    /// <summary>The name a template with a blank title is listed under.</summary>
+    internal const string UntitledTemplateName = "(untitled)";
+
+    /// <summary>
+    /// <c>GET /api/communications/templates</c> (ontology task 189, issue #3806): the templates the CALLER can read, for a
+    /// composer host that has no <c>Xrm.WebApi</c> (the Office add-ins). The list is ONE Dataverse query run AS the caller
+    /// through <see cref="IImpersonatedCommunicationQuery"/>: the query is the gate, so Dataverse row security decides
+    /// what is listed. There is no app-only read and no post-filter on this path. Takes no id.
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    ///   <item>An unresolved caller (including a WorkforceHome home-directory principal, ADR-028 A9) is a 403
+    ///   <c>CALLER_NOT_RESOLVED</c> and no query runs.</item>
+    ///   <item>Dataverse refusing the read (<see cref="Spaarke.Dataverse.DataverseForbiddenException"/>, e.g. a guest without
+    ///   Read on <c>template</c>) is a 403 <c>TEMPLATE_LIST_FORBIDDEN</c>.</item>
+    ///   <item>Dataverse unavailable (no response, timeout, throttling, a 5xx) is a 503 <c>TEMPLATE_LIST_UNAVAILABLE</c>.
+    ///   Neither problem body carries Dataverse's own error text (it can name the principal).</item>
+    ///   <item>The response names no Dataverse column: <c>{ templates: [ { id, name } ], truncated }</c>, so the planned
+    ///   <c>sprk_template</c> source can replace <c>template</c> without a contract change.</item>
+    /// </list>
+    /// </remarks>
+    internal static async Task<IResult> ListTemplatesAsync(
+        IImpersonatedCommunicationQuery impersonatedQuery,
+        ICallerSystemUserResolver callerResolver,
+        ILogger<CommunicationTemplateListResponse> logger,
+        HttpContext context,
+        CancellationToken ct)
+    {
+        CallerSystemUserResolution resolution;
+        try
+        {
+            resolution = await callerResolver.ResolveAsync(context.User, ct);
+        }
+        catch (Exception ex) when (IsDataverseUnavailable(ex, ct))
+        {
+            // The resolver rethrows a cancellation: an HttpClient timeout the request did not ask for is an outage; a real
+            // client abort (ct cancelled) is not matched here and propagates.
+            throw TemplateListUnavailable(logger, ex);
+        }
+
+        if (!resolution.IsResolved
+            && string.Equals(resolution.UnresolvedReason, CallerExternality.LookupFailedReason, StringComparison.Ordinal))
+        {
+            // The resolver swallowed a failure of the systemuser lookup itself (a Dataverse or cache fault). That is an
+            // outage, not "this caller has no systemuser": the client must not show it as "no templates"
+            // (SignalReadService treats it the same way).
+            throw TemplateListUnavailable(logger, exception: null);
+        }
+
+        if (!resolution.IsResolved
+            || !Guid.TryParse(resolution.SystemUserId, out var callerSystemUserId)
+            || callerSystemUserId == Guid.Empty)
+        {
+            throw new SdapProblemException(
+                code: "CALLER_NOT_RESOLVED",
+                title: "Forbidden",
+                detail: "The caller could not be resolved to a Dataverse user, so no templates can be listed.",
+                statusCode: 403);
+        }
+
+        IReadOnlyList<Dictionary<string, JsonElement>> rows;
+        try
+        {
+            // One row over the limit: more than TemplateListLimit rows is the only proof the list is truncated.
+            rows = await impersonatedQuery.QueryAsync(
+                CommunicationRecordAuthorizationFilter.TemplateEntitySet,
+                $"$select=templateid,title&$orderby=title asc&$top={TemplateListLimit + 1}",
+                callerSystemUserId,
+                ct);
+        }
+        catch (Spaarke.Dataverse.DataverseForbiddenException ex)
+        {
+            // The error CODE only: Dataverse's message names the principal (DataverseForbiddenException.ErrorMessage).
+            if (NamesImpersonationPrivilege(ex))
+            {
+                // The BFF application user, not this caller, lacks the right to impersonate, so every caller gets this
+                // answer. The response stays a 403 (the client lists nothing); the log is where an operator sees the fault.
+                logger.LogWarning(
+                    "Template list refused by Dataverse because the BFF application user lacks the impersonation privilege (ErrorCode={ErrorCode}); every caller is affected",
+                    ex.ErrorCode);
+            }
+            else
+            {
+                logger.LogInformation(
+                    "Template list refused by Dataverse for the caller (ErrorCode={ErrorCode})", ex.ErrorCode);
+            }
+
+            throw new SdapProblemException(
+                code: "TEMPLATE_LIST_FORBIDDEN",
+                title: "Forbidden",
+                detail: "You do not have access to email templates.",
+                statusCode: 403);
+        }
+        catch (Exception ex) when (IsDataverseUnavailable(ex, ct))
+        {
+            throw TemplateListUnavailable(logger, ex);
+        }
+
+        return Results.Ok(ToTemplateList(rows));
+    }
+
+    private static SdapProblemException TemplateListUnavailable(ILogger logger, Exception? exception)
+    {
+        if (exception is null)
+        {
+            logger.LogWarning(
+                "Template list unavailable: the caller's systemuser lookup failed ({Reason})",
+                CallerExternality.LookupFailedReason);
+        }
+        else
+        {
+            logger.LogWarning(exception, "Template list could not be read from Dataverse ({ExceptionType})", exception.GetType().Name);
+        }
+
+        return new SdapProblemException(
+            code: "TEMPLATE_LIST_UNAVAILABLE",
+            title: "Service Unavailable",
+            detail: "Email templates could not be loaded right now. Try again shortly.",
+            statusCode: 503);
+    }
+
+    /// <summary>The error catalog's <c>CannotActOnBehalfOfAnotherUser</c> code (not yet observed live; see <c>DataverseWebApiService.AccessCheckDeniedErrorCode</c>).</summary>
+    private const string CannotActOnBehalfOfAnotherUserCode = "0x8004A110";
+
+    /// <summary>
+    /// Whether a Dataverse 403 names the application user's missing impersonation privilege (<c>prvActOnBehalfOfAnotherUser</c>,
+    /// or the catalog's <c>CannotActOnBehalfOfAnotherUser</c> code): a fault of the BFF's own setup, not an answer about
+    /// this caller.
+    /// </summary>
+    internal static bool NamesImpersonationPrivilege(Spaarke.Dataverse.DataverseForbiddenException ex) =>
+        string.Equals(ex.ErrorCode, CannotActOnBehalfOfAnotherUserCode, StringComparison.OrdinalIgnoreCase)
+        || (ex.ErrorMessage?.Contains(
+                Spaarke.Dataverse.DataverseWebApiService.ImpersonationPrivilegeName, StringComparison.OrdinalIgnoreCase) ?? false);
+
+    /// <summary>
+    /// Whether a failed template-list read means Dataverse could not be reached or could not answer: no response (an
+    /// <see cref="HttpRequestException"/> without a status, an <see cref="IOException"/>), a timeout (a
+    /// <see cref="TimeoutException"/>, or a cancellation the REQUEST did not ask for), throttling (429) or a 5xx. A 403 is
+    /// not (it is the caller's answer), and neither is any other fault (a defect, left to the 500 handler).
+    /// </summary>
+    internal static bool IsDataverseUnavailable(Exception ex, CancellationToken requestAborted) => ex switch
+    {
+        Spaarke.Dataverse.DataverseForbiddenException => false,
+        HttpRequestException http => http.StatusCode is null
+            || http.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+            || (int)http.StatusCode >= 500,
+        TimeoutException => true,
+        IOException => true,
+        // The Dataverse token could not be obtained (managed identity / credential chain): a service fault the caller cannot
+        // fix. Without this the global handler answers a 500, and quotes nothing useful to the client.
+        Azure.Identity.AuthenticationFailedException => true,
+        OperationCanceledException => !requestAborted.IsCancellationRequested,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Maps the impersonated <c>template</c> rows to the neutral list contract: <c>templateid</c> → <c>id</c>, a blank
+    /// <c>title</c> → <see cref="UntitledTemplateName"/>, a row without a usable id dropped. <c>truncated</c> is true when
+    /// the query returned MORE than <see cref="TemplateListLimit"/> rows (it asks for one extra), so the composer can say the list is not complete.
+    /// </summary>
+    internal static CommunicationTemplateListResponse ToTemplateList(IReadOnlyList<Dictionary<string, JsonElement>> rows)
+    {
+        var templates = new List<CommunicationTemplateListItem>(Math.Min(rows.Count, TemplateListLimit));
+        foreach (var row in rows.Take(TemplateListLimit))
+        {
+            if (!row.TryGetValue("templateid", out var idValue)
+                || idValue.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(idValue.GetString(), out var templateId)
+                || templateId == Guid.Empty)
+            {
+                continue;
+            }
+
+            var title = row.TryGetValue("title", out var titleValue) && titleValue.ValueKind == JsonValueKind.String
+                ? titleValue.GetString()
+                : null;
+
+            templates.Add(new CommunicationTemplateListItem
+            {
+                Id = templateId.ToString("D"),
+                Name = string.IsNullOrWhiteSpace(title) ? UntitledTemplateName : title.Trim(),
+            });
+        }
+
+        return new CommunicationTemplateListResponse
+        {
+            Templates = templates,
+            Truncated = rows.Count > TemplateListLimit,
+        };
+    }
+}
+
+/// <summary>
+/// Response of <c>GET /api/communications/templates</c>: the templates the caller can read, ordered by name. Neutral on
+/// purpose: no Dataverse column names, so the template source can change without changing the contract.
+/// </summary>
+public sealed record CommunicationTemplateListResponse
+{
+    /// <summary>The templates, ordered by name.</summary>
+    public IReadOnlyList<CommunicationTemplateListItem> Templates { get; init; } = Array.Empty<CommunicationTemplateListItem>();
+
+    /// <summary>True when the list stopped at the server's limit (500) — more templates may exist.</summary>
+    public bool Truncated { get; init; }
+}
+
+/// <summary>One listed template.</summary>
+public sealed record CommunicationTemplateListItem
+{
+    /// <summary>The template's id (pass it to <c>POST /api/communications/template/render</c>).</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary>The template's display name; "(untitled)" when it has none.</summary>
+    public string Name { get; init; } = string.Empty;
 }
 
 /// <summary>

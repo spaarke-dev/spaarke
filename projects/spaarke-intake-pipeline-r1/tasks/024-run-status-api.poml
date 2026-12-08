@@ -4,7 +4,7 @@
     <title>FR-16: Authorized run-status read for a request (internal route for Console/MCP, external route for the Front Door), fail-closed</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:013</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api, auth and authorization; adds endpoints and a service (.cs) on both the internal and the external plane.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -125,7 +125,7 @@
     <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes. One seeding proof each for the external requester check and the internal read check.</criterion>
   </acceptance-criteria>
 
-  <notes>FR-16. The MCP status tool (task 044) calls `IntakeRunStatusService` with the caller's identity, so keep the authorization decision callable from the service layer as well as the filter. External SPA status UI, if any, is out of scope here (Front Door shows request stage today). Task 011 found the typed read (ProcessingJobColumns / ProcessingJobRecord) stops at the Office columns: the status read needs the new columns (shared with 023, extend once) and must select sprk_jobtype = 7 only; Office runs never appear here (FR-06b mirror of OfficeJobStatusService.IsIntakeRun).</notes>
+  <notes>FR-16. The MCP status tool (task 044) calls `IntakeRunStatusService` with the caller's identity, so keep the authorization decision callable from the service layer as well as the filter. External SPA status UI, if any, is out of scope here (Front Door shows request stage today). Task 011 found the typed read (ProcessingJobColumns / ProcessingJobRecord) stops at the Office columns: the status read needs the new columns (shared with 023, extend once) and must select sprk_jobtype = 7 only; Office runs never appear here (FR-06b mirror of OfficeJobStatusService.IsIntakeRun). COMPLETED 2026-12-01 (built 996c7c501e, ceeddd8ace; review fixes c4e81b48ee, 568def78be, 75bd5ce673; merged into the project branch): internal GET /api/intake/requests/{id}/runs (caller OBO Read, output ids narrowed to those the caller can Read) and external GET /api/v1/external/servicerequests/{id}/runs (record-rights decision reused, workforce ceiling set ReadServiceRequestRuns per uac-r2 ruling (a), role source tracked in #2393, fails closed 403 until then); uniform 404 / 503. Merge added sprk_processingjob to AccessTableReaderScanTests.NotAccessTables. Details notes/024-run-status-api.md. rework: fix-round-2 task 024.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

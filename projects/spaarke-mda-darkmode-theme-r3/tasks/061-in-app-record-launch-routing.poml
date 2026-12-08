@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="061" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Ribbon scripts and VisualHost "+" route in-app with navigateTo fallback</title>
+    <phase>6 Record launches in SprkModal</phase>
+    <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include pcf; modifies .js/.tsx launch code; depends on 3 tasks (060, 030, 033)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to every record launch path (two ribbon scripts, their solution copies, the VisualHost PCF) under an ADR-006 amendment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential after 060; file-overlap with tasks 030 and 033 (sprk_wizard_commands.js, VisualHost) and 063; must merge in the same PR as 062</parallel-reason>
+    <deps>060, 030, 033</deps>
+    <tags>ribbon, pcf, frontend, fluent-ui, typescript</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Make the record launch paths hand the FR-20 wizards to the form host from task 060 when it is present, and keep today's navigateTo call, byte for byte, when it is not. The form refreshes after completion exactly as it does today.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in model-driven ribbon scripts, Xrm.Navigation and PCF on React 16/17.</role>
+  <goal>sprk_wizard_commands.js, sprk_secure_child_ribbon.js (and their SpaarkeMaster copies) and the VisualHost "+" try the published opener first for Create Matter, Project, Event, To Do, Report Card, Invoice, Work Assignment, Document Upload and Summarize Files, and fall back to navigateTo when the opener is absent or reports not-handled.</goal>
+
+  <context>
+    <background>Spec FR-20 and Success Criterion 6; ADR Tensions row 1 (Path B). The opener and its contract come from task 060 and spike A answer 1. Launch points today: sprk_wizard_commands.js openWizardDialog (:153, refreshes primaryControl and the subgrid after close), the openCreate*Standalone launchers (no primaryControl; the Work Assignment form "New" uses one), openCreateReportCardFromForm; sprk_secure_child_ribbon.js openPage (:232, refresh after close) for To Do, Event, Invoice, Report Card and Document Upload; VisualHostRoot.tsx handleCreateClick (:378, Event, Invoice, Report Card). Find Similar, Playbook Library and the email page are out of scope and stay on navigateTo.</background>
+    <relevant-files>
+      <file role="modify">src/client/webresources/js/sprk_wizard_commands.js</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_wizard_commands (byte-identical copy)</file>
+      <file role="modify">src/client/webresources/js/sprk_secure_child_ribbon.js</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/scripts/secure_child_ribbon.js (byte-identical copy)</file>
+      <file role="modify">src/client/pcf/VisualHost/control/components/VisualHostRoot.tsx (handleCreateClick)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/adapters/__tests__/projectMatterSubgridCommands.test.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/adapters/__tests__/secureChildRibbonScript.test.ts</file>
+      <file role="test">src/client/pcf/VisualHost/control/components/__tests__/ (handleCreateClick routing test)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts (opener contract from task 060)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx (header comment only)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="060" status="pending">Form host and the published opener</dependency>
+      <dependency task="030" status="pending">sprk_wizard_commands.js without getTheme()/spaarke_theme</dependency>
+      <dependency task="033" status="pending">VisualHost "+" dialog titles matching the ribbon</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-006">In both ribbon scripts, the added code only calls the opener and falls back to navigateTo (amended rule, task 062); no wizard logic, no DOM work and no new network call is added to either script.</constraint>
+    <constraint source="ADR-050">Every in-scope launch from a form with the host opens in SprkModal; no launch path injects into or restyles platform dialog chrome.</constraint>
+    <constraint source="ADR-022">VisualHost stays on platform React 16/17, does not import the wizards into its bundle, builds with npm run build:prod, stays under 5 MB, and gets the version bump PCF-DEPLOYMENT-GUIDE requires.</constraint>
+    <constraint source="ADR-028">Launch data passed to the opener is the same data string navigateTo receives today (bffBaseUrl is a base URL, never a token).</constraint>
+    <constraint source="project">Each repo copy of a ribbon script stays byte-identical to its source after the change; with no opener, every launch path's navigateTo arguments are unchanged.</constraint>
+    <constraint source="ADR-038">Tests added or changed here cover the routing contract below, not wizard internals.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (G-11)</file>
+      <file>docs/guides/VISUALHOST-SETUP-GUIDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Seam fallback" location="src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts">navigateToWebResourceSurfaceAsync: try in-app, else navigateTo unchanged. Mirror that order in plain JS.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the spike A note and task 060's opener. If the spike verdict is not "pass", STOP.</step>
+    <step order="2">In sprk_wizard_commands.js add one private helper used by openWizardDialog: look up the opener (spike A answer 1); if present and the wizard is in scope, call it with the same webresourceName and data, then run the existing refreshAfterClose when its promise resolves; if absent, not-handled or busy-with-nothing-opened, run today's navigateTo call unchanged. Keep the standalone launchers and openCreateReportCardFromForm on the same helper.</step>
+    <step order="3">Apply the same helper shape to openPage in sprk_secure_child_ribbon.js for the wizard tables and Document Upload; keep refresh(selectedControl, primaryControl) after close; leave sprk_emailpage and the create-then-open tables untouched.</step>
+    <step order="4">In VisualHostRoot.tsx handleCreateClick, call the opener first with the same page and data; fall back to the existing navigateTo; keep the unregistered-key toast and the no-navigation toast.</step>
+    <step order="5">Update the InAppWizardHost.tsx header comment that says ribbon scripts never reach this code (task 060 updated wizardLaunchers.ts). Copy each changed script to its SpaarkeMaster copy and confirm byte identity.</step>
+    <step order="6">Extend the two script tests and add the VisualHost test for the acceptance cases below. Bump the VisualHost version per PCF-DEPLOYMENT-GUIDE and run npm run build:prod.</step>
+    <step order="7">Run /conflict-check on the changed files before the PR; record the result in the task notes.</step>
+    <step order="8">Run tests and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the spike A note does not record a "pass" verdict, STOP: phase 6 does not start and D1 returns to the owner.</trigger>
+    <trigger>If routing needs more in a ribbon script than calling the opener and falling back (for example building wizard state or a BFF call), STOP and escalate (root CLAUDE.md §6.5): the ADR-006 amendment does not cover it.</trigger>
+    <trigger>If 062 is not ready to merge in the same PR, do not open the PR alone; escalate.</trigger>
+    <trigger>No dev write here: web resource upload and PCF import are task 065, each behind the owner's go.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>wizardLaunchers.ts navigateToWebResourceSurfaceAsync (:487) already does try-in-app-then-navigateTo for code bundled with the seam; notes/reuse-scan.md capability 5 (one new piece: the ribbon hand-off). The scripts cannot import it, so each gets a private helper.</existing>
+    <extension>No: a plain web resource and a separate PCF bundle cannot import the seam module (its registry is per bundle), so the call goes through the opener task 060 publishes; nothing new is exported.</extension>
+    <cost-of-doing-nothing>With the host mounted, record launches still open the light navigateTo frame with two headers, so FR-20 and Success Criterion 6 fail.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Form launch opens in-app">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>From the Matter command bar open Create Event; finish it</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Wizard in SprkModal, one header, one close; the form refreshes after completion; no console errors</expected>
+    </test>
+    <test name="Subgrid and VisualHost launch">
+      <steps>
+        <step>From the Matter To Do subgrid use New To Do; from a VisualHost card use "+"</step>
+      </steps>
+      <expected>Both open in-app; the subgrid refreshes after completion</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and repeat both launches</step>
+        <step>Verify no white platform frame; backgrounds, text and icons use tokens</step>
+      </steps>
+      <expected>Fully dark modal from every launch point</expected>
+    </test>
+    <test name="Fallback without host">
+      <steps><step>Open a main form without the host and launch an in-scope wizard</step></steps>
+      <expected>The wizard opens through navigateTo as today</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/client/webresources/js/sprk_wizard_commands.js</output>
+    <output type="code">src/client/webresources/js/sprk_secure_child_ribbon.js</output>
+    <output type="code">src/client/pcf/VisualHost/control/components/VisualHostRoot.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/adapters/__tests__/secureChildRibbonScript.test.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/utils/adapters/__tests__/projectMatterSubgridCommands.test.ts</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the opener is present, each of the nine in-scope wizards launched from sprk_wizard_commands.js or sprk_secure_child_ribbon.js is passed to the opener with the same webresourceName and data navigateTo would get, and navigateTo is not called.</criterion>
+    <criterion testable="true">Given the opener is present, VisualHost "+" for Event, Invoice and Report Card calls the opener and not navigateTo.</criterion>
+    <criterion testable="true">On completion of an in-app launch the form and launching subgrid refresh exactly as after a navigateTo close today; VisualHost keeps today's post-close behaviour.</criterion>
+    <criterion testable="true">Negative: with no opener (a form without the host), every launch calls navigateTo with arguments identical to today's.</criterion>
+    <criterion testable="true">Negative: when the opener reports not-handled, or busy with nothing opened, the launch falls back to navigateTo or reports busy without opening a second wizard, and never throws.</criterion>
+    <criterion testable="true">Negative: Find Similar, Playbook Library, the email page and the create-then-open tables keep calling navigateTo or the BFF exactly as today.</criterion>
+    <criterion testable="true">Authorization: the opener receives no token; launch data matches today's string.</criterion>
+    <criterion testable="true">Each SpaarkeMaster copy is byte-identical to its source script; VisualHost builds with npm run build:prod under 5 MB.</criterion>
+    <criterion testable="true">/conflict-check ran and its result is in the task notes. Cover the stated contract plus the edge cases named above; anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Merges in the same PR as task 062 (ADR-006 amendment, Path B). VisualHost's getEffectiveDarkMode and themeOption handling belong to tasks 031/032/033; do not change them here beyond the routing.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

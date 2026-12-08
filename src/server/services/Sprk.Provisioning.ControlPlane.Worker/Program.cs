@@ -50,6 +50,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
+using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseAppUserGraphParity;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseEnvCreation;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
@@ -598,6 +599,10 @@ builder.Services.AddHttpClient<ISeedManifestRunner, DataverseWebApiSeedWriter>()
 // L56 / W2: the AI content set (fixed primary keys, create-if-missing), run by H12a before the manifest writer.
 builder.Services.AddHttpClient<IAiContentSeeder, DataverseWebApiAiContentSeeder>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
+// eBilling (#1915): the Content Understanding defaults + invoice analyzers on an eBilling stamp, as the L2 identity (the
+// shared UAMI-pinned TokenCredential, which holds Content Understanding Contributor on the account). Retries its own
+// 429/503 like Deploy-Analyzers.ps1, so no TransientHttpRetryHandler.
+builder.Services.AddHttpClient<IContentUnderstandingAnalyzerDeployer, RestApiContentUnderstandingAnalyzerDeployer>();
 builder.Services.AddScoped<H12aAiSeedChainHandler>();
 
 // Task 071: H12b app-config seed handler + four IAppConfigSeeder registrations.
@@ -730,6 +735,8 @@ builder.Services.AddScoped<IEnvVarValuesWriter, DataverseWebApiEnvVarValuesWrite
 builder.Services.AddScoped<H7DataverseEnvVarValuesHandler>();
 // T256: H7b Secure Record setup — signs in exactly as H7 (EnvVarValuesOptions + the FR-39 factory above).
 builder.Services.AddH7bSecureRecordSetupHandler();
+// #2429: H7c customer owner teams — H7b's Dataverse seam and identity (registered on the line above).
+builder.Services.AddH7cCustomerOwnerTeamsHandler();
 
 // Task 214 (H8-B rewrite, 2026-08-30): H8 SPE-container-CREATION handler
 // (H8-B semantics — container-TYPE creation retired to operator prereq per

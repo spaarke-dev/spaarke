@@ -111,6 +111,15 @@ public sealed partial class SecureChildOwnershipAiToolTests
         services.AddTransient<IDataverseUserClient>(_ => callers.NewClient(callerWire));
         services.AddSingleton(creation);
         services.AddSingleton(appOnly);
+        // Create-latency item 2: the route's own create window reads the same off switch from the request's configuration (one
+        // configuration in production), so a switched-off commit's route creates open no window of their own either.
+        IConfiguration? switchConfiguration = windowSwitch is null
+            ? null
+            : new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [DecisionAccessWindow.EnabledConfigKey] = windowSwitch })
+                .Build();
+        if (switchConfiguration is not null)
+            services.AddSingleton(switchConfiguration);
 
         var http = Commit.Http();
         if (withoutAccessWindow)
@@ -123,12 +132,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         var probe = new DecisionCommitCallProfile.ProfiledProbe(profile, Commit.Caller);
         var rig = new Commit.Rig { ActiveBudgets = 0, ProbeOverride = probe };
-        if (windowSwitch is not null)
-        {
-            rig.Configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { [DecisionAccessWindow.EnabledConfigKey] = windowSwitch })
-                .Build();
-        }
+        if (switchConfiguration is not null)
+            rig.Configuration = switchConfiguration;
 
         rig.AddSignal(Commit.Primary, DecisionLane.Decide, OrdinaryMatter, PfVersion);
         rig.Entities.Setup(e => e.RetrieveAsync("sprk_policyversion", PfVersion, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -225,15 +230,15 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     /// <summary>
-    /// ISS-010 fix 1: on the route, the four creates' caller checks share the request's table-metadata answers, so a metadata
-    /// path is read again only by the step that keeps the caller's own client (the work assignment's re-map,
-    /// <c>DataverseWriteItemMapper.MapCoreAsync</c> / <c>MapWebApiPayloadAsync</c>, a follow-up). Before the fix every create
-    /// re-read its tables' metadata, and each create's two check passes read it twice. This is the must-fire test of the
-    /// per-request keying: the creates run on DISTINCT client instances (the real transient <c>DataverseUserClient</c>), so it
-    /// fails if the store is keyed per client instance.
+    /// ISS-010 fix 1: on the route, the four creates' caller checks share the request's table-metadata answers, so each
+    /// metadata path is read once per commit request. Before the fix every create re-read its tables' metadata, and each
+    /// create's two check passes read it twice; until the step-3½ follow-up, the work assignment's defaults re-map
+    /// (<c>DataverseWriteItemMapper.MapCoreAsync</c> on the caller's own client) re-read 4 paths. This is the must-fire test of
+    /// the per-request keying: the creates run on DISTINCT client instances (the real transient <c>DataverseUserClient</c>), so
+    /// it fails if the store is keyed per client instance, and it fails if step 3½ goes back to the caller's own client.
     /// </summary>
     [Fact]
-    public async Task Iss010_OnTheRoute_TheFourCreates_ReadEachMetadataPathOnce_ExceptTheStepThatKeepsTheCallersOwnClient()
+    public async Task Iss010_OnTheRoute_TheFourCreates_ReadEachMetadataPathOnce()
     {
         var w = BuildFourActionWorld(staged: true); // the assertion names each repeat's step
 
@@ -243,9 +248,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
         w.Callers.ClientsCreated.Should().BeGreaterThanOrEqualTo(4,
             "production resolves a fresh transient DataverseUserClient per create, so the share is across distinct client instances");
         var repeated = w.Profile.MetadataReads.GroupBy(c => c.Key).Where(g => g.Count() > 1).ToList();
-        repeated.Should().OnlyContain(g => g.Count() == 2 && g.Last().Stage == "assign-work execute"
-                && (g.Last().Site == "DataverseWriteItemMapper.MapCoreAsync" || g.Last().Site == "DataverseWriteItemMapper.MapWebApiPayloadAsync"),
-            "every other repeat of a metadata path within one commit request is answered from the request's memo: "
+        repeated.Should().BeEmpty(
+            "every repeat of a metadata path within one commit request is answered from the request's memo: "
             + string.Join("; ", repeated.Select(g => $"{g.Key} x{g.Count()} <- {string.Join(", ", g.Select(c => $"{c.Stage}: {c.Site}"))}")));
         w.Profile.MetadataReads.Select(c => c.Key).Distinct().Count().Should().Be(21, "the distinct metadata paths this decision needs");
     }

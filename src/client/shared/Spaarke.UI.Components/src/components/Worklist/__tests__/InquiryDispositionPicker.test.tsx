@@ -711,8 +711,12 @@ describe('the widget reads no Dataverse (D-15) and is themed by tokens only (ADR
     expect(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(code('InquiryDispositionPicker.tsx'))).toBe(false);
   });
 
-  it('the only inquiry calls are the two BFF routes', () => {
+  it('the only inquiry calls are the two BFF routes (plus the worklist refresh route, which reads no Dataverse)', () => {
     const urls = code('worklistService.ts').match(/\/api\/v1\/[\w/-]+/g) ?? [];
-    expect([...new Set(urls)].sort()).toEqual(['/api/v1/inquiries', '/api/v1/signals/worklist']);
+    expect([...new Set(urls)].sort()).toEqual([
+      '/api/v1/inquiries',
+      '/api/v1/signals/worklist',
+      '/api/v1/signals/worklist/refresh',
+    ]);
   });
 });

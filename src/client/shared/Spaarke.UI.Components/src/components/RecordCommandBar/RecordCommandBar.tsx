@@ -30,9 +30,12 @@ import {
   MenuItem,
   MenuList,
   MenuPopover,
+  Toolbar,
+  ToolbarButton,
   Tooltip,
   makeStyles,
   mergeClasses,
+  tokens,
   type MenuProps,
 } from '@fluentui/react-components';
 import { MoreHorizontal20Regular } from '@fluentui/react-icons';
@@ -51,6 +54,25 @@ const useStyles = makeStyles({
     alignItems: 'center',
     width: '100%',
     minWidth: 0,
+  },
+  // Labelled variant: left-aligned like the model-driven form command bar.
+  // Wraps rather than clipping when the host is narrow.
+  labelledRoot: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+    width: '100%',
+    minWidth: 0,
+    columnGap: tokens.spacingHorizontalXS,
+    rowGap: tokens.spacingVerticalXXS,
+  },
+  // Pushes trailing content (for example a "Saving…" spinner) to the end of the bar.
+  trailing: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    marginInlineStart: 'auto',
+    columnGap: tokens.spacingHorizontalS,
   },
 });
 
@@ -71,8 +93,15 @@ const MORE_SLOT_KEY = '__recordCommandBar_more';
 // Component
 // ---------------------------------------------------------------------------
 
-export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({ actions, ariaLabel, className }) => {
+export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({
+  actions,
+  ariaLabel,
+  className,
+  variant = 'icon',
+  trailing,
+}) => {
   const styles = useStyles();
+  const labelled = variant === 'labelled';
 
   // Hide, don't disable: only an explicit `visible: true` renders (fails
   // closed for a descriptor built from untyped data).
@@ -84,6 +113,11 @@ export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({ actions, ari
   const [menuOpen, setMenuOpen] = React.useState(false);
   // State (not a ref) so the Menu re-positions once the trigger mounts.
   const [moreButton, setMoreButton] = React.useState<HTMLButtonElement | null>(null);
+  // ToolbarButton's ref type also admits an anchor; ours always renders a button.
+  const setMoreToolbarButton = React.useCallback(
+    (element: HTMLButtonElement | HTMLAnchorElement | null) => setMoreButton(element as HTMLButtonElement | null),
+    []
+  );
   const popoverRef = React.useRef<HTMLDivElement>(null);
   // State so the focus-first effect runs once the portalled list has mounted.
   const [menuList, setMenuList] = React.useState<HTMLDivElement | null>(null);
@@ -164,9 +198,10 @@ export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({ actions, ari
     icon: action.icon,
     onClick: action.onClick,
     tooltip: action.tooltip,
+    disabled: action.disabled === true,
   }));
 
-  if (hasOverflow) {
+  if (hasOverflow && !labelled) {
     iconSlots.push({
       key: MORE_SLOT_KEY,
       icon: <MoreHorizontal20Regular />,
@@ -174,6 +209,91 @@ export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({ actions, ari
       tooltip: RECORD_COMMAND_BAR_MORE_LABEL,
       buttonRef: setMoreButton,
     });
+  }
+
+  // Menu has no DOM of its own (its popover is portalled), so the same element
+  // serves both variants; only the trigger differs.
+  const overflowMenu = hasOverflow ? (
+    <Menu
+      open={menuOpen}
+      onOpenChange={handleOpenChange}
+      positioning={{ target: moreButton ?? undefined, position: 'below', align: labelled ? 'start' : 'end' }}
+      hasIcons
+    >
+      <MenuPopover ref={popoverRef}>
+        <MenuList ref={setMenuList} aria-label={RECORD_COMMAND_BAR_MORE_LABEL}>
+          {overflowActions.map(action => (
+            <Tooltip key={action.id} content={action.tooltip} relationship="label" withArrow={false}>
+              <MenuItem
+                icon={action.icon}
+                aria-label={action.tooltip}
+                disabled={action.disabled === true}
+                data-testid={action.testId ?? `record-command-bar-item-${action.id}`}
+                onClick={() => {
+                  void action.onClick();
+                }}
+              >
+                {action.label}
+              </MenuItem>
+            </Tooltip>
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  ) : null;
+
+  if (labelled) {
+    return (
+      <Toolbar
+        className={mergeClasses(styles.labelledRoot, className)}
+        aria-label={ariaLabel}
+        data-testid="record-command-bar"
+        data-variant="labelled"
+      >
+        {inlineActions.map(action => {
+          const button = (
+            <ToolbarButton
+              key={action.id}
+              icon={action.icon}
+              // The visible text is the accessible name (label in name). A
+              // passing-state disable keeps the button focusable, so a keyboard
+              // user who presses it does not lose focus to the page body when it
+              // greys out (Fluent sets aria-disabled and blocks the click).
+              disabledFocusable={action.disabled === true}
+              data-testid={action.testId}
+              onClick={() => {
+                void action.onClick();
+              }}
+            >
+              {action.label}
+            </ToolbarButton>
+          );
+          // The visible text is already the name; a tooltip only earns its
+          // place when it says something more.
+          return action.tooltip !== action.label ? (
+            <Tooltip key={action.id} content={action.tooltip} relationship="description" withArrow={false}>
+              {button}
+            </Tooltip>
+          ) : (
+            button
+          );
+        })}
+
+        {hasOverflow ? (
+          <ToolbarButton
+            key={MORE_SLOT_KEY}
+            icon={<MoreHorizontal20Regular />}
+            aria-label={RECORD_COMMAND_BAR_MORE_LABEL}
+            data-testid="record-command-bar-more"
+            ref={setMoreToolbarButton}
+            onClick={() => setMenuOpen(open => !open)}
+          />
+        ) : null}
+        {overflowMenu}
+
+        {trailing !== undefined && trailing !== null ? <div className={styles.trailing}>{trailing}</div> : null}
+      </Toolbar>
+    );
   }
 
   return (
@@ -185,33 +305,7 @@ export const RecordCommandBar: React.FC<RecordCommandBarProps> = ({ actions, ari
     >
       <HeaderToolbar iconSlots={iconSlots} />
 
-      {hasOverflow ? (
-        <Menu
-          open={menuOpen}
-          onOpenChange={handleOpenChange}
-          positioning={{ target: moreButton ?? undefined, position: 'below', align: 'end' }}
-          hasIcons
-        >
-          <MenuPopover ref={popoverRef}>
-            <MenuList ref={setMenuList} aria-label={RECORD_COMMAND_BAR_MORE_LABEL}>
-              {overflowActions.map(action => (
-                <Tooltip key={action.id} content={action.tooltip} relationship="label" withArrow={false}>
-                  <MenuItem
-                    icon={action.icon}
-                    aria-label={action.tooltip}
-                    data-testid={`record-command-bar-item-${action.id}`}
-                    onClick={() => {
-                      void action.onClick();
-                    }}
-                  >
-                    {action.label}
-                  </MenuItem>
-                </Tooltip>
-              ))}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      ) : null}
+      {overflowMenu}
     </div>
   );
 };

@@ -123,10 +123,155 @@ public class SideEffectGatePreSuspendValidationTests
     }
 
     // =========================================================================
+    // DI-181 (#3291): the ASYNC pre-confirm validation (a refusal that needs a read as the caller)
+    // =========================================================================
+
+    private const string OpenInquiryReason =
+        "The update was NOT written: record the outcome on the inquiry first. Do NOT retry this update (inquiry.disposition_required).";
+
+    [Fact]
+    public async Task InvokeAsync_AsyncPreConfirmRefuses_RendersTheRefusal_NoConfirmDialog_NoPendingGate()
+    {
+        var handler = new FakeSideEffectHandler
+        {
+            PreConfirm = _ => ValueTask.FromResult(ToolValidationResult.Failure(OpenInquiryReason)),
+        };
+        var harness = BuildGate(handler, out var sessionManager, out var sessionId, out var sseEvents);
+
+        var result = await harness.InvokeAsync(
+            new AIFunctionArguments { ["tablename"] = "sprk_todo" }, CancellationToken.None);
+
+        var message = result.Should().BeOfType<string>().Subject;
+        message.Should().Contain("record the outcome on the inquiry first", "the handler's own refusal words reach the model");
+        message.Should().NotContain("ACTION SUSPENDED");
+        handler.PreConfirmCalls.Should().Be(1);
+        handler.ExecuteChatCalled.Should().BeFalse();
+        sseEvents.Should().NotContain(e => e.Type == "action_confirmation", "no dialog for a call the async check refuses");
+        var gates = (await sessionManager.GetSessionAsync(TenantId, sessionId))!.Gates ?? [];
+        gates.Should().Contain(g => g.Status == PendingPlanManager.GateStatusValidationFailed);
+        gates.Should().NotContain(g => g.Status == PendingPlanManager.GateStatusPending);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_AsyncPreConfirmPasses_StillSuspendsAndShowsTheDialog_MustNotFire()
+    {
+        var handler = new FakeSideEffectHandler { PreConfirm = _ => ValueTask.FromResult(ToolValidationResult.Success()) };
+        var harness = BuildGate(handler, out _, out _, out var sseEvents);
+
+        var result = await harness.InvokeAsync(
+            new AIFunctionArguments { ["tablename"] = "sprk_todo" }, CancellationToken.None);
+
+        result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED");
+        handler.PreConfirmCalls.Should().Be(1);
+        sseEvents.Should().ContainSingle(e => e.Type == "action_confirmation");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_AsyncPreConfirmThrows_FallsThroughToTheDialog_NeverBlocks()
+    {
+        var handler = new FakeSideEffectHandler
+        {
+            PreConfirm = _ => throw new InvalidOperationException("scripted read fault"),
+        };
+        var harness = BuildGate(handler, out var sessionManager, out var sessionId, out var sseEvents);
+
+        var result = await harness.InvokeAsync(
+            new AIFunctionArguments { ["tablename"] = "sprk_todo" }, CancellationToken.None);
+
+        result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED",
+            "a faulting read is not proof of doom: the dialog is shown and the post-confirm check decides");
+        sseEvents.Should().ContainSingle(e => e.Type == "action_confirmation");
+        var gates = (await sessionManager.GetSessionAsync(TenantId, sessionId))!.Gates ?? [];
+        gates.Should().Contain(g => g.Status == PendingPlanManager.GateStatusPending);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_AsyncPreConfirmTimesOutOnItsOwn_FallsThroughToTheDialog()
+    {
+        // A TaskCanceledException that is NOT the caller's cancellation (an HTTP timeout inside the read) is a fault, not a refusal.
+        var handler = new FakeSideEffectHandler { PreConfirm = _ => throw new TaskCanceledException("scripted http timeout") };
+        var harness = BuildGate(handler, out _, out _, out var sseEvents);
+
+        var result = await harness.InvokeAsync(
+            new AIFunctionArguments { ["tablename"] = "sprk_todo" }, CancellationToken.None);
+
+        result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED");
+        sseEvents.Should().ContainSingle(e => e.Type == "action_confirmation");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_TheCallersCancellation_PropagatesOutOfTheAsyncPreConfirm()
+    {
+        using var cts = new CancellationTokenSource();
+        var handler = new FakeSideEffectHandler
+        {
+            PreConfirm = ct =>
+            {
+                cts.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return ValueTask.FromResult(ToolValidationResult.Success());
+            },
+        };
+        var harness = BuildGate(handler, out _, out _, out var sseEvents);
+
+        var act = async () => await harness.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_todo" }, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        sseEvents.Should().NotContain(e => e.Type == "action_confirmation");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_ASyncRefusal_NeverReachesTheAsyncPreConfirm_NoReadIsMadeForADoomedCall()
+    {
+        var handler = new FakeSideEffectHandler { ValidationError = DoomedReasonWithAffordance };
+        var harness = BuildGate(handler, out _, out _, out _);
+
+        await harness.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_document" }, CancellationToken.None);
+
+        handler.PreConfirmCalls.Should().Be(0, "the async check runs only after the synchronous one passed");
+    }
+
+    [Fact]
+    public async Task AHandlerThatDoesNotOverrideTheAsyncMember_GetsTheDefault_ValidWithNoIo_AndItsFlowIsUnchanged()
+    {
+        var plain = new PlainChatHandler();
+
+        var direct = await ((IToolHandler)plain).ValidateChatBeforeConfirmAsync(
+            new ChatInvocationContext { ChatSessionId = Guid.NewGuid(), TenantId = TenantId }, new AnalysisTool(), CancellationToken.None);
+        direct.IsValid.Should().BeTrue();
+        plain.Touched.Should().BeFalse("the default member calls nothing on the handler");
+
+        var harness = BuildGate(plain, out _, out _, out var sseEvents);
+        var result = await harness.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_event" }, CancellationToken.None);
+        result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED");
+        sseEvents.Should().ContainSingle(e => e.Type == "action_confirmation");
+        plain.Touched.Should().BeFalse("the handler's own methods ran only for the sync ValidateChat");
+    }
+
+    [Fact]
+    public async Task ValidateForGateAsync_ForwardsTheCallersToken_AndTheSyncValidateForGateNeverRunsIt()
+    {
+        CancellationToken seen = default;
+        var handler = new FakeSideEffectHandler
+        {
+            PreConfirm = ct => { seen = ct; return ValueTask.FromResult(ToolValidationResult.Success()); },
+        };
+        var adapter = BuildAdapter(handler);
+        using var cts = new CancellationTokenSource();
+
+        (await adapter.ValidateForGateAsync(new AIFunctionArguments { ["tablename"] = "sprk_todo" }, cts.Token))
+            .IsValid.Should().BeTrue();
+        seen.Should().Be(cts.Token);
+
+        adapter.ValidateForGate(new AIFunctionArguments { ["tablename"] = "sprk_todo" });
+        handler.PreConfirmCalls.Should().Be(1, "the sync ValidateForGate never runs the async member");
+    }
+
+    // =========================================================================
     // Harness
     // =========================================================================
 
-    private static ToolHandlerToAIFunctionAdapter BuildAdapter(FakeSideEffectHandler handler)
+    private static ToolHandlerToAIFunctionAdapter BuildAdapter(IToolHandler handler)
     {
         var tool = new AnalysisTool
         {
@@ -151,7 +296,7 @@ public class SideEffectGatePreSuspendValidationTests
     }
 
     private static SideEffectGateAIFunction BuildGate(
-        FakeSideEffectHandler handler,
+        IToolHandler handler,
         out ChatSessionManager sessionManager,
         out string sessionId,
         out List<ChatSseEvent> sseEvents)
@@ -207,6 +352,19 @@ public class SideEffectGatePreSuspendValidationTests
         public string? ValidationError { get; init; }
         public bool ExecuteChatCalled { get; private set; }
 
+        /// <summary>DI-181: the async pre-confirm answer (null = the answer of the interface default: valid).</summary>
+        public Func<CancellationToken, ValueTask<ToolValidationResult>>? PreConfirm { get; init; }
+        public int PreConfirmCalls { get; private set; }
+
+        public ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+            ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+        {
+            PreConfirmCalls++;
+            return PreConfirm is null
+                ? ValueTask.FromResult(ToolValidationResult.Success())
+                : PreConfirm(cancellationToken);
+        }
+
         public string HandlerId => Id;
 
         public ToolHandlerMetadata Metadata { get; } = new(
@@ -235,6 +393,38 @@ public class SideEffectGatePreSuspendValidationTests
         {
             ExecuteChatCalled = true;
             return Task.FromResult(ToolResult.Ok(HandlerId, tool.Id, tool.Name, new { ok = true }, summary: "executed"));
+        }
+    }
+
+    /// <summary>A chat handler that does NOT override the DI-181 async member (the interface default applies).</summary>
+    private sealed class PlainChatHandler : IToolHandler
+    {
+        public bool Touched { get; private set; }
+
+        public string HandlerId => FakeSideEffectHandler.Id;
+
+        public ToolHandlerMetadata Metadata { get; } = new(
+            Name: "Plain Chat Handler",
+            Description: "Test double with every DI-181 default.",
+            Version: "1.0.0",
+            SupportedInputTypes: new[] { "text/plain" },
+            Parameters: Array.Empty<ToolParameterDefinition>());
+
+        public IReadOnlyList<ToolType> SupportedToolTypes { get; } = new[] { ToolType.Custom };
+
+        public InvocationContextKind SupportedInvocationContexts => InvocationContextKind.Chat;
+
+        public ToolValidationResult Validate(ToolExecutionContext context, AnalysisTool tool) => ToolValidationResult.Success();
+
+        public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, AnalysisTool tool, CancellationToken cancellationToken) =>
+            Task.FromResult(ToolResult.Ok(HandlerId, tool.Id, tool.Name, new { }));
+
+        public ToolValidationResult ValidateChat(ChatInvocationContext context, AnalysisTool tool) => ToolValidationResult.Success();
+
+        public Task<ToolResult> ExecuteChatAsync(ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+        {
+            Touched = true;
+            return Task.FromResult(ToolResult.Ok(HandlerId, tool.Id, tool.Name, new { }));
         }
     }
 }

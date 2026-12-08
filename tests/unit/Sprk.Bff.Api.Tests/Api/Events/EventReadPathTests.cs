@@ -18,6 +18,7 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Events;
+using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Xunit;
@@ -56,7 +57,7 @@ public class EventReadPathTests
     [Fact]
     public void CreatePayload_WritesTheLivePriorityValue()
     {
-        var payload = EventEndpoints.BuildCreatePayload(
+        var payload = EventsCapability.BuildCreatePayload(
             new ApiCreateEventRequest("Filing", Priority: EventPriority.High), regarding: null, assignedToContactId: null);
 
         payload["sprk_priority"].Should().Be(100000002);
@@ -163,7 +164,7 @@ public class EventReadPathTests
     {
         var projectId = Guid.NewGuid();
         var body = ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, projectId,
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = "2026-10-20" }, TeamId);
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = "2026-10-20" }, TeamId, "Project", null);
 
         body["sprk_eventname"].Should().Be("Kick-off");
         body["statuscode"].Should().Be(EventStatusCode.Open, "omitted ⇒ Open, like POST /api/v1/events");
@@ -181,7 +182,7 @@ public class EventReadPathTests
     public void ExternalCreateEventBody_AcceptsDraftOrOpen(int status)
     {
         var body = ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(),
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId);
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId, "Project", null);
 
         body["statuscode"].Should().Be(status);
         body["statecode"].Should().Be(0);
@@ -196,7 +197,7 @@ public class EventReadPathTests
     {
         // Review F9: an external caller must not be able to write an arbitrary status integer.
         var act = () => ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(),
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId);
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId, "Project", null);
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }

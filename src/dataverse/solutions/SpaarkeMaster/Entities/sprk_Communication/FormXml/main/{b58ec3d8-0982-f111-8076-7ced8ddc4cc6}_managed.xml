@@ -173,12 +173,6 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{05943d96-cc3d-4e27-825f-e333bb801b0a}" locklevel="0" colspan="1" rowspan="1">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_sentby" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_sentby" disabled="false" />
-                      </cell>
                       <cell locklevel="0" id="{a3300f37-7c38-4763-b1d2-186612fd76d7}">
                         <labels>
                           <label description="" languagecode="1033" />
@@ -298,12 +292,6 @@
                   <rows>
                     <row />
                     <row>
-                      <cell id="{55555907-ad58-4ca0-8ddd-c6a214ce1f9b}" locklevel="0" colspan="1" rowspan="1">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_communicationthread" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_communicationthread" disabled="false" />
-                      </cell>
                     </row>
                     <row>
                       <cell id="{5217efa0-6e1c-4382-a402-f1fdda68829f}" locklevel="0" colspan="1" rowspan="1" visible="false">

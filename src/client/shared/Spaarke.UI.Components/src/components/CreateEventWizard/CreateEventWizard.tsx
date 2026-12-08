@@ -55,7 +55,11 @@ import {
   searchPracticeAreas,
 } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
-import { EMAIL_NOT_SENT_NO_SERVER, sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  EMAIL_NOT_SENT_NO_SERVER,
+  attachWizardFilesToEmail,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -426,6 +430,8 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
         // Task 076: keyed on the EVENT. `sprk_event` was added to
         // `EntityAccessFilter.EntitySetByType` by item 7 (`f85796f70`) with its `sprk_document`
         // lookup column verified present, so the record-keyed route resolves for this type.
+        // #3897: the document created for each wizard file, by the file's id, for the Finish email's attachments.
+        let documentIdByFileId: Record<string, string> = {};
         if (context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
           try {
             const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
@@ -451,6 +457,7 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
               if (docResult.warnings.length > 0) {
                 warnings.push(...docResult.warnings);
               }
+              documentIdByFileId = docResult.documentIdByClientFileId ?? {};
 
               // Trigger RAG indexing per file (canonical sync OBO path via
               // SdapApiClient.indexFile in services/sdap). Non-fatal.
@@ -462,7 +469,7 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
                   entityId: eventId,
                   entityName: eventName,
                 },
-                docResult.createdDocumentIds
+                documentIdByFileId
               );
               if (indexingWarnings.length > 0) {
                 warnings.push(...indexingWarnings);
@@ -484,7 +491,10 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
           bffBaseUrl
         ) {
           // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the event.
-          const emailResult = await sendComposedEmail(context.followOn.email, {
+          // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+          const withFiles = attachWizardFilesToEmail(context.followOn.email, context.uploadedFiles, documentIdByFileId);
+          if (withFiles.warning) warnings.push(withFiles.warning);
+          const emailResult = await sendComposedEmail(withFiles.email, {
             associations: [{ entityType: 'sprk_event', entityId: eventId, entityName: eventName }],
             authenticatedFetch: authFetch,
             bffBaseUrl,

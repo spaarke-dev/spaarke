@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Web;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -16,13 +14,12 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
-/// Ontology task 214 (#2774, DI-150): after a send, <see cref="EmailChannelSender"/> reads the just-sent message's
-/// Internet-Message-Id from Sent Items. Graph answers 400 <c>InefficientFilter</c> to a messages query whose <c>$orderby</c>
-/// property is not also in <c>$filter</c>, first (Microsoft Learn, "List messages": "Using filter and orderby in the same
-/// query"), so the old <c>subject eq '...'</c> + <c>sentDateTime desc</c> pair never returned a message. The fake here
-/// refuses a query that breaks that rule, as Graph does, so the test fails on the old query and passes on the fixed one.
-/// MUTATION: dropping <c>sentDateTime ge ...</c> from the filter (either branch), or putting it after <c>subject eq</c>, makes
-/// the fake answer 400 and the Internet-Message-Id come back null.
+/// Ontology task 214 (#2774, DI-150), reshaped by task 243 (D-239): after a send, <see cref="EmailChannelSender"/> reads the just-sent
+/// message's Internet-Message-Id from Sent Items. The read now filters on the one-use tag the send carried (a single-value extended
+/// property), alone, with <c>$select</c> and <c>$top 1</c> and no <c>$orderby</c>: a filter on an extended property stands alone in
+/// every Microsoft Learn example, and the old <c>subject</c> + <c>sentDateTime desc</c> pair needed the InefficientFilter ordering rule
+/// that no longer applies. These tests cover the lookup's shape and its must-not-fire controls (a not-found, a Graph error and a
+/// system-mail send); the tag itself is covered in <see cref="EmailChannelSenderInternetMessageIdCaptureTests"/>.
 /// </summary>
 public class EmailChannelSenderSentItemsLookupTests
 {
@@ -31,10 +28,9 @@ public class EmailChannelSenderSentItemsLookupTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TheSentItemsLookup_SatisfiesGraphsFilterOrderbyRule_AndReturnsTheInternetMessageId(bool userMode)
+    public async Task TheSentItemsLookup_FiltersOnTheSendTagAlone_AndReturnsTheInternetMessageId(bool userMode)
     {
         var transport = new Transport(Reply.Messages(FoundId));
-        var before = DateTimeOffset.UtcNow;
 
         var result = await Sender(transport, userMode).SendAsync(Request(userMode, "Budget inquiry"));
 
@@ -42,28 +38,12 @@ public class EmailChannelSenderSentItemsLookupTests
         var lookup = transport.Lookups.Should().ContainSingle().Subject;
         lookup.Path.Should().Contain(userMode ? "/me/" : "/users/", "the branch decides which mailbox is read");
         lookup.Path.Should().EndWith("/mailFolders/sentitems/messages");
-        lookup.Orderby.Should().Be("sentDateTime desc");
-        lookup.Filter.Should().MatchRegex(@"^sentDateTime ge \S+ and subject eq 'Budget inquiry'$");
-        lookup.GraphRefusal.Should().BeNull();
-
-        var bound = DateTimeOffset.Parse(Regex.Match(lookup.Filter!, @"sentDateTime ge (\S+)").Groups[1].Value,
-            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
-        bound.Should().BeOnOrBefore(before, "the lower bound is the send start minus a margin, never in the future");
-        bound.Should().BeAfter(before.AddMinutes(-10), "the bound narrows the read to this send, not the whole folder");
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TheSubjectIsStillEscaped_WithTheDateBoundFirst(bool userMode)
-    {
-        var transport = new Transport(Reply.Messages(FoundId));
-
-        await Sender(transport, userMode).SendAsync(Request(userMode, "O'Brien's budget"));
-
-        var lookup = transport.Lookups.Should().ContainSingle().Subject;
-        lookup.Filter.Should().EndWith("subject eq 'O''Brien''s budget'");
-        lookup.GraphRefusal.Should().BeNull();
+        lookup.Filter.Should().MatchRegex(
+            @"^singleValueExtendedProperties/Any\(ep: ep/id eq 'String \{[0-9a-f-]{36}\} Name SpaarkeSendTag' and ep/value eq '[0-9a-f-]{36}'\)$");
+        lookup.Filter.Should().NotContain("subject", "the subject never picks the message");
+        lookup.Orderby.Should().BeNull("the filter stands alone, as in every Learn example");
+        lookup.Top.Should().Be("1");
+        lookup.Select.Should().Be("internetMessageId");
     }
 
     [Theory]
@@ -72,12 +52,14 @@ public class EmailChannelSenderSentItemsLookupTests
     public async Task ANotFoundLookup_ReturnsNull_AndTheSendStillSucceeds(bool userMode)
     {
         var transport = new Transport(Reply.Messages());
+        var clock = new EmailChannelSenderInternetMessageIdCaptureTests.PacedClock();
 
-        var result = await Sender(transport, userMode).SendAsync(Request(userMode, "Budget inquiry"));
+        // Task 243: a lookup that finds nothing is repeated (on a fake clock, so the test does not wait), then gives up.
+        var result = await clock.RunAsync(Sender(transport, userMode, clock).SendAsync(Request(userMode, "Budget inquiry")));
 
         result.ProviderMessageId.Should().BeNull();
         result.FromAddress.Should().Be("mailbox@contoso.com");
-        transport.Lookups.Should().ContainSingle().Which.GraphRefusal.Should().BeNull();
+        transport.Lookups.Should().HaveCount(EmailChannelSender.SentItemsRetryDelays.Length + 1);
     }
 
     [Theory]
@@ -121,20 +103,7 @@ public class EmailChannelSenderSentItemsLookupTests
         transport.Lookups.Should().BeEmpty();
     }
 
-    // Must-not-fire control: the fake itself accepts a query that meets the rule and refuses one that does not, so a pass above
-    // is the query's doing and not a fake that never refuses.
-    [Theory]
-    [InlineData("subject eq 'x'", "sentDateTime desc", true)]
-    [InlineData("subject eq 'x' and sentDateTime ge 2026-01-01T00:00:00Z", "sentDateTime desc", true)]
-    [InlineData("sentDateTime ge 2026-01-01T00:00:00Z and subject eq 'x'", "sentDateTime desc", false)]
-    [InlineData("sentDateTime ge 2026-01-01T00:00:00Z", "sentDateTime desc", false)]
-    [InlineData("subject eq 'x'", null, false)]
-    public void TheFakesRuleMatchesMicrosoftLearn(string filter, string? orderby, bool refused)
-    {
-        (Transport.Refusal(filter, orderby) is not null).Should().Be(refused);
-    }
-
-    private static EmailChannelSender Sender(Transport transport, bool userMode)
+    private static EmailChannelSender Sender(Transport transport, bool userMode, TimeProvider? clock = null)
     {
         var client = new GraphServiceClient(new HttpClient(transport));
         var factory = new Mock<IGraphClientFactory>();
@@ -142,7 +111,7 @@ public class EmailChannelSenderSentItemsLookupTests
             factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(client);
         else
             factory.Setup(f => f.ForApp()).Returns(client);
-        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        return new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, clock);
     }
 
     private static ChannelSendRequest Request(bool userMode, string subject) => new()
@@ -162,9 +131,9 @@ public class EmailChannelSenderSentItemsLookupTests
         public static Reply Failure(HttpStatusCode status) => new(status, "{}");
     }
 
-    private sealed record Lookup(string Path, string? Filter, string? Orderby, string? GraphRefusal);
+    private sealed record Lookup(string Path, string? Filter, string? Orderby, string? Top, string? Select);
 
-    /// <summary>sendMail answers 202; a Sent Items read answers <paramref name="reply"/>, unless the query breaks Graph's rule.</summary>
+    /// <summary>sendMail answers 202; a Sent Items read answers <paramref name="reply"/>.</summary>
     private sealed class Transport(Reply reply) : HttpMessageHandler
     {
         public List<Lookup> Lookups { get; } = new();
@@ -180,30 +149,8 @@ public class EmailChannelSenderSentItemsLookupTests
             }
 
             var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
-            var filter = query["$filter"];
-            var orderby = query["$orderby"];
-            var refusal = Refusal(filter, orderby);
-            Lookups.Add(new Lookup(path, filter, orderby, refusal));
-
-            return Task.FromResult(refusal is not null
-                ? Json(HttpStatusCode.BadRequest,
-                    "{\"error\":{\"code\":\"InefficientFilter\",\"message\":\"The restriction or sort order is too complex for this operation.\"}}")
-                : Json(reply.Status, reply.Body));
-        }
-
-        /// <summary>
-        /// Graph's documented rule for messages (Microsoft Learn, "List messages"): every <c>$orderby</c> property appears in
-        /// <c>$filter</c>, in the same order, ahead of any filter property that is not ordered. Graph also infers an order from a
-        /// <c>$filter</c>, so a filter with no <c>$orderby</c> is accepted.
-        /// </summary>
-        public static string? Refusal(string? filter, string? orderby)
-        {
-            if (string.IsNullOrEmpty(orderby)) return null;
-            if (string.IsNullOrEmpty(filter)) return "InefficientFilter";
-            var ordered = orderby.Split(',', StringSplitOptions.TrimEntries).Select(o => o.Split(' ')[0]).ToList();
-            var filterProps = Regex.Matches(filter, @"(?<![\w'])(\w+)\s+(?:eq|ne|ge|gt|le|lt)\s").Select(m => m.Groups[1].Value).Distinct().ToList();
-            var leading = filterProps.Take(ordered.Count).ToList();
-            return leading.SequenceEqual(ordered) ? null : "InefficientFilter";
+            Lookups.Add(new Lookup(path, query["$filter"], query["$orderby"], query["$top"], query["$select"]));
+            return Task.FromResult(Json(reply.Status, reply.Body));
         }
 
         private static HttpResponseMessage Json(HttpStatusCode status, string body) =>

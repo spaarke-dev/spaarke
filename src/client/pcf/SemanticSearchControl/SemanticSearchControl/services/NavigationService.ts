@@ -9,7 +9,6 @@
 
 import { SearchResult, SearchFilters, SearchScope, SearchMode } from '../types';
 import { resolveTenantIdSync } from '@spaarke/auth';
-import { getEffectiveDarkMode } from './ThemeService';
 // PCF deep-dist import (ADR-012 "PCF Import Pattern") — oobModalSizes.ts is
 // React-free, so this is safe under React 16/17. spaarke-modal-system P7
 // task 090 (FR-11/FR-18): single source of truth for OOB dialog dimensions.
@@ -383,21 +382,17 @@ export class NavigationService {
       }
     }
 
-    // Detect theme using ThemeService priority chain
-    // (localStorage → URL flag → PCF context → navbar → page background → system)
-    const theme = getEffectiveDarkMode() ? 'dark' : 'light';
-
+    // No theme parameter: the wizard reads the stored Spaarke choice itself
+    // (useWizardPageBootstrap, spaarke-mda-darkmode-theme-r3 task 030).
     const dataString =
       'parentEntityType=' +
       parentEntityType +
       '&parentEntityId=' +
       cleanId +
       '&parentEntityName=' +
-      encodeURIComponent(parentEntityName) +
-      // `&containerId=` REMOVED 2026-09-03 (task 076) — the wizard no longer reads it, and the
-      // server resolves the container from `(parentEntityType, parentEntityId)` above.
-      '&theme=' +
-      theme;
+      encodeURIComponent(parentEntityName);
+    // `&containerId=` REMOVED 2026-09-03 (task 076) — the wizard no longer reads it, and the
+    // server resolves the container from `(parentEntityType, parentEntityId)` above.
 
     try {
       await xrm.Navigation.navigateTo(

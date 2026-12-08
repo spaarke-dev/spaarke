@@ -62,7 +62,8 @@ public static class CoreRecordFirmEndpoints
             .WithName("AssignCoreRecordFirm")
             .WithSummary("Add, replace or clear a firm assigned to a matter, project or work assignment")
             .WithDescription(
-                "Body { add, remove, confirmRevoke }: add alone fills slot 1 then slot 2; add and remove replaces; remove alone clears. A " +
+                "Body { add, remove, confirmRevoke }: add alone fills slot 1 then slot 2; add and remove replaces; remove alone clears. An add also sets the record's " +
+                "Billing firm to the added firm when it has none (never overwritten; a remove never touches it). A " +
                 "replace or clear removes the access the assignment gave the old firm and needs confirmRevoke naming it. Refused on a Restricted, " +
                 "secure or limited record, an inactive or non-law firm, or a firm on the record's No Access list. The answer carries the " +
                 "record's firms, the slots and the access effect.")

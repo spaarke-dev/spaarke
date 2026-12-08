@@ -430,6 +430,26 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
     }
 
     /// <summary>
+    /// #1409: a root display-name read that FAILS is not "the root has no name": the to-do create is refused with a 503
+    /// (its own code, apart from the record-type one) and nothing is written — no empty sprk_regardingrecordname.
+    /// </summary>
+    [Fact]
+    public async Task AnExternalTodoCreate_WhoseRootNameReadFails_IsRefused_AndNothingIsPosted()
+    {
+        _dataverse.SingleReadStatus = 500;
+
+        var create = () => _sut.CreateTodoAsync(
+            ExternalDataService.TodoRootKind.Project, Root,
+            new Sprk.Bff.Api.Api.ExternalAccess.Dtos.CreateExternalTodoRequest { SprkName = "Review" },
+            owningTeamId: Guid.Parse("70000000-0000-0000-0000-000000000105"), callerContactId: null, creator: Creator);
+
+        var refused = await create.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>();
+        refused.Which.StatusCode.Should().Be(503);
+        refused.Which.Code.Should().Be("todo_root_unreadable");
+        _dataverse.Posted("sprk_todos").Should().BeEmpty("nothing is created when the root's name could not be read");
+    }
+
+    /// <summary>
     /// Only an ACTIVE record-type row is bound, like every sibling lookup of the table: a deactivated row for the same
     /// entity, served first, is never chosen.
     /// </summary>
@@ -543,6 +563,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
             rows.Add(row);
         }
 
+        /// <summary>When set, a single-record read by key (the root display-name read) answers this status.</summary>
+        public int? SingleReadStatus { get; set; }
+
         public void FailPage(string set, int page) => _failPages.Add((set, page));
 
         public void FailRequest(string set, int requestNumber) => _failRequests.Add((set, requestNumber));
@@ -569,7 +592,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
 
             // A single record by key, e.g. sprk_projects(<id>) — the root display-name read of a to-do create.
             if (set.EndsWith(')'))
-                return Json(200, new JsonObject { ["sprk_projectname"] = "Project 105" });
+                return SingleReadStatus is { } failed
+                    ? Json(failed, new JsonObject())
+                    : Json(200, new JsonObject { ["sprk_projectname"] = "Project 105" });
 
             int requestNumber;
             lock (_gate)

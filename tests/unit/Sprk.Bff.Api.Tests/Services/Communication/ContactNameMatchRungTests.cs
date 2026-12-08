@@ -69,7 +69,7 @@ public class ContactNameMatchRungTests
         match.Confidence.Should().Be(0.68);                       // BodyNameConfidence
         match.Confidence.Should().BeLessThan(0.85);               // Suggested band — never auto-file
         match.Provenance.Should().Contain("where=body");
-        match.Provenance.Should().Contain("Sara Chen");
+        match.Provenance.Should().NotContain("Sara Chen", "provenance stores ids, not display values");
     }
 
     [Fact]
@@ -185,15 +185,11 @@ public class ContactNameMatchRungTests
     }
 
     [Fact]
-    public async Task Evaluate_ContactProvenance_IsParseableByReviewUiKeyAnchoredRegex()
+    public async Task Evaluate_ContactProvenance_StoresIdsNotDisplayValues_AndStaysParseable()
     {
-        // The contact name rides the quote-delimited provenance mini-format the CommunicationConnections review
-        // UI parses (provenance.ts parseNameMatch uses key="([^"]*)" with NO unescape), routed through the shared
-        // RungProvenanceFormat. The double-quote neutralization itself is covered by RecordNameMatchRungTests; a
-        // raw double-quote is unreachable on the contact path anyway (the exact full-name guard rejects any
-        // candidate whose fullname != the regex-extracted phrase, and the NameRunPattern never yields a "). What
-        // this protects is the reachable regression risk: that the contact provenance segments stay parseable by
-        // the client's key-anchored regex (a reordered/misquoted segment would silently break the review UI).
+        // Provenance stores ids, not display values: no name="…" segment; the candidate itself (Target) carries the
+        // entity + id, and names are resolved for the reader at display time. The remaining segments stay parseable
+        // by the review UI's key-anchored regex (key="([^"]*)" with NO unescape).
         var contactId = Guid.NewGuid();
         SetupContact("Sara Chen", contactId);
 
@@ -202,14 +198,14 @@ public class ContactNameMatchRungTests
             new AssociationContext(), CancellationToken.None);
 
         var match = matches.Should().ContainSingle().Subject;
-        match.Target!.Name.Should().Be("Sara Chen");
+        match.Target!.Name.Should().Be("Sara Chen");                 // in-memory candidate keeps its name
+        match.Target!.Id.Should().Be(contactId);
+        match.Target!.LogicalName.Should().Be("contact");
 
-        // The client parses each value with key="([^"]*)"; both anchored keys must extract intact.
-        System.Text.RegularExpressions.Regex.Match(match.Provenance, "name=\"([^\"]*)\"")
-            .Groups[1].Value.Should().Be("Sara Chen");
+        match.Provenance.Should().Be("contact-name-match:where=subject:matched=fullname:reason=\"name in subject\"");
+        match.Provenance.Should().NotContain("name=\"");
+        match.Provenance.Should().NotContain("Sara Chen");
         System.Text.RegularExpressions.Regex.Match(match.Provenance, "reason=\"([^\"]*)\"")
             .Groups[1].Value.Should().Be("name in subject");
-        match.Provenance.Should().Contain("where=subject");
-        match.Provenance.Should().Contain("matched=fullname");
     }
 }

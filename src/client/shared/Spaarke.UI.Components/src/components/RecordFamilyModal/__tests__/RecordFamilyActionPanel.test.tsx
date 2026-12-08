@@ -19,6 +19,7 @@ import { RecordFamilyActionPanel } from '../RecordFamilyActionPanel';
 import type { RecordFamilyActionPanelProps } from '../RecordFamilyActionPanel';
 import {
   buildPushRequest,
+  emailDocumentLinkSkipText,
   groupRowsByTable,
   isNoProfileRefusal,
   parsePushResponse,
@@ -36,11 +37,18 @@ import {
 import { apiErrorFor, throwingAuthenticatedFetch } from '../../../__tests__/helpers/authenticatedFetchDouble';
 
 /** Task 032b-1: the one fixed line shown when the push skips rules (`skippedRuleCount > 0`). */
-const SKIPPED_RULES_TEXT = 'Some fields are copied only when a record is created and are not updated here.';
+const SKIPPED_RULES_TEXT =
+  'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
+
+/** #2181: the fixed line naming the Copy rules skipped for Sync Mode One-time, built from the structured column list only. */
+const oneTimeText = (columns: string) =>
+  `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
 
 const MATTER = 'aaaaaaaa-0000-0000-0000-000000000001';
 const EVENT_A = 'eeeeeeee-0000-0000-0000-00000000000a';
 const EVENT_B = 'eeeeeeee-0000-0000-0000-00000000000b';
+const DOC_A = 'dddddddd-0000-0000-0000-00000000000a';
+const DOC_B = 'dddddddd-0000-0000-0000-00000000000b';
 const INVOICE_A = 'ffffffff-0000-0000-0000-00000000000c';
 
 const SOURCE = { table: 'sprk_matter', id: MATTER };
@@ -85,6 +93,19 @@ const previewBody = (changes: unknown[], extra: Record<string, unknown> = {}) =>
   errors: [],
   ...extra,
 });
+
+/** DI-060: what the server sends for a rule skipped on an email-document child (`EmailDocumentMappingTargets.SkipWarning`). */
+const emailLinkWarning = (column: string) =>
+  `Field-mapping rule targeting "${column}" was skipped for an email document: an email document's record links follow its email and are not set by a field-mapping rule (field_mapping.email_document_link_not_mapped).`;
+const emailLinkSkip = (recordId: string, column: string) => ({
+  sourceField: 'sprk_matter',
+  targetField: column,
+  status: 'Skipped',
+  errorMessage: emailLinkWarning(column),
+  recordId,
+});
+const emailLinkText = (who: string, columns: string) =>
+  `${who} ${columns.includes(', ') ? 'link fields that this update does not' : 'a link field that this update does not'} change, because an email document's links follow its email: ${columns}.`;
 
 const CHANGE_A = {
   recordId: EVENT_A,
@@ -263,6 +284,129 @@ describe('RecordFamilyActionPanel', () => {
       await screen.findByText('Nothing to update: the selected records already have the current values.')
     ).toBeTruthy();
     expect(screen.queryByText(SKIPPED_RULES_TEXT)).toBeNull();
+  });
+
+  // #2181: a Copy rule left at the default Sync Mode (One-time) does nothing on a push; the preview names its column with the fix.
+  it('names each One-time column once across tables, with the fix, and never shows the server warning text', async () => {
+    const { fetchFn } = pushServer({
+      preview: b =>
+        previewBody([], {
+          skippedRuleCount: 2,
+          oneTimeRuleColumns: b.targetEntity === 'sprk_event' ? ['sprk_a', 'sprk_b'] : ['SPRK_A', 'sprk_c'],
+          warnings: ['Field-mapping rule targeting "sprk_a" was not pushed: server text.'],
+        }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [...ROWS, { table: 'sprk_invoice', id: INVOICE_A }] });
+
+    expect(await screen.findByText(oneTimeText('sprk_a, sprk_b, sprk_c'))).toBeTruthy();
+    expect(screen.getAllByText(/Not pushed because their Sync Mode is One-time/)).toHaveLength(1);
+    expect(screen.queryByText(/server text/)).toBeNull();
+    expect(screen.getByText(SKIPPED_RULES_TEXT)).toBeTruthy();
+  });
+
+  it('shows no One-time line when the response names none, or does not carry the field at all', async () => {
+    const { fetchFn } = pushServer({
+      preview: b =>
+        b.targetEntity === 'sprk_event'
+          ? previewBody([CHANGE_A], { skippedRuleCount: 1, oneTimeRuleColumns: [] })
+          : previewBody([{ ...CHANGE_A, recordId: INVOICE_A }]),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [...ROWS, { table: 'sprk_invoice', id: INVOICE_A }] });
+
+    expect(await screen.findByText(SKIPPED_RULES_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/Sync Mode is One-time/)).toBeNull();
+  });
+
+  // DI-060 (task 080): per-child email-document link skips come back in fieldResults[]; the panel counts the children and names
+  // the columns from those structured entries, with its own fixed text, and never shows the server's warnings.
+  it('says how many email documents had a link column left unmapped, and which, without the server warning text', async () => {
+    const { fetchFn } = pushServer({
+      preview: () =>
+        previewBody([CHANGE_A], {
+          fieldResults: [
+            emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+            emailLinkSkip(DOC_A, 'sprk_relatedproject'),
+            emailLinkSkip(DOC_B, 'sprk_relatedmatter'),
+          ],
+          warnings: [emailLinkWarning('sprk_relatedmatter'), emailLinkWarning('sprk_relatedproject')],
+        }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn });
+
+    expect(
+      await screen.findByText(emailLinkText('2 email documents have', 'sprk_relatedmatter, sprk_relatedproject'))
+    ).toBeTruthy();
+    expect(screen.getAllByText(/an email document's links follow its email/)).toHaveLength(1);
+    expect(screen.queryByText(/was skipped for an email document/)).toBeNull();
+    expect(screen.queryByText(/field_mapping\.email_document_link_not_mapped/)).toBeNull();
+  });
+
+  it('says "1 email document has" for one child, and counts a child once across tables and repeated entries', async () => {
+    const { fetchFn } = pushServer({
+      preview: () =>
+        previewBody([CHANGE_A], {
+          fieldResults: [
+            emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+            emailLinkSkip(DOC_A.toUpperCase(), 'SPRK_RELATEDMATTER'),
+          ],
+        }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn });
+
+    expect(await screen.findByText(emailLinkText('1 email document has', 'sprk_relatedmatter'))).toBeTruthy();
+  });
+
+  it('adds the email-document line beside the other skip lines without changing them', async () => {
+    const { fetchFn } = pushServer({
+      preview: () =>
+        previewBody([CHANGE_A], {
+          skippedRuleCount: 1,
+          oneTimeRuleColumns: ['sprk_a'],
+          fieldResults: [emailLinkSkip(DOC_B, 'sprk_relatedmatter')],
+        }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn });
+
+    expect(await screen.findByText(emailLinkText('1 email document has', 'sprk_relatedmatter'))).toBeTruthy();
+    expect(screen.getByText(SKIPPED_RULES_TEXT)).toBeTruthy();
+    expect(screen.getByText(oneTimeText('sprk_a'))).toBeTruthy();
+  });
+
+  // Must-not-fire: no entry with the code, no line. Other skipped fieldResults (any other code, or none) are not email-document skips.
+  it('shows no email-document line when fieldResults is absent, empty, or carries only other skips', async () => {
+    const other = (recordId: string | undefined, errorMessage: string) => ({
+      sourceField: 'sprk_x',
+      targetField: 'sprk_y',
+      status: 'Skipped',
+      errorMessage,
+      ...(recordId ? { recordId } : {}),
+    });
+    const bodies = [
+      previewBody([CHANGE_A]),
+      previewBody([CHANGE_A], { fieldResults: [] }),
+      previewBody([CHANGE_A], {
+        fieldResults: [
+          other(DOC_A, 'The search index is set by the server and cannot be copied.'),
+          other(undefined, 'An access column is never mapped (field_mapping.push.access_column_not_mapped).'),
+          other(DOC_B, 'Skipped (field_mapping.push.something_else).'),
+        ],
+        skippedRuleCount: 1,
+      }),
+      // The message mentions the code, but the entry was not skipped (or says it only in prose): not an email-document skip.
+      previewBody([CHANGE_A], {
+        fieldResults: [
+          { ...emailLinkSkip(DOC_A, 'sprk_relatedmatter'), status: 'Mapped' },
+          { ...emailLinkSkip(DOC_B, 'sprk_relatedmatter'), status: 'Error' },
+        ],
+      }),
+    ];
+    for (const body of bodies) {
+      const { fetchFn } = pushServer({ preview: () => body });
+      const { unmount } = renderPanel({ authenticatedFetch: fetchFn });
+      await screen.findByText(/will change\./);
+      expect(screen.queryByText(/email documents? ha(s|ve) a link field/)).toBeNull();
+      unmount();
+    }
   });
 
   it('"Update Assigned To" says access can change only where the fields grant it', async () => {
@@ -826,6 +970,63 @@ describe('recordFamilyPushService', () => {
       'server text C',
       'server text D',
     ]);
+  });
+
+  // #2181: the One-time columns are a structured list; the server's warning text is not read.
+  it('reads the One-time rule columns as strings only, and an absent or malformed list as none', () => {
+    expect(
+      parsePushResponse({
+        success: true,
+        preview: true,
+        oneTimeRuleColumns: ['sprk_a', 7, null, '', '  ', 'sprk_b', {}],
+      }).oneTimeRuleColumns
+    ).toEqual(['sprk_a', 'sprk_b']);
+    expect(parsePushResponse({ success: true }).oneTimeRuleColumns).toEqual([]);
+    expect(parsePushResponse({ success: true, oneTimeRuleColumns: 'sprk_a' }).oneTimeRuleColumns).toEqual([]);
+    expect(parsePushResponse({ success: true, oneTimeRuleColumns: { 0: 'sprk_a' } }).oneTimeRuleColumns).toEqual([]);
+  });
+
+  // DI-060: the email-document link skips are read from fieldResults[] (code in errorMessage, column in targetField, child in recordId).
+  it('reads the email-document link skips from fieldResults only, ignoring entries without the code, a child or a column', () => {
+    expect(
+      parsePushResponse({
+        success: true,
+        warnings: [emailLinkWarning('sprk_warned_only')],
+        fieldResults: [
+          emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+          { ...emailLinkSkip(DOC_B, 'sprk_relatedproject') },
+          { ...emailLinkSkip(DOC_B, 'sprk_nochild'), recordId: undefined },
+          { ...emailLinkSkip(DOC_B, ''), targetField: '  ' },
+          { ...emailLinkSkip(DOC_B, 'sprk_other'), errorMessage: 'No code here.' },
+          { ...emailLinkSkip(DOC_B, 'sprk_nomsg'), errorMessage: null },
+          { ...emailLinkSkip(DOC_B, 'sprk_notskipped'), status: 'Mapped' },
+          { ...emailLinkSkip(DOC_B, 'sprk_nostatus'), status: undefined },
+          {
+            ...emailLinkSkip(DOC_B, 'sprk_prose'),
+            errorMessage: 'Mentions field_mapping.email_document_link_not_mapped in prose only.',
+          },
+          null,
+          'x',
+        ],
+      }).emailDocumentLinkSkips
+    ).toEqual([
+      { recordId: DOC_A, column: 'sprk_relatedmatter' },
+      { recordId: DOC_B, column: 'sprk_relatedproject' },
+    ]);
+    expect(parsePushResponse({ success: true }).emailDocumentLinkSkips).toEqual([]);
+    expect(parsePushResponse({ success: true, fieldResults: 'x' }).emailDocumentLinkSkips).toEqual([]);
+    expect(parsePushResponse({ success: true, fieldResults: {} }).emailDocumentLinkSkips).toEqual([]);
+  });
+
+  it('words the email-document link skips by child count and column list, columns once and sorted', () => {
+    expect(emailDocumentLinkSkipText([])).toEqual([]);
+    expect(
+      emailDocumentLinkSkipText([
+        { recordId: DOC_A, column: 'sprk_relatedproject' },
+        { recordId: DOC_B, column: 'sprk_relatedmatter' },
+        { recordId: DOC_B, column: 'SPRK_RELATEDPROJECT' },
+      ])
+    ).toEqual([emailLinkText('2 email documents have', 'sprk_relatedmatter, sprk_relatedproject')]);
   });
 
   // Task 022 fix round 4: each source-rule code skips the record whole; the preview counts say so, singular and plural.

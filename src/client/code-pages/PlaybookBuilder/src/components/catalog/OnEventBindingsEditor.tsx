@@ -26,7 +26,7 @@ import {
 import { Add16Regular, Delete16Regular } from '@fluentui/react-icons';
 import { KNOWN_EVENT_TOKENS } from '../../types/catalog';
 import type { OnEventBinding } from '../../types/catalog';
-import { validateOnEventBindingsJson } from '../../services/schemaValidation';
+import { validateOnEventBindingsJson } from '@spaarke/ui-components/utils/openAiSchemaValidator';
 
 const useStyles = makeStyles({
   root: {

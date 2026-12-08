@@ -1,17 +1,23 @@
 /**
- * The Invoice Review workspace (ebilling-r1 task 110; FR-31, FR-32, D-58 layout A): header and totals, count filters, the lines grid (or
- * By rule) on the left, and a resizable right pane with the Review tab (the selected line above the invoice PDF, boxed at the line and
- * value). An action bar carries Accept all clean lines, the ticked-rows actions and the "Decide invoice" slot.
+ * The Invoice Review workspace (ebilling-r1 task 110; FR-31, FR-32, D-58 layout A): the command bar, the record header and totals, count
+ * filters, the lines grid (or By rule) on the left, and a resizable right pane with the Review tab (the selected line above the invoice PDF,
+ * boxed at the line and value).
+ *
+ * DEF-074 (#3367): the page reads top to bottom as the model-driven form does: command bar (RecordCommandBar, labelled variant; Decide invoice,
+ * Accept all clean lines or the ticked-rows actions, Correct an invoice value, Add line, Submit corrected invoice), record header
+ * (RecordFormHeader), banners, totals, then the grid and pane. The footer action bar is gone; its "Saving…" spinner ends the command bar. The
+ * grid's columns sort and filter (the shared header menu); the filters, like the count cards, only choose which lines are SHOWN: a tick on a
+ * line a filter later hides stays ticked, and the bulk commands count every ticked line.
  *
  * Shared components only (ADR-012, task 110 reuse constraint): MetricCardRow fed MetricCardConfig[] (count filters), PanelSplitter +
  * useTwoPanelLayout (the pane), PdfHighlightViewer (108), StatusBar / StatusBadge (109 statusOverride), EvidenceLine, AiFieldTag,
- * FormModal, Fluent Accordion and RadioGroup. Nothing is copied from the prototype.
+ * FormModal, RecordCommandBar, RecordFormHeader, Fluent Accordion and RadioGroup. Nothing is copied from the prototype.
  *
  * Server truth (ADR-002, I-1): every write is one BFF call; after it succeeds the page re-reads the review and shows the server's totals and
  * statuses. A refused write shows the server's message and changes nothing on the page. A 403 on a write turns the page read-only.
  * While any line is Processing (stored Pending, F-1) the page re-reads the review on a timer and stops when none is.
  *
- * Add line (task 164, EB-D-188): a toolbar button, shown when the caller can decide and the invoice is In Review, opens AddLineModal. One
+ * Add line (task 164, EB-D-188): a command-bar command, shown when the caller can decide and the invoice is In Review, opens AddLineModal. One
  * requestId is made when the form opens and is kept for every send from it, including Repeat after a 503 incomplete, so the server adds the
  * line once. The page checks none of what the server owns; a refusal shows in the form.
  *
@@ -19,7 +25,8 @@
  * a click uses, and scrolls its row into view. An id that is not one of the invoice's lines does nothing (no error, default selection).
  *
  * Slots for task 111: `paneTabs` (Context, Related work, History), `headerExtras` (Awaiting approvers), `banners` (the blocked-submission
- * state) and `invoiceActions` (Decide invoice…).
+ * state) and `commandBar` (the whole command bar: it gets the page's own actions as `pageActions` and draws them with the decision actions;
+ * without it the page draws a RecordCommandBar of `pageActions`).
  */
 
 import * as React from 'react';
@@ -36,14 +43,22 @@ import {
   Text,
   makeStyles,
   tokens,
+  type Theme,
 } from '@fluentui/react-components';
+import { PanelRightContract20Regular, PanelRightExpand20Regular } from '@fluentui/react-icons';
+import { useStackedSplit } from './useStackedSplit';
 import {
   MetricCardRow,
   PanelSplitter,
   PdfHighlightViewer,
-  StatusBadge,
+  RECORD_ACTION_ICONS,
+  RecordCommandBar,
+  RecordFormHeader,
+  thinScrollbarStyle,
   useTwoPanelLayout,
+  type ChipState,
   type PdfBytes,
+  type RecordCommandBarAction,
 } from '@spaarke/ui-components';
 import {
   addLineFailureMessage,
@@ -68,11 +83,13 @@ import {
   CORE_ENTITY,
   CORE_KIND_LABEL,
   FIRM_FIRST_WORDS,
+  applyColumnFilters,
   buildAddLineRequest,
   buildLineCountCards,
   canAddLine,
   fieldLabel,
   filterLines,
+  hasColumnFilters,
   highlightFor,
   invoiceStatusView,
   isDecidable,
@@ -83,8 +100,10 @@ import {
   setFirmSuccessWords,
   shortDate,
   signedMoney,
+  sortLines,
   type AddLineForm,
   type LineFilterKey,
+  type LineSort,
   type RuleGroup,
   type SuggestionPlan,
 } from '../services/reviewModel';
@@ -115,21 +134,16 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
     color: tokens.colorNeutralForeground1,
   },
-  header: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: tokens.spacingHorizontalL,
-    paddingTop: tokens.spacingVerticalM,
-    paddingBottom: tokens.spacingVerticalM,
-    paddingLeft: tokens.spacingHorizontalXL,
-    paddingRight: tokens.spacingHorizontalXL,
+  // The command bar sits above the record header, like the model-driven form's.
+  commandBar: {
+    paddingTop: tokens.spacingVerticalXS,
+    paddingBottom: tokens.spacingVerticalXS,
+    paddingLeft: tokens.spacingHorizontalL,
+    paddingRight: tokens.spacingHorizontalL,
     backgroundColor: tokens.colorNeutralBackground1,
     borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     flexShrink: 0,
   },
-  headMain: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
-  meta: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', color: tokens.colorNeutralForeground3 },
   muted: { color: tokens.colorNeutralForeground3 },
   banners: {
     display: 'flex',
@@ -153,7 +167,15 @@ const useStyles = makeStyles({
   },
   stat: { display: 'flex', flexDirection: 'column' },
   statBig: { fontSize: tokens.fontSizeBase500, lineHeight: tokens.lineHeightBase500, fontWeight: tokens.fontWeightSemibold },
-  main: { flex: 1, minHeight: 0, display: 'flex', paddingLeft: tokens.spacingHorizontalXL, paddingRight: tokens.spacingHorizontalXL },
+  main: {
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    paddingLeft: tokens.spacingHorizontalXL,
+    paddingRight: tokens.spacingHorizontalXL,
+    // The footer is gone: the card ends the page, so it keeps the gutter the footer's top margin used to give.
+    paddingBottom: tokens.spacingVerticalM,
+  },
   card: {
     display: 'flex',
     flexDirection: 'column',
@@ -203,27 +225,25 @@ const useStyles = makeStyles({
       marginBottom: 0,
     },
   },
-  paneTabs: { borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, flexShrink: 0, paddingLeft: tokens.spacingHorizontalS },
-  paneBody: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
-  paneTop: { flex: '1 1 50%', minHeight: 0, overflowY: 'auto' },
-  paneDoc: { flex: '1 1 50%', minHeight: '200px', display: 'flex', flexDirection: 'column', borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
-  paneScroll: { flex: 1, minHeight: 0, overflowY: 'auto' },
-  docMessage: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
-  actionBar: {
+  // The right pane's tab row; the hide button sits at its right end (owner 2026-11-30).
+  paneHead: {
     display: 'flex',
     alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    paddingLeft: tokens.spacingHorizontalXL,
-    paddingRight: tokens.spacingHorizontalXL,
-    marginTop: tokens.spacingVerticalM,
-    backgroundColor: tokens.colorNeutralBackground1,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
     flexShrink: 0,
-    flexWrap: 'wrap',
+    paddingLeft: tokens.spacingHorizontalS,
+    paddingRight: tokens.spacingHorizontalXS,
   },
-  spacer: { flex: 1 },
+  paneTabs: { flex: 1, minWidth: 0 },
+  // The show button when the pane is hidden: the right end of the grid card's toolbar.
+  showPane: { marginLeft: 'auto' },
+  paneBody: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
+  // The top / bottom shares come from the divider (useStackedSplit) as flex-basis; both scroll with the shared thin scrollbar (ADR-051).
+  paneTop: { flexGrow: 0, flexShrink: 1, minHeight: 0, overflowY: 'auto', ...thinScrollbarStyle },
+  // The document keeps a 160 px floor (the divider's own minimum) when the window shrinks after a split was saved.
+  paneDoc: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: '160px', display: 'flex', flexDirection: 'column' },
+  paneScroll: { flex: 1, minHeight: 0, overflowY: 'auto', ...thinScrollbarStyle },
+  docMessage: { padding: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground3 },
   centered: {
     display: 'flex',
     flexDirection: 'column',
@@ -252,6 +272,16 @@ export interface ReviewSlotContext {
   reload: () => Promise<InvoiceReview | null>;
 }
 
+/**
+ * What the `commandBar` slot receives (DEF-074): the slot context, the page's own commands in order (Accept all clean lines or the ticked-rows
+ * commands, Correct an invoice value, Add line), and the content that ends the bar ("Saving…" while a write is out). The slot draws ONE bar,
+ * so it puts its decision commands around `pageActions` and passes `trailing` on.
+ */
+export interface CommandBarSlotContext extends ReviewSlotContext {
+  pageActions: RecordCommandBarAction[];
+  trailing: React.ReactNode;
+}
+
 export interface InvoiceReviewPageProps {
   invoiceId: string;
   /** The line to preselect once the lines have loaded (the launch `lineId`, EB-D-194). Applied once; an unknown id is ignored. */
@@ -276,7 +306,10 @@ export interface InvoiceReviewPageProps {
   paneTabs?: PaneTabSlot[];
   headerExtras?: (ctx: ReviewSlotContext) => React.ReactNode;
   banners?: (ctx: ReviewSlotContext) => React.ReactNode;
-  invoiceActions?: (ctx: ReviewSlotContext) => React.ReactNode;
+  /** The whole command bar (see {@link CommandBarSlotContext}). Absent: `<RecordCommandBar variant="labelled" actions={pageActions} />`. */
+  commandBar?: (ctx: CommandBarSlotContext) => React.ReactNode;
+  /** The active Fluent theme (from `main.tsx`): the grid's header menus are portals and re-wrap themselves in it, so dark mode reaches them. */
+  theme?: Theme;
 }
 
 type View = 'lines' | 'rules';
@@ -338,7 +371,7 @@ function Stat({ label, value, big, testId }: { label: string; value: string; big
 }
 
 export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
-  const { invoiceId, initialLineId, api, openRecord, pollIntervalMs = 5000, firmNeeded = false, refreshApproval, paneTabs = [], headerExtras, banners, invoiceActions } = props;
+  const { invoiceId, initialLineId, api, openRecord, pollIntervalMs = 5000, firmNeeded = false, refreshApproval, paneTabs = [], headerExtras, banners, commandBar, theme } = props;
   const s = useStyles();
 
   const [review, setReview] = React.useState<InvoiceReview | null>(null);
@@ -350,6 +383,9 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   /** Set firm (095d-3): the server's sentence for a refused Set firm, shown beside the Billing firm field. The field keeps the chosen firm. */
   const [firmFault, setFirmFault] = React.useState<string | null>(null);
   const [filter, setFilter] = React.useState<LineFilterKey>('all');
+  /** The grid's column sort (null: invoice order) and column filters (the shared header menu's state); both only choose what is shown. */
+  const [sort, setSort] = React.useState<LineSort | null>(null);
+  const [columnFilters, setColumnFilters] = React.useState<ChipState>({});
   const [view, setView] = React.useState<View>('lines');
   const [tab, setTab] = React.useState('review');
   const [checked, setChecked] = React.useState<Set<string>>(new Set());
@@ -382,6 +418,22 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const unsureSends = React.useRef(new Set<string>());
 
   const panes = useTwoPanelLayout({ defaultDetailWidth: 560, minPrimaryWidth: 520, minDetailWidth: 420, storageKey: 'sprk-invoice-review-pane' });
+  // Owner 2026-11-30: the row details / document divider in the right pane moves up and down.
+  const stack = useStackedSplit({ storageKey: 'sprk-invoice-review-pane-split' });
+  // The hide / show button the user pressed goes away with the click: focus moves to the one that replaces it (keyboard users keep their place).
+  const hidePaneRef = React.useRef<HTMLButtonElement>(null);
+  const showPaneRef = React.useRef<HTMLButtonElement>(null);
+  const paneFocusPending = React.useRef(false);
+  const togglePane = (show: boolean) => {
+    paneFocusPending.current = true;
+    if (show) panes.showDetail();
+    else panes.hideDetail();
+  };
+  React.useEffect(() => {
+    if (!paneFocusPending.current) return;
+    paneFocusPending.current = false;
+    (panes.isDetailVisible ? hidePaneRef : showPaneRef).current?.focus();
+  }, [panes.isDetailVisible]);
 
   // Task 195: the Console opens this page in an iframe with browse between invoices and asks before it moves. Answer that check (once, for
   // the whole page: the decision wizard and the banners are children of this page) and report the page-level state here: a write is in
@@ -492,6 +544,9 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   }, [firmEditable, firmFault]);
   const resolvedFilter = resolveFilterKey(lines, filter);
   const shown = React.useMemo(() => filterLines(lines, resolvedFilter), [lines, resolvedFilter]);
+  // The grid draws the count-card lines through the column filters, in the column sort. By rule reads `shown` (the cards only).
+  const gridLines = React.useMemo(() => sortLines(applyColumnFilters(shown, columnFilters), sort), [shown, columnFilters, sort]);
+  const columnFiltersOn = hasColumnFilters(columnFilters);
   const selectedLine = lines.find(l => l.id === selectedLineId) ?? null;
   const cleanCount = lines.filter(l => l.status === 'Clean' && l.type !== 'Adjustment').length;
   const toDecideCount = lines.filter(l => l.status === 'Flagged').length;
@@ -920,6 +975,87 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   }, [api, pdfFileId]);
   const highlight = React.useMemo(() => highlightFor(selectedLine, selectedField), [selectedLine, selectedField]);
 
+  // ── Command bar ───────────────────────────────────────────────────────────
+
+  /**
+   * The page's own commands, in the order the bar shows them. Access hides a command (`visible`), never disables it (owner D1, EB-D-269); a
+   * passing state disables it: a write is out, or the invoice needs its firm first. With rows ticked, Accept all clean lines gives way to the
+   * ticked-rows commands and Clear selection, each counting the ticked lines (including any a filter now hides).
+   */
+  function buildPageActions(r: InvoiceReview): RecordCommandBarAction[] {
+    const ticked = checkedIds.length;
+    const passing = busy || firmNeeded;
+    const AcceptIcon = RECORD_ACTION_ICONS.accept;
+    const DisallowIcon = RECORD_ACTION_ICONS.disallow;
+    const ClearIcon = RECORD_ACTION_ICONS.clearSelection;
+    const EditIcon = RECORD_ACTION_ICONS.edit;
+    const AddIcon = RECORD_ACTION_ICONS.add;
+    const acceptCleanLabel = `Accept all clean lines (${cleanCount})`;
+    const acceptSelectedLabel = `Accept selected (${ticked})…`;
+    const disallowSelectedLabel = `Disallow selected (${ticked})…`;
+    return [
+      {
+        id: 'accept-clean',
+        label: acceptCleanLabel,
+        tooltip: acceptCleanLabel,
+        icon: <AcceptIcon />,
+        onClick: acceptClean,
+        visible: canWrite && ticked === 0,
+        disabled: passing || cleanCount === 0,
+        testId: 'accept-clean',
+      },
+      {
+        id: 'bulk-accept',
+        label: acceptSelectedLabel,
+        tooltip: acceptSelectedLabel,
+        icon: <AcceptIcon />,
+        onClick: () => openBulk('accept'),
+        visible: canWrite && ticked > 0,
+        disabled: passing,
+        testId: 'bulk-accept',
+      },
+      {
+        id: 'bulk-disallow',
+        label: disallowSelectedLabel,
+        tooltip: disallowSelectedLabel,
+        icon: <DisallowIcon />,
+        onClick: () => openBulk('disallow'),
+        visible: canWrite && ticked > 0,
+        disabled: passing,
+        testId: 'bulk-disallow',
+      },
+      {
+        id: 'clear-selection',
+        label: 'Clear selection',
+        tooltip: 'Clear selection',
+        icon: <ClearIcon />,
+        onClick: () => setChecked(new Set()),
+        visible: canWrite && ticked > 0,
+        testId: 'clear-selection',
+      },
+      {
+        id: 'correct-header',
+        label: 'Correct an invoice value…',
+        tooltip: 'Correct an invoice value…',
+        icon: <EditIcon />,
+        onClick: openHeaderCorrect,
+        visible: canWrite,
+        disabled: passing,
+        testId: 'correct-header',
+      },
+      {
+        id: 'add-line',
+        label: 'Add line…',
+        tooltip: 'Add line…',
+        icon: <AddIcon />,
+        onClick: openAddLine,
+        visible: canAddLine(r, refused403),
+        disabled: passing,
+        testId: 'add-line',
+      },
+    ];
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   if (!review) {
@@ -947,6 +1083,9 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
   const status = invoiceStatusView(h);
   const slotCtx: ReviewSlotContext = { review, canWrite, reload };
   const core = h.coreRecord;
+  const pageActions = buildPageActions(review);
+  // The end of the command bar: the page's "Saving…" while a write is out (it used to sit in the footer).
+  const trailing = busy ? <Spinner size="tiny" label="Saving…" /> : null;
   const totals = review.totals;
   const activeTab = tab === 'review' || paneTabs.some(t => t.value === tab) ? tab : 'review';
 
@@ -965,53 +1104,58 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
 
   return (
     <div className={s.page} data-testid="invoice-review">
-      <header className={s.header}>
-        <div className={s.headMain}>
-          <div className={s.titleRow}>
-            <Text size={500} weight="semibold" data-testid="review-title">
-              {firmEditable ? '' : `${h.firm?.name ?? 'Unknown firm'} · `}Invoice {h.firmInvoiceNumber ?? '—'}
-            </Text>
-            {h.trackingNumber && <Caption1 className={s.muted}>{h.trackingNumber}</Caption1>}
-            <StatusBadge label={status.label} tone={status.tone} />
-          </div>
-          {firmEditable && <SetFirmField api={api} core={core} busy={busy} onSet={submitFirm} onChoose={() => setFirmFault(null)} />}
-          {firmFault && (
-            <MessageBar intent="error" data-testid="set-firm-fault">
-              <MessageBarBody>{firmFault}</MessageBarBody>
-              <MessageBarActions
-                containerAction={
-                  <Button appearance="transparent" size="small" aria-label="Dismiss" onClick={() => setFirmFault(null)}>
-                    ×
-                  </Button>
-                }
-              />
-            </MessageBar>
-          )}
-          <div className={s.meta}>
-            {core && (
-              <Link
-                onClick={() => openRecord?.(CORE_ENTITY[core.type] ?? core.type, core.id)}
-                disabled={!openRecord || !CORE_ENTITY[core.type]}
-                data-testid="core-link"
-              >
-                {CORE_KIND_LABEL[core.type] ?? core.type}: {core.name ?? core.id} ›
-              </Link>
-            )}
-            <Caption1>
-              Period {shortDate(h.periodStart)} – {shortDate(h.periodEnd)}
-            </Caption1>
-            <Caption1>Invoice date {shortDate(h.invoiceDate)}</Caption1>
-            {headerExtras?.(slotCtx)}
-          </div>
-        </div>
-        {canWrite && (
-          <Button size="small" appearance="subtle" onClick={openHeaderCorrect} disabled={busy || firmNeeded} data-testid="correct-header">
-            Correct an invoice value…
-          </Button>
+      <div className={s.commandBar} data-testid="command-bar">
+        {commandBar ? (
+          commandBar({ ...slotCtx, pageActions, trailing })
+        ) : (
+          <RecordCommandBar variant="labelled" ariaLabel="Invoice actions" actions={pageActions} trailing={trailing} />
         )}
-      </header>
+      </div>
+
+      <RecordFormHeader
+        title={`${firmEditable ? '' : `${h.firm?.name ?? 'Unknown firm'} · `}Invoice ${h.firmInvoiceNumber ?? '—'}`}
+        titleTestId="review-title"
+        status={status}
+        subtitle={h.trackingNumber ?? undefined}
+        fields={[
+          ...(core
+            ? [
+                {
+                  id: 'core',
+                  label: CORE_KIND_LABEL[core.type] ?? core.type,
+                  value: (
+                    <Link
+                      onClick={() => openRecord?.(CORE_ENTITY[core.type] ?? core.type, core.id)}
+                      disabled={!openRecord || !CORE_ENTITY[core.type]}
+                      data-testid="core-link"
+                    >
+                      {core.name ?? core.id} ›
+                    </Link>
+                  ),
+                },
+              ]
+            : []),
+          { id: 'period', label: 'Period', value: `${shortDate(h.periodStart)} – ${shortDate(h.periodEnd)}` },
+          { id: 'invoice-date', label: 'Invoice date', value: shortDate(h.invoiceDate) },
+        ]}
+      >
+        {firmEditable && <SetFirmField api={api} core={core} busy={busy} onSet={submitFirm} onChoose={() => setFirmFault(null)} />}
+        {headerExtras?.(slotCtx)}
+      </RecordFormHeader>
 
       <div className={s.banners}>
+        {firmFault && (
+          <MessageBar intent="error" data-testid="set-firm-fault">
+            <MessageBarBody>{firmFault}</MessageBarBody>
+            <MessageBarActions
+              containerAction={
+                <Button appearance="transparent" size="small" aria-label="Dismiss" onClick={() => setFirmFault(null)}>
+                  ×
+                </Button>
+              }
+            />
+          </MessageBar>
+        )}
         {banners?.(slotCtx)}
         {canWrite && firmNeeded && (
           <MessageBar intent="warning" data-testid="firm-first-notice">
@@ -1058,9 +1202,17 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
               <div className={s.cards}>
                 <MetricCardRow layout="wide" ariaLabel="Line filters" className={s.cardsRow} cards={cards} />
               </div>
-              {resolvedFilter !== 'all' && (
-                <Caption1 className={s.muted}>
-                  Showing {shown.length} of {lines.length} · <Link onClick={() => setFilter('all')}>Show all</Link>
+              {(resolvedFilter !== 'all' || (columnFiltersOn && view === 'lines')) && (
+                <Caption1 className={s.muted} data-testid="showing-count">
+                  Showing {view === 'lines' ? gridLines.length : shown.length} of {lines.length} ·{' '}
+                  <Link
+                    onClick={() => {
+                      setFilter('all');
+                      setColumnFilters({});
+                    }}
+                  >
+                    Show all
+                  </Link>
                 </Caption1>
               )}
               <TabList size="small" selectedValue={view} onTabSelect={(_, d) => setView(d.value as View)} aria-label="View">
@@ -1069,40 +1221,69 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                   By rule
                 </Tab>
               </TabList>
-              {canAddLine(review, refused403) && (
-                <Button size="small" onClick={openAddLine} disabled={busy || firmNeeded} data-testid="add-line">
-                  Add line…
-                </Button>
+              {!panes.isDetailVisible && (
+                <Button
+                  className={s.showPane}
+                  appearance="subtle"
+                  icon={<PanelRightExpand20Regular />}
+                  aria-label="Show row details"
+                  title="Show row details"
+                  data-testid="show-row-details"
+                  ref={showPaneRef}
+                  onClick={() => togglePane(true)}
+                />
               )}
             </div>
             {view === 'lines' ? (
               <LinesGrid
-                lines={shown}
+                lines={gridLines}
                 checked={checked}
                 onCheck={onCheck}
                 canTick={canWrite}
                 selectedLineId={selectedLineId}
                 selectedField={selectedField}
                 onSelect={onSelect}
+                sort={sort}
+                onSortChange={setSort}
+                filters={columnFilters}
+                onFiltersChange={setColumnFilters}
+                theme={theme}
               />
             ) : (
               <RuleGroups lines={shown} canWrite={canWrite} busy={busy || firmNeeded} onSelectLine={id => onSelect(id, null)} onApply={openApply} />
             )}
           </div>
         </div>
-        <PanelSplitter {...panes.splitterHandlers} isDragging={panes.isDragging} currentRatio={panes.currentRatio} />
-        <div className={s.card} style={{ width: panes.detailWidth }}>
-          <TabList className={s.paneTabs} size="small" selectedValue={activeTab} onTabSelect={(_, d) => setTab(String(d.value))}>
-            <Tab value="review">Review</Tab>
-            {paneTabs.map(t => (
-              <Tab key={t.value} value={t.value}>
-                {t.label}
-              </Tab>
-            ))}
-          </TabList>
+        {/* Hidden, the pane stays mounted (display none): an unsaved decision, its dirty report to the Console and the loaded PDF survive. */}
+        {panes.isDetailVisible && <PanelSplitter {...panes.splitterHandlers} isDragging={panes.isDragging} currentRatio={panes.currentRatio} />}
+        <div
+          className={s.card}
+          style={{ width: panes.detailWidth, display: panes.isDetailVisible ? undefined : 'none' }}
+          data-testid="row-details-pane"
+          aria-hidden={!panes.isDetailVisible || undefined}
+        >
+          <div className={s.paneHead}>
+            <TabList className={s.paneTabs} size="small" selectedValue={activeTab} onTabSelect={(_, d) => setTab(String(d.value))}>
+              <Tab value="review">Review</Tab>
+              {paneTabs.map(t => (
+                <Tab key={t.value} value={t.value}>
+                  {t.label}
+                </Tab>
+              ))}
+            </TabList>
+            <Button
+              appearance="subtle"
+              icon={<PanelRightContract20Regular />}
+              aria-label="Hide row details"
+              title="Hide row details"
+              data-testid="hide-row-details"
+              ref={hidePaneRef}
+              onClick={() => togglePane(false)}
+            />
+          </div>
           {activeTab === 'review' ? (
-            <div className={s.paneBody}>
-              <div className={s.paneTop}>
+            <div className={s.paneBody} ref={stack.containerRef as React.RefObject<HTMLDivElement>}>
+              <div className={s.paneTop} style={{ flexBasis: `${(stack.ratio * 100).toFixed(1)}%` }} data-testid="row-details-top">
                 <LineReviewPane
                   line={selectedLine}
                   invoiceFindings={review.invoiceFindings}
@@ -1123,6 +1304,13 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
                   onShowField={field => setSelectedField(field)}
                 />
               </div>
+              <PanelSplitter
+                {...stack.splitterHandlers}
+                orientation="horizontal"
+                ariaLabel="Resize row details and document"
+                isDragging={stack.isDragging}
+                currentRatio={stack.ratio}
+              />
               <div className={s.paneDoc}>{documentView}</div>
             </div>
           ) : (
@@ -1130,34 +1318,6 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
           )}
         </div>
       </div>
-
-      <footer className={s.actionBar}>
-        {canWrite && checkedIds.length > 0 ? (
-          <>
-            <Text weight="semibold">{checkedIds.length} selected</Text>
-            <Button onClick={() => openBulk('accept')} disabled={busy || firmNeeded} data-testid="bulk-accept">
-              Accept…
-            </Button>
-            <Button onClick={() => openBulk('disallow')} disabled={busy || firmNeeded} data-testid="bulk-disallow">
-              Disallow…
-            </Button>
-            <Button appearance="subtle" onClick={() => setChecked(new Set())}>
-              Clear selection
-            </Button>
-          </>
-        ) : canWrite ? (
-          <Button disabled={busy || firmNeeded || cleanCount === 0} onClick={acceptClean} data-testid="accept-clean">
-            Accept all clean lines ({cleanCount})
-          </Button>
-        ) : null}
-        {busy && <Spinner size="tiny" label="Saving…" />}
-        <div className={s.spacer} />
-        <Caption1 className={s.muted} data-testid="progress">
-          {toDecideCount} to decide
-          {processing ? ` · ${lines.filter(l => l.status === 'Pending').length} processing` : ''}
-        </Caption1>
-        {invoiceActions?.(slotCtx)}
-      </footer>
 
       {correct && (
         <CorrectValueModal

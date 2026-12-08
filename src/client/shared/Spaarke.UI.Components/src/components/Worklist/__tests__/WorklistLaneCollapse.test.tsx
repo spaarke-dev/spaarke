@@ -1,12 +1,12 @@
 /**
- * Worklist lane subtitles and the collapsible card list - unit tests (task 169, D-195, UAT round 2 item 4).
+ * Worklist lane subtitles and the collapsible card list - unit tests (task 169, D-195 as amended by the owner 2026-11-30, ISS-013).
  * The stated contract:
  *  - each lane keeps its title and shows the D-195 subtitle ("Items that need your decision", "Your work that is due soon or overdue")
- *  - the card list starts collapsed on first use; the title, subtitle, count, start button and metric cards stay visible
- *  - the toggle ("Show items" / "Hide items", aria-expanded, aria-controls) opens and closes it; the open state is stored per lane
- *    under one key and a re-mount restores it; the two lanes are independent
- *  - storage that throws gives a collapsed list and a working toggle
- *  - a metric card opens its lane's list; the start button works in either state
+ *  - the card list starts collapsed on EVERY load; the title, subtitle, count, start button and metric cards stay visible
+ *  - the toggle ("Show items" / "Hide items", aria-expanded, aria-controls) opens and closes it; the two lanes are independent
+ *  - nothing is stored: a re-mount starts closed again, and browser storage (readable or not) is never touched
+ *  - a metric card only filters its lane and leaves the list closed; only "Show items" opens it; the start button works in either state
+ *  - `hideItemList` (the Copilot widget) renders cards only: no toggle and no list region
  *  - the lane keys and test ids are unchanged
  */
 
@@ -19,7 +19,8 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { WorklistWidget } from '..';
 import type { WorklistService } from '..';
 import type { DecisionWizardLaunchRequest } from '../../DecisionWizard';
-import { LANE_OPEN_STORAGE_KEY } from '../useLaneOpen';
+import { WorklistLanePanel } from '../WorklistLanePanel';
+import { buildLaneView } from '../worklistView';
 import { A1, body, fakeService } from '../__fixtures__/worklistRouteFixtures';
 
 const TODAY = new Date(2026, 9, 9, 10, 30);
@@ -40,7 +41,6 @@ const ready = () => screen.findByTestId('worklist-widget');
 const lane = (name: 'Decide' | 'Do') => screen.getByTestId(`worklist-lane-${name}`);
 const toggle = (name: 'Decide' | 'Do') => within(lane(name)).getByTestId(`lane-toggle-${name}`);
 const region = (name: 'Decide' | 'Do') => within(lane(name)).getByTestId(`lane-region-${name}`);
-const stored = () => JSON.parse(window.localStorage.getItem(LANE_OPEN_STORAGE_KEY) ?? 'null');
 
 beforeEach(() => window.localStorage.clear());
 afterEach(() => jest.restoreAllMocks());
@@ -78,10 +78,9 @@ describe('collapsible card list', () => {
       expect(l.getByTestId(`lane-count-${name}`)).toBeVisible();
       expect(l.getByTestId(`lane-start-${name}`)).toBeVisible();
     }
-    expect(window.localStorage.getItem(LANE_OPEN_STORAGE_KEY)).toBeNull();
   });
 
-  it('the toggle opens and closes the list, wires aria-controls to the region, and stores the state', async () => {
+  it('the toggle opens and closes the list, and wires aria-controls to the region', async () => {
     renderWidget();
     await ready();
     expect(toggle('Decide')).toHaveAttribute('aria-controls', region('Decide').id);
@@ -91,71 +90,69 @@ describe('collapsible card list', () => {
     expect(toggle('Decide')).toHaveTextContent('Hide items');
     expect(region('Decide')).toBeVisible();
     expect(within(region('Decide')).getAllByTestId('issue-line').length).toBeGreaterThan(0);
-    expect(stored()).toEqual({ Decide: true });
 
     await userEvent.click(toggle('Decide'));
     expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
     expect(region('Decide')).not.toBeVisible();
-    expect(stored()).toEqual({ Decide: false });
   });
 
-  it('a re-mount restores each lane from storage, and the two lanes are independent', async () => {
+  it('nothing is remembered: a re-mount starts closed again, the lanes are independent, and storage is never written', async () => {
+    const setItem = jest.spyOn(Storage.prototype, 'setItem');
     const first = renderWidget();
     await ready();
     await userEvent.click(toggle('Do'));
-    expect(stored()).toEqual({ Do: true });
+    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'true');
+    // Opening Do leaves Decide closed.
+    expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
     first.unmount();
 
     renderWidget();
     await ready();
-    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'true');
-    expect(region('Do')).toBeVisible();
+    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'false');
+    expect(region('Do')).not.toBeVisible();
     expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
-    expect(region('Decide')).not.toBeVisible();
-
-    // Opening Decide keeps Do's stored state.
-    await userEvent.click(toggle('Decide'));
-    expect(stored()).toEqual({ Do: true, Decide: true });
+    expect(setItem).not.toHaveBeenCalled();
+    expect(window.localStorage.length).toBe(0);
   });
 
-  it('storage that throws gives a collapsed list and a working toggle', async () => {
-    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+  it('a value left in storage by an earlier version is ignored, and browser storage that throws is never touched', async () => {
+    window.localStorage.setItem('spaarke.worklist.laneOpen', JSON.stringify({ Decide: true, Do: true }));
+    const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage blocked');
     });
-    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('storage blocked');
     });
     renderWidget();
     await ready();
-    expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
-    expect(region('Decide')).not.toBeVisible();
-
+    for (const name of ['Decide', 'Do'] as const) {
+      expect(toggle(name)).toHaveAttribute('aria-expanded', 'false');
+      expect(region(name)).not.toBeVisible();
+    }
     await userEvent.click(toggle('Decide'));
-    expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'true');
     expect(region('Decide')).toBeVisible();
     await userEvent.click(toggle('Decide'));
     expect(region('Decide')).not.toBeVisible();
+    expect(getItem).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
   });
 
-  it('corrupt stored JSON is treated as no stored value (collapsed)', async () => {
-    window.localStorage.setItem(LANE_OPEN_STORAGE_KEY, '{not json');
-    renderWidget();
-    await ready();
-    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'false');
-  });
-
-  it('a metric card opens its own lane only, and stores the open state', async () => {
+  it('a metric card only filters its own lane and leaves the list closed; Show items then opens it (ISS-013)', async () => {
     renderWidget();
     await ready();
     const card = within(lane('Do'))
       .getAllByRole('button', { name: /./ })
       .find(b => b.getAttribute('aria-pressed') === 'false' && !b.hasAttribute('disabled'))!;
     await userEvent.click(card);
-    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'true');
+    // The filter is on (the "Showing n of m" line is mounted inside the region) but the list stays closed.
+    expect(toggle('Do')).toHaveAttribute('aria-expanded', 'false');
+    expect(region('Do')).not.toBeVisible();
+    expect(within(region('Do')).getByTestId('lane-showing-Do')).toBeInTheDocument();
+    expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(toggle('Do'));
     expect(region('Do')).toBeVisible();
     expect(within(region('Do')).getByTestId('lane-showing-Do')).toBeVisible();
-    expect(toggle('Decide')).toHaveAttribute('aria-expanded', 'false');
-    expect(stored()).toEqual({ Do: true });
   });
 
   it('Start review works while the list is collapsed, and walks the lane full visible list', async () => {
@@ -177,6 +174,7 @@ describe('collapsible card list', () => {
     expect(within(region('Do')).getByTestId('worklist-aggregate-row')).toBeVisible();
 
     // A filter shows "Showing n of m" in the region (and hides the aggregate row); closing the lane hides the line, opening restores it.
+    // The card only filters (ISS-013): the list is still open from the toggle above.
     const card = within(lane('Do')).getByRole('button', { name: /^Coming due,/ });
     await userEvent.click(card);
     expect(within(region('Do')).getByTestId('lane-showing-Do')).toBeVisible();
@@ -212,5 +210,67 @@ describe('collapsible card list', () => {
     expect(within(lane('Do')).getByTestId('lane-empty-Do')).toBeVisible();
     // Decide has nothing and no aggregate row: still no toggle.
     expect(within(lane('Decide')).queryByTestId('lane-toggle-Decide')).not.toBeInTheDocument();
+  });
+});
+
+describe('hideItemList (the Copilot widget: cards only)', () => {
+  const source = fakeService();
+
+  async function renderPanel(hideItemList: boolean) {
+    const data = await source.read('lanes');
+    const view = buildLaneView(data.Decide, 'Decide', 'all');
+    const onStart = jest.fn();
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <WorklistLanePanel
+          lane="Decide"
+          view={view}
+          today={TODAY}
+          onSelectKey={() => undefined}
+          onOpenItem={() => undefined}
+          onStart={onStart}
+          hideItemList={hideItemList}
+          belowHeader={<div data-testid="below" />}
+        />
+      </FluentProvider>
+    );
+    return { view, onStart };
+  }
+
+  it('renders the header, count, cards, start button and belowHeader, but no toggle, no list region and no rows', async () => {
+    const { view, onStart } = await renderPanel(true);
+    expect(screen.getByRole('heading', { name: 'Decide' })).toBeVisible();
+    expect(screen.getByTestId('lane-count-Decide')).toHaveTextContent(String(view.allItems.length));
+    expect(screen.getByRole('button', { name: /^All/ })).toBeVisible();
+    expect(screen.getByTestId('below')).toBeInTheDocument();
+    expect(screen.queryByTestId('lane-toggle-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lane-region-Decide')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('matter-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('issue-line')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('lane-start-Decide'));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('the default (false) keeps the toggle and the list, so the Console is unchanged', async () => {
+    await renderPanel(false);
+    expect(screen.getByTestId('lane-toggle-Decide')).toBeInTheDocument();
+    expect(screen.getByTestId('lane-region-Decide')).toBeInTheDocument();
+  });
+
+  it('still shows the empty text for an empty lane', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <WorklistLanePanel
+          lane="Decide"
+          view={buildLaneView([], 'Decide', 'all')}
+          today={TODAY}
+          onSelectKey={() => undefined}
+          onOpenItem={() => undefined}
+          onStart={() => undefined}
+          hideItemList
+        />
+      </FluentProvider>
+    );
+    expect(screen.getByTestId('lane-empty-Decide')).toHaveTextContent('Nothing to decide.');
   });
 });

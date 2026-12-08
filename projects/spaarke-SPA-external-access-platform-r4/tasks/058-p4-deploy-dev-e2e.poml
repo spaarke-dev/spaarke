@@ -4,7 +4,7 @@
     <title>P4 deploy (BFF via uac-r2, SPA to dev, Teams package) and E2E</title>
     <phase>4 Access, sign-in, carry-overs, Teams</phase>
     <gate>after 040-048; owner go for the exact BFF SHA (via uac-r2) and owner approval + stated rollback for the SPA and Teams package</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment and E2E task (tags deploy, e2e-test); no code</rigor-reason>
     <model-tier>sonnet</model-tier>

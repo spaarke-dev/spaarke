@@ -48,6 +48,30 @@ public sealed record SearchMetadata
     /// </summary>
     [JsonPropertyName("warnings")]
     public IReadOnlyList<SearchWarning>? Warnings { get; init; }
+
+    /// <summary>
+    /// For a search within a record or a document set: where the next page starts. Send it as <c>options.offset</c> to
+    /// continue. Null when there is nothing more to load, and always null for a cross-record search, which returns
+    /// <see cref="NextCursor"/> instead (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("nextOffset")]
+    public int? NextOffset { get; init; }
+
+    /// <summary>
+    /// For a cross-record search (<c>scope=all</c>): send this back unchanged as <c>options.cursor</c>, with the same
+    /// query, scope and filters, to get the next page. It is valid for a short time and only for the same caller and
+    /// search. Null when there is nothing more to load (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("nextCursor")]
+    public string? NextCursor { get; init; }
+
+    /// <summary>
+    /// True when a cross-record page is empty because the search stopped checking results before it found any the
+    /// caller can open. <see cref="NextCursor"/> may still continue it; a client can stop here and ask the user to
+    /// refine the search instead (GitHub #3422).
+    /// </summary>
+    [JsonPropertyName("stoppedEarly")]
+    public bool StoppedEarly { get; init; }
 }
 
 /// <summary>
@@ -182,4 +206,10 @@ public static class SearchWarningCode
     /// Search was partially successful with some results unavailable.
     /// </summary>
     public const string PartialResults = "PARTIAL_RESULTS";
+
+    /// <summary>
+    /// The check of which documents the caller can open could not run (Dataverse unreachable, a timeout, or no verified
+    /// caller), so every row was withheld. The empty page means "not checked", not "no match" (GitHub #3496).
+    /// </summary>
+    public const string AccessCheckUnavailable = "ACCESS_CHECK_UNAVAILABLE";
 }

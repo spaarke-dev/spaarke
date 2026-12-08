@@ -117,6 +117,11 @@ public static class SignalsModule
         // Task 159 (D-178): Assign Task, the no-budget decision's action (a sprk_event of type Task) through the same child-records create.
         services.AddScoped<IDecisionActionExecutor, AssignTaskExecutor>();
         services.AddScoped<IDecisionActionExecutor, BudgetInquiryActionExecutor>();
+        // spaarke-intake-pipeline-r1 task 017: the intake approval's two actions, adapters over IntakeApprovalService (JobProcessingModule).
+        services.AddScoped<IDecisionActionExecutor, ApproveIntakeExecutor>();
+        services.AddScoped<IDecisionActionExecutor, RejectIntakeExecutor>();
+        // spaarke-intake-pipeline-r1 task 016: the intake triage Work Item's one action, the same adapter shape.
+        services.AddScoped<IDecisionActionExecutor, CompleteTriageExecutor>();
         services.AddScoped<DecisionActionExecutors>();
         // Task 043: the decision commit route's service and its after-record step (032 trigger, 034 suppression).
         services.AddScoped<DecisionCommitFollowUps>();
@@ -136,6 +141,13 @@ public static class SignalsModule
         // decision-plan and suppression routes and the MCP tools (tasks 022-024) call. Scoped like the request-caller services it runs;
         // unconditional like the routes that use it (bff-extensions.md F.1). An interface because two hosts consume it (REST, MCP).
         services.AddScoped<IDecisionCapability, DecisionCapability>();
+        // spaarke-intake-pipeline-r1 task 025: the claim of a Decide-lane Work Item, one narrow handler per core table (the worklist row's
+        // claim, the plan's prerequisite and the claim route all come from it). Intake is the first: an adapter over IntakeApprovalService's
+        // claim chain (JobProcessingModule). Scoped like that service; unconditional like the route (bff-extensions.md F.1).
+        services.AddScoped<IWorkItemClaimHandler, Sprk.Bff.Api.Services.Intake.IntakeWorkItemClaimHandler>();
+        // The handler reads the request's HttpContext (the caller's token for the canClaim rights check). Registered HERE too, so this
+        // unconditional handler never depends on a gated module's registration (AddHttpContextAccessor is a TryAdd: idempotent).
+        services.AddHttpContextAccessor();
         // spaarkeai-mcp-bff-api-r1 task 018 (FR-04, owner ruling 2026-11-08): the privilege flag of a Work Item, derived from its communications
         // as the caller (one batched read per Decide-lane page). Existing: nothing derived it (the sprk_signal column is never written, DI-64);
         // extension: a concrete (ADR-010), reused by ontology DI-143 for the Decision Record snapshot; cost of doing nothing: 022 reduces

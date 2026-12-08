@@ -13,8 +13,7 @@
  */
 
 import * as React from 'react';
-import { createXrmNavigationService, getXrm, parseDataParams } from '@spaarke/ui-components';
-import { useCodePageBootstrap } from '../../_ebilling-shared/codePageBootstrap';
+import { createXrmNavigationService, getXrm, parseDataParams, CodePageThemeBarFrame, useCodePageBootstrap } from '@spaarke/ui-components';
 import { CodePageMessage, CodePageSpinner, CodePageSurface } from '../../_ebilling-shared/codePageChrome';
 import { mountWizardPage } from '@spaarke/ui-components/utils/mountWizardPage';
 import { App } from './App';
@@ -27,6 +26,12 @@ import { parseRuleSetLaunch } from './services/launch';
 function Root() {
   // DEF-069: the rule set form's "Rule Review" command passes `ruleSetId`; read once at launch. Absent or invalid, the list opens as before.
   const initialRuleSetId = React.useMemo(() => parseRuleSetLaunch(parseDataParams()), []);
+  // FR-19: the Light/Dark toggle shows at full page only. The sitemap entry carries no launch data; the rule set form's
+  // command opens the page in a dialog with `data=ruleSetId=...`, so a rule set id or any `data` envelope hides it.
+  const isFullPage = React.useMemo(
+    () => initialRuleSetId === undefined && !new URLSearchParams(window.location.search).has('data'),
+    [initialRuleSetId]
+  );
   const { theme, ready, bootstrapError, retry } = useCodePageBootstrap({
     label: 'RuleReview',
     registerNavigator: true,
@@ -66,7 +71,11 @@ function Root() {
 
   return (
     <CodePageSurface theme={theme} surfaceName="Rule Review">
-      {body}
+      {isFullPage ? (
+        <CodePageThemeBarFrame>{body}</CodePageThemeBarFrame>
+      ) : (
+        body
+      )}
     </CodePageSurface>
   );
 }

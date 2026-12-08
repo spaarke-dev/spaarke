@@ -15,7 +15,8 @@
  * (ADR-012).
  */
 import * as React from 'react';
-import { Text, makeStyles, tokens } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
+import { WizardStepHeader } from '../../Wizard/WizardStepHeader';
 import { CreateEventStep } from '../../CreateEventWizard/CreateEventStep';
 import type { ICreateEventFormState } from '../../CreateEventWizard/formTypes';
 import type { IDataService, INavigationService } from '../../../types/serviceInterfaces';
@@ -56,14 +57,6 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalL,
   },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
-  },
 });
 
 // ---------------------------------------------------------------------------
@@ -82,12 +75,10 @@ export const CreateEventFollowOnStep: React.FC<ICreateEventFollowOnStepProps> = 
   return (
     <div className={styles.root}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          Create Event
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter details for the event. It will be created and linked to the record when you click Finish.
-        </Text>
+        <WizardStepHeader
+          title="Create Event"
+          subtitle="Enter details for the event. It will be created and linked to the record when you click Finish."
+        />
       </div>
 
       <CreateEventStep

@@ -9,6 +9,7 @@
  * Why the fetch seam and not the record route: see `detail/RecordDetailFields.tsx`.
  */
 import * as React from 'react';
+import { BINDER_FAULT_MESSAGE, BinderFaultError, withBinderFaultRetry } from '../../api/me-client';
 import { bffApiCall } from '../../auth/bff-client';
 import { ApiError } from '../../types';
 import type { DetailRecord, RecordDetailEntity } from '../detail/RecordDetailFields';
@@ -132,12 +133,9 @@ export function useRecord(
     }
     const reader: RecordReader = latest.current.read ?? cfg.read ?? (recordId => readRecord(cfg, recordId));
     // A reader may throw synchronously or reject; both are mapped the same way. It is called at once (no extra tick).
-    let pending: Promise<DetailRecord>;
-    try {
-      pending = reader(id);
-    } catch (err) {
-      pending = Promise.reject(err);
-    }
+    // A sign-in fault (a 503 naming a binder-fault code, FR-28) on a link's first server call is retried three times
+    // (1 s, 2 s, 4 s), as the retired Project page did; only that is retried, any other failure answers at once.
+    const pending: Promise<DetailRecord> = withBinderFaultRetry(() => reader(id));
     pending.then(
       record => done({ status: 'ready', record }),
       (err: unknown) => {
@@ -145,6 +143,9 @@ export function useRecord(
           done({ status: 'denied' });
         } else if (err instanceof RecordNotFoundError || (err instanceof ApiError && err.statusCode === 404)) {
           done({ status: 'notfound' });
+        } else if (err instanceof BinderFaultError) {
+          // The retries are used up: the same Try again as any retryable error, with the sign-in wording.
+          done({ status: 'error', message: BINDER_FAULT_MESSAGE, retryable: true });
         } else {
           done({ status: 'error', message: 'This record could not be loaded just now.', retryable: true });
         }

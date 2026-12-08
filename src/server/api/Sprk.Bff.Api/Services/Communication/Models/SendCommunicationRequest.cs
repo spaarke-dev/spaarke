@@ -184,6 +184,15 @@ public sealed record SendCommunicationRequest
     internal bool CreateThreadPrivate { get; init; }
 
     /// <summary>
+    /// DI-195 (#3617): the Reply-To addresses of the message, or <c>null</c> for a normal send (the default; every other send is
+    /// unchanged and carries no Reply-To). Set by the budget inquiry send when the signed-in sender's own mailbox is not one Spaarke
+    /// polls, so a reply also reaches one that is. Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>:
+    /// server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<string>? ReplyTo { get; init; }
+
+    /// <summary>
     /// ISS-010 part E (#3184; spaarkeai-mcp-bff-api-r1 spec ADR Tensions, ADR-052 row): the work after a successful send (thread,
     /// .eml archive, enrichment, participant index, communication-arrived) runs in the queued <c>CommunicationPostSend</c> job
     /// instead of in the request. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the archive opt-in

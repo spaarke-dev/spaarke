@@ -4,7 +4,7 @@
     <title>FR-14: Console "Submit as a request" — an uploaded document becomes one request and one run (idempotent per click)</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:013,010</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds a BFF endpoint (.cs, bff-api tag) and Console .tsx/.ts code (frontend, fluent-ui tags).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -148,7 +148,9 @@
     <criterion testable="true">Dark mode renders with tokens only.</criterion>
     <criterion testable="true">BFF and SpaarkeAi build; all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
-  <notes>Spec FR-14. `IntakeRequestSubmitService` is reused by 041 (Job B accept) and 044 (MCP submit): keep it channel-parameterised and caller-attributed. Deploy is task 029.</notes>
+  <notes>Spec FR-14. `IntakeRequestSubmitService` is reused by 041 (Job B accept) and 044 (MCP submit): keep it channel-parameterised and caller-attributed. Deploy is task 029. Task 024 review (2026-12-01): stage Submitted must be written in the same create as the run (the status routes answer 404 for a request with no intake stage); take the send-email-updates default from task 020's channel-default rule (no longer on IntakeStatusNotifier). From task 015a review (2026-12-01): the NDA harness holds a run (closed code, e.g. output_container_refused) when the submitted draft is secure or lives in a different container than the request; the Console submit should pre-check this and refuse up front with a clear message rather than create a run that will hold.
+Completed 2026-12-05 in 0635145c92 (PR #3671). The owner chose "copy it in" for chat uploads, so the body is sessionId + sessionFileId rather than documentId. Design, deviations, review fixes, known limits and the uac-r2 ruling are in notes/022-console-door.md. BFF Hygiene §10 + NFR-01: publish size 41.99 MB vs master d138710e0f 41.97 MB (+0.02 MB). Measured as Release, framework-dependent linux-x64, Compress-Archive Optimal, PDBs included, fresh short-path worktrees. No new package; `dotnet list package --vulnerable` reports none. Out-of-scope defects filed: none. The Console door ships off; turning it on is an owner decision (deploy via uac-r2).
+rework: fix-round-1 task 022</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

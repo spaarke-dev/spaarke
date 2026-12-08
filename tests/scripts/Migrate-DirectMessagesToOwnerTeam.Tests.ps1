@@ -301,7 +301,7 @@ Describe 'Migrate-DirectMessagesToOwnerTeam.ps1 (mocked Dataverse)' {
             $r = Invoke-MdmMove @{ Apply = $true }
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'REFUSED'
-            @($global:MdmWorld.Requests | Where-Object { $_ -match 'sprk_communications|businessunits' -and $_ -notmatch 'Spaarke Ontology Writer' }).Count | Should -Be 0
+            @($global:MdmWorld.Requests | Where-Object { $_ -match 'sprk_communications|businessunits' -and $_ -notmatch 'Spaarke Ontology Writer|External Collaborators' }).Count | Should -Be 0
         }
 
         It 'must fire: a human user on the writer profile refuses' {
@@ -377,7 +377,7 @@ Describe 'Migrate-DirectMessagesToOwnerTeam.ps1 (mocked Dataverse)' {
             $r = if ($Phase -eq 'Move') { Invoke-MdmMove @{ Verify = $true } } else { Invoke-Mdm @{ Phase = 'Stamp'; Verify = $true } }
             $r.ExitCode | Should -Not -Be 0
             $r.Output | Should -Match 'REFUSED'
-            @($global:MdmWorld.Requests | Where-Object { $_ -match 'sprk_communications|sprk_communicationthreads|businessunits' -and $_ -notmatch 'Spaarke Ontology Writer' }).Count | Should -Be 0
+            @($global:MdmWorld.Requests | Where-Object { $_ -match 'sprk_communications|sprk_communicationthreads|businessunits' -and $_ -notmatch 'Spaarke Ontology Writer|External Collaborators' }).Count | Should -Be 0
             $global:MdmWorld.Writes.Count | Should -Be 0
         }
 
@@ -487,7 +487,7 @@ Describe 'Migrate-DirectMessagesToOwnerTeam.ps1 (mocked Dataverse)' {
             Add-MdmMessage $M1 $T1 $global:MdmIds.Alice $null
             $r = Invoke-Mdm @{ Phase = 'Stamp'; Apply = $true }
             $r.ExitCode | Should -Be 0
-            @($global:MdmWorld.Requests | Where-Object { $_ -match 'businessunits|teammemberships|teamtype eq 0' -and $_ -notmatch 'Spaarke Ontology Writer' }).Count | Should -Be 0
+            @($global:MdmWorld.Requests | Where-Object { $_ -match 'businessunits|teammemberships|teamtype eq 0' -and $_ -notmatch 'Spaarke Ontology Writer|External Collaborators' }).Count | Should -Be 0
         }
     }
 

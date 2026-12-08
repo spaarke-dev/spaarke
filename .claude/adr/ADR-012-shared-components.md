@@ -232,7 +232,7 @@ Consumers call the factory in their `main.tsx` and pass the result as props — 
 
 | Utility | Description |
 |---------|-------------|
-| `resolveCodePageTheme()` | 3-level cascade: localStorage → URL param → navbar DOM → light default (no OS fallback) |
+| `resolveCodePageTheme()` | Stored `spaarke-theme` choice only: `dark` is dark, anything else or nothing is light (no URL, navbar or OS input); sets CSS `color-scheme` |
 | `setupCodePageThemeListener(callback)` | Reactive theme change listener (cross-tab + custom event, no OS listener) |
 | `syncThemeFromDataverse(webApi, userId)` | Async cross-device theme sync from Dataverse |
 | `persistThemeToDataverse(webApi, userId, theme)` | Async theme persistence to Dataverse |

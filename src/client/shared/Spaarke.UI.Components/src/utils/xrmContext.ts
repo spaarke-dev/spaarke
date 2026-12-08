@@ -578,50 +578,6 @@ export function isPcfContext(): boolean {
 }
 
 /**
- * Detect the current theme from the host environment.
- * Uses Xrm.Utility.getGlobalContext().userSettings when available.
- *
- * OS `prefers-color-scheme` is intentionally NOT consulted — ADR-021 requires
- * the Spaarke theme system (not the OS) to control all UI surfaces.
- *
- * @returns Object with isDarkTheme boolean and source of detection
- *
- * @example
- * ```typescript
- * const theme = detectThemeFromHost();
- * if (theme.isDarkTheme) {
- *   // Apply dark theme styles
- * }
- * ```
- */
-export function detectThemeFromHost(): {
-  isDarkTheme: boolean;
-  source: 'xrm' | 'default';
-} {
-  // Try Xrm global context first
-  try {
-    const xrm = getXrm('utility');
-    if (xrm?.Utility) {
-      const globalContext = xrm.Utility.getGlobalContext();
-      if (globalContext?.userSettings?.isDarkTheme !== undefined) {
-        return {
-          isDarkTheme: globalContext.userSettings.isDarkTheme,
-          source: 'xrm',
-        };
-      }
-    }
-  } catch {
-    // Xrm context not available or error accessing
-  }
-
-  // Default: light theme (OS prefers-color-scheme is intentionally NOT consulted)
-  return {
-    isDarkTheme: false,
-    source: 'default',
-  };
-}
-
-/**
  * Get the organization's base URL from Xrm context
  *
  * @returns Base URL string or undefined

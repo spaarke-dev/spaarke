@@ -3,25 +3,34 @@
  * widget runs it. Not a test file (no `.test.`), so jest does not run it.
  */
 import * as React from 'react';
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { markComplete } from '@spaarke/ui-components/components/DecisionWizard/__fixtures__/decisionWizardFixtures';
 import { App } from '../App';
 import { DISCONNECTED, McpHostContext, type McpHostConnection } from '../mcp/mcpHostContext';
-import { CONSOLE_BASE, guid, installResponseStandIn } from './laneFixtures';
+import { CONSOLE_BASE, installResponseStandIn } from './laneFixtures';
 import { PLANS, type ServerItem, type WizardHost } from './wizardFixtures';
 
 installResponseStandIn();
 configure({ asyncUtilTimeout: 4000 });
 
-export const LANE_OPEN_KEY = 'spaarke.worklist.laneOpen';
-
 export const exact = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-export const button = (name: string) => screen.getByRole('button', { name: exact(name) });
+/**
+ * The lane's review bar has Previous / Next / Stop review buttons of its own, so with a review started (Start review, the only way to open
+ * a Work Item now, ISS-013) a bare "Next" names two buttons. The wizard's buttons are the ones outside the bar.
+ */
+const outsideReviewBar = (found: HTMLElement[]) => found.filter(el => !el.closest('[data-testid="decide-review-bar"]'));
+export const button = (name: string) => {
+  const found = outsideReviewBar(screen.getAllByRole('button', { name: exact(name) }));
+  if (found.length !== 1) throw new Error(`Expected one wizard button named "${name}", found ${found.length}`);
+  return found[0];
+};
 export const lane = () => screen.getByTestId('worklist-lane-Decide');
-export const lines = () => within(lane()).getAllByTestId('issue-line');
-export const lineIds = () => lines().map(l => l.getAttribute('data-signal-id'));
-export const rowOf = (n: number) => lines().find(l => l.getAttribute('data-signal-id') === guid('5', n))!;
 export const count = () => screen.getByTestId('lane-count-Decide');
+/** The lane's Start review button (the lane shows cards only: there is no row to open, ISS-013). */
+export const startButton = () => screen.getByTestId('lane-start-Decide');
+export const startReview = () => fireEvent.click(startButton());
+/** The review bar's "n of N" label: N is the number of items the wizard can still walk in the lane as last read. */
+export const reviewPosition = () => screen.getByTestId('decide-review-position');
 
 export function mount(host: WizardHost, connection: Partial<McpHostConnection> = {}, strict = false) {
   const value: McpHostConnection = {
@@ -42,10 +51,10 @@ export function mount(host: WizardHost, connection: Partial<McpHostConnection> =
   return render(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
 }
 
-/** Opens the lane's Work Item `n`; resolves when the wizard shows What was found. */
-export async function openItem(n: number) {
+/** Starts the review, which opens the lane's first Work Item; resolves when the wizard shows What was found. */
+export async function openItem() {
   await screen.findByTestId('decide-lane');
-  fireEvent.click(rowOf(n));
+  startReview();
   return screen.findByTestId('step-found');
 }
 
@@ -84,4 +93,9 @@ export async function toLastActionStep() {
  * surface (Fluent / tabster) for a variable time, longer under load, so a role query that skips hidden elements finds nothing even though
  * the button is there and enabled. Which button it is does not depend on that attribute, so the query does not wait for it.
  */
-export const nextButton = () => screen.findByRole('button', { name: exact('Next'), hidden: true });
+export const nextButton = () =>
+  waitFor(() => {
+    const found = outsideReviewBar(screen.getAllByRole('button', { name: exact('Next'), hidden: true }));
+    expect(found).toHaveLength(1);
+    return found[0];
+  });

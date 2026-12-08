@@ -50,7 +50,13 @@ export const sendInquiry: DecisionAction = {
   isRecommended: true,
   parameters: [
     ...mailParameters,
-    { code: 'outsideFirm', label: 'Outside firm', kind: 'Lookup', required: false, lookupEntity: 'sprk_organization' },
+    {
+      code: 'outsideFirm',
+      label: 'Addressee firm',
+      kind: 'Lookup',
+      required: false,
+      lookupEntity: 'sprk_organization',
+    },
   ],
   effectLines: ['Sends the message to the recipient', 'Records the inquiry against the matter'],
   excludes: [],

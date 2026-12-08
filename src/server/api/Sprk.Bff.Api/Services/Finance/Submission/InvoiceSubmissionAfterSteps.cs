@@ -931,11 +931,17 @@ public sealed class InvoiceSubmissionAfterSteps : IInvoiceSubmissionAfterSteps
     }
 
     /// <summary>The ones of <paramref name="ids"/> that no longer exist (one query by id, app-only).</summary>
-    private async Task<HashSet<Guid>> MissingSignalIdsAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
+    private Task<HashSet<Guid>> MissingSignalIdsAsync(IReadOnlyList<Guid> ids, CancellationToken ct) => MissingSignalIdsAsync(_entities, ids, ct);
+
+    /// <summary>
+    /// The ones of <paramref name="ids"/> that no longer exist (one query by id, app-only through <paramref name="entities"/>). Shared by this
+    /// automatic rejection's shrink path and the override and return's (DEF-030, <see cref="SubmissionOverrideService"/>). A read fault propagates.
+    /// </summary>
+    internal static async Task<HashSet<Guid>> MissingSignalIdsAsync(IGenericEntityService entities, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         var query = new QueryExpression(SignalEntity) { ColumnSet = new ColumnSet(false), NoLock = true, TopCount = ids.Count };
         query.Criteria.AddCondition("sprk_signalid", ConditionOperator.In, ids.Cast<object>().ToArray());
-        var found = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet();
+        var found = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet();
         return ids.Where(id => !found.Contains(id)).ToHashSet();
     }
 

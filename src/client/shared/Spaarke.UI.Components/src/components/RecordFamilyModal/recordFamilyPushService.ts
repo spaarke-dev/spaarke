@@ -140,6 +140,39 @@ export function sourceRuleSkipText(errors: readonly IPushError[]): string[] {
   return lines;
 }
 
+/**
+ * DI-060 (task 080): the stable code on a `fieldResults[]` entry the push skipped because the target child is an email document
+ * and the rule is aimed at one of its record links (`EmailDocumentMappingTargets.ReasonCode`). The server carries it inside the
+ * entry's `errorMessage` (in parentheses); the entry's `targetField` is the column and `recordId` the child.
+ */
+export const EMAIL_DOCUMENT_LINK_NOT_MAPPED_REASON_CODE = 'field_mapping.email_document_link_not_mapped';
+
+/** One child whose email-document link column the push left unmapped (a `fieldResults[]` entry reduced to what the panel uses). */
+export interface IEmailDocumentLinkSkip {
+  recordId: string;
+  /** The target column (the entry's `targetField`), never a value. */
+  column: string;
+}
+
+/**
+ * DI-060: the preview's fixed line for the email-document link skips, built from the structured entries only (the server's
+ * `warnings` text is never shown). Says how many children had a link column left unmapped, and which columns; empty when there
+ * are none. A child counts once however many of its columns were skipped; a column is listed once.
+ */
+export function emailDocumentLinkSkipText(skips: readonly IEmailDocumentLinkSkip[]): string[] {
+  if (skips.length === 0) return [];
+  const children = new Set(skips.map(s => s.recordId.toLowerCase())).size;
+  const columns: string[] = [];
+  for (const { column } of skips) {
+    if (!columns.some(c => c.toLowerCase() === column.toLowerCase())) columns.push(column);
+  }
+  columns.sort((a, b) => a.localeCompare(b));
+  const who = children === 1 ? '1 email document has' : `${children} email documents have`;
+  const fields =
+    columns.length === 1 ? 'a link field that this update does not' : 'link fields that this update does not';
+  return [`${who} ${fields} change, because an email document's links follow its email: ${columns.join(', ')}.`];
+}
+
 /** The response, reduced to what the panel uses. Absent counts read as zero. */
 export interface IPushResponse {
   success: boolean;
@@ -156,6 +189,16 @@ export interface IPushResponse {
    * invoice's attorney columns, which only the create sets). Carried on the preview and the apply.
    */
   skippedRuleCount: number;
+  /**
+   * #2181: the target columns of the Copy rules the push skipped because their Sync Mode is One-time (copied at create only),
+   * a structured list (the server's warning text is never shown). Carried on the preview and the apply; an empty list when absent.
+   */
+  oneTimeRuleColumns: string[];
+  /**
+   * DI-060: the children whose email-document link column a rule was skipped for (`fieldResults[]` entries with the code
+   * {@link EMAIL_DOCUMENT_LINK_NOT_MAPPED_REASON_CODE}); an empty list when absent. Carried on the preview and the apply.
+   */
+  emailDocumentLinkSkips: IEmailDocumentLinkSkip[];
   changes: IPushPreviewChange[];
   errors: IPushError[];
   /** Preview: ticked ids the server will not update (not children of the source for this person). */
@@ -266,6 +309,29 @@ function asError(raw: unknown): IPushError {
   return reasonCode ? { recordId, error: text(r.error) ?? '', reasonCode } : { recordId, error: text(r.error) ?? '' };
 }
 
+/** `FieldMappingStatus.Skipped`: the `status` the server sets on a skipped `fieldResults[]` entry. */
+const FIELD_RESULT_SKIPPED = 'Skipped';
+
+/**
+ * The email-document link skips among `fieldResults`: a Skipped entry with a child, a column and the code in its parenthesised form
+ * (as the server writes it). Other entries, and prose that merely mentions the code, are ignored.
+ */
+function asEmailDocumentLinkSkips(raw: unknown): IEmailDocumentLinkSkip[] {
+  if (!Array.isArray(raw)) return [];
+  const skips: IEmailDocumentLinkSkip[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const r = entry as Record<string, unknown>;
+    const recordId = text(r.recordId);
+    const column = text(r.targetField)?.trim();
+    const message = text(r.errorMessage);
+    if (r.status !== FIELD_RESULT_SKIPPED || !recordId || !column) continue;
+    if (!message?.includes(`(${EMAIL_DOCUMENT_LINK_NOT_MAPPED_REASON_CODE})`)) continue;
+    skips.push({ recordId, column });
+  }
+  return skips;
+}
+
 /** Reads the body. It is untrusted server JSON: a body that is not the documented shape is an error, never an empty result. */
 export function parsePushResponse(body: unknown): IPushResponse {
   if (typeof body !== 'object' || body === null) throw new Error('The push response was not in the expected shape.');
@@ -278,6 +344,10 @@ export function parsePushResponse(body: unknown): IPushResponse {
     skippedNoWriteCount: count(b.skippedNoWriteCount),
     truncated: b.truncated === true,
     skippedRuleCount: count(b.skippedRuleCount),
+    oneTimeRuleColumns: Array.isArray(b.oneTimeRuleColumns)
+      ? b.oneTimeRuleColumns.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [],
+    emailDocumentLinkSkips: asEmailDocumentLinkSkips(b.fieldResults),
     changes: Array.isArray(b.changes) ? b.changes.map(asChange) : [],
     errors: Array.isArray(b.errors) ? b.errors.map(asError) : [],
     refusedChildIds: Array.isArray(b.refusedChildIds)

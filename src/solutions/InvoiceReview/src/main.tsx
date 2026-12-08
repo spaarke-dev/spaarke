@@ -14,8 +14,7 @@
  */
 
 import * as React from 'react';
-import { parseDataParams, createXrmNavigationService } from '@spaarke/ui-components';
-import { useCodePageBootstrap } from '../../_ebilling-shared/codePageBootstrap';
+import { parseDataParams, createXrmNavigationService, useCodePageBootstrap } from '@spaarke/ui-components';
 import { CodePageMessage, CodePageSpinner, CodePageSurface } from '../../_ebilling-shared/codePageChrome';
 import { mountWizardPage } from '@spaarke/ui-components/utils/mountWizardPage';
 import { InvoiceReviewWithDecisions } from './components/InvoiceReviewWithDecisions';
@@ -74,7 +73,7 @@ function Root() {
   } else if (!api || !decisionApi) {
     body = <CodePageSpinner testId="invoicereview-bootstrapping" label="Loading…" />;
   } else {
-    body = <InvoiceReviewWithDecisions invoiceId={launch.invoiceId} initialLineId={launch.lineId} api={api} decisionApi={decisionApi} openRecord={openRecord} openCorrectionWizard={openCorrectionWizard} />;
+    body = <InvoiceReviewWithDecisions invoiceId={launch.invoiceId} initialLineId={launch.lineId} api={api} decisionApi={decisionApi} openRecord={openRecord} openCorrectionWizard={openCorrectionWizard} theme={theme} />;
   }
 
   return (

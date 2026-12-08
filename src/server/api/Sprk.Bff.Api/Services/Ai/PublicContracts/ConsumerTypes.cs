@@ -455,6 +455,14 @@ public static class ConsumerTypes
     public const string AgreementEditPlan = "agreement-edit-plan";
 
     /// <summary>
+    /// App-only rewrite of the NDA edits that were refused (Action <c>agreement-edit-replan</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; spaarke-intake-pipeline-r1 task 015b, FR-09f). One call per run,
+    /// reached only through <see cref="IAgreementAi.ReplanRefusedEditsAsync"/> (never chat/loop-projected: the Binding carries no
+    /// tool description). Returns at most one replacement per refused edit, on the same topic; the facade pre-checks each one by exact match.
+    /// </summary>
+    public const string AgreementEditReplan = "agreement-edit-replan";
+
+    /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
     /// health-log diffing against Dataverse (chat-routing-redesign-r1 task
     /// 028e exit gate).
@@ -498,5 +506,6 @@ public static class ConsumerTypes
         NdaStandardSummary,
         IntakeHarness,
         AgreementEditPlan,
+        AgreementEditReplan,
     };
 }

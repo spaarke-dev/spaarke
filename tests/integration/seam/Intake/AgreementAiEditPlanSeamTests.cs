@@ -730,6 +730,35 @@ public sealed class AgreementAiEditPlanSeamTests
         (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
     }
 
+    // Task 021c-4: the intake classifier reads the registry through the facade for its label, threshold and cache key.
+    [Fact]
+    public async Task GetAgreementTypes_GivesEveryRegistryRow_WithItsLabelThresholdCueAndFallback()
+    {
+        var rig = new Rig(_ => NdaClassification,
+        [
+            new("nda", "NDA Confidentiality", "Mutual or one-way nondisclosure terms.", false, 0.9m),
+            new("general", "General Agreement", "Any other agreement.", true, null),
+        ]);
+
+        var types = await rig.Ai.GetAgreementTypesAsync();
+
+        types.Should().Equal(
+            new AgreementTypeInfo("nda", "NDA Confidentiality", 0.9, "Mutual or one-way nondisclosure terms.", false),
+            new AgreementTypeInfo("general", "General Agreement", null, "Any other agreement.", true));
+        rig.Prompts.Should().BeEmpty("reading the registry is not a model call");
+    }
+
+    [Fact]
+    public async Task GetAgreementTypes_WhenTheRegistryReadFails_ThrowsCompletionFailed()
+    {
+        var rig = new Rig(_ => NdaClassification);
+        rig.RegistryReader.Setup(r => r.GetRowsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
+
+        var act = () => rig.Ai.GetAgreementTypesAsync();
+
+        (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
+    }
+
     [Fact]
     public async Task Classify_WhenTheDeployedPromptHasNoRegistryPlaceholder_ThrowsCompletionFailed_RatherThanClassifyingWithNoKeySet()
     {

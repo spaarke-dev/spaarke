@@ -178,7 +178,7 @@ export class TodoDataverseService implements IKanbanDataverseService {
   }
 
   // ---------------------------------------------------------------------------
-  // User preferences (sprk_userpreference — one record per user and preference type)
+  // User preferences (sprk_userpreferences — one record per user and preference type)
   // ---------------------------------------------------------------------------
 
   /** The user's preference records of `preferenceType` (at most one). */
@@ -187,17 +187,17 @@ export class TodoDataverseService implements IKanbanDataverseService {
     preferenceType: number
   ): Promise<ITodoServiceResult<IUserPreferenceRecord[]>> {
     const select = [
-      'sprk_userpreferenceid',
+      'sprk_userpreferencesid',
       'sprk_preferencetype',
       'sprk_preferencevalue',
-      '_sprk_user_value',
+      '_sprk_userid_value',
       'createdon',
       'modifiedon',
     ].join(',');
-    const filter = `_sprk_user_value eq ${userId} and sprk_preferencetype eq ${preferenceType}`;
+    const filter = `_sprk_userid_value eq ${userId} and sprk_preferencetype eq ${preferenceType}`;
     const query = `?$select=${select}&$filter=${filter}&$top=1`;
     return todoTryCatch(async () => {
-      const result = await this.todoWebApi.retrieveMultipleRecords('sprk_userpreference', query, 1);
+      const result = await this.todoWebApi.retrieveMultipleRecords('sprk_userpreferences', query, 1);
       return result.entities as unknown as IUserPreferenceRecord[];
     }, 'USER_PREFERENCES_FETCH_ERROR');
   }
@@ -216,21 +216,21 @@ export class TodoDataverseService implements IKanbanDataverseService {
     if (!id) {
       const existing = await this.getUserPreferences(userId, preferenceType);
       if (existing.success && existing.data.length > 0) {
-        id = existing.data[0].sprk_userpreferenceid;
+        id = existing.data[0].sprk_userpreferencesid;
       }
     }
     if (id) {
       const recordId = id;
       return todoTryCatch(async () => {
-        await this.todoWebApi.updateRecord('sprk_userpreference', recordId, { sprk_preferencevalue: value });
+        await this.todoWebApi.updateRecord('sprk_userpreferences', recordId, { sprk_preferencevalue: value });
         return recordId;
       }, 'USER_PREFERENCES_SAVE_ERROR');
     }
     return todoTryCatch(async () => {
-      const result = await this.todoWebApi.createRecord('sprk_userpreference', {
+      const result = await this.todoWebApi.createRecord('sprk_userpreferences', {
         sprk_preferencetype: preferenceType,
         sprk_preferencevalue: value,
-        'sprk_User@odata.bind': `/systemusers(${userId})`,
+        'sprk_UserId@odata.bind': `/systemusers(${userId})`,
       });
       return result.id;
     }, 'USER_PREFERENCES_CREATE_ERROR');

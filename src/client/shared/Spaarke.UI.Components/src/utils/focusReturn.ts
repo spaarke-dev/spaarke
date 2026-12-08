@@ -30,10 +30,14 @@
  *    past the first window. After it lands a framed surface is checked once more (FRAMED_FOCUS_CONFIRM_MS) and retried
  *    if the frame lost focus in between; the "do not fight a host that chose another element" rule is unchanged, and
  *    it extends to the top page: a frame that lacks the top-level focus takes it back only while the top document's
- *    activeElement is null, <body> or an <iframe> (what is left after the platform pane closes). A real element there
- *    (the closing pane's own input, a button in the parent dialog) skips that attempt without a focus call and the
- *    schedule goes on, counted against the same budget, so a pane that lets go is followed by a re-focus and a choice
- *    that stands is never taken; an unreadable top document (cross-origin) ends the retries.
+ *    activeElement is null, <body>, this frame's own <iframe> (what is left after the platform pane closes) or an
+ *    ancestor frame whose document has nobody focused (ISS-059: another frame or a real element in an ancestor
+ *    document is the user's choice and is left alone), or a real element
+ *    in no dialog at all while the frame sits in a modal dialog of that same top document (left there by the platform;
+ *    the host card's button under the dialog). A real element elsewhere (the closing pane's own input, a button in the
+ *    hosting dialog or any other dialog, anything when the frame is nested in another frame) skips that attempt without
+ *    a focus call and the schedule goes on, counted against the same budget, so a pane that lets go is followed by a
+ *    re-focus and a choice that stands is never taken; an unreadable top document (cross-origin) ends the retries.
  */
 
 import * as React from 'react';
@@ -49,7 +53,7 @@ export const FRAMED_FOCUS_CONFIRM_MS = 150;
 type MaybeElement = HTMLElement | null | undefined;
 
 /** True when `win` is a frame inside another window (an iframe), not the top-level window. */
-function isFramedWindow(win: Window): boolean {
+export function isFramedWindow(win: Window): boolean {
   try {
     return win.top !== null && win.top !== win;
   } catch {
@@ -61,33 +65,89 @@ type TopPageFocus = 'free' | 'busy' | 'unreadable';
 
 /**
  * Framed surface whose frame lacks the top-level focus: may we take it back? 'free' when the top page's focused
- * element is "nobody" (null or <body>) or an iframe (what the page shows once the platform pane has closed); 'busy'
- * when a real element holds it (the closing pane's own input, a button in the parent dialog, a platform dialog) - this
- * attempt is skipped and a later one looks again; 'unreadable' when the top document cannot be read (cross-origin) -
- * not fought, the retries end.
+ * element is "nobody" (null or <body>) or this frame's own iframe (what the page shows once the platform pane has
+ * closed), or an ancestor frame followed down to a document where one of those holds (ISS-059), or when
+ * it is a real element left BEHIND the modal dialog that hosts this frame, in no dialog itself (the platform hands focus
+ * back to whatever opened the dialog, such as a card button under it, and that element stays put; a keyboard user
+ * cannot see it, so it is not a choice to respect). 'busy' when a real element holds it that is not behind the hosting
+ * dialog: the closing pane's own input, a button inside the hosting dialog (its Close button) or any other dialog (a
+ * platform confirm), or any real element when the frame has no hosting dialog or is nested in another frame - this attempt is skipped and a later one looks again; 'unreadable' when the top
+ * document cannot be read (cross-origin) - not fought, the retries end.
  */
 function topPageFocus(win: Window): TopPageFocus {
   try {
     const topDoc = win.top?.document;
     if (!topDoc) return 'unreadable';
-    const topActive = topDoc.activeElement;
-    return !topActive || topActive === topDoc.body || topActive.tagName === 'IFRAME' ? 'free' : 'busy';
+    // ISS-059: a focused iframe is followed down to whoever holds the focus. Only this frame, or an ancestor frame whose
+    // own document has nobody focused, is "free"; another frame (a sibling page, a side pane) or a real element in an
+    // ancestor document (the Console's own modal header around an embedded page) is a choice that stands.
+    let level: Document = topDoc;
+    for (;;) {
+      const active = level.activeElement;
+      if (!active || active === level.body || active === level.documentElement) return 'free';
+      if (active.tagName !== 'IFRAME' && active.tagName !== 'FRAME') {
+        return level === topDoc && isBehindHostingDialog(win, active) ? 'free' : 'busy';
+      }
+      const inner = (active as HTMLIFrameElement).contentWindow;
+      if (inner === win) return 'free';
+      if (!inner || !isAncestorWindow(inner, win)) return 'busy';
+      level = inner.document; // throws for a cross-origin ancestor: 'unreadable' below
+    }
   } catch {
     return 'unreadable';
+  }
+}
+
+/** True when `candidate` is a strict ancestor window of `win` (its parent, its parent's parent, ...). */
+function isAncestorWindow(candidate: Window, win: Window): boolean {
+  let current: Window = win;
+  for (;;) {
+    const parent: Window | null = current.parent;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- typed Window, but a detached frame's window reports null at runtime
+    if (!parent || parent === current) return false;
+    current = parent;
+    if (current === candidate) return true;
+  }
+}
+
+const DIALOG_SURFACE = '[role="dialog"],[role="alertdialog"]';
+
+/**
+ * True when `win` is framed inside a modal dialog surface of the TOP document (role dialog / alertdialog) and `active`
+ * (the top document's focused element) lies outside every dialog surface, so it was left behind the open dialog. False
+ * when the frame element is unreadable (cross-origin), the frame has no hosting dialog, the hosting dialog is not in
+ * the top document (a nested frame: the surface's parent is itself a frame, so `active` cannot be compared with it),
+ * or `active` is inside any dialog surface or `aria-modal` region (the hosting dialog's own Close button, a platform
+ * confirm dialog, a lookup pane that carries a dialog role). (Not `closestDialogOrSelf`: that falls back to the element
+ * itself and ignores alertdialog.)
+ */
+function isBehindHostingDialog(win: Window, active: Element): boolean {
+  try {
+    const frameElement = win.frameElement;
+    if (!frameElement || frameElement.ownerDocument !== active.ownerDocument) return false;
+    if (active.closest(`${DIALOG_SURFACE},[aria-modal="true"]`)) return false;
+    return !!frameElement.closest(DIALOG_SURFACE);
+  } catch {
+    return false;
   }
 }
 
 export interface FocusReturnSpec {
   /** The document that owns the surface. Capture it before awaiting: after unmount the owner frame cannot be derived. */
   doc: Document;
-  /** Where focus goes. Evaluated on every attempt, so a control that re-rendered into another element is found fresh. */
-  target: () => MaybeElement;
+  /**
+   * Where focus goes. Evaluated on every attempt, so a control that re-rendered into another element is found fresh.
+   * `isLastAttempt` is true on the final attempt of the retry budget (a caller may then settle for a fallback).
+   */
+  target: (attempt: { isLastAttempt: boolean }) => MaybeElement;
   /** Used when `target` is missing, detached or disabled. With none, the attempt counts and retries. */
   fallback?: () => MaybeElement;
   /** True when focus is already where it should stay (inside the host dialog, on purpose): nothing is moved. */
   isKept?: (active: Element | null) => boolean;
   /** False once the surface unmounted: the pending attempt stops. */
   isActive?: () => boolean;
+  /** Called once, when an attempt has put focus on the element it chose (not when focus was kept elsewhere). */
+  onLanded?: (element: HTMLElement) => void;
 }
 
 /** Starts the deferred, verified focus return. Returns a cancel function (call it on unmount or to supersede). */
@@ -99,6 +159,7 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
   let attempts = 0;
   let skipped = 0; // framed only: attempts passed over because the top page had a real element focused
   let landed = false; // framed only: focus landed once and the next step confirms the frame still holds it
+  let landedReported = false; // `onLanded` has been called
   let cancelled = false;
   let timerId: number | undefined;
   let seenAfterAttempt: Element | null = null; // what had focus right after our previous attempt
@@ -129,7 +190,7 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
     // Retry only: focus is somewhere other than where our last attempt left it, and not "nowhere".
     if (attempts > 0 && active !== seenAfterAttempt && active && active !== doc.body) return;
 
-    const wanted = spec.target();
+    const wanted = spec.target({ isLastAttempt: attempts + skipped + 1 >= maxAttempts });
     const usable = wanted && wanted.isConnected && !(wanted as HTMLButtonElement).disabled;
     const element = usable ? wanted : spec.fallback?.();
     attempts += 1;
@@ -141,6 +202,10 @@ export function scheduleFocusReturn(spec: FocusReturnSpec): () => void {
     // Recorded even when nothing could be focused yet (control disabled or not re-rendered): that is what the next
     // attempt compares against, so a link the pane left focus on is not mistaken for "a host chose this".
     seenAfterAttempt = doc.activeElement;
+    if (element && seenAfterAttempt === element && !landedReported && (!framed || doc.hasFocus())) {
+      landedReported = true;
+      spec.onLanded?.(element);
+    }
     if (element && (seenAfterAttempt === element || spec.isKept?.(seenAfterAttempt)) && (!framed || doc.hasFocus())) {
       if (!framed || landed) return;
       landed = true; // framed: look once more after the parent frame and the platform have settled

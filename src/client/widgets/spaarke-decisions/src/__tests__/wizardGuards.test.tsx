@@ -8,7 +8,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { COMPLETE_TOOL, wizardHost } from './wizardFixtures';
 import {
-  LANE_OPEN_KEY,
   button,
   count,
   mount,
@@ -21,11 +20,6 @@ import {
 
 const items = () => oneClickItems(1);
 
-beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem(LANE_OPEN_KEY, JSON.stringify({ Decide: true }));
-});
-
 describe.each([
   ['the dialog', false],
   ['master-detail', true],
@@ -33,7 +27,7 @@ describe.each([
   const setup = async () => {
     const host = wizardHost(items(), { dialogFails });
     mount(host);
-    await openItem(1);
+    await openItem();
     return host;
   };
 

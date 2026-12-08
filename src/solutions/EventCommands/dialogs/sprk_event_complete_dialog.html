@@ -4,8 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Complete Event</title>
+    <script>
+        // Theme: the stored Spaarke choice only ('dark' = dark, anything else light).
+        try {
+            if (localStorage.getItem('spaarke-theme') === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        } catch (e) { /* storage unavailable: light */ }
+    </script>
     <style>
         :root {
+            color-scheme: light;
             --primary: #0078d4;
             --primary-hover: #106ebe;
             --text-primary: #323130;
@@ -18,15 +27,13 @@
             --danger: #a4262c;
         }
 
-        /* Dark mode support */
-        @media (prefers-color-scheme: dark) {
-            :root {
-                --text-primary: #f3f2f1;
-                --text-secondary: #a19f9d;
-                --background: #1b1a19;
-                --border: #484644;
-                --input-border: #605e5c;
-            }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --text-primary: #f3f2f1;
+            --text-secondary: #a19f9d;
+            --background: #1b1a19;
+            --border: #484644;
+            --input-border: #605e5c;
         }
 
         * {

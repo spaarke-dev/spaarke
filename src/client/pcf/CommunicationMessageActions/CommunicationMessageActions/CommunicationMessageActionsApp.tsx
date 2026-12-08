@@ -25,7 +25,7 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
+import { makeStyles, tokens, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import {
   TimelineComposeBox,
@@ -36,7 +36,16 @@ import {
   getXrm,
 } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { usePcfAuthBootstrap, createHostContext } from '@spaarke/communication-components/logic/pcf-host';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  PcfNotice,
+  PcfShellFrame,
+  PcfVersionText,
+  type IHostFormPage,
+  type PcfShellNotice,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
@@ -52,9 +61,8 @@ const TimelineComposeBoxR16 = TimelineComposeBox as unknown as React.ComponentTy
 
 const SPRK_COMMUNICATION = 'sprk_communication';
 
+// The loading / error / unavailable frame and the version text are shared with the other PCFs (#3096).
 const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column' },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
   headerRow: {
     display: 'flex',
     alignItems: 'center',
@@ -62,39 +70,16 @@ const useStyles = makeStyles({
     paddingInline: tokens.spacingHorizontalM,
     paddingTop: tokens.spacingVerticalXS,
   },
-  versionText: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground4,
-    whiteSpace: 'nowrap',
-  },
 });
 
-// The typed Xrm page declares no data.entity, so each reader casts to the one member it calls.
-interface HostEntity {
-  getId?: () => unknown;
-  getEntityName?: () => unknown;
-}
-interface HostPage {
-  data?: { entity?: HostEntity };
-}
-const { getHostRecordId, getHostEntityName } = createHostContext({
-  readEntityId: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getId?.(),
-  readEntityName: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getEntityName?.(),
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
+const { getHostRecordId, getHostEntityName, getHostAttributeValue } = createHostContext({
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
+  readAttributeValue: name => hostPage()?.getAttribute?.(name)?.getValue?.(),
   cleanGuid,
 });
-
-function getHostThreadPrivacyState(): unknown {
-  // The thread form's own `sprk_privacystate` value - read from the form that is already loaded, never from
-  // Dataverse (task 068). `undefined` when the form does not carry the field.
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    return xrm?.Page?.getAttribute?.('sprk_privacystate')?.getValue?.() ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 async function refreshHostForm(): Promise<void> {
   // Shared cross-frame walker (task 081 / C-8).
@@ -125,10 +110,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -151,9 +133,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'Message actions are',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });
@@ -203,7 +183,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
       resolveInternalOnlySeed(
         target.mode,
         sourceIsInternalOnly,
-        target.mode === 'thread' ? getHostThreadPrivacyState() : undefined
+        target.mode === 'thread' ? getHostAttributeValue('sprk_privacystate') : undefined
       ),
     [target.mode, sourceIsInternalOnly]
   );
@@ -242,53 +222,29 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     [target.threadId, target.inReplyToMessageId, target.mode, bffBaseUrl]
   );
 
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Preparing message actions…" />
-      </div>
-    );
-  }
-
-  if (target.mode === 'unsupported') {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Message actions are unavailable — place this control on the sprk_communicationthread form, or on a
-            Message-typed sprk_communication record.
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
+    notice = { kind: 'loading', label: 'Preparing message actions…' };
+  } else if (target.mode === 'unsupported') {
+    notice = {
+      kind: 'info',
+      message:
+        'Message actions are unavailable — place this control on the sprk_communicationthread form, or on a Message-typed sprk_communication record.',
+    };
   }
 
   return (
-    <div className={s.root}>
+    <PcfShellFrame notice={notice}>
       <div className={s.headerRow}>
         <Text weight="semibold" size={200}>
           {target.mode === 'respond' ? 'Respond' : 'Compose message'}
         </Text>
-        {showVersionFooter && <Text className={s.versionText}>v{version}</Text>}
+        {showVersionFooter && <PcfVersionText version={version} />}
       </div>
 
-      {status && (
-        <div className={s.notice}>
-          <MessageBar intent="success">
-            <MessageBarBody>{status}</MessageBarBody>
-          </MessageBar>
-        </div>
-      )}
+      {status && <PcfNotice notice={{ kind: 'success', message: status }} />}
 
       <TimelineComposeBoxR16
         defaultTo={fromEmail ? [fromEmail] : undefined}
@@ -298,6 +254,6 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         onSend={handleSend}
         disabled={readOnly}
       />
-    </div>
+    </PcfShellFrame>
   );
 };

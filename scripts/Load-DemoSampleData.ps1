@@ -31,7 +31,8 @@
          a row that is not itself a demo row). A relationship it cannot read keeps every row of that table.
       5. Rows are owned by the customer's business unit default team, so users of that unit (who read at Deep) see them.
 
-    Documents are METADATA ONLY (no file): uploading needs the stamp's BFF with a user token. See
+    A load writes documents as METADATA ONLY (no file). -Files then gives each tagged document row its file through the
+    stamp's BFF, the way the Console's upload wizard does, with the operator's own user token (browser sign-in). See
     scripts/demo-data/README.md ("Documents and files").
 
     What this script no longer does (the v1 script did): AI seed data, chart definitions, SPE uploads, AI Search
@@ -59,6 +60,55 @@
     nothing. Idempotent (a second run on the same day finds a shift of 0 and writes nothing) and needs no record of the
     load day: it is read from the rows themselves (see "Redate" in scripts/demo-data/DemoDataLib.ps1). A row whose date
     columns no longer move together (edited by hand) is skipped and reported. Same demo guard as a load. Not with -Reset.
+
+.PARAMETER Files
+    Give the tagged document rows their files instead of loading (demo environment plan W3). For each document the dataset
+    names a 'file' for (Markdown under scripts/demo-data/documents/), it builds a .docx and, through the stamp's BFF as
+    the operator: uploads it under the row's matter or project, attaches it to the row, queues the row's Document Profile
+    (AI summary) and indexes it for search. The operator signs in once in a browser (the "Spaarke Operator Tools (Demo)"
+    client, which provisioning pre-authorizes on Demo stamps only). Only rows the operator created can take a file (the
+    BFF attaches a file only for the row's creator). A row that has a file already is left alone, or only re-indexed if
+    its indexing never finished. Same demo guard as a load. Honours -WhatIf (prints the plan, signs in to nothing).
+
+.PARAMETER Personas
+    Give the demo's people their own data instead of loading (demo environment plan W6). The dataset's 'personas' section
+    names the internal people (General Counsel, Associate General Counsel, Legal Operations Manager). Each is matched to
+    one enabled user of the customer's business unit with the same name (or the user -PersonaUser names), that user is
+    linked to the persona's contact in both directions (systemuser.sprk_primarycontact, which the Daily Briefing reads,
+    and contact.sprk_systemuser, which Smart To Do and invoice approval read), and the
+    tagged rows the dataset already files under that person become theirs (My Work reads the owner): matters and projects
+    by their internal lawyer, events and to-dos by their assignee, documents by their matter or project (communications
+    stay with the team: users read them at Basic depth). Only rows the load's team still owns are re-owned; a persona with no matching user is reported and its rows
+    stay with the team. Re-running changes nothing. Same demo guard as a load. Honours -WhatIf.
+
+.PARAMETER Billing
+    Submit the demo invoices instead of loading (demo environment plan W5). For each invoice in the dataset's 'billing'
+    section it renders a PDF (scripts/demo-data/DemoPdf.ps1; never written to disk) and, as the operator, submits it to the
+    stamp BFF's own invoice intake under the invoice's matter or project and firm, the way the Console does. The intake's
+    background job reads each PDF and alone writes the invoice, its lines, the findings and the signals; an accepted invoice
+    is In Review. Preflight (reads only): the system policy BILL-SYSTEM-SUBMISSION is present and on, every billing code the
+    invoices use is active on the target (and the one planted as unknown is not), and the tables exist; a real run stops
+    before sending anything when one fails. An invoice already submitted for the same record, firm and number is never sent
+    again. The intake has no delete: -Reset leaves the invoices (and so keeps their matters and firms). The budgets are part
+    of the ordinary load. Same demo guard as a load. Honours -WhatIf (prints the plan, signs in to nothing).
+
+.PARAMETER BillingWaitSeconds
+    How long -Billing waits for the intake to finish reading the invoices it sent (polling each one). Default 180; 0 does not
+    wait. An invoice still being read is reported Pending; run -Billing again later to see it end.
+
+.PARAMETER PersonaUser
+    With -Personas: persona key -> the e-mail address or UPN of the user to use instead of the name match, for example
+    @{ gc = 'sarah.chen@contoso.com' }.
+
+.PARAMETER BffUrl
+    With -Files, -Billing (or a -Reset that meets documents with files): the stamp BFF, https://<host>. Default: the registry row's
+    App Service default host.
+
+.PARAMETER BffAppId
+    The stamp BFF's application (client) id. Default: the registry row's sprk_bffappid.
+
+.PARAMETER SignInTimeoutSeconds
+    How long -Files waits for the browser sign-in to come back. Default 300.
 
 .PARAMETER Apply
     With -Redate: actually write the shifted dates. Without it -Redate only prints the plan. -WhatIf still wins over -Apply.
@@ -102,8 +152,29 @@
 .EXAMPLE
     .\Load-DemoSampleData.ps1 -CustomerId acme -Redate -Apply
     # Shift the tagged dates to today. Running it again the same day changes nothing.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Personas -WhatIf
+    # Print which users the personas match and which rows would become theirs. Writes nothing.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Files -WhatIf
+    # Print which documents would get a file and why the others would not. Signs in to nothing, writes nothing.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Files
+    # Sign in once (browser), then upload, attach, profile and index each document. Re-running finishes what is left.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Billing -WhatIf
+    # Check the eBilling prerequisites and print which invoices would be submitted. Signs in to nothing, sends nothing.
+
+.EXAMPLE
+    .\Load-DemoSampleData.ps1 -CustomerId acme -Billing
+    # Sign in once (browser), submit each invoice through the intake and wait for it to be read. Re-running sends nothing twice.
 #>
 
+#Requires -Version 7.0
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
     [string]$CustomerId,
@@ -117,7 +188,18 @@ param(
 
     [switch]$Reset,
     [switch]$Redate,
+    [switch]$Files,
+    [switch]$Personas,
+    [switch]$Billing,
     [switch]$Apply,
+
+    [int]$BillingWaitSeconds = 180,
+
+    [hashtable]$PersonaUser,
+
+    [string]$BffUrl,
+    [string]$BffAppId,
+    [int]$SignInTimeoutSeconds = 300,
     [switch]$AllowNonDemo,
 
     [string]$OwnerBusinessUnitName,
@@ -136,6 +218,10 @@ if ($DryRun) { $WhatIfPreference = $true }
 if ($Redate -and -not $Apply) { $WhatIfPreference = $true }
 
 . (Join-Path $PSScriptRoot 'demo-data' 'DemoDataLib.ps1')
+. (Join-Path $PSScriptRoot 'demo-data' 'DemoDocx.ps1')
+. (Join-Path $PSScriptRoot 'demo-data' 'DemoBffAuth.ps1')
+. (Join-Path $PSScriptRoot 'demo-data' 'DemoBffClient.ps1')
+. (Join-Path $PSScriptRoot 'demo-data' 'DemoPdf.ps1')
 
 if (-not $DataFile) { $DataFile = Join-Path $PSScriptRoot 'demo-data' 'demo-records.json' }
 
@@ -235,7 +321,7 @@ function Get-DefaultRegistryUrl {
     return $url
 }
 
-$registrySelect = 'sprk_dataverseenvironmentid,sprk_name,sprk_customerid,sprk_dataverseurl,sprk_environmenttype,sprk_isactive,sprk_setupstatus,sprk_businessunitname,sprk_teamname,sprk_appservicename'
+$registrySelect = 'sprk_dataverseenvironmentid,sprk_name,sprk_customerid,sprk_dataverseurl,sprk_environmenttype,sprk_isactive,sprk_setupstatus,sprk_businessunitname,sprk_teamname,sprk_appservicename,sprk_bffappid'
 
 function Get-RegistryRowByCustomer {
     param([string]$Registry, [string]$Customer)
@@ -311,12 +397,19 @@ function Resolve-TargetReferences {
 
     foreach ($group in ($Requirements | Where-Object { $_.Kind -eq 'option' } | Group-Object { "$($_.Entity).$($_.Column)" })) {
         $first = $group.Group[0]
+        # statuscode (D-28, #3246: an event's status lives there, not in the deprecated custom status column) is a status-reason
+        # column, read through its own metadata type. Only its Active-state reasons are offered: the row is created in the
+        # Active state, and an Inactive reason would need its statecode too.
+        $isStatus = $first.Column -eq 'statuscode'
+        $metadataType = if ($isStatus) { 'StatusAttributeMetadata' } else { 'PicklistAttributeMetadata' }
         try {
-            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
+            $o = Invoke-Dv -Url $Url -PathAndQuery "EntityDefinitions(LogicalName='$($first.Entity)')/Attributes(LogicalName='$($first.Column)')/Microsoft.Dynamics.CRM.$($metadataType)?`$select=LogicalName&`$expand=OptionSet(`$select=Options)"
         }
         catch { $missing.Add("$($group.Name): not a readable choice column on the target ($_)"); continue }
+        $options = @($o.OptionSet.Options)
+        if ($isStatus) { $options = @($options | Where-Object { [int]$_.State -eq 0 }) }
         # English (1033) labels, not the label in the signed-in operator's own language.
-        $map = Get-DemoOptionMap -Options @($o.OptionSet.Options)
+        $map = Get-DemoOptionMap -Options $options
         $optionValues[$group.Name] = $map
         foreach ($req in $group.Group) {
             if (-not $map.ContainsKey($req.Name)) { $missing.Add("$($group.Name) (choice): label '$($req.Name)' not found") }
@@ -355,7 +448,10 @@ Write-Host '  Spaarke demo data loader (dataset v2)' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 
 if ([bool]$CustomerId -eq [bool]$DataverseUrl) { throw 'Give exactly one of -CustomerId or -DataverseUrl.' }
-if ($Redate -and $Reset) { throw '-Redate and -Reset are different modes: give one.' }
+if (@($Redate, $Reset, $Files, $Personas, $Billing | Where-Object { $_ }).Count -gt 1) { throw '-Reset, -Redate, -Files, -Personas and -Billing are different modes: give one.' }
+if ($PSBoundParameters.ContainsKey('BillingWaitSeconds') -and -not $Billing) { throw '-BillingWaitSeconds belongs to -Billing.' }
+if ($BillingWaitSeconds -lt 0 -or $BillingWaitSeconds -gt 3600) { throw '-BillingWaitSeconds is 0 to 3600.' }
+if ($PersonaUser -and -not $Personas) { throw '-PersonaUser belongs to -Personas.' }
 if ($Apply -and -not $Redate) { throw '-Apply belongs to -Redate (a load and a reset write by default; use -WhatIf for a dry run of those).' }
 if (-not (Test-Path $DataFile)) { throw "Data file not found: $DataFile" }
 
@@ -406,6 +502,9 @@ foreach ($w in $guard.Warnings) { Write-Host "WARNING: $w" -ForegroundColor Yell
 
 if ($Redate -and $WhatIfPreference) { Write-Host 'Mode:        REDATE DRY RUN (reads only, writes nothing; add -Apply to write)' -ForegroundColor Yellow }
 elseif ($WhatIfPreference) { Write-Host 'Mode:        WHATIF (reads only, writes nothing)' -ForegroundColor Yellow }
+elseif ($Files) { Write-Host 'Mode:        FILES (uploads and attaches the document files through the stamp BFF)' -ForegroundColor Green }
+elseif ($Personas) { Write-Host 'Mode:        PERSONAS (links the persona users to their contacts and gives them their rows)' -ForegroundColor Green }
+elseif ($Billing) { Write-Host 'Mode:        BILLING (submits the demo invoices through the stamp BFF invoice intake)' -ForegroundColor Green }
 elseif ($Reset) { Write-Host 'Mode:        RESET (deletes tagged demo rows)' -ForegroundColor Yellow }
 elseif ($Redate) { Write-Host 'Mode:        REDATE (-Apply: shifts the dates of tagged demo rows)' -ForegroundColor Yellow }
 else { Write-Host 'Mode:        LOAD' -ForegroundColor Green }
@@ -418,6 +517,10 @@ $specs = @(Get-DemoTableSpecs | Where-Object { $_.Section -notin $skip })
 if ($Reset) { $specs = @(Get-DemoResetOrder | Where-Object { $_ -notin $skip } | ForEach-Object { $s = $_; Get-DemoTableSpecs | Where-Object { $_.Section -eq $s } }) }
 # Only the tables the loader writes a date column on (taken from the same table specs the load writes by).
 if ($Redate) { $specs = @($specs | Where-Object { @($_.Dates).Count -gt 0 }) }
+if ($Files) {
+    if ('documents' -in $skip) { throw '-Files works on documents; -SkipDocuments leaves nothing to do.' }
+    $specs = @(Get-DemoTableSpecs | Where-Object { $_.Section -eq 'documents' })
+}
 
 # 5. The target must have the product
 try { $null = Invoke-Dv -Url $targetUrl -PathAndQuery 'sprk_matters?$top=1&$select=sprk_matterid' }
@@ -440,14 +543,326 @@ else {
 }
 
 # ============================================================================
+# BFF SIGN-IN (-Files, and a reset that meets a document with a file)
+# ============================================================================
+
+function Get-OperatorObjectId {
+    $oid = & az ad signed-in-user show --query id -o tsv 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $oid) { throw "Could not read the operator's Entra object id with az. Run 'az login' as yourself." }
+    return "$oid".Trim()
+}
+
+$script:DemoBffSessionError = $null
+
+function Connect-DemoBffSession {
+    <#
+      One browser sign-in per run, as the az operator (the token's user must be the operator, or the run stops). A
+      sign-in that failed is not asked for again: a reset calls this once per document with a file, and each new prompt
+      would wait the whole -SignInTimeoutSeconds. The first failure is thrown again at once.
+    #>
+    if ($script:DemoBffSession) { return }
+    if ($script:DemoBffSessionError) { throw "The BFF sign-in failed earlier in this run: $script:DemoBffSessionError" }
+    try {
+        $appId = if ($BffAppId) { $BffAppId } elseif ($registryRow) { "$($registryRow.sprk_bffappid)" } else { '' }
+        if (-not $appId) { throw 'The BFF application id is not known (the registry row names none); pass -BffAppId.' }
+        $base = Resolve-DemoBffBaseUrl -BffUrl $BffUrl -AppServiceName $(if ($registryRow) { "$($registryRow.sprk_appservicename)" })
+        $operatorOid = Get-OperatorObjectId
+        Write-Host "BFF:         $base (app $appId)"
+        $tok = Get-DemoBffUserToken -BffAppId $appId -LoginHint "$($account.user.name)" -TimeoutSeconds $SignInTimeoutSeconds
+        if ($tok.ObjectId -ne $operatorOid) { throw "The browser signed in as $($tok.Upn), not as the az operator $($account.user.name). Sign in as yourself." }
+    }
+    catch {
+        $script:DemoBffSessionError = $_.Exception.Message
+        throw
+    }
+    Write-Host "Signed in:   $($tok.Upn) (token valid until $($tok.ExpiresOn.ToString('HH:mm')) UTC)" -ForegroundColor Green
+    $script:DemoBffSession = @{ BaseUrl = $base; Token = $tok }
+}
+
+# ============================================================================
+# FILES
+# ============================================================================
+
+if ($Files) {
+    $docSpec = $specs[0]
+    Write-Section 'Documents and files'
+    $rows = @(Get-DemoTaggedRows -Get $reader -Spec $docSpec -ExtraColumns (Get-DemoDocumentFileColumns))
+    $creatorOids = @{}
+    foreach ($c in @($rows | ForEach-Object { "$($_.Raw._createdby_value)" } | Where-Object { $_ } | Select-Object -Unique)) {
+        $creatorOids[$c] = "$((Invoke-Dv -Url $targetUrl -PathAndQuery "systemusers($c)?`$select=azureactivedirectoryobjectid").azureactivedirectoryobjectid)"
+    }
+    $filePlan = @(Get-DemoDocumentFilePlan -DatasetDocuments @($dataset.documents) -TaggedRows $rows -CreatorObjectIds $creatorOids -CallerObjectId (Get-OperatorObjectId) -DocumentsRoot (Join-Path $PSScriptRoot 'demo-data' 'documents'))
+    $counts = [ordered]@{ Attached = 0; Reindexed = 0; Done = 0; Planned = 0; Skipped = 0; Errors = 0 }
+    $summary['files'] = $counts
+    foreach ($item in $filePlan) {
+        switch ($item.Action) {
+            'Attach' { Write-Host ("  ATTACH   '{0}' -> {1} under {2}" -f $item.Name, $item.FileName, $item.ParentEntity) }
+            'Finish' { Write-Host "  REINDEX  '$($item.Name)' (has a file, indexing never finished$(if ($item.SetFileName) { "; sets its file name to $($item.SetFileName)" }))" }
+            'Done' { Write-Host "  DONE     '$($item.Name)' (has a file, indexed)" -ForegroundColor DarkGray; $counts.Done++ }
+            default { Write-Host "  SKIP     '$($item.Name)': $($item.Reason)" -ForegroundColor Yellow; $counts.Skipped++ }
+        }
+    }
+    $todo = @($filePlan | Where-Object { $_.Action -in 'Attach', 'Finish' })
+    if ($todo.Count -gt 0 -and $WhatIfPreference) { $counts.Planned = $todo.Count }
+    elseif ($todo.Count -gt 0) {
+        # The per-document steps run in DemoDataLib.ps1 (Invoke-DemoDocumentFiles) against these callbacks, so the tests
+        # drive the same code with fakes. Every BFF call and the Dataverse write happen inside a callback the lib calls
+        # only after -Approve (ShouldProcess) said yes for that document.
+        $run = Invoke-DemoDocumentFiles -Items $todo `
+            -Connect { Connect-DemoBffSession } `
+            -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+            -Upload {
+                param($Item)
+                $markdown = Get-Content -LiteralPath $Item.Source -Raw -Encoding UTF8
+                $bytes = ConvertTo-DemoDocxBytes -Markdown $markdown -Title $Item.Name
+                $attached = Send-DemoDocumentFile -Item $Item -Bytes $bytes
+                @{ UploadedName = $attached.UploadedName; Size = $bytes.Length }
+            } `
+            -WriteFields { param($Item, $Fields) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($docSpec.EntitySet)($($Item.DocumentId))" -Method PATCH -Body $Fields } `
+            -Profile { param($Item) $null = Request-DemoDocumentProfile -DocumentId $Item.DocumentId } `
+            -Index {
+                param($Ids)
+                $tenantId = "$((ConvertFrom-DemoJwtPayload $script:DemoBffSession.Token.AccessToken).tid)"
+                Request-DemoDocumentIndex -DocumentIds $Ids -TenantId $tenantId
+            } `
+            -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
+        foreach ($k in 'Attached', 'Reindexed', 'Planned', 'Errors') { $counts[$k] += $run[$k] }
+    }
+}
+
+# ============================================================================
+# PERSONAS
+# ============================================================================
+
+elseif ($Personas) {
+    Write-Section 'Personas'
+    if (-not $dataset.PSObject.Properties['personas'] -or @($dataset.personas).Count -eq 0) { throw 'The dataset names no personas (section "personas").' }
+    if ($OwnerIsOperator) { throw '-Personas matches users of the customer''s business unit and re-owns rows the unit''s team owns; it does not go with -OwnerIsOperator.' }
+    $owner = Resolve-OwnerTeam -Url $targetUrl -Plan (Get-DemoOwnerPlan -RegistryRow $registryRow -OwnerBusinessUnitName $OwnerBusinessUnitName -OwnerTeamName $OwnerTeamName)
+    Write-Host "Unit:        '$($owner.BusinessUnitName)', team '$($owner.TeamName)' (persona users are matched in this unit; rows this team owns can become theirs)"
+    $navRows = @(& $reader (ConvertTo-DemoQuery -Set "EntityDefinitions(LogicalName='systemuser')/ManyToOneRelationships" -Select 'ReferencingAttribute,ReferencingEntityNavigationPropertyName' -Filter "ReferencingAttribute eq 'sprk_primarycontact'"))
+    if ($navRows.Count -ne 1) { throw 'The target has no systemuser.sprk_primarycontact lookup (To Do and the Daily Briefing find the user''s contact through it). Is SpaarkeMaster current?' }
+    $userNav = "$($navRows[0].ReferencingEntityNavigationPropertyName)"
+    $backRows = @(& $reader (ConvertTo-DemoQuery -Set "EntityDefinitions(LogicalName='contact')/ManyToOneRelationships" -Select 'ReferencingAttribute,ReferencingEntityNavigationPropertyName' -Filter "ReferencingAttribute eq 'sprk_systemuser'"))
+    if ($backRows.Count -ne 1) { throw 'The target has no contact.sprk_systemuser lookup (Smart To Do and invoice approval find the user''s contact through it). Is SpaarkeMaster current?' }
+    $contactNav = "$($backRows[0].ReferencingEntityNavigationPropertyName)"
+    $users = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid,fullname,internalemailaddress,domainname,_sprk_primarycontact_value' -Filter "_businessunitid_value eq $($owner.BusinessUnitId) and isdisabled eq false and applicationid eq null"))
+    $match = Resolve-DemoPersonaUsers -Personas @($dataset.personas) -Contacts @($dataset.contacts) -Users $users -Overrides $(if ($PersonaUser) { $PersonaUser } else { @{} })
+    if ($match.Problems.Count -gt 0) {
+        foreach ($p in $match.Problems) { Write-Host "  $p" -ForegroundColor Red }
+        throw 'Fix -PersonaUser; nothing was written.'
+    }
+    foreach ($b in $match.Bindings) {
+        if ($b.Problem) { Write-Host ("  {0,-9} {1}: NOT MATCHED, {2}" -f $b.Key, $b.Name, $b.Problem) -ForegroundColor Yellow }
+        else { Write-Host ("  {0,-9} {1} -> user '{2}'" -f $b.Key, $b.Name, $b.UserName) }
+    }
+
+    # The tagged rows on the target, by dataset key (natural key match, as a load does).
+    $rowOwners = Get-DemoPersonaRowOwners -Dataset $dataset
+    foreach ($s in $skip) { if ($rowOwners.Contains($s)) { $rowOwners.Remove($s) } }
+    $rowsBySection = @{}
+    $contactIds = @{}
+    foreach ($spec in @(Get-DemoTableSpecs | Where-Object { $_.Section -in (@($rowOwners.Keys) + 'contacts') })) {
+        $tagged = @{}
+        foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $spec -ExtraColumns '_ownerid_value')) { $tagged[$r.Name.ToLowerInvariant()] = $r }
+        $rowsBySection[$spec.Section] = @{}
+        foreach ($row in @($dataset.($spec.Section))) {
+            $t = $tagged[(Get-DemoNaturalKeyValue -Spec $spec -Row $row).ToLowerInvariant()]
+            if (-not $t) { continue }
+            if ($spec.Section -eq 'contacts') { $contactIds["$($row.key)"] = $t.Id; continue }
+            $display = if ($spec.DisplayName) { "$((Get-DemoRowProperty $row 'fields')[$spec.DisplayName])" } else { $t.Name }
+            $rowsBySection[$spec.Section]["$($row.key)"] = @{ Id = $t.Id; Name = $display; OwnerId = "$($t.Raw._ownerid_value)"; EntitySet = $spec.EntitySet; Logical = $spec.Logical }
+        }
+    }
+    # Every user linked to a persona's contact, in any unit, enabled or not: the candidate list above cannot show them,
+    # and a contact two users link to stands for nobody (To Do's assignee resolves it to one user).
+    $contactHolders = @{}
+    foreach ($b in $match.Bindings) {
+        $cid = $contactIds[$b.ContactKey]
+        if (-not $cid) { continue }
+        $cid = "$cid".ToLowerInvariant()
+        $contactHolders[$cid] = @(& $reader (ConvertTo-DemoQuery -Set 'systemusers' -Select 'systemuserid' -Filter "_sprk_primarycontact_value eq $cid") | ForEach-Object { "$($_.systemuserid)".ToLowerInvariant() })
+    }
+    # The other direction (contact.sprk_systemuser, which Smart To Do and invoice approval read): the user each persona
+    # contact names, and every contact that names each bound user (any contact, tagged or not).
+    $contactUsers = @{}
+    $userContacts = @{}
+    foreach ($b in $match.Bindings) {
+        $cid = $contactIds[$b.ContactKey]
+        if ($cid) {
+            $cid = "$cid".ToLowerInvariant()
+            $contactUsers[$cid] = "$(@(& $reader (ConvertTo-DemoQuery -Set 'contacts' -Select 'contactid,_sprk_systemuser_value' -Filter "contactid eq $cid"))[0]._sprk_systemuser_value)".ToLowerInvariant()
+        }
+        if ($b.UserId) {
+            $userContacts[$b.UserId] = @(& $reader (ConvertTo-DemoQuery -Set 'contacts' -Select 'contactid' -Filter "_sprk_systemuser_value eq $($b.UserId)") | ForEach-Object { "$($_.contactid)".ToLowerInvariant() })
+        }
+    }
+    $personaPlan = @(Get-DemoPersonaPlan -Bindings $match.Bindings -RowOwners $rowOwners -Rows $rowsBySection -ContactIds $contactIds -ContactHolders $contactHolders -ContactUsers $contactUsers -UserContacts $userContacts -LoadOwnerId "$($owner.TeamId)")
+    foreach ($i in $personaPlan) {
+        $who = if ($i.UserName) { $i.UserName } else { "persona $($i.Persona)" }
+        $what = switch ($i.Kind) { 'Link' { "$who -> contact '$($i.Name)'" } 'BackLink' { "contact '$($i.Name)' -> $who" } default { "$($i.Section) '$($i.Name)' -> $who" } }
+        switch ($i.Action) {
+            'Link' { Write-Host "  LINK     $what" }
+            'Assign' { Write-Host "  ASSIGN   $what" }
+            'Done' { Write-Host "  DONE     $what" -ForegroundColor DarkGray }
+            'Unbound' { if ($i.Kind -eq 'Link') { Write-Host "  SKIP     persona $($i.Persona) ($($i.Name)): $($i.Reason); its rows stay with the team" -ForegroundColor Yellow } }
+            default { Write-Host "  SKIP     $($what): $($i.Reason)" -ForegroundColor Yellow }
+        }
+    }
+    # Every write is a callback Invoke-DemoPersonas (DemoDataLib.ps1) calls only after -Approve (ShouldProcess) said yes for that item.
+    $summary['personas'] = Invoke-DemoPersonas -Items $personaPlan `
+        -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+        -Link { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "systemusers($($Item.UserId))" -Method PATCH -Body @{ "$userNav@odata.bind" = "/contacts($($Item.ContactId))" } } `
+        -BackLink { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "contacts($($Item.ContactId))" -Method PATCH -Body @{ "$contactNav@odata.bind" = "/systemusers($($Item.UserId))" } } `
+        -Assign { param($Item) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($Item.EntitySet)($($Item.RowId))" -Method PATCH -Body @{ 'ownerid@odata.bind' = "/systemusers($($Item.UserId))" } } `
+        -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
+}
+
+# ============================================================================
+# BILLING (eBilling invoices through the product's own intake)
+# ============================================================================
+
+elseif ($Billing) {
+    Write-Section 'eBilling: preflight'
+    $billingProp = $dataset.PSObject.Properties['billing']
+    if (-not $billingProp -or @($billingProp.Value.invoices).Count -eq 0) { throw 'The dataset names no invoices (section "billing").' }
+    $billingProblems = New-Object System.Collections.Generic.List[string]
+
+    # "Already submitted" is a read of the submissions, and Dataverse hides the rows the caller cannot read; the intake has no
+    # delete. An operator who cannot see every submission would send the same invoices again, so -Billing refuses, as -Reset does.
+    if (-not $access.IsSystemAdministrator) { $billingProblems.Add('The operator is not a System Administrator on the target, so the invoices already submitted may be invisible and would be sent again (the intake cannot delete them). Run -Billing as a System Administrator.') }
+
+    # The system policy turns what the submission job finds into signals; without it the invoices land with no findings to show.
+    try {
+        $policyRows = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_policies' -Select 'sprk_policyid,sprk_enabled,statecode' -Filter "sprk_policycode eq 'BILL-SYSTEM-SUBMISSION'"))
+        if ($policyRows.Count -eq 0) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is missing. Seed it: scripts/ebilling/Seed-BillingSystemPolicy.ps1 -CustomerBusinessUnit <unit>.') }
+        elseif ($policyRows.Count -gt 1) { $billingProblems.Add('More than one sprk_policy has the code BILL-SYSTEM-SUBMISSION.') }
+        elseif ($policyRows[0].statecode -ne 0 -or -not $policyRows[0].sprk_enabled) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION is turned off or inactive; an administrator turns it on.') }
+        else {
+            # The job uses the policy only with a version in force on the day the invoice is received (today).
+            $today = (Get-Date).ToUniversalTime().Date
+            $versions = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_policyversions' -Select 'sprk_policyversionid,sprk_inforcefrom,sprk_inforceto' -Filter "_sprk_policy_value eq $($policyRows[0].sprk_policyid)"))
+            $inForce = @($versions | Where-Object {
+                    $from = if ($_.sprk_inforcefrom) { (ConvertFrom-DemoDateColumnValue $_.sprk_inforcefrom).Date } else { [datetime]::MinValue }
+                    $to = if ($_.sprk_inforceto) { (ConvertFrom-DemoDateColumnValue $_.sprk_inforceto).Date } else { [datetime]::MaxValue }
+                    $from -le $today -and $to -ge $today
+                })
+            if ($inForce.Count -eq 0) { $billingProblems.Add('The eBilling system policy BILL-SYSTEM-SUBMISSION has no version in force today; re-run scripts/ebilling/Seed-BillingSystemPolicy.ps1.') }
+            else { Write-Host '  OK       system policy BILL-SYSTEM-SUBMISSION (enabled, a version in force)' }
+        }
+    }
+    catch { $billingProblems.Add("The policies could not be read ($_).") }
+
+    # The codes the invoices print must be the target's (UTBMS); the one planted as unknown must not be.
+    try {
+        $targetCodes = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_billingcodes' -Select 'sprk_code' -Filter 'statecode eq 0') | ForEach-Object { "$($_.sprk_code)" })
+        $codeProblems = @(Test-DemoBillingCodes -Use (Get-DemoBillingCodeUse $dataset) -TargetCodes $targetCodes)
+        foreach ($p in $codeProblems) { $billingProblems.Add($p) }
+        if ($codeProblems.Count -eq 0) { Write-Host "  OK       billing codes ($($targetCodes.Count) active on the target; every code the invoices use is there)" }
+    }
+    catch { $billingProblems.Add("The billing codes could not be read ($_). Is SpaarkeMaster current?") }
+
+    # The tagged records and firms the invoices go under (a load makes them).
+    $firmIds = @{}
+    $orgSpec = Get-DemoTableSpecs | Where-Object { $_.Section -eq 'organizations' }
+    $taggedOrgs = @{}
+    foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $orgSpec)) { $taggedOrgs[$r.Name.ToLowerInvariant()] = $r.Id }
+    foreach ($o in @($dataset.organizations)) {
+        $id = $taggedOrgs[(Get-DemoNaturalKeyValue -Spec $orgSpec -Row $o).ToLowerInvariant()]
+        if ($id) { $firmIds["$($o.key)"] = $id }
+    }
+    $parents = @{}
+    foreach ($section in 'matters', 'projects') {
+        $spec = Get-DemoTableSpecs | Where-Object { $_.Section -eq $section }
+        $tagged = @{}
+        foreach ($r in (Get-DemoTaggedRows -Get $reader -Spec $spec -ExtraColumns '_sprk_assignedlawfirm1_value', '_sprk_assignedlawfirm2_value')) { $tagged[$r.Name.ToLowerInvariant()] = $r }
+        foreach ($row in @($dataset.$section)) {
+            $t = $tagged[(Get-DemoNaturalKeyValue -Spec $spec -Row $row).ToLowerInvariant()]
+            if (-not $t) { continue }
+            $parents["$section|$($row.key)"] = @{
+                Id = $t.Id; Name = "$((Get-DemoRowProperty $row 'fields')[$spec.DisplayName])"
+                Firm1 = "$($t.Raw._sprk_assignedlawfirm1_value)"; Firm2 = "$($t.Raw._sprk_assignedlawfirm2_value)"
+            }
+        }
+    }
+
+    # Submissions already made for the demo firms (by anyone), so a re-run sends nothing twice.
+    $submissions = @()
+    $firmFilter = @(@($dataset.billing.invoices) | ForEach-Object { $firmIds["$($_.firm)"] } | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { "_sprk_vendororg_value eq $_" })
+    try {
+        if ($firmFilter.Count -gt 0) {
+            $submissions = @(& $reader (ConvertTo-DemoQuery -Set 'sprk_invoicesubmissions' -Select 'sprk_invoicesubmissionid,sprk_firminvoicenumber,_sprk_vendororg_value,sprk_regardingrecordid,sprk_processingstatus,sprk_trackingnumber' -Filter ($firmFilter -join ' or ')))
+        }
+        else { $null = Invoke-Dv -Url $targetUrl -PathAndQuery 'sprk_invoicesubmissions?$top=1&$select=sprk_invoicesubmissionid' }
+    }
+    catch { $billingProblems.Add("The invoice submissions could not be read ($_). Is SpaarkeMaster current (eBilling)?") }
+
+    Write-Section 'eBilling: invoices'
+    $invoicePlan = @(Get-DemoInvoicePlan -Invoices @($dataset.billing.invoices) -Parents $parents -Firms $firmIds -Submissions $submissions)
+    $counts = [ordered]@{ Submitted = 0; Accepted = 0; Rejected = 0; Pending = 0; Done = 0; Planned = 0; NotRun = 0; Skipped = 0; Errors = 0 }
+    $summary['billing'] = $counts
+    foreach ($item in $invoicePlan) {
+        $on = "$($item.ParentEntity) '$($item.ParentName)'"
+        switch ($item.Action) {
+            'Submit' { Write-Host "  SUBMIT   '$($item.FirmInvoiceNumber)' ($($item.Key)) on $on as $($item.FileName)" }
+            'Done' { Write-Host "  DONE     '$($item.FirmInvoiceNumber)' on $on (accepted, $($item.TrackingNumber))" -ForegroundColor DarkGray; $counts.Done++ }
+            'Pending' { Write-Host "  PENDING  '$($item.FirmInvoiceNumber)' on $on ($($item.Status), $($item.TrackingNumber); the intake is still reading it)" -ForegroundColor DarkGray; $counts.Pending++ }
+            default { Write-Host "  SKIP     '$($item.FirmInvoiceNumber)' ($($item.Key)): $($item.Reason)" -ForegroundColor Yellow; $counts.Skipped++ }
+        }
+    }
+
+    if ($billingProblems.Count -gt 0) {
+        $problemsFound = $true
+        Write-Host ''
+        Write-Host "The target cannot take the invoices yet: $($billingProblems.Count) problem(s)." -ForegroundColor Red
+        foreach ($p in $billingProblems) { Write-Host "  $p" -ForegroundColor Red }
+    }
+    $todo = @($invoicePlan | Where-Object { $_.Action -eq 'Submit' })
+    if ($WhatIfPreference) {
+        $counts.Planned = $todo.Count
+        if ($billingProblems.Count -gt 0) { Write-Host 'WHATIF: a real run would stop here and send nothing.' -ForegroundColor Yellow }
+        Write-Host '  WHATIF: no sign-in, so whether the stamp BFF has the invoice intake (and eBilling turned on) is checked only by a real run, at its first submission.' -ForegroundColor Yellow
+    }
+    elseif ($billingProblems.Count -gt 0) { Write-Host 'Nothing was sent.' -ForegroundColor Red }
+    elseif ($todo.Count -gt 0) {
+        $billingToday = (Get-Date).ToUniversalTime().Date
+        # Every BFF call happens inside a callback Invoke-DemoInvoiceSubmissions (DemoDataLib.ps1) calls only after -Approve
+        # (ShouldProcess) said yes for that invoice. The PDF is made in memory and never written to disk.
+        $run = Invoke-DemoInvoiceSubmissions -Items $todo -WaitSeconds $BillingWaitSeconds `
+            -Connect { Connect-DemoBffSession } `
+            -Approve { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) } `
+            -Submit { param($Item) Submit-DemoInvoice -Item $Item -Dataset $dataset -Today $billingToday } `
+            -Status { param($Id) Get-DemoInvoiceSubmissionStatus -SubmissionId $Id } `
+            -Say { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
+        foreach ($k in 'Submitted', 'Accepted', 'Rejected', 'Pending', 'Planned', 'NotRun', 'Errors') { $counts[$k] += $run[$k] }
+    }
+    Write-Host ''
+    Write-Host '  An accepted invoice is In Review in the Console (Invoices; Pending Spend on its matter). Its findings and signals come from the' -ForegroundColor Gray
+    Write-Host '  system policy. The intake has no delete: -Reset leaves the invoices, and keeps the matters and firms they point at.' -ForegroundColor Gray
+}
+
+# ============================================================================
 # RESET
 # ============================================================================
 
-if ($Reset) {
+elseif ($Reset) {
     # The whole reset runs in DemoDataLib.ps1 (Invoke-DemoResetSection) against these callbacks, so the tests drive the
     # same code with a fake Dataverse. Deletes happen only inside -Delete, which the lib calls only after -Approve
     # (ShouldProcess) said yes, and only for rows found by the tag filter.
-    $deleter = { param($Spec, $Row) Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($Spec.EntitySet)($($Row.Id))" -Method DELETE }
+    # A document with a file goes through the BFF, which deletes the SharePoint Embedded file AND the row (a Dataverse
+    # delete would leave the file behind in the container). Every other row is a Dataverse delete.
+    $deleter = {
+        param($Spec, $Row)
+        if ($Spec.Section -eq 'documents') {
+            $pointer = Invoke-Dv -Url $targetUrl -PathAndQuery "$($Spec.EntitySet)($($Row.Id))?`$select=sprk_graphitemid,sprk_graphdriveid"
+            if ($pointer.sprk_graphitemid -or $pointer.sprk_graphdriveid) {
+                Connect-DemoBffSession
+                $null = Invoke-DemoDocumentDelete -DocumentId $Row.Id
+                return
+            }
+        }
+        Invoke-DvWrite -Url $targetUrl -PathAndQuery "$($Spec.EntitySet)($($Row.Id))" -Method DELETE
+    }
     $confirmer = { param($Target, $Action) $PSCmdlet.ShouldProcess($Target, $Action) }
     $say = { param($Text, $Color) Write-Host $Text -ForegroundColor $Color }
     $gone = New-Object 'System.Collections.Generic.HashSet[string]'
@@ -610,11 +1025,9 @@ else {
         }
     }
 
-    $docsWithFiles = @($dataset.documents | Where-Object { $_.sampleFile })
     if ('documents' -notin $skip) {
         Write-Section 'Documents and files'
-        Write-Host "  Document rows are metadata only (sprk_hasfile = false). $($docsWithFiles.Count) of $(@($dataset.documents).Count) name a sample file under scripts/demo-data/sample-documents/ for a future upload step."
-        Write-Host '  TODO: file upload needs the stamp BFF with a user token; see scripts/demo-data/README.md.'
+        Write-Host "  Document rows are metadata only. To give them their files (AI summary, search), run this script again with -Files."
     }
 }
 
@@ -635,6 +1048,9 @@ Write-Host ("  {0,-15} {1}" -f 'TOTAL', (($totals.GetEnumerator() | Sort-Object 
 if ($WhatIfPreference) {
     if ($Reset) { Write-Host '  (WhatIf: WouldDelete = would be deleted; nothing was deleted.)' -ForegroundColor Yellow }
     elseif ($Redate) { Write-Host '  (Dry run: WouldShift = would be shifted; nothing was written. Add -Apply to write.)' -ForegroundColor Yellow }
+    elseif ($Files) { Write-Host '  (WhatIf: Planned = would get its file or be re-indexed; no sign-in, nothing was written.)' -ForegroundColor Yellow }
+    elseif ($Personas) { Write-Host '  (WhatIf: Planned = would be linked or re-owned; nothing was written.)' -ForegroundColor Yellow }
+    elseif ($Billing) { Write-Host '  (WhatIf: Planned = would be submitted; no sign-in, nothing was sent.)' -ForegroundColor Yellow }
     else { Write-Host '  (WhatIf: Planned = would be created; nothing was written.)' -ForegroundColor Yellow }
 }
 if ($Redate) {

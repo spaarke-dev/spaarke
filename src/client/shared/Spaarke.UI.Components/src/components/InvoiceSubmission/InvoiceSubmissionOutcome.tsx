@@ -45,6 +45,9 @@ import type {
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 
+/** The caption under "Processing" when the host gives none (ISS-062): the SPA's page keeps the result for a return visit. */
+export const DEFAULT_PROCESSING_NOTE = 'You can leave this page. The result will be here when you come back.';
+
 /** The badge for a held Accepted view: the owner's existing label for the invoice's statuscode 1, as partners see it in the Invoices grid. */
 const IN_REVIEW_LABEL = 'In Review';
 
@@ -133,6 +136,12 @@ export interface InvoiceSubmissionOutcomeProps {
   /** Milliseconds between status reads while the submission is still being processed. Default 2000. */
   pollIntervalMs?: number;
   /**
+   * ISS-062: the caption under "Processing", which tells the user they need not wait. Default
+   * {@link DEFAULT_PROCESSING_NOTE} (the SPA's page keeps the result for a return visit). A host whose users are told the
+   * outcome another way (the internal wizard: the submitter's bell notification) says so here. Blank falls back to the default.
+   */
+  processingNote?: string;
+  /**
    * The host's slot for a Rejected submission's on-screen report. Absent: a placeholder is shown (the real report
    * and PDF download arrive with task 134).
    */
@@ -202,6 +211,7 @@ export const InvoiceSubmissionOutcome: React.FC<InvoiceSubmissionOutcomeProps> =
   submittedWarning,
   getStatus,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  processingNote,
   renderReport,
   keepPolling,
   renderAccepted,
@@ -314,8 +324,10 @@ export const InvoiceSubmissionOutcome: React.FC<InvoiceSubmissionOutcomeProps> =
         </div>
       )}
       {!terminal && (
-        <Text size={200} className={styles.caption}>
-          You can leave this page. The result will be here when you come back.
+        <Text size={200} className={styles.caption} data-testid="invoice-submission-processing-note">
+          {typeof processingNote === 'string' && processingNote.trim() !== ''
+            ? processingNote
+            : DEFAULT_PROCESSING_NOTE}
         </Text>
       )}
       {provisionalWarning && (

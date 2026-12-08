@@ -11,7 +11,7 @@
  */
 import "@testing-library/jest-dom";
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 
 const mockUploadShell: { props: any } = { props: null };
@@ -22,6 +22,13 @@ jest.mock("@spaarke/ui-components/components/Wizard", () => ({
   }),
 }));
 
+// The upload wizard's parent preflight (#3355) asks NavMap through this; the tests below script its answer.
+const mockCheckUploadParent = jest.fn();
+jest.mock("../../../../../DocumentUploadWizard/src/services/uploadOrchestrator", () => ({
+  ...jest.requireActual("../../../../../DocumentUploadWizard/src/services/uploadOrchestrator"),
+  checkUploadParent: (...args: unknown[]) => mockCheckUploadParent(...args),
+}));
+
 import { DocumentUploadWizardDialog } from "../../../../../DocumentUploadWizard/src/DocumentUploadWizardDialog";
 import { buildSuccessConfig } from "../../../../../DocumentUploadWizard/src/components/SuccessScreen";
 
@@ -30,6 +37,8 @@ let windowClose: jest.SpyInstance;
 beforeEach(() => {
   windowClose = jest.spyOn(window, "close").mockImplementation(() => undefined);
   mockUploadShell.props = null;
+  mockCheckUploadParent.mockReset();
+  mockCheckUploadParent.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -90,5 +99,76 @@ describe("DocumentUploadWizardDialog — hosting props", () => {
     fireEvent.click(screen.getByRole("button", { name: /Done/ }));
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(windowClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DocumentUploadWizardDialog — the parent preflight gates Next on Add Files (#3355)", () => {
+  const unsupported = {
+    ok: false,
+    reason: "unsupported",
+    message: "Documents can't be uploaded to a contact record. No files were uploaded.",
+  };
+  const contact = { parentEntityType: "contact", parentEntityId: "id-1", parentEntityName: "Pat Example" };
+  const matter = { parentEntityType: "sprk_matter", parentEntityId: "id-2", parentEntityName: "CMRCL-1" };
+
+  const addFilesStep = () => mockUploadShell.props.steps.find((s: any) => s.id === "add-files");
+  const stepProps = () => addFilesStep().renderContent({}).props;
+  const dialog = (parent: typeof contact) => (
+    <FluentProvider theme={webLightTheme}>
+      <DocumentUploadWizardDialog {...parent} onClose={jest.fn()} embedded={false} bffBaseUrl="https://bff.example" />
+    </FluentProvider>
+  );
+  const aFile = { id: "f1", name: "a.docx", sizeBytes: 1, file: { name: "a.docx", size: 1 } };
+
+  it("shows the refusal on the Add Files step and keeps Next disabled for an unsupported parent, then re-enables when the parent becomes supported", async () => {
+    mockCheckUploadParent.mockImplementation(async (config: any) =>
+      config.parentContext.parentEntityName === "contact" ? unsupported : { ok: true }
+    );
+    const { rerender } = render(dialog(contact));
+    act(() => stepProps().onFilesAdded([aFile]));
+
+    await waitFor(() => expect(stepProps().parentError).toBe(unsupported.message));
+    expect(addFilesStep().canAdvance()).toBe(false);
+    // The check was asked about the launch parent, before any upload could exist.
+    expect(mockCheckUploadParent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parentContext: expect.objectContaining({ parentEntityName: "contact", parentRecordId: "id-1" }),
+      })
+    );
+
+    rerender(dialog(matter));
+
+    await waitFor(() => expect(stepProps().parentError).toBeUndefined());
+    expect(addFilesStep().canAdvance()).toBe(true);
+  });
+
+  it("lets a supported parent advance once a file is selected, and not before", async () => {
+    render(dialog(matter));
+
+    await waitFor(() => expect(mockCheckUploadParent).toHaveBeenCalled());
+    expect(addFilesStep().canAdvance()).toBe(false);
+    act(() => stepProps().onFilesAdded([aFile]));
+
+    expect(stepProps().parentError).toBeUndefined();
+    expect(addFilesStep().canAdvance()).toBe(true);
+  });
+
+  it("does not block on a transient failure to ask (the upload pipeline re-checks before uploading)", async () => {
+    mockCheckUploadParent.mockResolvedValue({ ok: false, reason: "unavailable", message: "Couldn't confirm" });
+    render(dialog(contact));
+    act(() => stepProps().onFilesAdded([aFile]));
+
+    await waitFor(() => expect(mockCheckUploadParent).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(stepProps().parentError).toBeUndefined();
+    expect(addFilesStep().canAdvance()).toBe(true);
+  });
+
+  it("asks nothing when there is no parent (standalone launch)", () => {
+    render(dialog({ parentEntityType: "sprk_document", parentEntityId: "", parentEntityName: "" }));
+
+    expect(mockCheckUploadParent).not.toHaveBeenCalled();
   });
 });

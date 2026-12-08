@@ -17,7 +17,21 @@
         "owner": { "type": "string" },
         "effective": { "type": "string" },
         "jurisdiction_default": { "type": "string" },
-        "side": { "enum": ["mutual", "disclosing", "receiving"] },
+        "side": {
+          "description": "One of the topic catalogue's sides (playbook_parse checks the playbook against its catalogue)",
+          "enum": [
+            "mutual",
+            "disclosing",
+            "receiving",
+            "customer",
+            "supplier",
+            "provider",
+            "licensor",
+            "licensee",
+            "controller",
+            "processor"
+          ]
+        },
         "status": { "type": "string" }
       }
     },
@@ -33,6 +47,10 @@
           "fallback": { "type": ["string", "null"] },
           "escalate": { "type": ["string", "null"] },
           "model_language": { "type": ["string", "null"] },
+          "model_language_na": {
+            "const": true,
+            "description": "Present only when the playbook says 'Model language: n/a' on purpose"
+          },
           "rationale": { "type": ["string", "null"] },
           "priority": { "enum": ["High", "Medium", "Low"] }
         }

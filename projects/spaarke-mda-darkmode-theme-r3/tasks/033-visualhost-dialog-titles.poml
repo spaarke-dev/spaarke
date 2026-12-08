@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>VisualHost "+" passes the same dialog titles as the ribbon scripts</title>
+    <phase>3 Surfaces that bypass the module</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag pcf; modifies VisualHost .tsx code and its version</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component change with the exact titles and call site named</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>pcf, react, fluent-ui, typescript, unit-test</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the VisualHost "+" create-wizard launch pass a `title` in its `navigateTo` options that matches what the ribbon scripts pass for the same wizard, so the dialog frame title no longer depends on which button opened it (spec FR-17).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in PCF controls and `Xrm.Navigation.navigateTo`.</role>
+  <goal>VisualHost's "+" opens Create Event, Create Invoice and Create Report Card with the titles "Create New Event", "Create New Invoice" and "Create New Report Card"; a test fails if those drift from the ribbon scripts; VisualHost is version-bumped and builds with `build:prod`.</goal>
+
+  <context>
+    <background>F13: `VisualHostRoot.tsx` opens the wizard code pages with `navOptions = { target, position, width, height }` (:430-436) and no `title`, so the platform frame shows a default or blank title, while the ribbon launches pass a title: `sprk_wizard_commands.js` `openWizardDialog` (:153-154) and `sprk_secure_child_ribbon.js` `ns.WIZARDS` (:103-108). The "+" maps keys to pages in `WIZARD_KEY_TO_PAGE` (:86-90). Phase 6 (task 061) later routes the "+" in-app when a form host exists; this task fixes the `navigateTo` path that remains the fallback.</background>
+    <relevant-files>
+      <file role="modify">src/client/pcf/VisualHost/control/components/VisualHostRoot.tsx (WIZARD_KEY_TO_PAGE :86-90; navOptions :430-436; version badge :1025)</file>
+      <file role="modify">src/client/pcf/VisualHost/control/ControlManifest.Input.xml (version 1.4.40)</file>
+      <file role="modify">src/client/pcf/VisualHost/Solution/solution.xml and src/client/pcf/VisualHost/Solution/pack.ps1 (`$version = "1.4.40"` :9)</file>
+      <file role="new">src/client/pcf/VisualHost/control/components/__tests__/wizardDialogTitles.test.ts</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_secure_child_ribbon.js (`ns.WIZARDS` titles :103-108)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_wizard_commands.js (titles at the `openWizardWithBff` calls, e.g. :290, :406)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/accessRibbon.secureCommands.test.ts (reading a web resource from a jest suite)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite. Runs in parallel with 020 and 052.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Add one map beside `WIZARD_KEY_TO_PAGE`, keyed by the same page names: `sprk_createeventwizard` → "Create New Event", `sprk_createinvoicewizard` → "Create New Invoice", `sprk_createreportcardwizard` → "Create New Report Card"; export it (and `WIZARD_KEY_TO_PAGE` if needed) only so the test can read it. The `navigateTo` options add `title` from that map; nothing else in the launch (envelope, sizes, target, position, `themeOption`) changes.</constraint>
+    <constraint source="project">Test: read `sprk_secure_child_ribbon.js` as text (fs, as in the canonical reference), extract the `page`/`title` pairs from `ns.WIZARDS`, and assert every VisualHost page has an equal title there. Enforced by: this test (the ribbon script is plain JS and cannot share a constant).</constraint>
+    <constraint source="ADR-022">Build with `npm run build:prod` (FAILURE-MODES AP-1); bundle under 5 MB; platform React/Fluent manifest entries unchanged.</constraint>
+    <constraint source="project">Bump VisualHost 1.4.40 → 1.4.41 in the manifest, the `VisualHostRoot.tsx` version badge (with today's date), `Solution/solution.xml` and `pack.ps1` (PCF-DEPLOYMENT-GUIDE Step 4).</constraint>
+    <constraint source="ADR-050">Do not attempt to theme or restyle the `navigateTo` frame; the title is the only frame property set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-011-dataset-pcf.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-1)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-17)</file>
+    </files>
+    <patterns>
+      <pattern name="Ribbon dialog options" location="src/client/webresources/js/sprk_wizard_commands.js">`Object.assign({}, DIALOG_OPTIONS, { title: title })` — the title is the only option the ribbon adds; mirror that.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the title map, wire `title` into `navOptions`, and export what the test needs.</step>
+    <step order="2">Write `wizardDialogTitles.test.ts` per the constraint; then change one VisualHost title locally, confirm the test fails, and restore it (one seeding check, recorded in task notes).</step>
+    <step order="3">Bump the version in the four locations; run `npm run build:prod` and `npx jest` in `src/client/pcf/VisualHost`; record the bundle size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="5">Record deviations and the deploy list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the ribbon scripts give two different titles for the same wizard page (for example `sprk_wizard_commands.js` and `sprk_secure_child_ribbon.js` disagree), STOP and escalate with both strings instead of choosing one.</trigger>
+    <trigger>If VisualHost turns out to launch a wizard page not in the three listed (a new key in `WIZARD_KEY_TO_PAGE`), STOP and list it; its title needs an owner-confirmed string.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for dialog titles (`Grep "title:" src/client/webresources/js/sprk_secure_child_ribbon.js` finds `ns.WIZARDS`). The new surface is one test file; the title map is a private constant inside the existing `VisualHostRoot.tsx` beside `WIZARD_KEY_TO_PAGE`.</existing>
+    <extension>The existing VisualHost suites (`control/components/__tests__/CalendarVisual*.test.ts*`) test the calendar visual, not the launch; no suite reads the ribbon scripts, so the check cannot extend one.</extension>
+    <cost-of-doing-nothing>The frame title stays different between the "+" and the ribbon (FR-17 fails), and a future title edit in the ribbon script silently re-opens the mismatch.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Same title from both buttons (FR-17)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>On a Matter form, open Create Event from the VisualHost "+" and note the dialog frame title; close it</step>
+        <step>Open Create Event from the Events subgrid New button; note the title</step>
+        <step>Repeat for Invoice and Report Card where the form shows them; check the console for JavaScript errors</step>
+      </steps>
+      <expected>Each pair shows the same title; no console errors; VisualHost footer shows v1.4.41</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>With Spaarke set to Dark, verify the VisualHost card renders with dark backgrounds and light text, and the "+" icon uses currentColor</step>
+        <step>Open the wizard and verify its body (not the platform frame) is dark</step>
+      </steps>
+      <expected>VisualHost rendering is unchanged by this task and uses Fluent v9 tokens; the frame stays light (known platform limit)</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">`npm run build:prod` and `npx jest` in `src/client/pcf/VisualHost`</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/pcf/VisualHost/control/components/VisualHostRoot.tsx</output>
+    <output type="code">src/client/pcf/VisualHost/control/ControlManifest.Input.xml</output>
+    <output type="code">src/client/pcf/VisualHost/Solution/solution.xml</output>
+    <output type="code">src/client/pcf/VisualHost/Solution/pack.ps1</output>
+    <output type="test">src/client/pcf/VisualHost/control/components/__tests__/wizardDialogTitles.test.ts</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">For each of `sprk_createeventwizard`, `sprk_createinvoicewizard`, `sprk_createreportcardwizard`, the "+" `navigateTo` call's options include the title from `ns.WIZARDS` in `sprk_secure_child_ribbon.js` ("Create New Event", "Create New Invoice", "Create New Report Card").</criterion>
+    <criterion testable="true">Negative: changing any title on either side makes `wizardDialogTitles.test.ts` fail (seeding check recorded in task notes).</criterion>
+    <criterion testable="true">The launch envelope (`entityType`, `entityId`, `recordName`, `themeOption`), sizes, `target` and `position` are unchanged (diff).</criterion>
+    <criterion testable="true">An unmapped wizard key still shows the existing "cannot open" toast path unchanged.</criterion>
+    <criterion testable="true">`npm run build:prod` succeeds, bundle under 5 MB, the four version locations read 1.4.41, and the VisualHost jest suite passes.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - `themeOption=` in the envelope becomes a no-op once task 020 lands (resolution ignores it); removing it is left to task 061, which rewrites this launch path.
+    - Deploy list for task 045: VisualHost PCF (`/pcf-deploy`, solution-ZIP import). No shared-library change, so no other consumer rebuild.
+    - Spec refs: FR-17; F13.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

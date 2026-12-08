@@ -193,14 +193,12 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
         ["Sprk.Bff.Api.Services.Finance.InvoiceCorrectionReevaluation"] = new(
             "(a) writes a submission's findings and status and a line's status only",
             ["DeriveStatusAsync", "PatchFindingsAsync", "ReconcileSignalsAsync", "RecordFollowedThroughAsync", "RederivePendingAsync"]),
-        ["Sprk.Bff.Api.Services.Finance.SpendSnapshotService"] = new(
-            "(a) upserts its own spend-snapshot rows (its matter / project lookups are the snapshot's, not a family row's)", ["UpsertSnapshotAsync"]),
         ["Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate"] = new(
             "(a) writes a submission's status and failure columns, reopens a superseded invoice's status and rolls back its own rows",
             ["CompensateAsync", "NoteUndoHeldAsync", "ReopenSupersededAsync", "UndoAsync"]),
         ["Sprk.Bff.Api.Services.Finance.SubmissionOverrideService"] = new(
-            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction",
-            ["DecideLockedAsync", "RepairReleasedColumnsAsync"]),
+            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction, and a submission's findings JSON (its Signal set, DEF-030)",
+            ["DecideLockedAsync", "RepairReleasedColumnsAsync", "StoreHumanDecisionSetAsync"]),
         ["Sprk.Bff.Api.Services.Office.OfficeDocumentPersistence"] = new(
             "(a) writes sprk_document and its association lookups; the invoice is a document's association target, not a family row",
             ["CreateDocumentWithSpePointersAsync", "GraduateLinkedCopyIfDivergedAsync", "LinkEditableCopyToCanonicalAsync", "RecordNewVersionAsync"]),
@@ -219,7 +217,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
     private static readonly IReadOnlyDictionary<string, ReviewedType> ReviewedOnRoster = new Dictionary<string, ReviewedType>(StringComparer.Ordinal)
     {
         ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] = new(
-            "(a) writes the access-permission column only", ["RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
+            "(a) writes the access-permission column only (and a document's access record with it: the Return release, " +
+            "spaarke-intake-pipeline-r1 task 021b, ExecuteReturnReleaseAsync writes only sprk_document rows)",
+            ["ExecuteReturnReleaseAsync", "RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceAdjustmentService"] = new(
             "(a) writes a line's active state and the invoice totals; the added line's row is decided by Check where it is built",
             ["ApplyRemoveAsync", "FinishAddAsync", "UndoRemovalAsync"]),

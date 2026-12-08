@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="065" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Deploy the host and launch routing to dev and verify</title>
+    <phase>6 Record launches in SprkModal</phase>
+    <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and verification phase with explicit ADR constraints; no new code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment steps through existing skills and scripts, plus scripted UI checks</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Every dev write needs the owner's go in the session (main session); ordered procedure</parallel-reason>
+    <deps>060, 061, 062, 063, 064</deps>
+    <tags>deploy, dataverse, pcf, e2e-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy phase 6 to dev (host PCF, form placement, ribbon web resources, rebuilt code pages), each behind its own owner go, then verify every in-scope wizard from a main form and its subgrid in dark mode, plus one fallback check, and write notes/verification-phase-6.md.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution import, PCF deployment and browser UI verification.</role>
+  <goal>Dev runs the phase 6 code, and notes/verification-phase-6.md records, per wizard and launch point, one header, one close, no platform frame, the form refresh after completion, and a passing navigateTo fallback on a form without the host.</goal>
+
+  <context>
+    <background>Spec FR-20, Success Criterion 6, NFR-07; project CLAUDE.md §5 (dev only; owner go each time for a PCF import, a form change, a web resource upload and a code-page deploy). Wizards in scope: Create Matter, Project, Event, To Do, Report Card, Invoice, Work Assignment, Document Upload, Summarize Files. Launch points: main-form command bar (sprk_wizard_commands.js), subgrid "New" (sprk_secure_child_ribbon.js), VisualHost "+", and the home-grid behaviour task 063 decided.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md (host forms and placement procedure)</file>
+      <file role="canonical-reference">the host PCF from task 060 and src/client/pcf/VisualHost/ (from task 061)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_wizard_commands.js, src/client/webresources/js/sprk_secure_child_ribbon.js</file>
+      <file role="canonical-reference">scripts/Deploy-WizardCommandsJs.ps1, scripts/Deploy-SecureChildNewCommands.ps1, scripts/Deploy-WizardCodePages.ps1</file>
+      <file role="output">projects/spaarke-mda-darkmode-theme-r3/notes/verification-phase-6.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="060" status="pending">Host PCF</dependency>
+      <dependency task="061" status="pending">Routing in the ribbon scripts and VisualHost</dependency>
+      <dependency task="062" status="pending">ADR-006 amendment merged with 061</dependency>
+      <dependency task="063" status="pending">Home-grid decision (and its change, if any)</dependency>
+      <dependency task="064" status="pending">Fluent pin, or cancelled</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every dev write in this task (PCF import, form change, web resource upload, code-page deploy) needs the owner's explicit go in the session immediately before it; read-only GETs and exports need none.</constraint>
+    <constraint source="ADR-022">PCFs deploy by solution-ZIP import via /pcf-deploy after npm run build:prod, never pac pcf push; each stays under 5 MB.</constraint>
+    <constraint source="project">Deploys go to dev (spaarkedev1) only; ribbon-gated changes go through the uac-r2 ribbon gate; no live ribbon action is deleted by hand.</constraint>
+    <constraint source="ADR-050">Verification does not patch or restyle platform chrome on dev; a defect goes back to its code task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-1, AP-4)</file>
+    </files>
+    <patterns>
+      <pattern name="Phase 1-4 verification note" location="projects/spaarke-mda-darkmode-theme-r3/notes/verification-phase-1-4.md">Same table layout and evidence links (task 046), if it exists.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the gate: spike A verdict "pass"; tasks 060-063 done and 064 done or cancelled; the 061 PR carries the 062 amendment. If not, STOP.</step>
+    <step order="2">Build locally: the host PCF and VisualHost with npm run build:prod (record sizes, confirm version bumps per PCF-DEPLOYMENT-GUIDE); the code pages bundling the changed shared files (task 060 and 064 notes, import graph). Write the rebuild list into the verification note.</step>
+    <step order="3">Ask the owner's go for the PCF import. On go: /pcf-deploy for the host PCF and VisualHost; verify the new versions on dev.</step>
+    <step order="4">Ask the owner's go for the form change. On go: place the host on the main forms the spike note lists, by the procedure it records; publish; read the form back to confirm.</step>
+    <step order="5">Ask the owner's go for the web resources. On go: scripts/Deploy-WizardCommandsJs.ps1 and the secure-child script deploy (its dry run, then -Apply, then -Verify); publish.</step>
+    <step order="6">Ask the owner's go for the code pages. On go: /code-page-deploy (or scripts/Deploy-WizardCodePages.ps1) for the rebuilt pages.</step>
+    <step order="7">Run checkpoint (context-handoff) after the deployments (root CLAUDE.md §5).</step>
+    <step order="8">With the Spaarke theme Dark, run /ui-test for each in-scope wizard from a main form and from its subgrid (and VisualHost "+" where it applies): count headers and close controls, look for a platform frame, finish or cancel, confirm the form or subgrid refresh. Capture evidence under notes/evidence/.</step>
+    <step order="9">Run the fallback check on a main form without the host: the launch opens through navigateTo. Check the home-grid "New" matches task 063's decision. If 064 ran, record the Event wizard's computed palette values in both hosts.</step>
+    <step order="10">Write notes/verification-phase-6.md: one row per wizard and launch point with header count, close count, frame, refresh, result and evidence link; the fallback row; the deploy log with each go time. Route each failure to its code task and record it with /project-defer-issue-tracking when it is not fixed in this project.</step>
+    <step order="11">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="12">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before each dev write (PCF import, form change, web resources, code pages), STOP and ask the owner for a go; a go for one write does not cover the next.</trigger>
+    <trigger>If the spike A note does not record a "pass" verdict, STOP: phase 6 does not start and D1 returns to the owner.</trigger>
+    <trigger>If an import fails, or a deployed bundle does not match the local build, STOP and escalate rather than retrying with other flags.</trigger>
+    <trigger>If a wizard shows two headers, a platform frame, or no refresh after completion, record it and route it to task 060/061; do not hot-fix on dev.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Per-wizard in-app launch (form and subgrid)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>For each in-scope wizard, launch from the main-form command bar, then from its subgrid New (and VisualHost "+")</step>
+        <step>Count headers and close controls; check for a platform dialog frame; check the console</step>
+        <step>Finish the wizard and confirm the form or subgrid refreshes</step>
+      </steps>
+      <expected>One header, one close, no platform frame, refresh as before, no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark before the runs above</step>
+        <step>Verify modal backgrounds, text, icons and scrollbars are dark; no white surface anywhere</step>
+      </steps>
+      <expected>Every in-app wizard fully dark (Success Criterion 6)</expected>
+    </test>
+    <test name="Fallback without the host">
+      <steps><step>Open a main form that does not carry the host and launch an in-scope wizard</step></steps>
+      <expected>The wizard opens through navigateTo exactly as before</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/verification-phase-6.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/evidence/ (screenshots)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of the four dev writes happened only after an owner go recorded in the verification note's deploy log.</criterion>
+    <criterion testable="true">The host PCF and VisualHost on dev run the new versions; each built bundle is under 5 MB.</criterion>
+    <criterion testable="true">For every in-scope wizard, launched from a main form and from its subgrid in dark mode: one header, one close, no platform frame, and the form or subgrid refreshes after completion.</criterion>
+    <criterion testable="true">Negative: on a main form without the host, the launch opens through navigateTo.</criterion>
+    <criterion testable="true">Home-grid "New" matches task 063's decision; if task 064 ran, the Event wizard's two computed values are equal in both hosts.</criterion>
+    <criterion testable="true">Any failure is recorded with its routed task or GitHub issue; none is fixed by editing dev directly.</criterion>
+    <criterion testable="true">notes/verification-phase-6.md exists with the per-wizard table, the fallback row and the deploy log.</criterion>
+  </acceptance-criteria>
+
+  <notes>No test or production deploy (out of scope). A wizard the spike excluded from the host (for size) is verified on the fallback and marked so.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Main session only (owner go per dev write).</protocol>
+  </execution>
+</task>

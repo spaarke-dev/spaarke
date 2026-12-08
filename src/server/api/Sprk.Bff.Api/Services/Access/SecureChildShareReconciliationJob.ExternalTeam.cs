@@ -260,10 +260,15 @@ public sealed partial class SecureChildShareReconciliationJob
 
         var failed = results.Any(r => r.Status == ExternalTeamShareStatus.Failed);
         failure ??= results.FirstOrDefault(r => r.Status == ExternalTeamShareStatus.Failed)?.Detail;
+        // 191e: a revokes-only pass (defence in depth; fail closed) is incomplete with its reason, even when it carries no row.
+        // Other Incomplete results are graded by what they carry (rows carried for an Undecided answer or left to the sweep
+        // are not failures).
+        var revokesOnly = results.FirstOrDefault(r => r.RevokesOnly is not null);
+        failure ??= revokesOnly?.Detail;
         return new ExternalTeamRun(
             listingFailed ? ExternalTeamRun.StatusListingFailed
             : failed ? ExternalTeamRun.StatusFailed
-            : nextCarried.Count > 0 || nextWalk.Count > 0 ? ExternalTeamRun.StatusIncomplete
+            : revokesOnly is not null || nextCarried.Count > 0 || nextWalk.Count > 0 ? ExternalTeamRun.StatusIncomplete
             : ExternalTeamRun.StatusOk)
         {
             WritesEnabled = engine.WritesEnabled,

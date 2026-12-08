@@ -133,6 +133,7 @@ $ViteSolutions = @(
     "FindSimilarCodePage"
     "LegalWorkspace"
     "PlaybookLibrary"
+    "RecordDecisions"
     "RecordFamily"
     "Reporting"
     "SmartTodo"

@@ -97,10 +97,21 @@ public sealed class Issue3306_MatchAllDocumentSearchOneRowPerDocumentTests
             Mock.Of<IEmbeddingCache>(),
             preprocessor.Object,
             postprocessor.Object,
-            Mock.Of<IDataverseService>(),
+            ExistingDocuments(),
             NullLogger<SemanticSearchService>.Instance);
     }
 
+    // GitHub #3351: a search result whose document no longer exists in Dataverse is dropped, so Dataverse here knows every document
+    // (a Moq default null would now empty the page, which these tests are not about).
+    private static IDataverseService ExistingDocuments()
+    {
+        var dataverse = new Mock<IDataverseService>();
+        dataverse
+            .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) =>
+                (IReadOnlyList<DocumentEntity>)ids.Select(id => new DocumentEntity { Id = id.ToString(), Name = "Existing document" }).ToList());
+        return dataverse.Object;
+    }
     private static SemanticSearchRequest Request(string? query, int limit, int offset = 0) => new()
     {
         Query = query,

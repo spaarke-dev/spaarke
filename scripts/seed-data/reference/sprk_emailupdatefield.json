@@ -1,0 +1,58 @@
+{
+  "table": "sprk_emailupdatefield",
+  "entitySet": "sprk_emailupdatefields",
+  "primaryKey": "sprk_emailupdatefieldid",
+  "columns": [
+    "sprk_enabled",
+    "sprk_extractionguidance",
+    "sprk_fieldtype",
+    "sprk_name",
+    "sprk_requireconfirm",
+    "sprk_targetfieldlogicalname"
+  ],
+  "keyLookups": [
+    { "column": "sprk_targetentity", "navigationProperty": "sprk_TargetEntity", "targetTable": "sprk_recordtype_ref", "targetEntitySet": "sprk_recordtype_refs", "targetPrimaryKey": "sprk_recordtype_refid", "targetKeyColumn": "sprk_recordlogicalname" }
+  ],
+  "rows": [
+    {
+      "sprk_emailupdatefieldid": "672900d3-7e96-f111-b8db-0022482fb5a7",
+      "sprk_enabled": true,
+      "sprk_extractionguidance": "Propose only when the email materially adds to or corrects the matter description; cite the exact sentence.",
+      "sprk_fieldtype": 100000006,
+      "sprk_name": "Matter — Description (email intelligence)",
+      "sprk_requireconfirm": true,
+      "sprk_targetfieldlogicalname": "sprk_matterdescription",
+      "sprk_targetentity": "sprk_matter"
+    },
+    {
+      "sprk_emailupdatefieldid": "72659ce0-7e96-f111-b8db-0022482fb5a7",
+      "sprk_enabled": true,
+      "sprk_extractionguidance": "Propose only when the email states an explicit review or follow-up date for this project.",
+      "sprk_fieldtype": 100000004,
+      "sprk_name": "Project — Next Review Date (email intelligence)",
+      "sprk_requireconfirm": true,
+      "sprk_targetfieldlogicalname": "sprk_nextreviewdate",
+      "sprk_targetentity": "sprk_project"
+    },
+    {
+      "sprk_emailupdatefieldid": "748976da-7e96-f111-b8db-0022482fb5a7",
+      "sprk_enabled": true,
+      "sprk_extractionguidance": "Propose only when the email states an explicit review or follow-up date for this matter.",
+      "sprk_fieldtype": 100000004,
+      "sprk_name": "Matter — Next Review Date (email intelligence)",
+      "sprk_requireconfirm": true,
+      "sprk_targetfieldlogicalname": "sprk_nextreviewdate",
+      "sprk_targetentity": "sprk_matter"
+    },
+    {
+      "sprk_emailupdatefieldid": "768976da-7e96-f111-b8db-0022482fb5a7",
+      "sprk_enabled": true,
+      "sprk_extractionguidance": "Propose only when the email materially adds to or corrects the project description; cite the exact sentence.",
+      "sprk_fieldtype": 100000006,
+      "sprk_name": "Project — Description (email intelligence)",
+      "sprk_requireconfirm": true,
+      "sprk_targetfieldlogicalname": "sprk_projectdescription",
+      "sprk_targetentity": "sprk_project"
+    }
+  ]
+}

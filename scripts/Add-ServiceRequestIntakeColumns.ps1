@@ -33,8 +33,8 @@
 
     PRECONDITIONS for the security step (checked in every mode; a real run refuses unless all pass, writing nothing):
       (p1) both profiles exist;
-      (p2) the reader profile is on EVERY business unit's default team (except the ontology writer unit's, which must be on
-           no profile - scripts/common/OntologyWriterUnit.ps1);
+      (p2) the reader profile is on EVERY business unit's default team (except the reserved units' - the ontology writer unit's and
+           the External Collaborators unit's, OQ-1 (a) - which must be on no profile - scripts/common/OntologyWriterUnit.ps1);
       (p3) the writer profile's members are exactly the -BffApplicationIds application users, and no team;
       (p4) sprk_servicerequest is in -SolutionUniqueName (the columns are added to that solution);
       (p5) none of the five names exists with another type, option set, length, default or target (a conflict is an
@@ -347,7 +347,7 @@ try {
         if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default team was read - the query is wrong' }
         $split = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $Headers -DefaultTeams $allDefaultTeams
         foreach ($t in $split.WriterUnitTeams) {
-            if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the ontology writer's unit is on the reader profile - it must be on no profile; remove it by hand" }
+            if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$((Get-DvReservedUnitOfTeam -Split $split -Team $t).Name)' business unit is on the reader profile - a reserved unit's team must be on no profile; remove it by hand" }
         }
         foreach ($t in $split.ReaderTeams) {
             if ($onReader -notcontains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' is NOT on the reader profile - its users would read the stage EMPTY" }

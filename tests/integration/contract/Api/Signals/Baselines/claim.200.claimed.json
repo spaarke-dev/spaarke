@@ -1,0 +1,12 @@
+{
+  "case": "claim.200.claimed",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": "{\"signalId\":\"c0250000-0000-4000-8000-000000000001\",\"claim\":{\"state\":\"mine\"}}",
+  "bodyPretty": {
+    "signalId": "c0250000-0000-4000-8000-000000000001",
+    "claim": {
+      "state": "mine"
+    }
+  }
+}

@@ -30,6 +30,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Events;
+using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -121,7 +122,7 @@ public class EventDateOnlyTests
 
             DataverseWebApiService.BuildUpdateEventStatusPayload(EventStatusCode.Completed, new DateOnly(2026, 10, 5))
                 ["sprk_completeddate"].Should().Be("2026-10-05");
-            EventEndpoints.BuildCreatePayload(
+            EventsCapability.BuildCreatePayload(
                 new ApiCreateEventRequest(
                     "Filing", DueDate: new DateOnly(2026, 10, 20), ScheduledStart: new DateOnly(2026, 10, 1)),
                 regarding: null,
@@ -240,7 +241,7 @@ public class EventDateOnlyTests
     [InlineData("2026-10-20")]
     [InlineData("2026-10-20T00:00:00.000Z")] // what earlier SPA builds sent: toISOString() of the picked day's UTC midnight
     public void ExternalCreateEventBody_WritesTheDueDateAs_yyyyMMdd(string sent) =>
-        ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(), new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = sent }, Guid.NewGuid())
+        ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(), new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = sent }, Guid.NewGuid(), "Project", null)
             ["sprk_duedate"].Should().Be("2026-10-20", "Dataverse answers 400 to a timestamp for a Date Only column");
 
     // ── Schema of record ─────────────────────────────────────────────────────────────────────────────────────

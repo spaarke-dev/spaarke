@@ -425,6 +425,15 @@ internal sealed partial class RecordCreationService
         var protectedColumns = ProtectedFromMapping(table, rule, request.ServerSetLookupColumns);
         var moneyAttributes = attributes.Where(a => a.Value.Type == "Money").Select(a => a.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Task 080: a rule onto a column this row refuses (EmailDocumentMappingTargets: on a document its parent-document and
+        // communication links, and on an email document every record lookup) fills nothing. Whether the row is an email document
+        // is decided from the payload being written (the caller's values and what the server added before mapping), never from the
+        // rule. A value the caller supplied is the caller's and is not touched (fill-only).
+        var isEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(target);
+        var refusedForRow = copyable.Where(r => EmailDocumentMappingTargets.Refuses(table, r.TargetField, isEmailDocument)).ToList();
+        if (refusedForRow.Count > 0)
+            copyable = copyable.Where(r => !refusedForRow.Contains(r)).ToList();
+
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
@@ -459,6 +468,22 @@ internal sealed partial class RecordCreationService
             foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
                 warnings.Add(Dropped(column, SourceColumnFieldSecured));
         }
+
+        // Task 080: each column a refused rule would still have filled (decided as above, on a copy of the row) is named once.
+        if (refusedForRow.Count > 0)
+        {
+            var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CreateTimeFieldMapping.ApplyFillOnly(
+                refusedForRow, CopyOf(target), masked, protectedColumns, [], _logger,
+                moneyAttributes: moneyAttributes,
+                mappedColumns: wouldFill);
+            foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
+            {
+                warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, column,
+                    EmailDocumentMappingTargets.SkipWarning(column)));
+            }
+        }
+
         if (written.Count == 0)
             return unmapped;
 
@@ -687,24 +712,27 @@ internal sealed partial class RecordCreationService
     /// adapter's own defaults (a default copied from a mapped value is removed with it), and one warning. A removed value that
     /// files the row (a lineage, ownership-parent or stamp lookup, or the regarding pair) was read by steps 6 to 7, so the
     /// create is refused instead (nothing is written). The pre-write rules are asked again on the row as it will be written.
+    /// DI-024: an adapter default a removed value had displaced at step 3½ is filled again (<see cref="RefillDisplacedDefaultsAsync"/>);
+    /// <c>DefaultColumns</c> is <paramref name="defaultColumns"/> with the columns so filled.
     /// </summary>
-    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values)>
+    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values,
+            IReadOnlySet<string> DefaultColumns)>
         EnforceMappingSourceOwnerAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, MappedSourceGate gate, Guid owningTeam,
             DataverseWriteItemMapper.MappedItem callerItem, DataverseWriteItemMapper.MappedItem item,
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
-            Func<CancellationToken, Task<(Guid? TeamId, string? Refusal)>> secureOwnerTeam,
+            DisplacedDefaults displaced, Func<CancellationToken, Task<(Guid? TeamId, string? Refusal)>> secureOwnerTeam,
             List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var decision = await DecideMappingSourceAsync(gate, new EntityReference("team", owningTeam), secureOwnerTeam, ct)
             .ConfigureAwait(false);
         if (decision.Verdict == MappingSourceCopyVerdict.Allowed)
-            return (null, item, mappedValues);
+            return (null, item, mappedValues, defaultColumns);
 
         var removed = MappedSourceValues(mappedValues, defaultColumns, copiedDefaults, stepThreeMappedColumns);
         if (removed.Count == 0)
-            return (null, item, mappedValues);
+            return (null, item, mappedValues, defaultColumns);
 
         _logger.LogWarning(decision.Fault,
             "[RECORD-CREATE] the mapping source of a {Table} is {Verdict} ({Reason}) and the row's owner is not its secure owner; " +
@@ -714,7 +742,7 @@ internal sealed partial class RecordCreationService
         // could not be told refuses as a check that failed (503), which may be retried.
         var undetermined = decision.Verdict == MappingSourceCopyVerdict.Unknown;
         return await StripMappedSourceValuesAsync(
-                table, rule, user, callerItem, item, mappedValues, removed, warnings,
+                table, rule, user, callerItem, item, mappedValues, removed, defaultColumns, displaced, warnings,
                 new RecordCreationWarning(RecordCreationWarning.MappingSourceSecureCode, null,
                     undetermined ? MappingSourceUndeterminedNotMapped : MappingSourceSecureStripped),
                 undetermined ? MappingSourceCheckFailed(noun) : MappingSourceFilingRefused(noun), noun, ct)
@@ -743,12 +771,16 @@ internal sealed partial class RecordCreationService
     /// <paramref name="warning"/> replaces any warning about a removed column. A removed value that files the row was read by
     /// steps 6 to 7, so the create is refused with <paramref name="filingRefusal"/> instead (nothing is written). The rebuild
     /// and the pre-write rules' re-run on the row as it will be written fail closed: a row that cannot be rebuilt, or a
-    /// refusal or fault in either, refuses the whole create.
+    /// refusal or fault in either, refuses the whole create. DI-024 (#2648): before the pre-write rules, the adapter defaults a
+    /// removed value had displaced at step 3½ are filled again over the removed columns (<see cref="RefillDisplacedDefaultsAsync"/>);
+    /// <c>DefaultColumns</c> is <paramref name="defaultColumns"/> with the columns so filled.
     /// </summary>
-    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values)>
+    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values,
+            IReadOnlySet<string> DefaultColumns)>
         StripMappedSourceValuesAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, DataverseWriteItemMapper.MappedItem callerItem,
             DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> removed,
+            IReadOnlySet<string> defaultColumns, DisplacedDefaults displaced,
             List<RecordCreationWarning> warnings, RecordCreationWarning warning, RecordCreationRefusal filingRefusal, string noun,
             CancellationToken ct)
     {
@@ -756,34 +788,141 @@ internal sealed partial class RecordCreationService
         if (filing is not null)
         {
             _logger.LogWarning("[RECORD-CREATE] a removed mapped value of a {Table} files the row ({Column}); refused", table, filing);
-            return (filingRefusal, item, mappedValues);
+            return (filingRefusal, item, mappedValues, defaultColumns);
         }
 
-        var kept = mappedValues.Where(kv => !removed.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        IReadOnlyDictionary<string, JsonElement> kept =
+            mappedValues.Where(kv => !removed.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var stripped = callerItem;
         if (kept.Count > 0)
         {
             var remapped = await DataverseWriteItemMapper.MapAsync(user, table, MergedItem(callerItem, kept.Keys, kept), ct)
                 .ConfigureAwait(false);
             if (remapped.Item is not { } withDefaults)
-                return (MappingSourceCheckFailed(noun), item, mappedValues);
+                return (MappingSourceCheckFailed(noun), item, mappedValues, defaultColumns);
             stripped = withDefaults;
         }
 
         warnings.RemoveAll(w => w.Column is { } column && removed.Contains(column));
         warnings.Add(warning);
 
+        // DI-024: after the warnings about removed columns are cleared, so a re-filled default that is dropped stays named.
+        var refilled = await RefillDisplacedDefaultsAsync(
+                table, user, callerItem, stripped, kept, removed, defaultColumns, displaced, warnings, noun, ct)
+            .ConfigureAwait(false);
+        stripped = refilled.Item;
+        kept = refilled.Values;
+
         if (rule.PreWriteRules.Count > 0)
         {
             var preWrite = await RunPreWriteRulesAsync(table, rule, user, stripped, noun, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
-                return (preWriteRefusal, item, mappedValues);
+                return (preWriteRefusal, item, mappedValues, defaultColumns);
 
             // Task 045d: the row is rebuilt from the caller's values, so the columns the rules derive are set on it again.
             stripped = OwnedChildWrite.WithColumnsSet(table, stripped, preWrite.Columns);
         }
 
-        return (null, stripped, kept);
+        return (null, stripped, kept, refilled.DefaultColumns);
+    }
+
+    /// <summary>
+    /// DI-024 (#2648): what the strip needs to fill again an adapter default that a removed mapped value had displaced at step 3½:
+    /// the request's defaults (with the table's copied ones), and step 5's caller and the lookups it asks no AppendTo of, so a
+    /// re-filled default is asked exactly as step 5 asks any adapter default.
+    /// </summary>
+    private sealed record DisplacedDefaults(
+        IReadOnlyDictionary<string, PostMappingDefault> Defaults, Guid Me, IReadOnlySet<string>? AppendToSkip);
+
+    /// <summary>Why a displaced default is not filled again after the strip: the row's owner and filing were decided without it.</summary>
+    private const string WouldFileTheRowAfterTheOwner = "it would file the record after its owner was decided";
+
+    /// <summary>
+    /// DI-024 (#2648): the defaults fill run again after the strip, over the removed columns only. A default is filled again only
+    /// where step 3½ did not fill it because a mapped value had (a default step 3½ filled, or one copied from a mapped value, is
+    /// never one), only where the stripped row still leaves the column unset (fill-only, <see cref="FillDefaultsAsync"/>: a
+    /// caller's value and a surviving mapped value always win), and never one that would file the row (steps 6 and 7 decided the
+    /// row without it: dropped, named). What is filled keeps the caller's checks, asked as step 5 asks them of any adapter default
+    /// (<see cref="CheckMergedPayloadAsync"/>): one that fails is dropped with a warning. Never a refusal: a check that refuses as
+    /// a whole, or faults, drops every re-filled default (each named once) and the stripped row stands as it was. Returns the row,
+    /// its values and <paramref name="defaultColumns"/> with the columns it set out to fill.
+    /// </summary>
+    private async Task<(DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values, IReadOnlySet<string> DefaultColumns)>
+        RefillDisplacedDefaultsAsync(
+            string table, IDataverseUserClient user, DataverseWriteItemMapper.MappedItem callerItem,
+            DataverseWriteItemMapper.MappedItem stripped, IReadOnlyDictionary<string, JsonElement> kept, IReadOnlySet<string> removed,
+            IReadOnlySet<string> defaultColumns, DisplacedDefaults displaced, List<RecordCreationWarning> warnings, string noun,
+            CancellationToken ct)
+    {
+        // Known limit (DI-024): a copied default (RecordTableRules.CopiedDefaultsFor, a ServerDefault with CopiedFrom) is decided
+        // once, at step 3½, on the row as mapped. A CopiedFrom target is not copied again from a source column this re-fill fills:
+        // a target whose source was a removed mapped value is removed with it and stays unset.
+        var candidates = displaced.Defaults
+            .Where(kv => removed.Contains(kv.Key) && !defaultColumns.Contains(kv.Key))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        foreach (var column in candidates.Where(kv => WouldFileTheRow(table, kv.Key, kv.Value.Value)).Select(kv => kv.Key).ToArray())
+        {
+            candidates.Remove(column);
+            warnings.Add(Dropped(column, WouldFileTheRowAfterTheOwner, new HashSet<string>([column], StringComparer.OrdinalIgnoreCase)));
+        }
+
+        if (candidates.Count == 0)
+            return (stripped, kept, defaultColumns);
+
+        var (columns, filled) = await FillDefaultsAsync(user, table, stripped, candidates, warnings, ct).ConfigureAwait(false);
+        var withRefilled = columns.Count == 0
+            ? defaultColumns
+            : defaultColumns.Concat(columns).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (filled is not { Item: { } refilledRow })
+            return (stripped, kept, withRefilled);
+
+        var values = new Dictionary<string, JsonElement>(kept, StringComparer.Ordinal);
+        foreach (var (column, value) in filled.Values)
+            values[column] = value;
+
+        // Step 5's checks on the row with the re-filled defaults. Every value after the strip is a default, so none is copied
+        // without the caller's checks.
+        var warningsBeforeCheck = warnings.Count;
+        MappingStep checkedRow;
+        try
+        {
+            checkedRow = await CheckMergedPayloadAsync(
+                    table, user, displaced.Me, callerItem, refilledRow, values, displaced.AppendToSkip, noun, warnings, ct,
+                    withRefilled, fromFilingParent: false)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[RECORD-CREATE] the check of a {Table}'s re-filled defaults faulted; none is written", table);
+            checkedRow = MappingStep.Refused(MappingSourceCheckFailed(noun));
+        }
+
+        if (checkedRow.Refusal is not null || checkedRow.Item is null)
+        {
+            // What the refused or faulted check had said about single values no longer applies: each re-filled default is
+            // named once, and the row is the stripped row, which step 5 already checked.
+            warnings.RemoveRange(warningsBeforeCheck, warnings.Count - warningsBeforeCheck);
+            // As step 5 words a single value's drop: a Dataverse failure or fault is "could not be checked", never "not permitted".
+            var why = checkedRow.Refusal switch
+            {
+                { ClientFailure: not null } or { Kind: RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream }
+                    => CouldNotBeChecked,
+                { Kind: RecordCreationRefusalKind.Invalid } => CannotTakeValue, // the row with them could not be mapped (RemapAsync)
+                _ => NotPermitted,
+            };
+            foreach (var column in filled.Values.Keys)
+                warnings.Add(Dropped(column, why, withRefilled));
+            return (stripped, kept, withRefilled);
+        }
+
+        _logger.LogInformation(
+            "[RECORD-CREATE] {Count} adapter default(s) of a {Table} filled again after the mapping-source strip",
+            filled.Values.Keys.Count(checkedRow.Values.ContainsKey), table);
+        return (checkedRow.Item, checkedRow.Values, withRefilled);
     }
 
     /// <summary>Task 022b: what a mapping source's Access Permission says for the Restricted-source rule.</summary>
@@ -861,26 +1000,26 @@ internal sealed partial class RecordCreationService
     /// (step 10 then uses it, never deciding twice); <see langword="null"/> after a strip (step 10 decides on the stripped row).
     /// </summary>
     private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item,
-            IReadOnlyDictionary<string, JsonElement> Values, InCreateAccessPermission? Access)>
+            IReadOnlyDictionary<string, JsonElement> Values, IReadOnlySet<string> DefaultColumns, InCreateAccessPermission? Access)>
         EnforceMappingSourceRestrictedAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, MappedSourceGate gate,
             DataverseWriteItemMapper.MappedItem callerItem, DataverseWriteItemMapper.MappedItem item,
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
-            IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor, List<RecordCreationWarning> warnings,
-            string noun, CancellationToken ct)
+            DisplacedDefaults displaced, IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor,
+            List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var source = MappingSourceAccessOf(gate.SourceTable, gate.Read);
         if (source is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted)
-            return (null, item, mappedValues, null);
+            return (null, item, mappedValues, defaultColumns, null);
 
         var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
         if (access.EndsRestricted)
-            return (null, item, mappedValues, access);
+            return (null, item, mappedValues, defaultColumns, access);
 
         var removed = MappedSourceValues(mappedValues, defaultColumns, copiedDefaults, stepThreeMappedColumns);
         if (removed.Count == 0)
-            return (null, item, mappedValues, access);
+            return (null, item, mappedValues, defaultColumns, access);
 
         // A source value that cannot be read, or a row whose answer cannot be told, is a check that could not be made (503 when a
         // removed value files the row, which may be retried); a Restricted source into a row known not to end Restricted is the
@@ -891,12 +1030,12 @@ internal sealed partial class RecordCreationService
             "(undetermined: {Undetermined}); {Count} mapped value(s) removed before the create",
             table, source, access.Undetermined, removed.Count);
         var stripped = await StripMappedSourceValuesAsync(
-                table, rule, user, callerItem, item, mappedValues, removed, warnings,
+                table, rule, user, callerItem, item, mappedValues, removed, defaultColumns, displaced, warnings,
                 new RecordCreationWarning(RecordCreationWarning.MappingSourceRestrictedCode, null,
                     undetermined ? MappingSourceRestrictedUndetermined : MappingSourceRestrictedStripped),
                 undetermined ? MappingSourceCheckFailed(noun) : MappingSourceRestrictedFilingRefused(noun), noun, ct)
             .ConfigureAwait(false);
-        return (stripped.Refusal, stripped.Item, stripped.Values, null);
+        return (stripped.Refusal, stripped.Item, stripped.Values, stripped.DefaultColumns, null);
     }
 
     /// <summary>
@@ -1705,6 +1844,58 @@ internal sealed partial class RecordCreationService
         }
 
         return unfilled;
+    }
+
+    /// <summary>
+    /// The defaults fill: step 3½ (task 018a, K-7) over the step-3 item, and the strip's re-fill over the columns it removed
+    /// (DI-024, <see cref="RefillDisplacedDefaultsAsync"/>). The defaults <paramref name="item"/> still lacks
+    /// (<see cref="DefaultsToFill"/>, fill-only), only those the table can take (<see cref="FittingDefaultsAsync"/>), mapped over
+    /// <paramref name="item"/> (<see cref="MapMergedAsync"/>). Returns the columns it set out to fill (each named as a default in
+    /// any warning) and the row with the defaults filled, or <see langword="null"/> when none was.
+    /// </summary>
+    private async Task<(IReadOnlySet<string> Columns, MappingStep? Filled)> FillDefaultsAsync(
+        IDataverseUserClient user, string table, DataverseWriteItemMapper.MappedItem item,
+        IReadOnlyDictionary<string, PostMappingDefault> defaults, List<RecordCreationWarning> warnings, CancellationToken ct)
+    {
+        var unfilled = DefaultsToFill(table, item, defaults);
+        if (unfilled.Count == 0)
+            return (NoDefaultColumns, null);
+
+        var defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
+        var fitting = await FittingDefaultsAsync(user, table, unfilled, defaultColumns, warnings, ct).ConfigureAwait(false);
+        if (fitting.Count == 0)
+            return (defaultColumns, null);
+
+        // Fix round (K-4): mapped over the item, so a default that does not map costs only itself — the item and its mapped
+        // values stand whatever the defaults come to.
+        MappingStep withDefaults;
+        var warningsBeforeMerge = warnings.Count;
+        try
+        {
+            withDefaults = await MapMergedAsync(user, table, item, fitting, warnings, ct, defaultColumns).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // A fault costs the defaults only: none is written, each named; the row goes on (as a mapping fault maps nothing,
+            // NFR-01 — a value that could not be checked is never written).
+            _logger.LogWarning(ex, "[RECORD-CREATE] the post-mapping defaults of a {Table} could not be mapped; none is written",
+                table);
+
+            // Re-check K-2: what the faulted merge had already said about single defaults no longer applies — each default is
+            // named once.
+            warnings.RemoveRange(warningsBeforeMerge, warnings.Count - warningsBeforeMerge);
+            foreach (var column in fitting.Keys)
+                warnings.Add(Dropped(column, CouldNotBeChecked, defaultColumns));
+            withDefaults = MappingStep.Unmapped(item);
+        }
+
+        return (defaultColumns, withDefaults is { Item: not null, Values.Count: > 0 } ? withDefaults : null);
     }
 
     /// <summary>

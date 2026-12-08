@@ -101,7 +101,9 @@ describe('DocumentLibrary Download / Versions by hasFile', () => {
       expect(rowAction(hasnt, 'Version history')).toBeNull();
       // Hidden, not disabled: no disabled action button exists on the file-less row.
       expect(
-        screen.queryAllByRole('button', { name: /Download|Version history/ }).filter(b => b.hasAttribute('disabled'))
+        screen
+          .queryAllByRole('button', { name: /^(Download|View version history)(\s|$)/ })
+          .filter(b => b.hasAttribute('disabled'))
       ).toHaveLength(0);
     },
     SLOW

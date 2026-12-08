@@ -10,11 +10,20 @@ namespace Sprk.Bff.Api.Services.Signals;
 
 /// <summary>
 /// ISS-010 (#3184) part C: ONE decision commit's caller-access answers, kept per request so the commit asks Dataverse each
-/// question once per step instead of once per check. Opened only by <see cref="DecisionCommitService"/> (just before FR-51) and
+/// question once per step instead of once per check. Opened by <see cref="DecisionCommitService"/> (just before FR-51,
+/// <see cref="Open"/>) and, for one record create, by <c>ChildRecordEndpoints.CreateAsync</c> (<see cref="OpenForCreate"/>), and
 /// carried in the request's <see cref="HttpContext.Items"/> under a private key; readers reach it only through <see cref="Of"/>,
-/// which answers null when no commit is open, the commit closed it, or the running step is suspended.
+/// which answers null when no window is open, its opener closed it, or the running step is suspended.
 /// </summary>
 /// <remarks>
+/// <para><b>Two openers (ArchTest <c>DecisionAccessWindowGuardTests</c>).</b> (1) The decision commit, as below. (2) A record create
+/// on the child-records route (create-latency design 2026-12-07, item 2; uac-r2 conditions): only when the request holds no window
+/// (inside a commit the commit's window is used, and none is opened over a suspended step), with the same off switch, keyed to the
+/// one caller (their <c>WhoAmI</c>). It is never stepped: it holds the create's own pre-write asks, and the create pipeline closes
+/// it before its one write (<c>RecordCreationRequest.AccessWindowClosedAtWrite</c>, closed by <c>RecordCreationService.CreateAsync</c>
+/// before step 11; ArchTest <c>PostCreateNoCallerAccessGuardTests</c>), so no post-write step is ever answered from it. The same
+/// rule makes this sound as for the commit: it keeps Dataverse's answers, never a decision, and every caller-access question of a
+/// create precedes its one write.</para>
 /// <para><b>What it keeps (uac-r2 design, approved with amendments 2026-11-25).</b> Dataverse's own answers, never a decision:
 /// each caller still runs its own rule over the answer it is handed.</para>
 /// <list type="bullet">
@@ -77,6 +86,10 @@ internal sealed class DecisionAccessWindow : IDisposable
     // (a) privileges and (b) the record-type catalog: kept until the window closes.
     private readonly ConcurrentDictionary<(Guid Caller, string Privilege), CallerPrivilegeAnswer> _probePrivileges = new();
     private readonly ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)> _routeCommitLong = new();
+
+    // Single flight: the route core's reads in flight, per store, record-access generation, caller and path.
+    private readonly ConcurrentDictionary<(Store Kind, long Generation, Guid Caller, string Path), CallerMetadataReadMemo.SharedFlight> _routeInFlight = new();
+    private long _recordAccessGeneration;
 
     private volatile bool _suspended;
     private volatile bool _closed;
@@ -147,6 +160,43 @@ internal sealed class DecisionAccessWindow : IDisposable
         }
 
         return window;
+    }
+
+    /// <summary>
+    /// The SECOND opener (create-latency design 2026-12-07, item 2): one record create on the child-records route
+    /// (<c>ChildRecordEndpoints.CreateAsync</c>, ArchTest), for <paramref name="callerSystemUserId"/> (the caller's own
+    /// <c>WhoAmI</c>, answered through <c>CallerWhoAmIMemo</c>). Returns <see langword="null"/> and opens nothing when the request
+    /// already holds a window in any state (a decision commit's, serving or suspended: a create inside a commit never opens a
+    /// second one, and never one over a suspended step), when the off switch (<see cref="EnabledConfigKey"/>, the same one) is
+    /// off, or when there is no proven caller. The create pipeline closes the returned window before its one write
+    /// (<c>RecordCreationRequest.AccessWindowClosedAtWrite</c>); the route disposes it as well on every return path.
+    /// </summary>
+    internal static DecisionAccessWindow? OpenForCreate(HttpContext request, Guid callerSystemUserId, ILogger? logger = null, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!enabled || callerSystemUserId == Guid.Empty)
+            return null;
+
+        try
+        {
+            lock (request)
+            {
+                var items = request.Items;
+                lock (items)
+                {
+                    if (items.TryGetValue(ItemsKey, out var held) && held is DecisionAccessWindow)
+                        return null; // a commit's window (serving or suspended) is the request's; never a second one
+
+                    var window = new DecisionAccessWindow(request, callerSystemUserId, logger);
+                    items[ItemsKey] = window;
+                    return window;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
+        {
+            return null; // an ended request: no window, every ask goes to Dataverse
+        }
     }
 
     /// <summary>
@@ -274,6 +324,7 @@ internal sealed class DecisionAccessWindow : IDisposable
 
     internal void ForgetRecordAccess()
     {
+        Interlocked.Increment(ref _recordAccessGeneration);
         _probeRights.Clear();
         _routeRights.Clear();
     }
@@ -344,11 +395,33 @@ internal sealed class DecisionAccessWindow : IDisposable
             return Hit(kind, Answer(known));
 
         Count(kind, hit: false);
-        var response = await inner.GetAsync(relativePath, ct).ConfigureAwait(false);
-        if (response.IsSuccess && IsServing)
-            Keep(store, key, response);
-        return response;
+        if (!IsServing)
+            return await inner.GetAsync(relativePath, ct).ConfigureAwait(false); // suspended or closed: nothing kept, nothing shared
+
+        // Single flight (create-latency design item 1): an identical read in flight is joined; a fault reaches every waiter as a
+        // failure and is never kept. A record-access read started before a write or the end of a step is neither joined after it
+        // nor kept (its generation is past).
+        var generation = GenerationOf(kind);
+        return await CallerMetadataReadMemo.ReadOnceForAllAsync(
+                _routeInFlight,
+                (kind, generation, key.Item1, key.Item2),
+                token => inner.GetAsync(relativePath, token),
+                response =>
+                {
+                    if (!response.IsSuccess || !IsServing || GenerationOf(kind) != generation)
+                        return;
+
+                    // A reset (ForgetRecordAccess) that lands between the check above and the store would otherwise leave this
+                    // pre-reset answer behind: re-read the generation after storing and take back the entry this read stored.
+                    if (Keep(store, key, response) is { } kept && GenerationOf(kind) != generation)
+                        store.TryRemove(new KeyValuePair<(Guid Caller, string Path), (int StatusCode, string? RawJson)>(key, kept));
+                },
+                ct)
+            .ConfigureAwait(false);
     }
+
+    /// <summary>The record-access answers' generation (moved on by every <see cref="ForgetRecordAccess"/>); 0 for the commit-long stores.</summary>
+    private long GenerationOf(Store kind) => kind == Store.RecordAccess ? Interlocked.Read(ref _recordAccessGeneration) : 0;
 
     /// <summary>The store a route-core GET path is kept in, or null when the path is not one the window keeps.</summary>
     private ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)>? RouteStoreOf(string relativePath, out Store kind)
@@ -384,17 +457,19 @@ internal sealed class DecisionAccessWindow : IDisposable
     /// <summary>
     /// Keeps <paramref name="response"/> only when its own status is 2xx. A second, independent guard beside the caller's
     /// <c>IsSuccess</c> check: <see cref="Answer"/> replays a kept entry as a success, so a stored 400 or 403 would read back as an
-    /// allow if that check were ever lost.
+    /// allow if that check were ever lost. Returns the entry stored, or null when nothing was stored.
     /// </summary>
-    private static void Keep(
+    private static (int StatusCode, string? RawJson)? Keep(
         ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)> store,
         (Guid Caller, string Path) key,
         DataverseUserResponse response)
     {
         if (response.StatusCode is < 200 or > 299)
-            return;
+            return null;
 
-        store[key] = (response.StatusCode, response.Body?.GetRawText());
+        (int StatusCode, string? RawJson) kept = (response.StatusCode, response.Body?.GetRawText());
+        store[key] = kept;
+        return kept;
     }
 
     private static DataverseUserResponse Answer((int StatusCode, string? RawJson) known)
@@ -433,6 +508,11 @@ internal sealed class DecisionAccessWindowCallerClient : IDataverseUserClient, I
 
     public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
         _window.RouteGetAsync(_inner, relativePath, cancellationToken);
+
+    /// <summary>spaarke-intake-pipeline-r1 task 025: a data read with display text, the caller's own read, never a record-access question
+    /// the window answers; passed straight to the real client (declared here so the interface default, a plain GET, is never used).</summary>
+    public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        _inner.GetWithFormattedValuesAsync(relativePath, cancellationToken);
 
     public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken)
     {

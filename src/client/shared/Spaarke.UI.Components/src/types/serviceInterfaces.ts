@@ -233,6 +233,14 @@ export interface LookupOptions {
   defaultViewId?: string;
 
   /**
+   * Hide the lookup's "most recently used" list (`Xrm.Utility.lookupObjects`'s
+   * `disableMru`). Set it when `filters` must hold: the recent list is not
+   * guaranteed to apply them, so a filtered lookup could offer a recent row the
+   * filter excludes. Defaults to `false`.
+   */
+  disableMru?: boolean;
+
+  /**
    * Extra row filters applied to the lookup's results, one per entity —
    * passed straight through as `Xrm.Utility.lookupObjects`'s `filters`
    * (`filterXml` is a FetchXML `<filter>` element). When omitted the lookup

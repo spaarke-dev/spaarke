@@ -11,6 +11,7 @@ namespace Spaarke.Mcp.ConformanceHost;
 /// (<see cref="DecisionToolsTestHost"/>: real Kestrel loopback, real JwtBearer, the rate limiter, the A10 filter, the SDK transport and the tool) over the
 /// module-boundary doubles of the size tests, in two cases: PLAUSIBLE (the 4-matter lane, 20 evidence lines) and WORST (200 items of escape-heavy text over
 /// 50 matters, 1,000 evidence lines of the longest shape). Prints p50, p95, max and the largest result size per tool as a Markdown table.
+/// <para>Task 042 (spaarkeai-mcp-bff-api-r2) adds the result-size table for the r2 tools after the latency tables: <c>McpSizeMeasurement</c> (tests/integration/regression/Mcp; it lives in the test assembly because the tool classes are internal to the BFF and only that assembly sees them).</para>
 /// <para>Exit code 1 when any call returns <c>isError</c>, throws, or returns 64 KiB or more. It never fails on elapsed time: this is a measurement, kept out
 /// of xUnit discovery on purpose (a timing bound on a shared runner flakes; tests/CLAUDE.md bans Stopwatch in tests). Live latency on the dev BFF is task 042.</para>
 /// </summary>
@@ -94,6 +95,8 @@ internal static class MeasureMode
                 }
             }
         }
+
+        await McpSizeMeasurement.RunAsync(output, failures); // task 042 (r2): result size of the r2 tools at realistic maxima
 
         await Console.Out.WriteLineAsync(output.ToString());
         foreach (var failure in failures)

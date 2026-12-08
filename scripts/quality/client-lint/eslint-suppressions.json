@@ -1,5 +1,41 @@
 {
+  "src/client/code-pages/PlaybookBuilder/src/components/catalog/ActionEditorForm.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/client/code-pages/PlaybookBuilder/src/components/catalog/ChipTransitionsEditor.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/code-pages/PlaybookBuilder/src/hooks/useAuth.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/client/code-pages/PlaybookBuilder/src/index.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/client/code-pages/PlaybookBuilder/src/services/authInit.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/client/code-pages/PlaybookBuilder/src/services/dataverseClient.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
   "src/client/code-pages/SemanticSearch/src/App.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
@@ -28,6 +64,9 @@
     }
   },
   "src/client/code-pages/SemanticSearch/src/hooks/useSavedSearches.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     },
@@ -36,6 +75,9 @@
     }
   },
   "src/client/code-pages/SemanticSearch/src/hooks/useSearchViewDefinitions.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
@@ -70,17 +112,30 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.AI.Widgets/src/components/InsightSummaryCard/useInsightSummaryCardStyles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.AI.Widgets/src/components/SafetyAnnotationOverlay.tsx": {
     "no-restricted-syntax": {
       "count": 1
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/hooks/useWorkspaceLayouts.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 9
     },
     "no-restricted-syntax": {
       "count": 6
+    }
+  },
+  "src/client/shared/Spaarke.AI.Widgets/src/outputs/output-widgets/ContractComparisonWidget.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/providers/AiSessionProvider.tsx": {
@@ -212,12 +267,17 @@
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/RedlineViewerWidget.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
+    }
+  },
+  "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/SearchCriteriaResultWidget.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/SearchSelectWizardWidget.tsx": {
@@ -243,6 +303,11 @@
       "count": 6
     }
   },
+  "src/client/shared/Spaarke.Communication.Components/src/components/AttachmentList/AttachmentList.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailAssociationsAndTracking/EmailConnectionsReview.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -261,6 +326,11 @@
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailComposeActions/useEmailComposeActions.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.Communication.Components/src/components/EmailReadingHeader/EmailReadingAttachments.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailViewSelector/ensureAssociationColumns.ts": {
@@ -282,6 +352,9 @@
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/ReconcileTabs/FieldUpdateReconcileTab.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 13
     },
@@ -290,6 +363,9 @@
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/ReconcileTabs/TaskReconcileTab.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
     },
@@ -340,12 +416,22 @@
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 11
+      "count": 9
+    }
+  },
+  "src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/CommunicationsWorkspaceWidget.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/useCommunicationArrivals.ts": {
     "no-restricted-syntax": {
       "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.Compose.Components/src/index.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/utils/docxBridge.ts": {
@@ -377,6 +463,12 @@
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/ComposeEditor.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 9
     },
@@ -390,6 +482,12 @@
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/ComposeWorkspace.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 35
     },
@@ -473,6 +571,9 @@
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/hooks/useComposeCheckoutLifecycle.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
@@ -488,6 +589,9 @@
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/hooks/useComposeHeartbeatGate.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -572,7 +676,119 @@
       "count": 7
     }
   },
+  "src/client/shared/Spaarke.Events.Components/src/components/CalendarFilterPane/CalendarFilterPane.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 21
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.Events.Components/src/components/CalendarSection/CalendarDrawer.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.Events.Components/src/components/CalendarSection/CalendarSection.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 19
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 4
+    }
+  },
+  "src/client/shared/Spaarke.Events.Components/src/widgets/CalendarWorkspaceWidget/CalendarWorkspaceWidget.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 9
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/components/Header/Header.styles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/components/SmartToDo/DismissedSection.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/components/SmartToDo/SmartToDo.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/components/SmartTodoKanban/SmartTodoKanban.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/hooks/useCurrentContactId.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/hooks/useKanbanColumns.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/hooks/useTodoItems.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/hooks/useTodoKanbanPreferences.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/services/TodoDataverseService.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/widgets/SmartTodoWidget/SmartTodoWidget.styles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 28
+    }
+  },
+  "src/client/shared/Spaarke.SmartTodo.Components/src/widgets/SmartTodoWidget/SmartTodoWidget.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 7
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/AccessGrantModal/AccessGrantModal.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/AiSummaryPopover/AiSummaryPopover.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/AppErrorBoundary/AppErrorBoundary.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 6
+    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -587,6 +803,11 @@
       "count": 3
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useThreadPoll.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/subcomponents/MessageAttachments.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -598,6 +819,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/ConversationWorkspace/ConversationWorkspace.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
     }
@@ -605,6 +829,11 @@
   "src/client/shared/Spaarke.UI.Components/src/components/ConversationWorkspace/useThreadPaneLayout.ts": {
     "no-restricted-syntax": {
       "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/CreateEventWizard/CreateEventWizard.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateEventWizard/eventService.ts": {
@@ -618,6 +847,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     },
@@ -625,9 +857,19 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateRecordStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/handoffSeedMapping.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/index.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts": {
@@ -639,6 +881,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     },
@@ -672,6 +917,11 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/CreateReportCardWizard/CreateReportCardWizard.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateReportCardWizard/reportCardService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -696,6 +946,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/WorkAssignmentWizardDialog.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
     },
@@ -712,6 +965,12 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 6
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 14
     }
@@ -722,8 +981,16 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/HeaderCellContent.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/ViewSelector.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/chips/BoolFilterChip.tsx": {
@@ -731,27 +998,56 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/chips/DateRangeFilterChip.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/chips/LookupMultiFilterChip.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/chips/OptionSetMultiFilterChip.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/chips/TextFilterChip.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/columnHeader/ColumnFilterHeader.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/columnHeader/ColumnHeaderMenu.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/CommandBar.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
-    },
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/defaults.ts": {
     "no-restricted-syntax": {
-      "count": 3
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/configResolution.ts": {
@@ -792,6 +1088,21 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/DatasetGrid/ViewSelector.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionItemWizard.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/DiffCompareView/DiffCompareView.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 25
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/DocumentEmailWizard/DocumentEmailWizard.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
@@ -803,8 +1114,11 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 7
+      "count": 6
     },
     "no-restricted-syntax": {
       "count": 2
@@ -838,7 +1152,33 @@
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/subcomponents/InternalOnlySwitch.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/subcomponents/RecipientField.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/uploadDiscard.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/FilePreview/PdfHighlightViewer.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/FilePreview/RichFilePreview.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 9
     }
@@ -848,13 +1188,33 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/LinearRunProgress/LinearRunProgressList.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/MessageQuickView/MessageQuickView.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/MiniGraph/MiniGraph.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/OntologyAdmin/Classification/CategoryForm.tsx": {
+    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -868,17 +1228,28 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/Playbook/index.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/Playbook/playbookService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/PlaybookLibraryShell/DocumentSelector.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/PlaybookLibraryShell/PlaybookLibraryShell.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
     },
@@ -889,6 +1260,16 @@
   "src/client/shared/Spaarke.UI.Components/src/components/PolymorphicPicker/PolymorphicPicker.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/RecordFamilyModal/RecordFamilyActionPanel.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/RecordHeaderShell.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/configResolution.ts": {
@@ -911,12 +1292,25 @@
       "count": 8
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/RecordNavigationModalShell/RecordNavigationModalShell.styles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/RecordNavigationModalShell/RecordNavigationModalShell.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/RichTextEditor.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/hooks/useDocumentStreamConsumer.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    },
     "no-restricted-syntax": {
       "count": 2
     }
@@ -926,17 +1320,49 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/SelectionAwareToolbar/SelectionAwareToolbar.styles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SidePane/SidePaneShell.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SidePane/SprkSidePaneHost.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SidePane/__stub__/StubContributor.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/SlashCommandMenu/SlashCommandMenu.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/QuickActionChips.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChat.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 30
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 17
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
     },
@@ -945,11 +1371,42 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatActionMenu.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 17
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatCitationPopover.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 7
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatContextSelector.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatDocumentStatus.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatHighlightRefine.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 14
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatInput.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 9
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatMessage.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -957,7 +1414,28 @@
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatMessageRenderer.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatPredefinedPrompts.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatSuggestions.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/SprkChatUploadZone.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
@@ -973,11 +1451,36 @@
       "count": 3
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/useChatContextMapping.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/useChatFileAttachment.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
     },
     "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/useChatPlaybooks.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/useDynamicSlashCommands.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/useSelectionListener.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/SprkChat/types.ts": {
+    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -996,6 +1499,11 @@
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummaryResultsStep.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -1009,17 +1517,41 @@
       "count": 1
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/TagFilter.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/ThreePaneLayout/useThreePaneLayout.ts": {
     "no-restricted-syntax": {
       "count": 2
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/TodoDetail/TodoDetail.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/TrackingFieldTrio/TrackingFieldTrio.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 7
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
   },
+  "src/client/shared/Spaarke.UI.Components/src/components/ViewToggle/ViewToggle.styles.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
+    }
+  },
   "src/client/shared/Spaarke.UI.Components/src/components/WidgetErrorBoundary/WidgetErrorBoundary.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 3
+    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1027,6 +1559,11 @@
   "src/client/shared/Spaarke.UI.Components/src/components/Wizard/WizardShell.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/components/Worklist/useWorklistData.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts": {
@@ -1043,6 +1580,12 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/hooks/useAiSummary.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
@@ -1066,6 +1609,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/hooks/useSseStream.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
     },
@@ -1079,6 +1625,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/services/AppInsightsService.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1151,6 +1700,9 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/services/XrmDataverseClient.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 12
     },
@@ -1211,6 +1763,11 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/services/document-upload/ODataDataverseClient.ts": {
     "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.UI.Components/src/services/index.ts": {
+    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -1301,13 +1858,161 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 2
     },
     "no-restricted-syntax": {
-      "count": 6
+      "count": 5
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmUserId.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/BarChart.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/CalendarVisual.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/DonutChart.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 6
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/HorizontalStackedBar.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 10
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/LineChart.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/MetricCardMatrix.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/MiniTable.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/components/StatusDistributionBar.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/utils/cardConfigResolver.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 10
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/utils/chartColors.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/client/shared/Spaarke.Visuals/src/utils/gradeUtils.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 5
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/App.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 4
+    },
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/DocumentUploadWizardDialog.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/components/AssociateToStep.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 5
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/components/DocumentEmailStep.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 4
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/components/NextStepsStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 8
+    },
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/components/SuccessScreen.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/components/SummaryStep.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 7
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/main.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/services/codePageTokenProvider.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/services/nextStepLauncher.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/services/ragIndexFileBody.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/solutions/DocumentUploadWizard/src/services/uploadOrchestrator.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 9
+    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1362,12 +2067,10 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/LegalWorkspace/src/components/FilePreview/filePreviewService.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
@@ -1378,20 +2081,21 @@
     }
   },
   "src/solutions/LegalWorkspace/src/components/Shell/WorkspaceGrid.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 9
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 11
+      "count": 10
     }
   },
   "src/solutions/LegalWorkspace/src/components/WorkspaceLoadingStates.tsx": {
     "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/solutions/LegalWorkspace/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
   },
@@ -1401,6 +2105,9 @@
     }
   },
   "src/solutions/LegalWorkspace/src/hooks/useDailyDigestAutoPopup.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1438,6 +2145,14 @@
       "count": 1
     }
   },
+  "src/solutions/LegalWorkspace/src/hooks/useQuickSummaryCounts.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    }
+  },
   "src/solutions/LegalWorkspace/src/hooks/useSmartToDoBridge.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
@@ -1446,8 +2161,18 @@
       "count": 1
     }
   },
+  "src/solutions/LegalWorkspace/src/hooks/useUserContactId.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
   "src/solutions/LegalWorkspace/src/hooks/useWorkspaceLayouts.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/LegalWorkspace/src/sectionRegistry.ts": {
+    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -1475,16 +2200,14 @@
     }
   },
   "src/solutions/LegalWorkspace/src/services/telemetry.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
     "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "src/solutions/LegalWorkspace/src/services/xrmProvider.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
     }
   },
   "src/solutions/RecordProcedures/src/components/ProcedureList.tsx": {
@@ -1533,6 +2256,9 @@
     }
   },
   "src/solutions/Reporting/src/components/ModuleGate.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1541,11 +2267,17 @@
     }
   },
   "src/solutions/Reporting/src/hooks/useReportingPrivilege.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
   },
   "src/solutions/Reporting/src/hooks/useTokenRefresh.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1582,6 +2314,9 @@
     }
   },
   "src/solutions/SpaarkeAi/src/components/assistant/useMyAssistant.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1613,11 +2348,20 @@
     }
   },
   "src/solutions/SpaarkeAi/src/components/context/ContextPaneController.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    },
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     }
   },
   "src/solutions/SpaarkeAi/src/components/context/SemanticSearchCriteriaTool.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -1625,12 +2369,30 @@
       "count": 2
     }
   },
+  "src/solutions/SpaarkeAi/src/components/conversation/ComposeAssistantCoordination.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpaarkeAi/src/components/conversation/ConsumerChips.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
   "src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
     },
     "no-restricted-syntax": {
       "count": 3
+    }
+  },
+  "src/solutions/SpaarkeAi/src/components/conversation/DocumentPerItemCards.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
     }
   },
   "src/solutions/SpaarkeAi/src/components/conversation/DocumentUploadedEventStream.ts": {
@@ -1642,6 +2404,9 @@
     }
   },
   "src/solutions/SpaarkeAi/src/components/conversation/EmailPerItemCards.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
@@ -1664,6 +2429,11 @@
       "count": 3
     }
   },
+  "src/solutions/SpaarkeAi/src/components/conversation/ProactiveCardStack.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
   "src/solutions/SpaarkeAi/src/components/conversation/QuickStartModal.tsx": {
     "no-restricted-syntax": {
       "count": 1
@@ -1675,6 +2445,16 @@
     },
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "src/solutions/SpaarkeAi/src/components/conversation/SuggestionCard.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/solutions/SpaarkeAi/src/components/conversation/WorkspaceLauncherCard.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/components/conversation/agreementTypeLookupWrite.ts": {
@@ -1729,6 +2509,11 @@
       "count": 2
     }
   },
+  "src/solutions/SpaarkeAi/src/components/conversation/useConsumerChips.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
   "src/solutions/SpaarkeAi/src/components/conversation/useDocQaCitationBridge.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -1763,6 +2548,12 @@
     }
   },
   "src/solutions/SpaarkeAi/src/components/workspace/WorkspacePane.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 19
     },
@@ -1789,11 +2580,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/solutions/SpaarkeAi/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {
@@ -1850,6 +2636,202 @@
   "src/solutions/SpaarkeAi/src/telemetry/errorTelemetry.ts": {
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/App.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/audit/AuditLogPage.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/ConsumingTenantsPanel.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/ContainerTypeDetail.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 9
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/ContainerTypeSettingsForm.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/ContainerTypesPage.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/steps/ApplicationPermissionsStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/steps/ConfirmRegistrationStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 7
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/steps/DelegatedPermissionsStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/container-types/steps/SelectContainerTypeStep.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/AddEditColumnDialog.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/AddEditPropertyDialog.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/ColumnEditor.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/ContainerDetail.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 5
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 5
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/ContainersPage.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/CustomPropertyEditor.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 8
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/containers/PermissionPanel.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 4
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/dashboard/DashboardPage.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 8
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/files/FileBrowserPage.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/files/FileDetailPanel.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 2
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 3
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/layout/AppShell.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/layout/BuContextPicker.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 10
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/recycle-bin/ContainerItemRecycleBin.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/recycle-bin/RecycleBinPage.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/search/ContainerResultsGrid.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/search/ItemResultsGrid.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/security/SecurityPage.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 7
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/settings/ContainerTypeConfig.tsx": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 24
+    }
+  },
+  "src/solutions/SpeAdminApp/src/components/settings/EnvironmentConfig.tsx": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/contexts/BuContext.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/solutions/SpeAdminApp/src/services/clipboard.ts": {
+    "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/solutions/SpeAdminApp/src/services/speApiClient.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
+      "count": 6
     }
   }
 }

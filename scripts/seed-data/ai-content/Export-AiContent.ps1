@@ -29,7 +29,14 @@
         would break callers that grep cannot see.
       - Routing rows (sprk_playbookconsumer): every ACTIVE row — the single AI routing surface (ADR-039); the
         BFF reconciles consumer types against ConsumerTypes.cs at boot.
-      - Type rows (tool / skill / knowledge / output types): only the rows a shipped row points at.
+      - Type rows (tool / skill / knowledge types): only the rows a shipped row points at.
+      - Output types: every ACTIVE row (a catalog), matched by name on the stamp like the type rows. Product code
+        names output types (e.g. "Review Summary Memo", ReviewMemoEndpoints / AnalysisResultPersistence). ISS-071.
+      - AI configuration rows (ISS-071), every ACTIVE row: the insight topic registry (InsightSummaryCard,
+        GetMatterSummaryTool) and the chat context map (ChatEndpoints; written after the playbooks it selects); and
+        the GLOBAL personas only (sprk_scopetype = Global 100000000 and a SYS- name, the BFF's own SYS-/CUST-
+        boundary in AnalysisPersonaService): SYS-DEFAULT - PlaybookChatContextProvider logs CRITICAL and falls back
+        to a hard-coded prompt without it. Tenant (CUST-) and playbook-attached personas never ship.
       - N:N links: playbook <-> action / skill / knowledge / tool and node <-> skill / knowledge / tool, for the
         shipped playbooks and nodes.
       - Canvas: each shipped playbook's sprk_canvaslayoutjson, in its own file (written last by the seeder).
@@ -42,6 +49,8 @@
         Every action pin is empty. The copies of the pin inside canvas JSON and node sprk_configjson
         ("modelDeploymentId") are blanked for the same reason.
       - sprk_analysisid (tools, skills, knowledge, actions): a link to a runtime analysis record.
+      - sprk_parentpersonaid (personas): a tenant override's link to the persona it refines; the system default
+        (SYS-DEFAULT) has none, and tenant overrides are customer rows, not product content.
       - sprk_documentid (knowledge): a link to a document record of the authoring environment.
       - Playbook run and index state: sprk_containerid, sprk_indexhash, sprk_indexstatus, sprk_lastindexedat,
         sprk_lastindexerror, sprk_lastrundate.
@@ -50,6 +59,8 @@
     A lookup that is neither exported nor listed as left out stops the export when it holds a value.
 
     WHAT IS CORRECTED ON EXPORT
+      - $RepoSourcedColumns: a column whose dev value is damaged is replaced by its repo source (each entry says
+        which and why). A missing source, or a source that does not name the row, stops the export.
       - $ContentCorrections: a dev row that still binds a retired contract is rewritten to the current one (each
         entry says which and why). The dev row itself is fixed separately, with the owner's OK.
 
@@ -87,14 +98,15 @@ $Playbooks = [ordered]@{
     '4a72f99c-a119-f111-8343-7ced8d1dc988' = 'PB-015 Summarize File: id in DocumentEmailWizard, SemanticSearchControl, DocumentRelationshipViewer'
     'a0d49d0d-4a65-f111-ab0c-70a8a590c51c' = 'matter-health-single: routing rows insights-ask (InsightEndpoints), matter form insight card'
     '47686eb1-9916-f111-8343-7c1e520aa4df' = 'PB-012 Document Summary: target of the shipped compose-summarize routing row'
-    # Named by the owner (invoice extraction and chat)
-    '1e657651-9308-f111-8407-7c1e520aa4df' = 'PB-013 Finance Invoice Processing: invoice extraction (INVEXT tool); offered in the playbook picker'
+    # Named by the owner (chat). PB-013 Finance Invoice Processing was removed 2026-11-29 (ebilling DEF-075): no pipeline reads it since 050b.
     '5ece14f7-8a17-f111-8343-7ced8d1dc988' = 'PB-014 SprkChat Document Assistant: chat; offered in the playbook picker'
     # Demo story (the demo documents: NDA, patent application and office action, purchase and loan agreements)
     '86c243fe-2eda-f011-8406-7ced8d1dc988' = 'PB-009 Summarize a Non-Disclosure Agreement: demo NDA'
     'c546a6cc-c2f5-f011-8406-7ced8d1dc988' = 'PB-010 U.S. Patent Office Action Review: demo office action'
     'ea4d2ecc-4aea-f011-8406-7ced8d1dc988' = 'PB-004 Full Contract Analysis: demo purchase and loan agreements'
     'fe3e5acc-4aea-f011-8406-7c1e520aa4df' = 'PB-007 Risk Scan: demo agreements'
+    # ISS-071 (#3755): active on dev, called by product code, absent from the stamp
+    'fd584739-965e-f111-ab0c-7c1e521b425f' = 'predict-matter-cost@v1: Insights-mode question playbook (InsightsOrchestrator, AssistantQueryFacadeResult, StructuredOutputStreamWidget)'
 }
 
 # Table specs, in the seeder's dependency order. Lookups: column -> target table (exported). LeaveOut: lookups or
@@ -104,7 +116,7 @@ $Specs = [ordered]@{
     sprk_aitooltype       = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
     sprk_aiskilltype      = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
     sprk_aiknowledgetype  = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
-    sprk_aioutputtype     = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
+    sprk_aioutputtype     = @{ Kind = 'catalog';   MatchKeys = @(, @('sprk_name')) }
     sprk_analysistool     = @{ Kind = 'active';    MatchKeys = @(@('sprk_toolcode'), @('sprk_name'));      Lookups = @{ sprk_tooltypeid = 'sprk_aitooltype' };           LeaveOut = @('sprk_analysisid') }
     sprk_analysisskill    = @{ Kind = 'active';    MatchKeys = @(@('sprk_skillcode'), @('sprk_name'));     Lookups = @{ sprk_skilltypeid = 'sprk_aiskilltype' };         LeaveOut = @('sprk_analysisid') }
     sprk_analysisknowledge = @{ Kind = 'active';   MatchKeys = @(@('sprk_knowledgecode'), @('sprk_name')); Lookups = @{ sprk_knowledgetypeid = 'sprk_aiknowledgetype' }; LeaveOut = @('sprk_analysisid', 'sprk_documentid') }
@@ -113,6 +125,11 @@ $Specs = [ordered]@{
                              LeaveOut = @('sprk_canvaslayoutjson', 'sprk_containerid', 'sprk_indexhash', 'sprk_indexstatus', 'sprk_lastindexedat', 'sprk_lastindexerror', 'sprk_lastrundate') }
     sprk_playbooknode     = @{ Kind = 'nodes';     MatchKeys = @();                                         Lookups = @{ sprk_playbookid = 'sprk_analysisplaybook'; sprk_actionid = 'sprk_analysisaction' }; LeaveOut = @('sprk_modeldeploymentid') }
     sprk_playbookconsumer = @{ Kind = 'active';    MatchKeys = @(, @('sprk_consumertype', 'sprk_consumercode', 'sprk_environment')); Lookups = @{ sprk_playbook = 'sprk_analysisplaybook'; sprk_action = 'sprk_analysisaction' } }
+    sprk_aichatcontextmap = @{ Kind = 'active';    MatchKeys = @(, @('sprk_name'));                         Lookups = @{ sprk_playbookid = 'sprk_analysisplaybook' } }
+    # No dependents: written after the routing rows, so a failure here cannot block tools, actions or playbooks.
+    sprk_aipersona        = @{ Kind = 'active';    MatchKeys = @(@('sprk_personacode'), @('sprk_name'));                                                                 LeaveOut = @('sprk_parentpersonaid')
+                             Where = { $_.sprk_scopetype -eq 100000000 -and ([string]$_.sprk_name).StartsWith('SYS-', [StringComparison]::Ordinal) } }
+    sprk_aitopicregistry  = @{ Kind = 'active';    MatchKeys = @(@('sprk_topicname', 'sprk_mode'), @('sprk_name')) }
 }
 
 # N:N relationships exported (source side is the owning playbook / node).
@@ -200,6 +217,75 @@ function Set-CorrectedChoices([string]$Table, [string]$Id, [string]$Column, [str
     return $Value
 }
 
+# Repo-sourced columns: a value damaged on dev, replaced on export by the repo file it was deployed from. Kinds:
+#   jps             - an action's JPS prompt: the source file's JPS subset as Deploy-ActionMirrors.ps1 defines it (keys
+#                     $JpsPromptKeys in that order, no $comment* keys anywhere), serialised with System.Text.Json. The
+#                     source's actionCode must equal the row's sprk_actioncode.
+#   chatContextName - the name of the mapping in data/chat-context-mappings.json with the row's entity and page type.
+#   - The 7 JPS actions (ISS-071 review F1): on dev every instruction.constraints / metadata.tags string became
+#     {"Length":N}, empty example arrays null, and output.fields an object (a PowerShell ConvertTo-Json fault in the
+#     deploy). PromptSchemaRenderer cannot deserialise that, falls back to the raw text and the constraints are lost.
+#   - The 3 chat context map names (F5): dev stores U+FFFD + "?'" where the source has the arrow; the name is the
+#     match key, so a stamp that ran Deploy-ChatContextMappings.ps1 would otherwise get a duplicate.
+$JpsPromptKeys = @('$schema', '$version', 'instruction', 'input', 'output', 'examples', 'metadata')
+$RepoSourcedColumns = @(
+    @{ Table = 'sprk_analysisaction'; Id = '22172ab1-82ea-f111-84ea-00224820fd20'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/agreement-edit-plan.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = 'd2254df5-38ee-f111-84ea-002248359bb2'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/agreement-edit-replan.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = '5ee97908-a1d7-f111-84e8-002248359bb2'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/invoice-line-code.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = '9496c10c-a1d7-f111-84e8-00224820fd20'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/invoice-codeset-match.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = '9525aead-bde3-f111-84e9-7ced8dda31f8'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/invoice-firm-notice.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = 'aefb10ba-e0c8-f111-a05c-0022482913fc'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/invoice-classify.action.json' },
+    @{ Table = 'sprk_analysisaction'; Id = 'd1a5dfd4-75e8-f111-84ea-7ced8dda31f8'; Column = 'sprk_systemprompt'; Kind = 'jps'; Source = 'infra/dataverse/actions/billing-rule-draft.action.json' },
+    @{ Table = 'sprk_aichatcontextmap'; Id = '051b1cf5-c920-f111-88b5-7ced8d1dc988'; Column = 'sprk_name'; Kind = 'chatContextName'; Source = 'data/chat-context-mappings.json' },
+    @{ Table = 'sprk_aichatcontextmap'; Id = '44ef05fb-c920-f111-88b5-7c1e520aa4df'; Column = 'sprk_name'; Kind = 'chatContextName'; Source = 'data/chat-context-mappings.json' },
+    @{ Table = 'sprk_aichatcontextmap'; Id = 'd08a26fb-c920-f111-88b4-7c1e525abd8b'; Column = 'sprk_name'; Kind = 'chatContextName'; Source = 'data/chat-context-mappings.json' }
+)
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+
+function Remove-JsonComments([System.Text.Json.Nodes.JsonNode]$Node) {
+    if ($Node -is [System.Text.Json.Nodes.JsonObject]) {
+        $names = @(foreach ($kv in $Node) { $kv.Key })
+        foreach ($name in $names) {
+            if ($name -like '$comment*') { [void]$Node.Remove($name) } else { Remove-JsonComments $Node[$name] }
+        }
+    }
+    elseif ($Node -is [System.Text.Json.Nodes.JsonArray]) {
+        foreach ($item in @($Node)) { Remove-JsonComments $item }
+    }
+}
+
+function Get-RepoSourcedValue($Entry, $Row) {
+    $path = Join-Path $repoRoot $Entry.Source
+    if (-not (Test-Path $path)) { throw "Repo source '$($Entry.Source)' for $($Entry.Table)/$($Entry.Id) is missing." }
+    $text = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+    switch ($Entry.Kind) {
+        'jps' {
+            $source = [System.Text.Json.Nodes.JsonNode]::Parse($text)
+            if ($source['actionCode'].ToString() -ne [string]$Row.sprk_actioncode) {
+                throw "Repo source '$($Entry.Source)' is not the source of $($Entry.Table)/$($Entry.Id) '$($Row.sprk_actioncode)'."
+            }
+            Remove-JsonComments $source
+            $jps = [System.Text.Json.Nodes.JsonObject]::new()
+            foreach ($key in $JpsPromptKeys) {
+                if (-not $source.ContainsKey($key)) { continue }
+                $node = $source[$key]
+                [void]$source.Remove($key)
+                $jps.Add($key, $node)
+            }
+            $options = [System.Text.Json.JsonSerializerOptions]::new()
+            $options.WriteIndented = $true
+            $options.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+            return $jps.ToJsonString($options)
+        }
+        'chatContextName' {
+            $mappings = @((ConvertFrom-Json $text).mappings | Where-Object { $_.entityType -eq $Row.sprk_entitytype -and $_.pageType -eq $Row.sprk_pagetype })
+            if ($mappings.Count -ne 1) { throw "$($Entry.Source) has $($mappings.Count) mapping(s) for $($Entry.Table)/$($Entry.Id); expected exactly 1." }
+            return [string]$mappings[0].name
+        }
+        default { throw "Unknown repo-sourced kind '$($Entry.Kind)'." }
+    }
+}
+
 function Format-Guid($Value) { if ($null -eq $Value) { return $null } return ([string]$Value).ToLowerInvariant() }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -251,10 +337,11 @@ foreach ($table in $Specs.Keys) {
     $select = (@($pk) + $scalarColumns[$table] + @($lookupColumns[$table] | ForEach-Object { "_$($_)_value" }) + @($spec['Unmapped'] ?? @() | ForEach-Object { "_$($_)_value" }) + @('statecode')) -join ','
     $all = Get-AllRows "$api/$($m.EntitySetName)?`$select=$select"
     $picked = switch ($spec.Kind) {
-        'active' { @($all | Where-Object { $_.statecode -eq 0 }) }
+        { $_ -in @('active', 'catalog') } { @($all | Where-Object { $_.statecode -eq 0 }) }
         'playbooks' { @($all | Where-Object { (Format-Guid $_.$pk) -in $playbookIds }) }
         'nodes' { @($all | Where-Object { $_.statecode -eq 0 -and (Format-Guid $_._sprk_playbookid_value) -in $playbookIds }) }
     }
+    if ($spec['Where']) { $picked = @($picked | Where-Object $spec['Where']) }
     if ($spec.Kind -eq 'playbooks' -and $picked.Count -ne $playbookIds.Count) {
         $found = @($picked | ForEach-Object { Format-Guid $_.$pk })
         throw "Playbooks not found in ${EnvironmentUrl}: $(($playbookIds | Where-Object { $_ -notin $found }) -join ', ')"
@@ -319,7 +406,7 @@ foreach ($table in $Specs.Keys) {
     [void]$sb.Append("  `"entitySet`": $(ConvertTo-JsonString $m.EntitySetName),`n")
     [void]$sb.Append("  `"primaryKey`": $(ConvertTo-JsonString $pk),`n")
     [void]$sb.Append("  `"nameColumn`": $(ConvertTo-JsonString $m.PrimaryNameAttribute),`n")
-    [void]$sb.Append("  `"match`": $(ConvertTo-JsonString $(if ($spec.Kind -eq 'type') { 'naturalKey' } else { 'fixedId' })),`n")
+    [void]$sb.Append("  `"match`": $(ConvertTo-JsonString $(if ($spec.Kind -in @('type', 'catalog')) { 'naturalKey' } else { 'fixedId' })),`n")
     $keyTexts = @($spec.MatchKeys | ForEach-Object { '[' + ((@($_) | ForEach-Object { ConvertTo-JsonString $_ }) -join ', ') + ']' })
     [void]$sb.Append("  `"matchKeys`": [$($keyTexts -join ', ')],`n")
     [void]$sb.Append("  `"columns`": [`n" + (($scalarColumns[$table] | ForEach-Object { "    $(ConvertTo-JsonString $_)" }) -join ",`n") + "`n  ],`n")
@@ -342,6 +429,8 @@ foreach ($table in $Specs.Keys) {
                 $value = $source.$column
                 if ($table -eq 'sprk_playbooknode' -and $column -eq 'sprk_configjson' -and $value) { $value = Clear-ModelPin $value }
                 if ($value -is [string]) { $value = Set-CorrectedChoices $table (Format-Guid $source.$pk) $column $value }
+                $sourced = @($RepoSourcedColumns | Where-Object { $_.Table -eq $table -and $_.Id -eq (Format-Guid $source.$pk) -and $_.Column -eq $column })
+                if ($sourced.Count -eq 1) { $value = Get-RepoSourcedValue $sourced[0] $source }
                 $lines.Add("      $(ConvertTo-JsonString $column): $(ConvertTo-JsonValue $value '      ')")
             }
         }

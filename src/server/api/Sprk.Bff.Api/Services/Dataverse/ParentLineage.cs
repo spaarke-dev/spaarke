@@ -477,8 +477,15 @@ internal sealed class ParentLineageWalk
 /// 81, extended by round 84): the MOST RESTRICTIVE <c>sprk_accesspermission</c> of the records at the top of its filing.
 /// </summary>
 /// <remarks>
-/// <para><b>Display only on To Do, Event and Communication.</b> No access decision reads their value (round 2 Q6; round 81):
-/// enforcement keeps reading the roots. A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
+/// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
+/// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
+/// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
+/// task 198) withholds a share from a user flagged external when the message's own value is Restricted or no known level, and
+/// removes such shares on it only when the message is filed under nothing (#3707: a filed message's removal follows what it
+/// inherits); (2) THE external document narrowing
+/// (<c>ExternalDocumentNarrowing</c>, spaarkeai-word-add-in-r1 task 160, uac-r2 review M4) hides a document from a caller
+/// who is not an internal systemuser when the first communication on its chain reads Restricted or unreadable (an absent
+/// column, a non-integer or an unknown option). A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
 /// (BUT in future we might need to revisit)"). A DOCUMENT may narrow: under D7 (#2126) its own Restricted hides it from
 /// partners, so its stored value is max(own, inherited) and is never lowered below its own narrowing (task 189,
 /// <see cref="DecideDocument"/>).</para>
@@ -495,6 +502,17 @@ internal static class InheritedAccessPermission
     internal const int Standard = 100000000;
     internal const int Limited = 100000001;
     internal const int Restricted = 100000002;
+
+    /// <summary>
+    /// #3705: whether an ENFORCEMENT reader treats <paramref name="value"/> as Restricted — Restricted, or a value that is no
+    /// known level (fail closed: the most restrictive level). Null (Standard), Standard and Limited are not. A reader decides
+    /// access by it; a writer never copies or rewrites a stored value because of it (an unknown value stays undetermined and
+    /// reported there).
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): <see cref="MostRestrictive"/> returns null for an unknown value and
+    /// <c>FilingPermission.Rank</c> ranks a carried value; neither answers "is this own-row value Restricted for a reader",
+    /// which six readers across Api, Infrastructure and Services ask, so one predicate keeps their answer identical.</remarks>
+    internal static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
 
     /// <summary>The tables whose value is inherited (round 81). Work assignments and projects are tasks 174/175.</summary>
     internal static readonly IReadOnlySet<string> Tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -573,6 +591,14 @@ internal static class InheritedAccessPermission
     /// <summary>What a row's parents give it.</summary>
     internal sealed record Answer(ParentTopsStatus Status, int? Value, IReadOnlyList<ParentTop> Tops, string? Reason)
     {
+        /// <summary>
+        /// #3705 (main-session round): every top was READ and at least one ranks as Restricted (<see cref="RanksAsRestricted"/>:
+        /// Restricted, or a value that is no known level). Read-only for the share bar and the reconciler's bar: an answer whose
+        /// tops include an unknown value stays <see cref="ParentTopsStatus.Undetermined"/>, so no writer copies anything from
+        /// it. False for a read fault, a missing top, or a depth or loop limit (nothing was read to rank).
+        /// </summary>
+        internal bool AnyTopRanksAsRestricted { get; init; }
+
         /// <summary>Task 022b: the row has no parent, or every parent was read and what they give is a KNOWN level other than
         /// Restricted (Standard or Limited).</summary>
         internal bool NoRestrictedAncestor =>
@@ -604,11 +630,14 @@ internal static class InheritedAccessPermission
         if (tops.Status != ParentTopsStatus.Found)
             return new Answer(tops.Status, null, tops.Tops, tops.Reason);
 
-        var value = MostRestrictive(tops.Tops.Select(t => t.Row.GetAttributeValue<OptionSetValue>(Column)?.Value));
+        var values = tops.Tops.Select(t => t.Row.GetAttributeValue<OptionSetValue>(Column)?.Value).ToList();
+        var value = MostRestrictive(values);
+        var anyRestricted = values.Any(RanksAsRestricted);
         return value is null
             ? new Answer(ParentTopsStatus.Undetermined, null, tops.Tops,
                 "a record at the top of its filing holds an Access Permission that is not Standard, Limited or Restricted")
-            : new Answer(ParentTopsStatus.Found, value, tops.Tops, null);
+            { AnyTopRanksAsRestricted = anyRestricted }
+            : new Answer(ParentTopsStatus.Found, value, tops.Tops, null) { AnyTopRanksAsRestricted = anyRestricted };
     }
 
     /// <summary>A short "table id" list of the tops, for logs and the job report.</summary>
@@ -730,7 +759,11 @@ internal static class InheritedAccessPermission
     /// the thread participants from it). Written by the create paths' typed stamps and the one thread filing write
     /// (<c>DirectMessageRecipient.WriteThreadFilingAsync</c>). Also the three private-context references
     /// (<c>PrivateContextColumns.All</c>, fm task 056): the core record a private message is about. They only decide where the
-    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.</item>
+    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.
+    /// And the retry marker <c>sprk_documentfilingpending</c> (spaarkeai-word-add-in-r1 task 154,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>): set by the email-document mirror when the communication's email
+    /// documents could not all be re-filed with it, cleared only by task 158's alignment pass; no person, mapping or playbook
+    /// clears it.</item>
     /// </list>
     /// <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> field-secures exactly these columns for the BFF's writer profile, so a
     /// person's own write of one fails at Dataverse; the BFF's generic writers run as the BFF or carry a payload a person,
@@ -754,6 +787,7 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
             },
         };
 
@@ -1240,6 +1274,11 @@ internal static class InheritedAccessPermission
     /// <c>RecordTableRule.MappingProtectedColumns</c>. A field-mapping PUSH to existing rows refuses such a rule at rule selection, by
     /// this refusal as <see cref="WriteIdentity.AppOnly"/> (DI-053, <c>PushRuleSelection.TypedWriterTargetRefusal</c>): a rule is
     /// configuration, so no field-mapping rule writes a column of this registry on any surface.</item>
+    /// <item>ebilling-r1 task 197 (#2274). <c>sprk_ruleset</c>: its firm-visibility columns <c>sprk_visibletofirms</c>,
+    /// <c>sprk_scope</c> (<see cref="Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn"/>) and <c>sprk_firm</c> join
+    /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
+    /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
+    /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1377,6 +1416,14 @@ internal static class InheritedAccessPermission
                 "sprk_lane",
                 "sprk_policy",
                 "sprk_policyversion",
+            },
+            // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set. Typed writers
+            // only (RuleSetService, ProcedureService, ProcedureAssignmentService, through IGenericEntityService, not these paths).
+            [Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "sprk_visibletofirms",
+                Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn,
+                "sprk_firm",
             },
         };
 
@@ -1679,6 +1726,9 @@ internal static class InheritedAccessPermission
             // provisional while its value is untouched.
             if (record is { OwnProvisional: true } && record.OwnPermission == ownValue)
                 parentless = record.KeepingProvisionalWith(parentless);
+            // Task 021b: the until-return hold is a plain own narrowing here; its marker stays while the value is untouched.
+            if (record is { OwnUntilReturn: true } && record.OwnPermission == ownValue)
+                parentless = record.KeepingUntilReturnWith(parentless);
             var writeParentless = record is null ? ownValue is not null : !parentless.SameAs(record);
             return new DocumentDecision
             {
@@ -1702,6 +1752,12 @@ internal static class InheritedAccessPermission
             false, SecureRootInheritance.PermissionOf(floorRank), false, own);
         if (stillProvisional && record is not null)
             next = record.KeepingProvisionalWith(next); // round 122: unreleased and untouched, so it stays provisional
+        // Task 021b: the until-return hold is a plain own narrowing to this rule (own stands, max(own, inherited)); its marker
+        // is kept while the stored value is untouched since the record was written, so the Return release can still find it.
+        // Any other stored value is a person's edit (round 87), and the record written for it carries no marker.
+        if (record is { OwnUntilReturn: true } && own == record.OwnPermission
+            && storedRank == Math.Max(SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission)))
+            next = record.KeepingUntilReturnWith(next);
         var writeRecord = record is null || !next.SameAs(record);
         return new DocumentDecision
         {

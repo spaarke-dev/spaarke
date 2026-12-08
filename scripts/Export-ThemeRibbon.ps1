@@ -1,7 +1,12 @@
-# Export the ThemeMenuRibbons solution to check ribbon definition
+# Export a ribbon solution (default ThemeMenuRibbons) to check ribbon definition.
+# Read-only against Dataverse: the only call is ExportSolution.
 
 param(
-    [string]$DataverseUrl = $env:DATAVERSE_URL
+    [string]$DataverseUrl = $env:DATAVERSE_URL,
+    # Solution to export; the default keeps the original behaviour
+    [string]$SolutionName = "ThemeMenuRibbons",
+    # Scratch folder for the zip and its extraction; resolves relative to this script, never to another checkout
+    [string]$OutputDir = (Join-Path $PSScriptRoot '..\infrastructure\dataverse\ribbon\temp')
 )
 
 if (-not $DataverseUrl) {
@@ -10,8 +15,9 @@ if (-not $DataverseUrl) {
 }
 
 $orgUrl = $DataverseUrl
-$solutionName = "ThemeMenuRibbons"
-$outputPath = "c:\code_files\spaarke\infrastructure\dataverse\ribbon\temp\ThemeMenuRibbons_current.zip"
+$solutionName = $SolutionName
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$outputPath = Join-Path $OutputDir "$($solutionName)_current.zip"
 
 Write-Host "====================================="
 Write-Host "Exporting $solutionName Solution"
@@ -50,7 +56,7 @@ try {
     # Extract and show customizations.xml
     Write-Host ""
     Write-Host "Extracting customizations.xml..."
-    $extractPath = "c:\code_files\spaarke\infrastructure\dataverse\ribbon\temp\ThemeMenuRibbons_current_extracted"
+    $extractPath = Join-Path $OutputDir "$($solutionName)_current_extracted"
     if (Test-Path $extractPath) {
         Remove-Item -Recurse -Force $extractPath
     }

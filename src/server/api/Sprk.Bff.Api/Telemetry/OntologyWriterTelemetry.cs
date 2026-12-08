@@ -176,6 +176,16 @@ public static class OntologyWriterTelemetry
         unit: "{signal}",
         description: "Signals the re-evaluating job wrote, updated, closed, re-raised, reassigned or was refused, by action.");
 
+    /// <summary>
+    /// <c>customMetrics/ontology.evaluator.policies_unevaluable</c> (ISS-064): policies a run could not evaluate because their subject
+    /// table or a column they name is not in this environment's schema. Not a failure of the run; it is how a stamp whose solution is
+    /// narrower than the policy set is kept visible.
+    /// </summary>
+    private static readonly Counter<long> EvaluatorPoliciesUnevaluableCounter = Meter.CreateCounter<long>(
+        name: "ontology.evaluator.policies_unevaluable",
+        unit: "{policy}",
+        description: "Policies the re-evaluating job could not evaluate because a table or column they name is not in this environment.");
+
     private static long _lastEvaluatedUnixSeconds;
 
     /// <summary>
@@ -189,10 +199,16 @@ public static class OntologyWriterTelemetry
         description: "Unix time of the re-evaluating job's last completed run in this instance (D-61: run-level, not per Signal).");
 
     /// <summary>Records one run of the re-evaluating job (task 031).</summary>
-    public static void RecordEvaluatorRun(bool succeeded, DateTimeOffset evaluatedAt, IReadOnlyDictionary<string, long> signalsByAction)
+    public static void RecordEvaluatorRun(
+        bool succeeded, DateTimeOffset evaluatedAt, IReadOnlyDictionary<string, long> signalsByAction, int policiesUnevaluable = 0)
     {
         ArgumentNullException.ThrowIfNull(signalsByAction);
         EvaluatorRunsCounter.Add(1, new KeyValuePair<string, object?>("outcome", succeeded ? "succeeded" : "failed"));
+        if (policiesUnevaluable > 0)
+        {
+            EvaluatorPoliciesUnevaluableCounter.Add(policiesUnevaluable);
+        }
+
         foreach (var (action, count) in signalsByAction)
         {
             if (count > 0)

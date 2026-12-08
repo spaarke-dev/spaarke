@@ -47,6 +47,7 @@ public sealed class RuleSetVisibleToFirmsReaderGuardTests
     private const string AssignmentFile = "src/server/api/Sprk.Bff.Api/Services/Finance/Procedures/ProcedureAssignmentService.cs";
     private const string ProcedureFile = "src/server/api/Sprk.Bff.Api/Services/Finance/Procedures/ProcedureService.cs";
     private const string BillingGuidelinesFile = "src/server/api/Sprk.Bff.Api/Services/Finance/BillingGuidelinesService.cs";
+    private const string ParentLineageFile = "src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs";
 
     internal sealed record Entry(int Count, string Kind, string Reason);
 
@@ -96,6 +97,10 @@ public sealed class RuleSetVisibleToFirmsReaderGuardTests
 
         // Reason: writer. A Procedure's type change resets its rule set's flag to the type's initial value. Citation: ADR-038 A1; D-66.
         [(ProcedureFile, "UpdateAsync")] = new(1, "Write", "resets the flag on a type change"),
+
+        // Reason: the app-only access-column refusal set (InheritedAccessPermission.AccessColumns) names the column so an app-only generic writer
+        // cannot set it. It reads no row and decides nothing a firm sees. Citation: ADR-038 A1; ebilling-r1 task 197 (#2274).
+        [(ParentLineageFile, "AccessColumns")] = new(1, "Refusal registry", "names the column so app-only generic writers are refused"),
     };
 
     /// <summary>Each occurrence of the column in <paramref name="lines"/> (line comments removed), with its enclosing member and 1-based line.</summary>

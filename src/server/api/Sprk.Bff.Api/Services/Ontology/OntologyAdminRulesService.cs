@@ -112,7 +112,42 @@ public sealed class OntologyAdminRulesService
         [100000003] = "Finish or reschedule",
         [100000004] = "Coming due",
         [100000005] = "Chase a response",
+        // spaarke-intake-pipeline-r1 task 019: pinned to the solution source and to SignalReadService.WorkTypeKeys by tests.
+        [100000006] = "Review intake requests",
     };
+
+    /// <summary>
+    /// Work types reserved for named policies (issue #3451): work type option value -> the policy codes allowed to use it. The authoring
+    /// catalog does not offer a reserved work type and the save refuses it for any other code, so an unrelated rule cannot be authored
+    /// into the intake group. <see cref="WorkTypeLabels"/> still lists every work type, so the rules read view shows a reserved one.
+    /// A future reserved work type is one more entry.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, ReservedWorkType> ReservedWorkTypePolicyCodes = new Dictionary<int, ReservedWorkType>
+    {
+        // Review intake requests: the two seeded intake policies (config/intake-approval.policies.json).
+        [100000006] = new(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "POL-INTAKE-APPROVAL", "POL-INTAKE-TRIAGE" },
+            "the intake policies"),
+    };
+
+    /// <summary>A reserved work type: the policy codes allowed to use it, and how the refusal names them.</summary>
+    internal sealed record ReservedWorkType(IReadOnlySet<string> AllowedPolicyCodes, string ReservedFor);
+
+    /// <summary>
+    /// The refusal message when <paramref name="workType"/> is reserved and <paramref name="policyCode"/> (trimmed, compared without
+    /// regard to case) is not one of the policies allowed to use it; null when the pair is allowed.
+    /// </summary>
+    internal static string? ReservedWorkTypeRefusal(int workType, string? policyCode)
+    {
+        if (!ReservedWorkTypePolicyCodes.TryGetValue(workType, out var reserved)
+            || (policyCode is not null && reserved.AllowedPolicyCodes.Contains(policyCode.Trim())))
+        {
+            return null;
+        }
+
+        var label = WorkTypeLabels.TryGetValue(workType, out var name) ? name : "This work type";
+        return $"{label} is reserved for {reserved.ReservedFor}.";
+    }
 
     private readonly IDataverseUserClient _user;
     private readonly PolicyActionRateService _rates;

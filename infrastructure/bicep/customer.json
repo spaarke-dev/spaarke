@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "16247619226876372473"
+      "templateHash": "10228908818546409602"
     }
   },
   "parameters": {
@@ -48,6 +48,13 @@
       "defaultValue": "westus",
       "metadata": {
         "description": "Azure region for the Azure AI Content Safety account (task 246). It must offer BOTH Prompt Shields and Groundedness Detection; per the Microsoft region table (2026-09-18) the US regions with both are westus, eastus, eastus2 and canadaeast. westus2 (the stamp default location) has no Groundedness Detection, so this does NOT follow `location`: default westus, the nearest such region to westus2 (keeps the Prompt Shield call inside its deadline). Split-region like openAiLocation."
+      }
+    },
+    "contentUnderstandingLocation": {
+      "type": "string",
+      "defaultValue": "westus",
+      "metadata": {
+        "description": "Azure region for the Azure Content Understanding account and its model deployments (eBilling; #1915). Content Understanding runs in a subset of regions and westus2 (the stamp default location) is NOT one of them, so this does NOT follow `location`: default westus, the nearest GA region to westus2 (the dev resource is there too). Used only when deployEbilling is true. Split-region like contentSafetyLocation."
       }
     },
     "storageSku": {
@@ -243,6 +250,13 @@
         "description": "Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep)."
       }
     },
+    "deployEbilling": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2)."
+      }
+    },
     "tags": {
       "type": "object",
       "defaultValue": {
@@ -277,13 +291,16 @@
     "logAnalyticsName": "[format('sprk-{0}-{1}-logs', parameters('customerId'), parameters('environmentName'))]",
     "docIntelligenceName": "[format('sprk-{0}-{1}-docintel', parameters('customerId'), parameters('environmentName'))]",
     "contentSafetyName": "[format('sprk-{0}-{1}-contentsafety', parameters('customerId'), parameters('environmentName'))]",
+    "ebillingStorageAccountName": "[take(toLower(replace(format('{0}bill', variables('baseName')), '-', '')), 24)]",
+    "contentUnderstandingName": "[format('sprk-{0}-{1}-cu', parameters('customerId'), parameters('environmentName'))]",
     "redisCacheName": "[format('sprk-{0}-{1}-redis', parameters('customerId'), parameters('environmentName'))]",
     "acsDeadLetterContainerName": "acs-eventgrid-deadletter",
     "bffBlobContainerNames": [
       "ai-chunks"
     ],
     "baseStorageContainers": "[union(parameters('storageContainers'), variables('bffBlobContainerNames'))]",
-    "effectiveStorageContainers": "[if(parameters('deployAcsMessaging'), union(variables('baseStorageContainers'), createArray(variables('acsDeadLetterContainerName'))), variables('baseStorageContainers'))]"
+    "effectiveStorageContainers": "[if(parameters('deployAcsMessaging'), union(variables('baseStorageContainers'), createArray(variables('acsDeadLetterContainerName'))), variables('baseStorageContainers'))]",
+    "ebillingBlobSoftDeleteRetentionDays": 30
   },
   "resources": [
     {
@@ -1089,7 +1106,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "10104114510119534105"
+              "templateHash": "8613598671881865435"
             }
           },
           "parameters": {
@@ -1165,6 +1182,15 @@
                 "description": "Containers (a subset of `containers`) on which `userAssignedIdentityPrincipalId` is granted Storage Blob Data Contributor, one assignment per container at the scope of that container. A name not in `containers` gets no grant, so the caller must also list it in `containers`. Default empty: no grant. Every blob consumer the identity runs needs its container here, or its calls fail 403 (ebilling-r1 notes/091-storage-provisioning.md §2)."
               }
             },
+            "blobSoftDeleteRetentionDays": {
+              "type": "int",
+              "defaultValue": 7,
+              "minValue": 1,
+              "maxValue": 365,
+              "metadata": {
+                "description": "Blob soft delete retention in days. Default 7 (every existing caller). The eBilling file-store account passes the value ebilling-file-store.bicep sets on the same blob service (30, ebilling-r1 DEF-038), so the two modules never write different values to one resource."
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -1203,7 +1229,7 @@
               "properties": {
                 "deleteRetentionPolicy": {
                   "enabled": true,
-                  "days": 7
+                  "days": "[parameters('blobSoftDeleteRetentionDays')]"
                 }
               },
               "dependsOn": [
@@ -2556,6 +2582,703 @@
             "contentSafetyEndpoint": {
               "type": "string",
               "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('contentSafetyName')), '2024-10-01').endpoint]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName')))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployEbilling')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('ebillingStorage-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[variables('ebillingStorageAccountName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "sku": {
+            "value": "[parameters('storageSku')]"
+          },
+          "containers": {
+            "value": []
+          },
+          "enableTestDocumentLifecycle": {
+            "value": false
+          },
+          "disableSharedKeyAccess": {
+            "value": true
+          },
+          "blobSoftDeleteRetentionDays": {
+            "value": "[variables('ebillingBlobSoftDeleteRetentionDays')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "8613598671881865435"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Storage Account"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the Storage Account"
+              }
+            },
+            "sku": {
+              "type": "string",
+              "defaultValue": "Standard_LRS",
+              "allowedValues": [
+                "Standard_LRS",
+                "Standard_GRS",
+                "Standard_ZRS",
+                "Premium_LRS"
+              ],
+              "metadata": {
+                "description": "SKU for the Storage Account"
+              }
+            },
+            "containers": {
+              "type": "array",
+              "defaultValue": [
+                "temp-files",
+                "document-processing",
+                "test-documents"
+              ],
+              "metadata": {
+                "description": "Blob containers to create"
+              }
+            },
+            "enableTestDocumentLifecycle": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Enable lifecycle policy for test-documents container (24hr TTL)"
+              }
+            },
+            "disableSharedKeyAccess": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Disable shared key access (requires RBAC for all access). Default true (task 244, owner D13): the only caller, customer.bicep, is keyless."
+              }
+            },
+            "allowedSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Subnet ID for VNet network rule (empty = allow all)"
+              }
+            },
+            "userAssignedIdentityPrincipalId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Principal ID of the per-customer User-Assigned Managed Identity (from `modules/uami.bicep`, task 028) granted Storage Blob Data Contributor (built-in role `ba92f5b4-2d11-453d-a403-e96b0029c9fe`) at CONTAINER scope on each container in `userAssignedIdentityContainerNames` — never on the account (owner 2026-10-21, ebilling-r1 re-plan Q5). Empty default skips the grants (caller-side wiring). Emitted assignments set principalType=ServicePrincipal."
+              }
+            },
+            "userAssignedIdentityContainerNames": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Containers (a subset of `containers`) on which `userAssignedIdentityPrincipalId` is granted Storage Blob Data Contributor, one assignment per container at the scope of that container. A name not in `containers` gets no grant, so the caller must also list it in `containers`. Default empty: no grant. Every blob consumer the identity runs needs its container here, or its calls fail 403 (ebilling-r1 notes/091-storage-provisioning.md §2)."
+              }
+            },
+            "blobSoftDeleteRetentionDays": {
+              "type": "int",
+              "defaultValue": 7,
+              "minValue": 1,
+              "maxValue": 365,
+              "metadata": {
+                "description": "Blob soft delete retention in days. Default 7 (every existing caller). The eBilling file-store account passes the value ebilling-file-store.bicep sets on the same blob service (30, ebilling-r1 DEF-038), so the two modules never write different values to one resource."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for the resource"
+              }
+            }
+          },
+          "variables": {
+            "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-01-01",
+              "name": "[parameters('storageAccountName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "[parameters('sku')]"
+              },
+              "kind": "StorageV2",
+              "properties": {
+                "accessTier": "Hot",
+                "supportsHttpsTrafficOnly": true,
+                "minimumTlsVersion": "TLS1_2",
+                "allowBlobPublicAccess": false,
+                "allowSharedKeyAccess": "[not(parameters('disableSharedKeyAccess'))]",
+                "networkAcls": "[if(not(empty(parameters('allowedSubnetId'))), createObject('defaultAction', 'Deny', 'bypass', 'AzureServices', 'virtualNetworkRules', createArray(createObject('id', parameters('allowedSubnetId'), 'action', 'Allow')), 'ipRules', createArray()), createObject('defaultAction', 'Allow', 'bypass', 'AzureServices'))]"
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "deleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('blobSoftDeleteRetentionDays')]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "blobContainers",
+                "count": "[length(parameters('containers'))]"
+              },
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "condition": "[parameters('enableTestDocumentLifecycle')]",
+              "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "policy": {
+                  "rules": [
+                    {
+                      "name": "delete-test-documents-after-24hrs",
+                      "enabled": true,
+                      "type": "Lifecycle",
+                      "definition": {
+                        "filters": {
+                          "blobTypes": [
+                            "blockBlob"
+                          ],
+                          "prefixMatch": [
+                            "test-documents/"
+                          ]
+                        },
+                        "actions": {
+                          "baseBlob": {
+                            "delete": {
+                              "daysAfterCreationGreaterThan": 1
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "name": "tier-ai-chunks-to-cool-after-30d",
+                      "enabled": true,
+                      "type": "Lifecycle",
+                      "definition": {
+                        "filters": {
+                          "blobTypes": [
+                            "blockBlob"
+                          ],
+                          "prefixMatch": [
+                            "ai-chunks/"
+                          ]
+                        },
+                        "actions": {
+                          "baseBlob": {
+                            "tierToCool": {
+                              "daysAfterModificationGreaterThan": 30
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "uamiContainerBlobRbac",
+                "count": "[length(parameters('containers'))]"
+              },
+              "condition": "[and(not(empty(parameters('userAssignedIdentityPrincipalId'))), contains(parameters('userAssignedIdentityContainerNames'), parameters('containers')[copyIndex()]))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()]), parameters('userAssignedIdentityPrincipalId'), variables('storageBlobDataContributorRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]",
+                "principalId": "[parameters('userAssignedIdentityPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Stamp UAMI blob data access on this container only (container scope, ebilling-r1 re-plan Q5)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]"
+              ]
+            }
+          ],
+          "outputs": {
+            "storageAccountId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+            },
+            "storageAccountName": {
+              "type": "string",
+              "value": "[parameters('storageAccountName')]"
+            },
+            "primaryEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').primaryEndpoints.blob]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployEbilling')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('ebillingFileStore-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('ebillingStorage-{0}', variables('baseName'))), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "principalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "enableMalwareScanning": {
+            "value": "[equals(parameters('environmentName'), 'prod')]"
+          },
+          "blobSoftDeleteRetentionDays": {
+            "value": "[variables('ebillingBlobSoftDeleteRetentionDays')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "15638523227508516644"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the existing storage account, in the resource group this module deploys into."
+              }
+            },
+            "principalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Object (principal) id of the BFF managed identity granted the file-store role on each container. On a stamp: the stamp UAMI (modules/uami.bicep). On dev: mi-bff-api-dev."
+              }
+            },
+            "containerNames": {
+              "type": "array",
+              "defaultValue": [
+                "procedures",
+                "invoice-files",
+                "billing-exports"
+              ],
+              "minLength": 1,
+              "metadata": {
+                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files. One role assignment per container, at container scope."
+              }
+            },
+            "enableMalwareScanning": {
+              "type": "bool",
+              "metadata": {
+                "description": "Configure Defender for Storage on-upload malware scanning on the account. Required, no default: each environment states its choice. false = the explicit \"Scanning not enabled\" setting, which the BFF must also be told (FileStore MalwareScanningEnabled=false, task 090)."
+              }
+            },
+            "malwareScanningCapGBPerMonth": {
+              "type": "int",
+              "defaultValue": 5000,
+              "minValue": 1,
+              "metadata": {
+                "description": "Monthly cap, in GB scanned, for on-upload malware scanning. Used only when enableMalwareScanning is true."
+              }
+            },
+            "blobSoftDeleteRetentionDays": {
+              "type": "int",
+              "defaultValue": 30,
+              "minValue": 1,
+              "maxValue": 365,
+              "metadata": {
+                "description": "Blob soft delete retention, in days, for the file store account (ebilling-r1 DEF-038). Every environment gets 30 unless it overrides (customer-provisioning passes it per environment)."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "deleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('blobSoftDeleteRetentionDays')]"
+                }
+              }
+            },
+            {
+              "copy": {
+                "name": "fileStoreContainers",
+                "count": "[length(parameters('containerNames'))]"
+              },
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containerNames')[copyIndex()])]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, 'spaarke-ebilling-file-store-blob-role')]",
+              "properties": {
+                "roleName": "[format('Spaarke eBilling File Store Blob Data ({0})', uniqueString(resourceGroup().id))]",
+                "description": "Storage Blob Data Contributor plus reading blob index tags (Defender malware-scan verdict). Cannot write tags. Assigned per eBilling container only (ebilling-r1 task 091).",
+                "type": "customRole",
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/delete",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/read",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/write",
+                      "Microsoft.Storage/storageAccounts/blobServices/generateUserDelegationKey/action"
+                    ],
+                    "notActions": [],
+                    "dataActions": [
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/delete",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/move/action",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/tags/read"
+                    ],
+                    "notDataActions": []
+                  }
+                ],
+                "assignableScopes": [
+                  "[resourceGroup().id]"
+                ]
+              }
+            },
+            {
+              "copy": {
+                "name": "fileStoreGrants",
+                "count": "[length(parameters('containerNames'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerNames')[copyIndex()])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerNames')[copyIndex()]), parameters('principalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-ebilling-file-store-blob-role')))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-ebilling-file-store-blob-role'))]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "BFF file-store access on this container only (custom role: blob data + tag read, no tag write; ebilling-r1 task 091)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerNames')[copyIndex()])]",
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerNames')[copyIndex()])]",
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-ebilling-file-store-blob-role'))]"
+              ]
+            },
+            {
+              "condition": "[parameters('enableMalwareScanning')]",
+              "type": "Microsoft.Security/defenderForStorageSettings",
+              "apiVersion": "2022-12-01-preview",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
+              "name": "current",
+              "properties": {
+                "isEnabled": true,
+                "malwareScanning": {
+                  "onUpload": {
+                    "isEnabled": true,
+                    "capGBPerMonth": "[parameters('malwareScanningCapGBPerMonth')]"
+                  }
+                },
+                "sensitiveDataDiscovery": {
+                  "isEnabled": false
+                },
+                "overrideSubscriptionLevelSettings": true
+              }
+            }
+          ],
+          "outputs": {
+            "containerNames": {
+              "type": "array",
+              "copy": {
+                "count": "[length(parameters('containerNames'))]",
+                "input": "[parameters('containerNames')[copyIndex()]]"
+              }
+            },
+            "blobEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').primaryEndpoints.blob]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('ebillingStorage-{0}', variables('baseName')))]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName')))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployEbilling')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('contentUnderstanding-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "contentUnderstandingName": {
+            "value": "[variables('contentUnderstandingName')]"
+          },
+          "location": {
+            "value": "[parameters('contentUnderstandingLocation')]"
+          },
+          "userAssignedIdentityPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "controlPlaneUamiPrincipalId": {
+            "value": "[parameters('controlPlaneUamiPrincipalId')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.46.1.21595",
+              "templateHash": "13736682563132360434"
+            }
+          },
+          "parameters": {
+            "contentUnderstandingName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Content Understanding account (also its custom subdomain)."
+              }
+            },
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Location for the account and its model deployments. Must be a Content Understanding region (westus2 is not)."
+              }
+            },
+            "userAssignedIdentityPrincipalId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Principal ID of the stamp UAMI (modules/uami.bicep). Granted Cognitive Services Content Understanding Reader: the BFF analyzes invoices with it. Empty skips the grant."
+              }
+            },
+            "controlPlaneUamiPrincipalId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Principal ID of the L2 control-plane identity. Granted Cognitive Services Content Understanding Contributor so H12a can create the analyzers and set the model defaults. Sent for Model 1 stamps only; empty skips the grant."
+              }
+            },
+            "deployments": {
+              "type": "array",
+              "defaultValue": [
+                {
+                  "name": "gpt-5.2",
+                  "model": "gpt-5.2",
+                  "version": "2025-12-11",
+                  "sku": "DataZoneStandard",
+                  "capacity": 100
+                },
+                {
+                  "name": "text-embedding-3-large",
+                  "model": "text-embedding-3-large",
+                  "version": "1",
+                  "sku": "DataZoneStandard",
+                  "capacity": 50
+                }
+              ],
+              "metadata": {
+                "description": "Model deployments the analyzers need: name, model, version (pinned, ADR-020), sku, capacity (thousands of tokens per minute). The names must equal the model names the analyzer files declare (models.completion / models.embedding)."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for the resource"
+              }
+            }
+          },
+          "variables": {
+            "contentUnderstandingReaderRoleId": "379c52cb-64de-498c-8b5b-c6170d6c49d4",
+            "contentUnderstandingContributorRoleId": "59a2dba3-6303-4fd8-9a2e-8cbb4bdda972"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.CognitiveServices/accounts",
+              "apiVersion": "2024-10-01",
+              "name": "[parameters('contentUnderstandingName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "AIServices",
+              "sku": {
+                "name": "S0"
+              },
+              "properties": {
+                "customSubDomainName": "[parameters('contentUnderstandingName')]",
+                "publicNetworkAccess": "Enabled",
+                "networkAcls": {
+                  "defaultAction": "Allow"
+                },
+                "disableLocalAuth": true
+              }
+            },
+            {
+              "copy": {
+                "name": "modelDeployments",
+                "count": "[length(parameters('deployments'))]",
+                "mode": "serial",
+                "batchSize": 1
+              },
+              "type": "Microsoft.CognitiveServices/accounts/deployments",
+              "apiVersion": "2024-10-01",
+              "name": "[format('{0}/{1}', parameters('contentUnderstandingName'), parameters('deployments')[copyIndex()].name)]",
+              "sku": {
+                "name": "[parameters('deployments')[copyIndex()].sku]",
+                "capacity": "[parameters('deployments')[copyIndex()].capacity]"
+              },
+              "properties": {
+                "model": {
+                  "format": "OpenAI",
+                  "name": "[parameters('deployments')[copyIndex()].model]",
+                  "version": "[parameters('deployments')[copyIndex()].version]"
+                },
+                "raiPolicyName": "Microsoft.Default"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]"
+              ]
+            },
+            {
+              "condition": "[not(empty(parameters('userAssignedIdentityPrincipalId')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName')), parameters('userAssignedIdentityPrincipalId'), variables('contentUnderstandingReaderRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('contentUnderstandingReaderRoleId'))]",
+                "principalId": "[parameters('userAssignedIdentityPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Stamp UAMI analyzes invoices with Content Understanding (eBilling; #1915)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]"
+              ]
+            },
+            {
+              "condition": "[not(empty(parameters('controlPlaneUamiPrincipalId')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName')), parameters('controlPlaneUamiPrincipalId'), variables('contentUnderstandingContributorRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('contentUnderstandingContributorRoleId'))]",
+                "principalId": "[parameters('controlPlaneUamiPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "L2 UAMI -- H12a creates the stamp Content Understanding analyzers and sets the model defaults (eBilling; #1915)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "contentUnderstandingId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName'))]"
+            },
+            "contentUnderstandingName": {
+              "type": "string",
+              "value": "[parameters('contentUnderstandingName')]"
+            },
+            "contentUnderstandingEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('contentUnderstandingName')), '2024-10-01').endpoint]"
             }
           }
         }
@@ -5260,6 +5983,22 @@
     "contentSafetyName": {
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('contentSafety-{0}', variables('baseName'))), '2025-04-01').outputs.contentSafetyName.value]"
+    },
+    "ebillingDeployed": {
+      "type": "bool",
+      "value": "[parameters('deployEbilling')]"
+    },
+    "ebillingFileStoreBlobEndpoint": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployEbilling'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('ebillingFileStore-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'blobEndpoint', 'value'), '')]"
+    },
+    "contentUnderstandingEndpoint": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployEbilling'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('contentUnderstanding-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'contentUnderstandingEndpoint', 'value'), '')]"
+    },
+    "contentUnderstandingName": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployEbilling'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('contentUnderstanding-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'contentUnderstandingName', 'value'), '')]"
     },
     "appInsightsName": {
       "type": "string",

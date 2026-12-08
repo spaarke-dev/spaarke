@@ -43,7 +43,7 @@ public sealed class GraphAdminConsentVerifierTests
     public void EvaluateGrantedScopes_MissingOneScope_ReturnsPending_ListsExactlyTheMissingOne()
     {
         // All Graph delegated scopes present, missing Dynamics user_impersonation.
-        var grantStrings = new[] { "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send" };
+        var grantStrings = new[] { "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send Mail.ReadWrite" };
 
         var result = GraphAdminConsentVerifier.EvaluateGrantedScopes(ServicePrincipalId, grantStrings, ExpectedScopeCount);
 
@@ -58,11 +58,11 @@ public sealed class GraphAdminConsentVerifierTests
     {
         // Real Graph shape: multiple oauth2PermissionGrant records (one per
         // resource) each carry a space-delimited Scope string — the Graph
-        // resource's 5 scopes in one grant, the Dynamics resource's 1 scope
+        // resource's 6 scopes in one grant, the Dynamics resource's 1 scope
         // in a second grant.
         var grantStrings = new[]
         {
-            "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send",
+            "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send Mail.ReadWrite",
             "user_impersonation",
         };
 
@@ -82,7 +82,7 @@ public sealed class GraphAdminConsentVerifierTests
         // cause a false Pending.
         var grantStrings = new[]
         {
-            "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send openid profile offline_access",
+            "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send Mail.ReadWrite openid profile offline_access",
             "user_impersonation",
         };
 
@@ -94,7 +94,7 @@ public sealed class GraphAdminConsentVerifierTests
     [Fact]
     public void EvaluateGrantedScopes_EmptyOrWhitespaceScopeStringsIgnored_NoThrow()
     {
-        var grantStrings = new[] { "", "   ", "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send user_impersonation" };
+        var grantStrings = new[] { "", "   ", "Files.ReadWrite.All FileStorageContainer.Selected Sites.ReadWrite.All User.Read Mail.Send Mail.ReadWrite user_impersonation" };
 
         var result = GraphAdminConsentVerifier.EvaluateGrantedScopes(ServicePrincipalId, grantStrings, ExpectedScopeCount);
 

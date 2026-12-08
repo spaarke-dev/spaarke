@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 
 namespace Sprk.Bff.Api.Api.Filters;
 
@@ -19,17 +20,32 @@ namespace Sprk.Bff.Api.Api.Filters;
 /// </remarks>
 public sealed class CommunicationAuthorizationFilter : IEndpointFilter
 {
+    /// <summary>The 403 reasonCode for an authenticated caller with no resolvable Entra <c>oid</c>.</summary>
+    public const string NotAuthorizedReasonCode = "COMMUNICATION_NOT_AUTHORIZED";
+
     public ValueTask<object?> InvokeAsync(
         EndpointFilterInvocationContext context,
         EndpointFilterDelegate next)
     {
-        var httpContext = context.HttpContext;
-        var user = httpContext.User;
+        return CheckCallerIdentity(context.HttpContext.User) is { } refusal
+            ? ValueTask.FromResult<object?>(refusal.Result)
+            : next(context);
+    }
 
+    /// <summary>
+    /// THE identity precondition, shared by this filter and
+    /// <see cref="CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync"/> (spaarkeai-mcp-bff-api-r2 task 040): the
+    /// caller is authenticated (else the 401 below) and carries a resolvable Entra <c>oid</c> (else the 403
+    /// <see cref="NotAuthorizedReasonCode"/>). <c>null</c> when the caller is identified. Reads only the principal; no I/O.
+    /// </summary>
+    internal static CallerIdentityRefusal? CheckCallerIdentity(ClaimsPrincipal user)
+    {
         // Verify the user is authenticated and has a valid identity
         if (user.Identity is not { IsAuthenticated: true })
         {
-            return ValueTask.FromResult<object?>(
+            return new CallerIdentityRefusal(
+                StatusCodes.Status401Unauthorized,
+                DataverseUserClientErrorCodes.UserContextRequired,
                 Results.Problem(
                     title: "Unauthorized",
                     detail: "Authentication required to send communications.",
@@ -41,10 +57,19 @@ public sealed class CommunicationAuthorizationFilter : IEndpointFilter
 
         if (string.IsNullOrEmpty(userId))
         {
-            return ValueTask.FromResult<object?>(
-                ProblemDetailsHelper.Forbidden("COMMUNICATION_NOT_AUTHORIZED"));
+            return new CallerIdentityRefusal(
+                StatusCodes.Status403Forbidden,
+                NotAuthorizedReasonCode,
+                ProblemDetailsHelper.Forbidden(NotAuthorizedReasonCode));
         }
 
-        return next(context);
+        return null;
     }
+
+    /// <summary>
+    /// An identity refusal: the HTTP status, a machine-readable code (the 401 body carries none, so a non-HTTP host gets
+    /// <see cref="DataverseUserClientErrorCodes.UserContextRequired"/>; the 403 carries <see cref="NotAuthorizedReasonCode"/>), and
+    /// the exact result this filter returns.
+    /// </summary>
+    internal sealed record CallerIdentityRefusal(int Status, string ReasonCode, IResult Result);
 }

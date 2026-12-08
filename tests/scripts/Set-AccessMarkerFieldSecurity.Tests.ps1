@@ -2,7 +2,8 @@
 # unified-access-control-r2 task 191f: scripts/Set-AccessMarkerFieldSecurity.ps1 -> scripts/Set-DocumentPointerFieldSecurity.ps1
 # -Target AccessMarkerColumns over a mocked Dataverse. Pins: a dry run writes nothing and lists every (table, column) pair
 # and the writer profile's planned members; -Verify names each gap (an unsecured column, a default team without the
-# reader, the External Collaborators team holding the writer, a BFF user without the writer); -Apply refuses, writing
+# reader, the External Collaborators team holding the reader (p2, owner decision OQ-1 (a), 2026-12-06: that team holds
+# NO profile) or the writer, a BFF user without the writer); -Apply refuses, writing
 # nothing, while a default team lacks the reader (or the External unit is missing); -Apply adds the writer profile and its
 # members BEFORE it secures any column and never adds the External team; sprk_isexternal is never a target column.
 
@@ -34,7 +35,8 @@ BeforeAll {
             Ids = $ids; Pairs = $script:Pairs; BffAppId = $script:BffAppId
             ExternalUnitExists = $true; SysAdmin = $true
             Carrying = @($script:Pairs | Where-Object { $_ -like '*.sprk_accesspermission' } | ForEach-Object { ($_ -split '\.')[0] })
-            ReaderTeams = [System.Collections.Generic.List[string]]@($ids.RootTeam, $ids.SecureTeam, $ids.ExternalTeam)
+            # OQ-1 (a), 2026-12-06: the External Collaborators team is NOT on the reader (it holds no profile).
+            ReaderTeams = [System.Collections.Generic.List[string]]@($ids.RootTeam, $ids.SecureTeam)
             WriterExists = $locked
             WriterTeams = [System.Collections.Generic.List[string]]::new()
             WriterUsers = [System.Collections.Generic.List[string]]::new()
@@ -212,6 +214,8 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match "WOULD\s+\(p3\) add internal default team 'Secure Record'"
             $r.Output | Should -Match "WOULD\s+\(p3\) add BFF app user 'BFF'"
             $r.Output | Should -Not -Match "add internal default team 'External Collaborators'"
+            $r.Output | Should -Match "OK\s+\(p2\) the 'External Collaborators' business unit's default team is not on the reader profile"
+            $r.Output | Should -Not -Match "\(p2\) default team 'External Collaborators' .*NOT on the reader profile"
             $r.Output | Should -Match 'DRY RUN complete'
         }
     }
@@ -233,12 +237,37 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'MISSING\s+sprk_communication\.sprk_isinternalonly is NOT field-secured'
         }
 
-        It 'names a business unit default team without the reader' {
+        It 'names an internal business unit default team without the reader' {
             Reset-World 'Locked'
-            [void]$global:AccessMarkerTestWorld.ReaderTeams.Remove($global:AccessMarkerTestWorld.Ids.ExternalTeam)
+            [void]$global:AccessMarkerTestWorld.ReaderTeams.Remove($global:AccessMarkerTestWorld.Ids.SecureTeam)
             $r = Invoke-Script $script:EntryPoint @{ Verify = $true }
             $r.ExitCode | Should -Be 1
-            $r.Output | Should -Match "FAIL\s+\(p2\) default team 'External Collaborators' \(BU 'External Collaborators'\) is NOT on the reader profile"
+            $r.Output | Should -Match "FAIL\s+\(p2\) default team 'Secure Record' \(BU 'Secure Record'\) is NOT on the reader profile"
+        }
+
+        # OQ-1 (a), 2026-12-06 (inverted from "the External team reads the markers (p2)"): that team holds NO profile.
+        It 'passes with the External Collaborators team off the reader, and never demands it (p2, must-not-fire)' {
+            Reset-World 'Locked'
+            $r = Invoke-Script $script:EntryPoint @{ Verify = $true }
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match "OK\s+\(p2\) the 'External Collaborators' business unit's default team is not on the reader profile"
+            $r.Output | Should -Not -Match "\(p2\) default team 'External Collaborators' .*NOT on the reader profile"
+            $r.Output | Should -Not -Match "\(p2\) reader profile on default team 'External Collaborators'"
+        }
+
+        It 'names the External Collaborators team holding the reader (p2, must-fire)' {
+            Reset-World 'Locked'
+            $global:AccessMarkerTestWorld.ReaderTeams.Add($global:AccessMarkerTestWorld.Ids.ExternalTeam)
+            $r = Invoke-Script $script:EntryPoint @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+\(p2\) default team 'External Collaborators' of the 'External Collaborators' business unit is on the reader profile -- the External Collaborators unit's team must be in NO field-security profile \(owner decision OQ-1 \(a\), 2026-12-06\)"
+        }
+
+        It 'names the External Collaborators team holding the writer once, not twice (p3)' {
+            Reset-World 'Locked'
+            $global:AccessMarkerTestWorld.WriterTeams.Add($global:AccessMarkerTestWorld.Ids.ExternalTeam)
+            $r = Invoke-Script $script:EntryPoint @{ Verify = $true }
+            @([regex]::Matches($r.Output, "FAIL\s+\(p3\)[^\r\n]*'External Collaborators'")).Count | Should -Be 1
         }
 
         It 'names the External Collaborators team holding the writer' {
@@ -291,9 +320,17 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
         }
 
+        It 'refuses while the External Collaborators team holds the reader (p2, OQ-1 (a))' {
+            $global:AccessMarkerTestWorld.ReaderTeams.Add($global:AccessMarkerTestWorld.Ids.ExternalTeam)
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'REFUSED'
+            $r.Output | Should -Match "\(p2\) default team 'External Collaborators' of the 'External Collaborators' business unit is on the reader profile"
+            $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
+        }
+
         It 'refuses while the External Collaborators unit does not exist' {
             $global:AccessMarkerTestWorld.ExternalUnitExists = $false
-            [void]$global:AccessMarkerTestWorld.ReaderTeams.Remove($global:AccessMarkerTestWorld.Ids.ExternalTeam)
             $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match "REFUSED"

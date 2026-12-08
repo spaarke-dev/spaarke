@@ -31,19 +31,41 @@ public interface IVisualizationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Index temporary uploaded content into Azure AI Search for similarity comparison.
-    /// Extracts text, generates embedding, writes a temp entry to the index, and returns
-    /// a temporary documentId that can be used with <see cref="GetRelatedDocumentsAsync"/>.
+    /// Prepares an uploaded file for similarity comparison: extracts its text, generates its embedding and holds the embedding for
+    /// one hour, tied to the tenant and the uploading user. Returns an upload id to pass to
+    /// <c>GET /api/ai/visualization/related/{documentId}</c>, which answers with <see cref="GetRelatedToUploadAsync"/>.
     /// </summary>
-    Task<ContentUploadResult> IndexTemporaryContentAsync(
+    /// <remarks>
+    /// Nothing is written to the search index (GitHub #3405): an upload used to be written into the tenant's knowledge index as a
+    /// permanent entry that no lookup could use and nothing removed.
+    /// </remarks>
+    Task<ContentUploadResult> PrepareUploadedContentAsync(
         Stream fileStream,
         string fileName,
         string tenantId,
+        string ownerUserId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True when <paramref name="ownerUserId"/> uploaded <paramref name="uploadId"/> in <paramref name="tenantId"/> and it is still
+    /// held. Another user's upload, another tenant's, an expired one and an id never issued all answer false, by the same lookup:
+    /// the tenant and the uploader are both part of the key.
+    /// </summary>
+    Task<bool> IsUploadHeldForAsync(Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Finds documents similar to a file <paramref name="ownerUserId"/> uploaded, by the embedding
+    /// <see cref="PrepareUploadedContentAsync"/> held for it. Throws <see cref="KeyNotFoundException"/> when it is no longer held.
+    /// </summary>
+    Task<DocumentGraphResponse> GetRelatedToUploadAsync(
+        Guid uploadId,
+        string ownerUserId,
+        VisualizationOptions options,
         CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Result of indexing temporary content for similarity comparison.
+/// Result of preparing uploaded content for similarity comparison. <see cref="DocumentId"/> is the upload id.
 /// </summary>
 public record ContentUploadResult
 {

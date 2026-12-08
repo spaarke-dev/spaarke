@@ -14,7 +14,6 @@
 import '@testing-library/jest-dom';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { DO_ID, doItem, doPlan } from '../__fixtures__/decisionWizardFixtures';
-import { CONFIRM_GUARD_MS } from '../DecisionItemWizard';
 import { DecisionCommitError } from '../decisionWizardTypes';
 import type { DecisionCommitFailure, DecisionReview } from '../decisionWizardTypes';
 import { makeLoader, makeService, renderWizard } from './decisionTestKit';
@@ -56,10 +55,6 @@ function pressEnter(repeat: boolean) {
 }
 
 describe('Confirm guard (optional seam)', () => {
-  it('the default guard is half a second', () => {
-    expect(CONFIRM_GUARD_MS).toBe(500);
-  });
-
   it('a double click on Next at the last action step moves to Confirm and records nothing', async () => {
     const { service } = setup({ confirmGuardMs: GUARD });
     const next = await toLastActionStep();

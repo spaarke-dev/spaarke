@@ -191,12 +191,14 @@ export function useSmartToDoBridge(
       if (xrm?.Navigation?.navigateTo) {
         // Param name kept as `eventId` for SmartTodo Code Page compatibility;
         // the value carried is a `sprk_todoid` GUID post R3 FR-29.
-        const data = todoId ? `eventId=${encodeURIComponent(todoId)}` : undefined;
+        // `mode=dialog` (spaarke-mda-darkmode-theme-r3 FR-19) marks the dialog run, so the page hides its
+        // Light/Dark toggle. SmartTodo's launch parser already ignores `mode` (VisualHost's dialog signal).
+        const data = todoId ? `eventId=${encodeURIComponent(todoId)}&mode=dialog` : 'mode=dialog';
         xrm.Navigation.navigateTo(
           {
             pageType: 'webresource',
             webresourceName: 'sprk_smarttodo',
-            ...(data ? { data } : {}),
+            data,
           },
           {
             target: 2,

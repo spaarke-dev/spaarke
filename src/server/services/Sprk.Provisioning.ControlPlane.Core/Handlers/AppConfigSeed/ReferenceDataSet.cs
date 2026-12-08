@@ -15,6 +15,12 @@
 // eleven event-type ids of the Events page and the Event side pane). A stamp that
 // created its own rows would get different ids and every one of those lookups
 // would match nothing.
+//
+// ISS-071 added five configuration tables product code reads by content rather than
+// id (communication rule, email-update fields, app-role module map, reporting
+// entities and views). Same pipeline; dev's ids are kept. Two of them carry a
+// lookup whose target has another id on a stamp: those are exported by the target's
+// KEY ("keyLookups") and bound at create to the stamp's row with that key.
 // -----------------------------------------------------------------------------
 
 using System.Globalization;
@@ -50,10 +56,41 @@ internal sealed record ReferenceTable(
     /// a table whose codes and names are unique across the whole table.
     /// </summary>
     public string? NaturalKeyScope { get; init; }
+
+    /// <summary>
+    /// Lookup columns of a Tier 1 table that point at a row by the TARGET'S KEY (ISS-071), because the target row has another id on
+    /// each stamp (record types are seeded by logical name). Each row carries the key text; the seeder finds the target in the
+    /// environment by that key and binds the lookup when it creates the row. Like <see cref="Lookups"/>, never read back for drift.
+    /// </summary>
+    public IReadOnlyList<ReferenceKeyLookup> KeyLookups { get; init; } = [];
+
+    /// <summary>
+    /// The table's rows are written only into an EMPTY table (file: <c>"seedOnlyWhenEmpty": true</c>; ISS-071 review F1/F2). Any row
+    /// the environment holds, active or inactive, under any id or name, means the customer already has its own, and nothing is written:
+    /// <list type="bullet">
+    /// <item>Tier 1 (<c>sprk_communicationrule</c>): a source row whose id is not there is SKIPPED and reported. A catch-all rule added
+    /// beside a customer's own rules would turn on task creation for every matter they left out, or lower their threshold.</item>
+    /// <item>Starter pack (<c>sprk_ebillingsetting</c>, a singleton: alternate key <c>sprk_ebillingsetting_singleton</c>): the
+    /// existing row counts as the source row's PRESENT row, whatever its name, so a renamed row never meets a refused POST.</item>
+    /// </list>
+    /// </summary>
+    public bool SeedOnlyWhenEmpty { get; init; }
 }
 
 /// <summary>A lookup column: its logical name, the Web API navigation property that binds it, and the pack table it points into.</summary>
 internal sealed record ReferenceLookup(string Column, string NavigationProperty, string TargetTable, string TargetEntitySet);
+
+/// <summary>
+/// A Tier 1 lookup bound by the target row's key (ISS-071): the column, its navigation property, the target table, and the target
+/// column whose value (case-insensitive, trimmed) identifies the row in any environment.
+/// </summary>
+internal sealed record ReferenceKeyLookup(
+    string Column,
+    string NavigationProperty,
+    string TargetTable,
+    string TargetEntitySet,
+    string TargetPrimaryKey,
+    string TargetKeyColumn);
 
 /// <summary>How the seeder decides that a source row is already in the environment.</summary>
 internal enum ReferenceMatch
@@ -78,6 +115,9 @@ internal sealed record ReferenceRow(Guid Id, IReadOnlyDictionary<string, JsonEle
     /// <summary>The row's lookup values (column → pack id of the row it points at); a lookup the row does not set is absent.</summary>
     public IReadOnlyDictionary<string, Guid> Lookups { get; init; } = new Dictionary<string, Guid>();
 
+    /// <summary>The row's key-lookup values (column → the target row's key text); a lookup the row leaves empty is absent.</summary>
+    public IReadOnlyDictionary<string, string> KeyLookups { get; init; } = new Dictionary<string, string>();
+
     /// <summary>The row's display name for diagnostics (<c>sprk_name</c> when the table has one).</summary>
     public string DisplayName =>
         Values.TryGetValue("sprk_name", out var name) && name.ValueKind == JsonValueKind.String
@@ -99,6 +139,12 @@ internal static class ReferenceDataSet
         "sprk_triagecategory",
         // ISS-045: the 17 grid configurations product code hard-codes by dev row id (see Export-ReferenceData.ps1).
         "sprk_gridconfiguration",
+        // ISS-071: configuration rows product code reads (parity audit 2026-12-05, B-configuration-data.md rows 14-17).
+        "sprk_communicationrule",
+        "sprk_emailupdatefield",   // sprk_targetentity bound by record-type logical name (seeded before this seeder)
+        "sprk_approlemodulemap",
+        "sprk_reportingentity",
+        "sprk_reportingview",      // sprk_reportingentity bound by the reporting entity's logical name: AFTER sprk_reportingentity
     ];
 
     /// <summary>
@@ -138,6 +184,11 @@ internal static class ReferenceDataSet
             [
                 "sprk_billingcodeset",
                 "sprk_billingcode",
+                // ISS-071: the eBilling settings singleton ("Default", dev's values; its default code set bound to UTBMS Litigation
+                // through the pack lookup). Seeded with the billing codes it belongs with: a pack of none seeds neither, and the
+                // BFF's EbillingSettingsReader then uses its built-in defaults (equal to these values). sprk_apexportemail (dev's
+                // own AP address) is not seeded: each customer sets its own.
+                "sprk_ebillingsetting",
                 "sprk_mattertype_ref",
                 "sprk_mattersubtype_ref",
                 "sprk_practicearea_ref",
@@ -208,6 +259,36 @@ internal static class ReferenceDataSet
             }
         }
 
+        // Lookups bound by the target's key (ISS-071): Tier 1 files only (a starter-pack lookup names the pack id of an earlier table).
+        var keyLookups = new List<ReferenceKeyLookup>();
+        if (root.TryGetProperty("keyLookups", out var keyLookupsElement))
+        {
+            if (root.TryGetProperty("match", out _))
+            {
+                throw new InvalidOperationException($"Reference-data file for '{table}' declares \"keyLookups\"; they are supported in Tier 1 files only (a starter pack uses \"lookups\").");
+            }
+
+            foreach (var lookup in keyLookupsElement.EnumerateArray())
+            {
+                keyLookups.Add(new ReferenceKeyLookup(
+                    lookup.GetProperty("column").GetString()!,
+                    lookup.GetProperty("navigationProperty").GetString()!,
+                    lookup.GetProperty("targetTable").GetString()!,
+                    lookup.GetProperty("targetEntitySet").GetString()!,
+                    lookup.GetProperty("targetPrimaryKey").GetString()!,
+                    lookup.GetProperty("targetKeyColumn").GetString()!));
+            }
+
+            if (keyLookups.Any(l => columns.Contains(l.Column, StringComparer.Ordinal)))
+            {
+                throw new InvalidOperationException($"Reference-data file for '{table}': a key-lookup column must not also be listed in \"columns\" (lookups are bound at create, never compared).");
+            }
+        }
+
+        // "seedOnlyWhenEmpty" (ISS-071 review F1/F2): the table's rows are written only into an EMPTY table (any row, active or not,
+        // means the environment already has its own).
+        var seedOnlyWhenEmpty = root.TryGetProperty("seedOnlyWhenEmpty", out var onlyWhenEmpty) && onlyWhenEmpty.ValueKind == JsonValueKind.True;
+
         var rows = new List<ReferenceRow>();
         foreach (var row in root.GetProperty("rows").EnumerateArray())
         {
@@ -227,7 +308,17 @@ internal static class ReferenceDataSet
                 }
             }
 
-            rows.Add(new ReferenceRow(id, values) { Lookups = lookupIds });
+            var keyValues = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var lookup in keyLookups)
+            {
+                if (row.TryGetProperty(lookup.Column, out var key) && key.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(key.GetString()))
+                {
+                    keyValues[lookup.Column] = key.GetString()!;
+                }
+            }
+
+            rows.Add(new ReferenceRow(id, values) { Lookups = lookupIds, KeyLookups = keyValues });
         }
 
         // Starter taxonomy files (data-setup plan D4) say so: "match": "naturalKey" with an optional "naturalKey" (the code
@@ -260,6 +351,7 @@ internal static class ReferenceDataSet
             {
                 Lookups = lookups,
                 NaturalKeyScope = scope,
+                SeedOnlyWhenEmpty = seedOnlyWhenEmpty,
             };
         }
 
@@ -270,7 +362,11 @@ internal static class ReferenceDataSet
             primaryKey,
             columns,
             rows,
-            columns.Contains(naturalKey, StringComparer.Ordinal) ? naturalKey : null);
+            columns.Contains(naturalKey, StringComparer.Ordinal) ? naturalKey : null)
+        {
+            KeyLookups = keyLookups,
+            SeedOnlyWhenEmpty = seedOnlyWhenEmpty,
+        };
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyList<ReferenceTable>> LoadPacks()

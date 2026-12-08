@@ -101,15 +101,15 @@ export type SmartTodoViewMode = 'card' | 'list';
 /** Persisted Kanban orientation (R4 FR-28). */
 export type SmartTodoOrientation = 'horizontal' | 'vertical';
 
-/** A sprk_userpreference record: one JSON value per user and preference type. */
+/** A sprk_userpreferences record: one JSON value per user and preference type. */
 export interface IUserPreferenceRecord {
-  sprk_userpreferenceid: string;
+  sprk_userpreferencesid: string;
   /** Choice discriminator (100000000 = Smart To Do Kanban). */
   sprk_preferencetype: number;
   /** JSON text. */
   sprk_preferencevalue: string;
   /** Lookup → systemuser. */
-  _sprk_user_value?: string;
+  _sprk_userid_value?: string;
   createdon: string;
   modifiedon: string;
 }

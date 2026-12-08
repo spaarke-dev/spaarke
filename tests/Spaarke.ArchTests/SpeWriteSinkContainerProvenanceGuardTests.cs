@@ -699,6 +699,40 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "previously archived to the shared container unconditionally, which is the defect task 075 "
             + "closed (ADR-003; ADR-045)."),
 
+        // ── ADDED 2026-12-01 by spaarke-intake-pipeline-r1 task 015 (owner decision 2026-12-01 item 3) — a NEW site. ──
+        // Traced backwards (review hardening, same task): target.OutputDriveId <- the target the harness's "target" step recorded
+        // on the run's own step result (a row only the BFF writes; never read back from a staging blob), re-checked against the
+        // request's content item at every read <- DecideOutputDriveAsync: the drive on the submitted draft's own sprk_document
+        // row (IntakeContentTextReader.LocateSourceAsync, pointer-checked), accepted only when RecordContainerResolver.
+        // ResolveForRecordAsync for the draft ("sprk_document") and for the request ("sprk_servicerequest") resolve to that same
+        // drive (or the request answers Unresolved / container_ancestor_unverifiable). Persist decides it again and holds on any
+        // difference. The ids are the run's (rows the door created), never a value from a client.
+        new SinkSite("Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "target.OutputDriveId <- the submitted draft's sprk_document drive, agreed by RecordContainerResolver.ResolveForRecordAsync "
+            + "for the draft and for the run's request (re-decided at Persist)",
+            "The NDA harness files its three outputs (redline, external redline, clean copy) into the container the draft already "
+            + "lives in, app-only, as the run's background job (ADR-004; ADR-007), so an output is never readable by anyone the draft "
+            + "was not. A secure draft, a draft or request container that differs, a FailClosed or any refused decision holds the "
+            + "run before anything is filed (ADR-003 fail-closed). ConflictBehavior.Replace at a run-and-role path, so a "
+            + "redelivered Persist replaces its own item instead of adding a second (FR-07b)."),
+
+        // ── ADDED 2026-12-05 by spaarke-intake-pipeline-r1 task 022 (Console door, note 022-console-door.md decision 2) — a NEW site. ──
+        // Traced backwards: containerId <- IntakeRequestSubmitService.SubmitAsync's decision.ContainerId <-
+        // RecordContainerResolver.ResolveForRecordAsync("sprk_servicerequest", requestId), the request the caller's own
+        // submit just created (its deterministic id; never a value from the body, which carries only a session id and a
+        // session file id). Accepted only for ContainerDecisionOutcome.ResolvedFallback with a non-empty container: a secure
+        // request (ResolvedSecure), FailClosed, Unresolved, any 4xx refusal of the resolver or an empty container is refused
+        // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload.
+        new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "decision.ContainerId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", the request this submit created)",
+            "The Console door files the one document a signed-in person submitted onto the request it created, app-only, in the "
+            + "request's own decided container (ADR-007; ADR-002: the BFF is the only writer). Only a non-secure, non-empty "
+            + "decision is used; every other decision refuses before a byte is written (ADR-003 fail-closed). The path is flat and "
+            + "carries the request id (intake-{requestId}_{file}), ConflictBehavior.Replace, so a retry of the same click replaces "
+            + "its own item and nothing else's."),
+
         // ── ADDED 2026-10-06 by spaarkeai-word-add-in-r1 task 097 (owner option A) — a NEW site. ──
         // Traced backwards: driveId <- ResolveCommunicationContentContainerAsync(speScope, communicationId) <-
         // CommunicationContainerResolver.ResolveContainerAsync(communicationId, _options.ArchiveContainerId) — the SAME

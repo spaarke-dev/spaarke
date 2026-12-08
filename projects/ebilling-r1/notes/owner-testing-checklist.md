@@ -1,6 +1,6 @@
 # eBilling R1 — owner testing checklist
 
-Updated 2026-11-21. Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
+Updated 2026-11-29 (dev BFF 5fb5cfb389). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
 
 ## A. Testable on dev now (pane from #2789 / #2793, plus #2913 live 2026-11-18)
 
@@ -170,7 +170,7 @@ Merged into the work branch 2026-11-22 (18b02cbdcf). Nothing visible changes; th
 - [ ] Submit an invoice from the Create Invoice wizard: it is read and coded as before (In Review, lines filled).
 - [ ] In Invoice Review, **Confirm** an invoice document from the review queue: it still creates the invoice through the submission (as 050a).
 - [ ] The BFF starts with no warnings about `Finance:InvoiceExtractionPlaybookId` or `Finance:ExtractionDeploymentName` (both keys are gone).
-- Owner choice, no test: the old **FinanceExtraction** (PB-013) playbook rows in dev Dataverse are now unused. Leave them, or tell me to deactivate them (a live change).
+- DONE 2026-11-30 (no test needed): the old **FinanceExtraction** (PB-013) playbook was removed from dev, ACME and the package new customer environments get (DEF-075 #3368).
 
 ## Q. A firm submits through the external portal (task 053): PASSED 2026-11-24 (053 closed)
 This closes task 053. After it, task 079 has no open dependency. The dev BFF and the external portal both run master (the portal was deployed 2026-11-23).
@@ -263,11 +263,77 @@ Merged to master 2026-11-27 21:28Z (#3274, merge commit c55b9812d8). Both parts 
 
 When AA passes, DEF-070 (#3124, next/previous in Invoice Review) closes.
 
-## AB. Create Invoice and Rule Review fixes (work/ebilling-r1, 2026-11-28): NOT on dev yet
+## AB. Create Invoice and Rule Review fixes (#3339 + #3345, master 486146eb53): ALL on dev, ready to check
 
-These need a master PR (your go), then the Console (automatic on the master push), the `sprk_createinvoicewizard` and `sprk_rulereviewpage` pages, the `sprk_/scripts/apexport_ribbon.js` web resource, and a ribbon import of the Rule Set table (your go). I'll say when each is live.
+**Live on dev 2026-11-28:** the Console (auto-deploy run 46198671270, from 486146eb53); the pages `sprk_createinvoicewizard` and `sprk_rulereviewpage` and the web resource `sprk_/scripts/apexport_ribbon.js` (uac-r2, 23:11Z, read back by hash); the Rule Set ribbon import (the "Rule Review" command, ~23:14Z, verified in the ribbon). Nothing here has been opened in a browser yet.
 
 - [ ] **Invoice locked to the record (ISS-057, #3334):** on a matter, Billing tab > "+ New Invoice". The wizard opens on the file upload: there is no "Choose the record" step and no way to pick another record. Same from a project and a work assignment.
 - [ ] **Create Invoice in the Console (DEF-071, #3335):** in the Console, open Quick Start. A "Create Invoice" card is there. It opens the wizard in the Console's own modal (Console-styled title bar, not the white Dataverse dialog). The Record step has "Choose a record": it opens the Dataverse lookup over matters, projects and work assignments; the one you pick shows as "Selected: name · kind" and Next becomes available. Cancelling the lookup keeps what was selected. The list below still works too.
 - [ ] **Keyboard at the ends of any browse modal (ISS-055, #3262):** in any modal with ‹ › (Invoice Review, record browse in the portal, wizard browse), press Enter on › until the last record: focus moves to ‹ instead of leaving the dialog; the same at the first record with ‹. If both arrows are off, focus is on Close.
 - [ ] **Rule Review from a rule set (DEF-069, #3112):** open a rule set record. The command bar has "Rule Review"; it is not there on a new, unsaved rule set. It opens the Rule Review page in a dialog straight on that rule set (not the list). Back in the page shows the list. Closing the dialog refreshes the rule set form. A user without the billing administrator right sees the page's read-only notice.
+- [ ] **Keyboard after a refused or partial save (ISS-058, #3343; merged in #3345):** in any form modal that stays open after a failed Save (for example Invoice Review > Override… on a held invoice when the service answers an error), press Enter on the Save / Override button. After the error appears, keyboard focus is back on that button (Tab moves inside the form), not on the page behind it. The same for a confirm modal that stays open after an error.
+
+## AC. Add a law firm inside Create Invoice (DEF-072, #3336): merged to master 2026-11-29 (PR #3348, e14c0dab84). ALL LIVE on dev, ready to check: Console (run 46207638756) and the form launch (`sprk_createinvoicewizard` deployed by uac-r2 from e14c0dab84, published 2026-11-29 01:40Z)
+
+Hard-refresh (Ctrl+F5) first. Uses ebilling 095g's two routes on the dev BFF (the same ones the Outlook add-in's "Add a firm" uses); 5fb5cfb389 carries them.
+
+**Changed by #3369 (2026-11-29, in the Console since run 46297897446; the form launch gets it with uac-r2's next `sprk_createinvoicewizard` deploy):** "Add a law firm…" now opens the Dataverse side-pane lookup over law firms (active rows of the Law Firm type, no recent-records list) instead of the search list, and the Record step is the lookup only. The dev server 5d7286a9bb (live 2026-11-30 03:5xZ) also sets the record's **Billing firm** to the added firm when it has none. So in the checks below, read "a search over law firms" as the side-pane lookup, and add: after the add, the matter's Billing firm shows the firm if it was empty, and is unchanged if it already had one.
+
+- [ ] **No firm is said before the upload:** use a matter that has no law firm assigned. In Create Invoice (from the matter, or in the Console after choosing the matter), the File step shows "No law firm is assigned to this record…" with "Add a law firm…", and no upload. A matter that has a firm shows the upload as before, with no such message.
+- [ ] **The access statement comes first:** press "Add a law firm…". A search over law firms opens (typing filters it; long lists load more as you scroll). Choose a firm: before anything is sent, it says "Adding <firm> to <matter> will give the firm's people access to this record, the same as assigning it on the record. This happens now and stays even if you don't finish the invoice." "Add firm" is off until a firm is chosen. Cancel closes the search and changes nothing.
+- [ ] **The add, then the invoice:** press "Add firm". Spaarke's own sentence about access appears (for example "<firm>'s people will get access to this record."), the upload appears, and the invoice submits as usual. On the matter, the firm is now assigned (the same as assigning it on the record).
+- [ ] **A refusal stays on the step:** try a Restricted or secure matter (or a firm you cannot use). The search shows the reason and the upload does not appear. Nothing is added.
+- [ ] **Back during the add:** choose a firm, press "Add firm" and at once press Back, then Next. The step shows Spaarke's sentence about access and the upload (the add counted); it never offers "Add a law firm…" again for that matter.
+
+## AD. Invoice Review layout (DEF-074, #3367): READY. Merged 2026-11-30 (PR #3394, 8945615fc6); Console deployed from it; page `sprk_invoicereviewpage` deployed by uac-r2 at 14:25Z (read back by hash). The wizard page `sprk_createinvoicewizard` went out with it, so AC's #3369 changes are on the form launch too.
+
+Checked by Claude 2026-11-30 ~15:40Z (page view only, light, 1440×900, invoice INV-12345, no command pressed):
+- The command bar is on top, in the stated order. "Decide invoice…" is first and plain. With nothing ticked, the five commands fit on one row.
+- The record header, count cards and PDF pane are in place.
+- The indicator column shows one mark per line with a count, and its hover text names every mark.
+- The column menus are there.
+
+**Found and fixed, now LIVE (PR #3413, 9bf61cb93d; page deployed by uac-r2 at 17:17Z):** every column was the same 76 px wide, so the tick box was as wide as Narrative and most headers were cut off ("St…", "Ti…"). Each column now has its own width: checked by Claude on dev at 17:2xZ (tick 32 px, Indicators 52, Status 96, Date 88, Timekeeper 100, Narrative 120, Hours 64, Amount 88, Findings 72, Approved 88). At 1440 wide the lines panel is narrower than the ideal widths, so Timekeeper and Amount headers still shorten and Approved needs a sideways scroll; drag the splitter to widen the lines panel. **Caching:** a normal reload kept showing the old equal columns, because the app cached the old page. If you still see equal columns, clear the browser cache for the site (or use a private window). The sign-in problem from earlier is gone.
+
+Also seen (data, not this layout): on this invoice nearly every line is marked low confidence on almost every field, and its timekeepers are "not on the firm's roster". That matches the provisional confidence weights (D-69, to be validated in 161/162) and a firm with no roster.
+
+Still yours: dark mode, the Console modal, ticking lines, sort and filter in use, and the keyboard check (it saves, so Claude did not do it).
+
+Hard-refresh (Ctrl+F5) first. Check both in the Console's Invoice Review modal and on the Invoice Review page, in light and dark.
+
+- [ ] **Reads like a form:** top to bottom: the command bar, the record header (firm and invoice number with the status badge and tracking number on the left; Matter or Project, Period and Invoice date on the right), any banners, the totals, then the lines. There is no footer bar at the bottom any more.
+- [ ] **Commands:** "Decide invoice…" (or "View decision") is first and plain, not blue. Then Accept all clean lines (n), Correct an invoice value…, Add line…, Submit corrected invoice…. Tick lines: Accept selected (n)…, Disallow selected (n)… and Clear selection appear. While something saves, the commands grey out (they do not vanish) and "Saving…" shows at the end of the bar. A command you are not allowed to use is not shown at all.
+- [ ] **Width:** with lines ticked the bar holds 7 buttons. In the modal, does it fit, or wrap onto a second row in a way you can live with? (If not, the less-used commands move into a "More" menu.)
+- [ ] **One indicator column:** right after the tick box, one small icon per line: low confidence, timekeeper not on the roster, AI observation, or added by you (no more "Added" text in Status). Several marks show the top one with a count. Hover names all of them. Clicking it selects the line (for low confidence, the PDF boxes the value).
+- [ ] **Sort and filter:** column headers have a menu (A→Z, Z→A, filter). Filter Indicators to "Added by reviewer", Timekeeper by a name, Date by a range. "Show all" clears them. The count cards still filter by status and combine with the column filters.
+- [ ] **Keyboard:** Tab to "Accept all clean lines" and press Enter. While it saves, focus stays on the button (it does not jump to the top of the page).
+
+## AE. Close the invoice wizard while it processes (ISS-062, #3366): ALL LIVE. Merged 2026-11-30 (PR #3408, 65c8f8c2bd); the Console deployed from it; the form launch (`sprk_createinvoicewizard`) deployed by uac-r2 from 9bf61cb93d at 17:17Z.
+
+Measured first: about 72 s from Submit to the result for a 42-line invoice; the bell notification already fires when it ends.
+
+**Tested by Claude 2026-11-30 in the Console (your Chrome, dark mode), with your OK:** synthetic invoice B-0033 on LITG-153116, firm invoice number INV-2025-79967. Submitted at 17:16:29Z. The result screen showed Processing, the new note and **Close**, and Close shut the wizard at once. The invoice (INV-2025-79967.1, Morrison Foerster LLP) was accepted and In Review at 17:17:01Z, 32 s after submit. The bell pane then listed "Invoice INV-2025-79967 accepted" (Open invoice) and "Invoice ready for your review" (Open). The bell's badge still said "1 new" until the pane was opened. The test invoice stays on dev; reject or return it in Invoice Review if you want it out of the worklist.
+
+- [x] **Close while processing:** Processing, the caption "You can close this now…" and **Close**; Close shuts the wizard at once (Claude, Console).
+- [x] **The notification:** "Invoice INV-2025-79967 accepted" in the bell 32 s after submit (Claude). Not checked: where its "Open invoice" link goes.
+- [x] **From the Console too:** the Console has the bell and the notification arrived (Claude).
+- [ ] **From the record form:** the same from a matter's Create Invoice (the form launch page, live since 17:17Z). Owner 2026-11-30: submit works from the form; the Close-while-processing caption and button not yet confirmed there.
+- [ ] **Staying works as before:** submit another and wait. When the result arrives, the caption goes and the button reads **Done**.
+- [ ] **Portal unchanged:** in the firm portal, the submit page still says "You can leave this page. The result will be here when you come back." with **Done**.
+
+## AF. Invoice Review right pane: hide, thin scrollbars, up/down divider (owner request 2026-11-30): ALL LIVE, ready to check. Merged #3454 (master fa7ece12a7). Console deployed from 2aa4d01cc4 (later 9340a84008). Page `sprk_invoicereviewpage` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash). A cached old page: reopen the tab or add a cache-busting reload.
+
+> **2026-12-01:** the theme session's deploys (04:10Z and 05:07Z) overwrote both pages with builds that did not include this work. uac-r2 redeployed both at 10:33Z from 9689a36915 (the theme tree plus master 569cfe88f8; contains #3454, #3460 and #3461; served review page sha d52608ad…f035, wizard sha 1d08b9b0…be30). **Claude checked AF and AG in the browser pane at about 10:45Z (items ticked below). Nothing was saved.** Note: the app kept serving the old cached page until the web resource was loaded fresh, so if you still see no hide icon, sign out and back in or wait for the cache to refresh.
+
+
+- [x] **Hide:** a "Hide row details" icon at the right end of the right pane's tab row. Click it: the grid takes the full width and a "Show row details" icon appears at the right end of the grid's toolbar. Show brings the pane back. The choice is remembered on the next invoice. *(Claude 2026-12-01: pass. Hidden on INV-0112-1 stayed hidden on INV-2025-79967; Show moves focus to Hide.)*
+- [x] **Nothing lost:** choose Disallow on a line, type a reason, hide the pane, show it again: the reason is still there. *(Claude 2026-12-01: pass. Disallow and the typed reason were both still there; not saved.)*
+- [x] **Up/down divider:** between the row details and the PDF there is a thin bar. Drag it up and down; the row details keep at least about 120 px and the PDF at least 160 px. With the bar focused, Up/Down arrows move it, Enter or a double-click puts it back to half. The position is remembered. *(Claude 2026-12-01: pass. Drag 50→73%; Up 73→68, Down +5; End stops with the PDF at 160 px, Home with the row details at 120 px; Enter and double-click reset to 50; the position is stored.)*
+- [x] **Scrollbars (light mode only; dark not checked):** the row details, the other pane tabs and the PDF now use the same thin grey scrollbar as the grid (light and dark). Owner 2026-11-30: keep the ADR-051 rule and the thin scrollbar (path C); "hidden until hover" is liked as a possible later rule change, not built. *(Since then the owner made hide-until-hover solution-wide: #3461, merged at 569cfe88f8 and in this build. Claude 2026-12-01: the row details and the PDF are both thin; the thumb is hidden until the pointer is over the pane.)*
+
+## AG. Create Invoice firm step wording and firm list (owner 2026-11-30): ALL LIVE, ready to check. Merged #3460 (master fa7ece12a7). Console deployed from 2aa4d01cc4; form launch `sprk_createinvoicewizard` deployed by uac-r2 from master 2aa4d01cc4 at 01:37Z (read back by hash).
+
+
+- [x] **Wording:** on a matter with two or more law firms, Create Invoice's Firm step says "This record has more than one law firm. Pick the one that issued this invoice." It no longer says "Your account belongs to more than one firm". *(Claude 2026-12-01: pass on MAT-000113 → Billing → Invoices → New Invoice; cancelled, nothing submitted.)*
+- [x] **Firm list:** a list of two firms shows no scrollbar. *(Claude 2026-12-01: pass for two firms; a long list not tried, as there is no such record.)* A long list scrolls down only, with the thin grey scrollbar.
+- [ ] **Portal unchanged in words:** the firm portal's submit page still says "Your account belongs to more than one firm…" (its firm list gets the same thin scrollbar).

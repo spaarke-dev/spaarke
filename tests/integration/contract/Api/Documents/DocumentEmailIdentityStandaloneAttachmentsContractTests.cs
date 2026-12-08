@@ -32,7 +32,7 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// and the access data source (each document's check, ADR-008 A1).
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
-public class DocumentEmailIdentityStandaloneAttachmentsContractTests
+public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
 {
     private const string Route = "/api/documents/resolve-email-identity";
     private const string MessageId = "<CAF0-143-identity@mail.example.com>";

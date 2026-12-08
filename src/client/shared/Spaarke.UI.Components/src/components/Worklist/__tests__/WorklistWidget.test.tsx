@@ -1,9 +1,11 @@
 /**
  * WorklistWidget - unit tests (task 059). The stated contract:
  *  - Decide renders above Do; each lane shows its count and its start button (W-1, W-2)
- *  - a count filter narrows the lane in place: "Showing n of m", a card with an item outside the filter says so, the narrative and
- *    the aggregate row hide (W-9..W-11); the count cards and the lane count keep describing the full list
- *  - nothing is remembered: a new mount opens with no filter (HANDOFF section 1.4 L123)
+ *  - a count filter narrows the lane in place: "Showing n of m", a card with an item outside the filter says so, the aggregate row
+ *    hides (W-9, W-11); the narrative stays (W-10 as amended, ISS-013) and a filter makes no new narrate call; a card only filters and
+ *    leaves the item list closed; the count cards and the lane count keep describing the full list
+ *  - nothing is remembered: a new mount opens with no filter and every lane list closed, and nothing is written to browser storage
+ *    (HANDOFF section 1.4 L123; D-195 as amended, ISS-013)
  *  - the aggregate row is outside both lanes' counts, at the top of the Do lane
  *  - Closed today / Suppressed (with its until-date) / Closed earlier list their sets and open the wizard read-only (W-12)
  *  - a line, a start button and a disclosure line all open the wizard on the list the user is looking at
@@ -20,7 +22,6 @@ import userEvent from '@testing-library/user-event';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 
 import { WorklistRequestError, WorklistWidget, createWorklistService } from '..';
-import { LANE_OPEN_STORAGE_KEY } from '../useLaneOpen';
 import type { WorklistService } from '..';
 import type { DecisionWizardLaunchRequest } from '../../DecisionWizard';
 import {
@@ -67,7 +68,7 @@ function renderWidget(
   return { ...utils, service, launchWizard: launchWizard as Launch };
 }
 
-// Each lane's open state is remembered per device (D-195, task 169): start every test from a clean device.
+// Nothing about a lane (its filter or whether its list is open) is stored (ISS-013); a clean device per test keeps the storage check honest.
 beforeEach(() => window.localStorage.clear());
 
 async function ready() {
@@ -249,7 +250,8 @@ describe('count filters', () => {
 
     expect(within(lane('Do')).getByTestId('lane-showing-Do')).toHaveTextContent('Showing 2 of 5 - Coming due.');
     expect(lineIds(lane('Do'))).toEqual([D3, D2]);
-    expect(screen.queryByTestId('worklist-narrative')).not.toBeInTheDocument();
+    // The narrative describes the whole list, so a filter does not hide it (W-10 as amended, ISS-013).
+    expect(screen.getByTestId('worklist-narrative')).toBeInTheDocument();
     expect(screen.queryByTestId('agg')).not.toBeInTheDocument();
     // Counts keep describing the full list.
     expect(within(lane('Do')).getByTestId('lane-count-Do')).toHaveTextContent('5');
@@ -295,11 +297,13 @@ describe('count filters', () => {
     expect(cards[1]).toHaveTextContent('+1 other open item on this project, not in this filter');
   });
 
-  it('Show all returns to the full list and the narrative and aggregate row come back', async () => {
+  it('Show all returns to the full list and the aggregate row comes back', async () => {
     renderWidget({ narrative: <span>Seven things to do.</span>, aggregateRow: <div data-testid="agg">8 emails</div> });
     await ready();
     await userEvent.click(countCard(lane('Do'), /^Coming due,/));
-    // The count card opened the lane (D-195), so Show all, inside the collapsible region, is reachable.
+    // A card only filters (ISS-013): Show all sits inside the list region, so the list is opened with its toggle first.
+    expect(within(lane('Do')).getByRole('button', { name: 'Show all', hidden: true })).not.toBeVisible();
+    await userEvent.click(within(lane('Do')).getByTestId('lane-toggle-Do'));
     const showAll = within(lane('Do')).getByRole('button', { name: 'Show all' });
     expect(showAll).toBeVisible();
     await userEvent.click(showAll);
@@ -317,12 +321,12 @@ describe('count filters', () => {
     expect(within(lane('Do')).queryByTestId('lane-showing-Do')).not.toBeInTheDocument();
   });
 
-  it('a Decide filter hides the narrative but leaves the Do aggregate row (only a Do filter hides it)', async () => {
+  it('a Decide filter leaves the narrative and the Do aggregate row (only a Do filter hides the aggregate row)', async () => {
     renderWidget({ narrative: <span>Words</span>, aggregateRow: <div data-testid="agg">8 emails</div> });
     await ready();
     await userEvent.click(countCard(lane('Decide'), /^Chase a reply/));
     expect(within(lane('Decide')).getByTestId('lane-showing-Decide')).toHaveTextContent('Showing 1 of 3');
-    expect(screen.queryByTestId('worklist-narrative')).not.toBeInTheDocument();
+    expect(screen.getByTestId('worklist-narrative')).toBeInTheDocument();
     expect(screen.getByTestId('agg')).toBeInTheDocument();
   });
 
@@ -334,22 +338,26 @@ describe('count filters', () => {
     expect(countCard(lane('Do'), /^All/)).toHaveTextContent('1 of 6 done today');
   });
 
-  it('the filter is not remembered: a new mount opens with no filter and only the lane open state is written to browser storage', async () => {
+  it('nothing is remembered: a new mount opens with no filter and the list closed, and nothing is written to browser storage', async () => {
     const setItem = jest.spyOn(Storage.prototype, 'setItem');
     const first = renderWidget();
     await ready();
     await userEvent.click(countCard(lane('Do'), /^Coming due,/));
     expect(within(lane('Do')).getByTestId('lane-showing-Do')).toBeInTheDocument();
+    // Open the list, so the "not remembered" check below covers the open state as well as the filter.
+    await userEvent.click(within(lane('Do')).getByTestId('lane-toggle-Do'));
+    expect(within(lane('Do')).getByTestId('lane-region-Do')).toBeVisible();
     first.unmount();
 
     renderWidget();
     await ready();
     expect(within(lane('Do')).queryByTestId('lane-showing-Do')).not.toBeInTheDocument();
     expect(lineIds(lane('Do'))).toEqual([D4, D3, D1, D2, D5]);
-    // Task 169 (D-195): the lanes' open state is the one thing remembered; no filter is ever written.
-    expect(setItem.mock.calls.length).toBeGreaterThan(0);
-    expect(setItem.mock.calls.every(([key]) => key === LANE_OPEN_STORAGE_KEY)).toBe(true);
-    expect(JSON.parse(window.localStorage.getItem(LANE_OPEN_STORAGE_KEY) ?? '{}')).toEqual({ Do: true });
+    expect(within(lane('Do')).getByTestId('lane-toggle-Do')).toHaveAttribute('aria-expanded', 'false');
+    expect(within(lane('Do')).getByTestId('lane-region-Do')).not.toBeVisible();
+    // ISS-013: neither the filter nor the open state is written anywhere.
+    expect(setItem).not.toHaveBeenCalled();
+    expect(window.localStorage.length).toBe(0);
     setItem.mockRestore();
   });
 });
@@ -484,6 +492,18 @@ describe('opening the wizard (D-26: in-app, on the list the user is looking at)'
         .map(c => c[0])
         .sort()
     ).toEqual(['closedToday', 'lanes']);
+  });
+
+  it('reads the lanes again once the wizard closed after a claim was answered in it (task 025, ontology-r1 review finding 3)', async () => {
+    const launchWizard: Launch = jest.fn(async request => {
+      request.onClaimChanged?.({ signalId: D5 });
+      return { opened: true };
+    });
+    const { service } = renderWidget({ launchWizard });
+    await ready();
+    await waitFor(() => expect(service.read).toHaveBeenCalledTimes(2));
+    await userEvent.click(openedLine('Do', 0));
+    await waitFor(() => expect(service.read).toHaveBeenCalledTimes(4));
   });
 
   it('does not re-read when nothing was recorded', async () => {
@@ -822,7 +842,7 @@ describe('the route is the only source (D-15)', () => {
     expect(data.Decide.map(g => g.items.map(i => i.signalId))).toEqual([[A1, A2], [A3]]);
   });
 
-  it('component sources read no sprk_signal, use no Xrm and no browser storage (except useLaneOpen.ts, the sole exemption, outside this list), and name no table', () => {
+  it('component sources read no sprk_signal, use no Xrm and no browser storage, and name no table', () => {
     const dir = path.join(__dirname, '..');
     const own = fs
       .readdirSync(dir)

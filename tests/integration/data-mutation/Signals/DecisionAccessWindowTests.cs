@@ -616,6 +616,9 @@ public sealed class DecisionAccessWindowTests
     {
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        // Task 025 added a second default member; this client declares it, so the must-fire row below still isolates PatchAsync(long).
+        public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, bool preferRepresentation, CancellationToken cancellationToken) => throw new NotSupportedException();

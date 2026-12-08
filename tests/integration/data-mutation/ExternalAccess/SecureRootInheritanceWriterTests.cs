@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Api.Agent;
+using Sprk.Bff.Api.Services.Ai.Handoff;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.FieldMappings.Dtos;
@@ -1037,7 +1037,9 @@ public partial class SecureRootInheritanceWriterTests : TypedToolHandlerTestFixt
     /// is Dataverse's 412 (<see cref="System.Data.DBConcurrencyException"/>), nothing written. The unconditional
     /// <c>UpdateExistingRecordFieldsAsync</c> stays set up so a test can prove it is no longer called.</remarks>
     /// <param name="beforeConditionalWrite">What changes between the core's read and its conditional write.</param>
-    private Mock<IFieldMappingDataverseService> AppUpdatesTheWorld(Action? beforeConditionalWrite = null)
+    /// <param name="asTheRealReadReturnsIt">DI-189 (#3432): every read is answered as the PRODUCTION record read hands it back (the row
+    /// written as Dataverse's JSON and read through <c>DataverseWebApiService.RetrieveRecordFieldsAsync</c>), not as the world stores it.</param>
+    private Mock<IFieldMappingDataverseService> AppUpdatesTheWorld(Action? beforeConditionalWrite = null, bool asTheRealReadReturnsIt = false)
     {
         var service = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
         service
@@ -1048,7 +1050,7 @@ public partial class SecureRootInheritanceWriterTests : TypedToolHandlerTestFixt
         service
             .Setup(s => s.RetrieveRecordFieldsAsync(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string table, Guid id, string[] fields, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] fields, CancellationToken _) =>
             {
                 var row = new Dictionary<string, object?>();
                 if (!World.Has(table, id))
@@ -1060,7 +1062,9 @@ public partial class SecureRootInheritanceWriterTests : TypedToolHandlerTestFixt
                         : World.ValueOf<object>(table, id, field);
                 }
 
-                return row;
+                return asTheRealReadReturnsIt
+                    ? await Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.AsReadAsync(table, row)
+                    : row;
             });
         service
             .Setup(s => s.UpdateRecordFieldsIfUnchangedAsync(

@@ -44,13 +44,23 @@ afterEach(() => {
   delete (window as unknown as { Xrm?: unknown }).Xrm;
 });
 
+/**
+ * Quick Start closes itself when a card launches (`onClose`), as the Console host does, so the wizard opens in the same
+ * update that closes Quick Start: the hand-off that left the wizard `aria-hidden` under CI load (#1906; fixed in SprkModal,
+ * pinned by SprkModal/__tests__/openWhileClosing.test.tsx).
+ */
+function QuickStartHarness() {
+  const [open, setOpen] = React.useState(true);
+  return <QuickStartModal open={open} onClose={() => setOpen(false)} />;
+}
+
 function mount(withHost: boolean) {
   render(
     <FluentProvider theme={webLightTheme}>
       {withHost && (
         <InAppWizardHost authenticatedFetch={authenticatedFetch as never} bffBaseUrl="https://test-bff.example.com" />
       )}
-      <QuickStartModal open onClose={jest.fn()} />
+      <QuickStartHarness />
     </FluentProvider>
   );
 }

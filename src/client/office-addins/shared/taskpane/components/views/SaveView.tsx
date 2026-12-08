@@ -20,6 +20,7 @@ import {
 import { subscribeToDocumentChanges } from '../../services/documentChangeDetectionService';
 import { canOpenSpaarkeRecords } from '../../services/openRecordLauncher';
 import type { ContactOption } from './CreateTodoView';
+import type { SavedAttachmentCounts } from '../../services/savedEmailAttachments';
 import { EmailContentCaptureContext, type CaptureEmailContent } from '../../hooks/emailContentCaptureContext';
 import {
   captureEmailContent as captureEmailContentFromReader,
@@ -95,6 +96,8 @@ export interface SaveViewProps {
    * Undefined = nothing can be said (no marks).
    */
   standaloneSavedAttachmentNames?: string[];
+  /** Task 145: the per-name counts of those attachments (two same-name attachments are told apart by count). */
+  standaloneSavedAttachmentCounts?: SavedAttachmentCounts;
   /** Re-runs identity resolution for the "Check again" / "Try again" actions. */
   onRetryDocumentIdentity?: () => void;
   /** Task 111: the pane filed the open document to a record — `App` puts it into the identity state. */
@@ -149,6 +152,7 @@ export const SaveView: React.FC<SaveViewProps> = ({
   resolvedDocumentId,
   documentIdentity,
   standaloneSavedAttachmentNames,
+  standaloneSavedAttachmentCounts,
   onRetryDocumentIdentity,
   onDocumentFiled,
   savedState,
@@ -333,13 +337,15 @@ export const SaveView: React.FC<SaveViewProps> = ({
   // fetch, unchanged — sending a body there would switch that fetch off and lose the attachments.
   const canCaptureEmailContent = hostAdapter?.getCapabilities().canGetAttachments ?? false;
   const captureEmailContent = useCallback<CaptureEmailContent>(
-    async (atts, selectedIds) => {
+    async (atts, selectedIds, options) => {
       if (!hostAdapter) {
         throw new Error("Couldn't read this email, so nothing was saved. Try again.");
       }
-      setSkippedAttachments([]);
+      // Task 145: a caller that reports the skipped ones itself (an add's hashing read) leaves the banner alone.
+      const reportSkipped = options?.reportSkipped !== false;
+      if (reportSkipped) setSkippedAttachments([]);
       const captured = await captureEmailContentFromReader(hostAdapterEmailReader(hostAdapter), atts, selectedIds);
-      setSkippedAttachments(captured.skipped);
+      if (reportSkipped) setSkippedAttachments(captured.skipped);
       return captured;
     },
     [hostAdapter]
@@ -460,6 +466,7 @@ export const SaveView: React.FC<SaveViewProps> = ({
       {...(resolvedDocumentId !== undefined ? { resolvedDocumentId } : {})}
       {...(documentIdentity !== undefined ? { documentIdentity } : {})}
       {...(standaloneSavedAttachmentNames !== undefined ? { standaloneSavedAttachmentNames } : {})}
+      {...(standaloneSavedAttachmentCounts !== undefined ? { standaloneSavedAttachmentCounts } : {})}
       {...(onRetryDocumentIdentity ? { onRetryDocumentIdentity } : {})}
       {...(onDocumentFiled ? { onDocumentFiled } : {})}
       {...(onSearchContacts ? { onSearchContacts } : {})}

@@ -21,10 +21,10 @@ import { getXrm } from '../../utils/xrmContext';
 import { EntityCreationService, type AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import { cleanGuid } from '../../utils/guid';
 import type { IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTypes';
+import { createBffEmailComposeHandlers } from './createBffEmailComposeHandlers';
 import type {
   IRecordLookupTarget,
   IPickedRecord,
-  IRecipient,
   IRecipientLookupResult,
   IRecipientLookupSkip,
   IEmailTemplateSummary,
@@ -428,55 +428,12 @@ export function createXrmEmailComposeHandlers(options?: {
     }
   };
 
-  const onRenderEmailTemplate =
-    authenticatedFetch && bffBaseUrl
-      ? async (args: {
-          templateId: string;
-          regardingEntityType?: string;
-          regardingRecordId?: string;
-        }): Promise<IEmailTemplateRenderResult> => {
-          const base = bffBaseUrl.replace(/\/+$/, '');
-          const resp = await authenticatedFetch(`${base}/api/communications/template/render`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              templateId: args.templateId,
-              regardingEntityType: args.regardingEntityType,
-              regardingRecordId: args.regardingRecordId,
-            }),
-          });
-          if (!resp.ok) {
-            throw new Error(`Template render failed (${resp.status})`);
-          }
-          const data = (await resp.json()) as Partial<IEmailTemplateRenderResult>;
-          return { subject: data.subject ?? '', body: data.body ?? '', isHtml: !!data.isHtml };
-        }
-      : undefined;
-
-  // AI "sparkle" draft (Wave E): POST the intent + current body/subject to the BFF, which owns the
-  // prompt text (admin-editable growth path) and calls Azure OpenAI. Only wired with auth + BFF URL.
-  const onDraftWithAi =
-    authenticatedFetch && bffBaseUrl
-      ? async (req: IEmailAiDraftRequest): Promise<IEmailAiDraftResult> => {
-          const base = bffBaseUrl.replace(/\/+$/, '');
-          const resp = await authenticatedFetch(`${base}/api/communications/draft`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              intent: req.intent,
-              userInstruction: req.userInstruction,
-              currentBody: req.currentBody,
-              isHtml: req.isHtml,
-              subject: req.subject,
-            }),
-          });
-          if (!resp.ok) {
-            throw new Error(`AI draft failed (${resp.status})`);
-          }
-          const data = (await resp.json()) as Partial<IEmailAiDraftResult>;
-          return { text: data.text ?? '', isHtml: data.isHtml };
-        }
-      : undefined;
+  // Render and the AI "sparkle" draft go to the BFF through the shared, Xrm-free factory (task 189: one copy of
+  // that fetch code, also used by hosts without Xrm). Only wired with auth + BFF URL.
+  const bffHandlers =
+    authenticatedFetch && bffBaseUrl ? createBffEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }) : undefined;
+  const onRenderEmailTemplate = bffHandlers?.onRenderEmailTemplate;
+  const onDraftWithAi = bffHandlers?.onDraftWithAi;
 
   // The link a linked document carries in the message body: the SPAARKE RECORD link — never a file
   // sharing link (spaarkeai-word-add-in-r1 task 098, owner decision 2026-10-05). Every Spaarke document

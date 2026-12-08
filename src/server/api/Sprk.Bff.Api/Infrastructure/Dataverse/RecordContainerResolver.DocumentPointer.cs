@@ -608,6 +608,35 @@ public sealed partial class RecordContainerResolver
            && Guid.TryParse(item.ApplicationId, out var application)
            && _bffApplicationIds.Contains(application);
 
+    /// <summary>
+    /// Was this ROW created by the BFF identity? Its <c>createdby</c> is an application user whose application id is under
+    /// <see cref="BffApplicationIdKeys"/> — the row half of <see cref="IsUploadedByTheBffIdentity"/>, by the same rule
+    /// <c>ReadRowCreatorAsync</c> applies. <paramref name="row"/> must carry <c>createdby</c>; no creator, an unreadable user or a
+    /// person is <see langword="false"/>. spaarke-intake-pipeline-r1 task 015: the NDA harness's provenance check on a row it finds
+    /// at one of its deterministic ids, so it never adopts a row it did not write.
+    /// </summary>
+    internal async Task<bool> IsRowCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.GetAttributeValue<EntityReference>(CreatedByColumn) is not { Id: var createdById } || createdById == Guid.Empty)
+        {
+            return false;
+        }
+
+        Entity? createdBy;
+        try
+        {
+            createdBy = await _entityService.RetrieveAsync(SystemUserEntity, createdById, [ApplicationIdColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsRecordNotFoundInChain(ex))
+        {
+            return false;
+        }
+
+        var application = createdBy?.GetAttributeValue<Guid>(ApplicationIdColumn) ?? Guid.Empty;
+        return application != Guid.Empty && _bffApplicationIds.Contains(application);
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // THE DERIVED CONTAINER (task 166 f1) — where a document's file BELONGS, by the same answers that place content.
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -656,6 +685,17 @@ public sealed partial class RecordContainerResolver
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
+        }
+        catch (SdapProblemException ex) when (ex.StatusCode == 409
+                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode)
+        {
+            // #3390: the resolver REFUSED the record's filing as undecidable data (two secure roots, or a missing row above
+            // it) and already logged why. A verdict, not a fault: no exception is logged again, and the code is kept so a
+            // caller can report it by name. The 503 form of container_ancestor_unresolved (a failed read) is a fault below.
+            _logger.LogInformation(
+                "[DOCUMENT-CONTAINER] The container of document {DocumentId} is undecidable: the resolver refused it ({Code}).",
+                documentId, ex.Code);
+            return DocumentContainerDerivation.Undecided($"its filing is undecidable ({ex.Code})") with { RefusalCode = ex.Code };
         }
         catch (Exception ex)
         {
@@ -1405,6 +1445,13 @@ public sealed record DocumentContainerDerivation(
     /// unit's container or the unfiled default.
     /// </summary>
     public bool Unfiled { get; init; }
+
+    /// <summary>
+    /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
+    /// <c>container_ancestor_ambiguous</c> and <c>container_ancestor_unresolved</c> (two secure roots, or a missing row above
+    /// it) — with that code. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
+    /// </summary>
+    public string? RefusalCode { get; init; }
 }
 
 /// <summary>

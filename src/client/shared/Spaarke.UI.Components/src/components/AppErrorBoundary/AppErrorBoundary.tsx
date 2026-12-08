@@ -10,6 +10,7 @@ import {
   tokens,
   webLightTheme,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { ArrowClockwise20Regular, ErrorCircle24Regular } from '@fluentui/react-icons';
 import { reportClientError } from '../../services/reportClientError';
 
@@ -65,6 +66,7 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     color: tokens.colorNeutralForeground3,
     overflow: 'auto',
+    ...thinScrollbarStyle,
     maxHeight: '240px',
     whiteSpace: 'pre-wrap',
   },

@@ -224,13 +224,16 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
             lane.GetProperty("dismissalReasons").EnumerateArray().Select(r => (r.GetProperty("value").GetString(), r.GetProperty("label").GetString()))
                 .Should().Equal(DecisionActionCatalog.DismissalReasons(which).Select(r => ((string?)r.Code, (string?)r.Label)));
             Options(lane.GetProperty("severities")).Should().Equal(OntologyAdminRulesService.SeverityLabels.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
-            Options(lane.GetProperty("workTypes")).Should().Equal(OntologyAdminRulesService.WorkTypeLabels.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)),
-                "the server has no lane mapping for work types, so each lane carries the full list");
+            // #3451: a reserved work type (Review intake requests) is not offered; every other option is unchanged.
+            Options(lane.GetProperty("workTypes")).Should().Equal(
+                OntologyAdminRulesService.WorkTypeLabels.Where(kv => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(kv.Key))
+                    .OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)),
+                "the server has no lane mapping for work types, so each lane carries the full list of the unreserved ones");
         }
 
         // Spot checks against the catalog's declared shape, so a test that only mirrors the source cannot hide a broken source.
         var decide = Actions(lanes[0].GetProperty("actions")).ToDictionary(a => a.Code);
-        decide.Keys.Should().Equal("send-budget-inquiry", "revise-budget", "approve-variance", "assign-task", "assign-work");
+        decide.Keys.Should().Equal("send-budget-inquiry", "revise-budget", "approve-variance", "approve-intake", "reject-intake", "complete-triage", "assign-task", "assign-work");
         decide["revise-budget"].Excludes.Should().Equal("approve-variance");
         decide["approve-variance"].Excludes.Should().Equal("revise-budget");
         var doActions = Actions(lanes[1].GetProperty("actions")).ToDictionary(a => a.Code);
@@ -250,7 +253,31 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
         foreach (var lane in catalog.Lanes)
         {
             lane.Severities.Select(o => o.Value).Should().BeEquivalentTo(saveSeverities, $"{lane.Lane}: the severities the save accepts");
-            lane.WorkTypes.Select(o => o.Value).Should().BeEquivalentTo(SignalReadService.WorkTypeKeys.Keys, $"{lane.Lane}: the work types the save accepts");
+            // #3451: the save accepts a reserved work type only for its own policies, so the catalog offers the rest.
+            lane.WorkTypes.Select(o => o.Value).Should().BeEquivalentTo(
+                SignalReadService.WorkTypeKeys.Keys.Where(k => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(k)),
+                $"{lane.Lane}: the work types the save accepts for any policy");
+        }
+    }
+
+    [Fact]
+    public void Catalog_WorkTypes_HideReviewIntakeRequests_AndKeepEveryOtherOptionInOrder()
+    {
+        // Pinned to literals so a test that only mirrors the source cannot hide a change (#3451).
+        var catalog = OntologyAdminAuthoringService.BuildCatalog(Array.Empty<OntologyCatalogCategory>());
+
+        foreach (var lane in catalog.Lanes)
+        {
+            lane.WorkTypes.Select(o => (o.Value, o.Label)).Should().Equal(
+                [
+                    (100000000, "Ask outside counsel"),
+                    (100000001, "Approve or rebudget"),
+                    (100000002, "Chase a reply"),
+                    (100000003, "Finish or reschedule"),
+                    (100000004, "Coming due"),
+                    (100000005, "Chase a response"),
+                ],
+                $"{lane.Lane}: Review intake requests (100000006) is reserved and not offered");
         }
     }
 
@@ -743,8 +770,10 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
 
     // ── Save a new rule (FR-10) ───────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<HttpResponseMessage> Save(string code = "POL-NEW", object? draft = null, string lane = "Decide") =>
-        await _client.PostAsJsonAsync($"{Root}/policies", new { policyCode = code, name = "A new rule", lane, draft = draft ?? Draft() });
+    private async Task<HttpResponseMessage> Save(string code = "POL-NEW", object? draft = null, string lane = "Decide", int? workType = null) =>
+        await _client.PostAsJsonAsync($"{Root}/policies", new { policyCode = code, name = "A new rule", lane, workType, draft = draft ?? Draft() });
+
+    private const int ReviewIntakeWorkType = 100000006;
 
     [Fact]
     public async Task Save_AValidNewRule_AfterADryRun_SavesOffInTheOntologyDomain_WithItsFirstVersionCurrent_AsTheCaller()
@@ -828,6 +857,64 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await ReasonOf(response)).Should().Be("ontology.admin.policy_code_taken");
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    // #3451: the Decide work type "Review intake requests" is reserved for the intake policies.
+
+    [Theory]
+    [InlineData("POL-NEW")]
+    [InlineData("POL-INTAKE-APPROVALS")]
+    [InlineData("")]
+    public async Task Save_ReviewIntakeWorkType_ForAnyOtherCode_IsAWorkTypeFieldError_AndWritesNothing(string code)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: ReviewIntakeWorkType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+        var errors = (await Json(response)).GetProperty("errors");
+        errors.GetProperty("workType").EnumerateArray().Select(e => e.GetString()).Should().Equal("Review intake requests is reserved for the intake policies.");
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("POL-INTAKE-APPROVAL")]
+    [InlineData("POL-INTAKE-TRIAGE")]
+    [InlineData("pol-intake-triage")]
+    [InlineData("  Pol-Intake-Approval  ")]
+    public async Task Save_ReviewIntakeWorkType_ForAnIntakePolicyCode_IsAccepted_AndWritesTheWorkType(string code)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: ReviewIntakeWorkType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.World.Writes[0].Json.GetProperty("sprk_worktype").GetInt32().Should().Be(ReviewIntakeWorkType);
+    }
+
+    [Theory]
+    [InlineData("POL-NEW", 100000000)]
+    [InlineData("POL-NEW", 100000005)]
+    [InlineData("POL-INTAKE-APPROVAL", 100000001)]
+    public async Task Save_AnyOtherWorkType_IsUnchanged_ForAnyCode(string code, int workType)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: workType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.World.Writes[0].Json.GetProperty("sprk_worktype").GetInt32().Should().Be(workType);
+    }
+
+    [Fact]
+    public async Task Save_AnUnknownWorkType_KeepsItsExistingMessage()
+    {
+        var response = await Save(workType: 999);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(response)).GetProperty("errors").GetProperty("workType").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal("The work type is not one of the worklist's work types.");
         _fixture.World.Writes.Should().BeEmpty();
     }
 

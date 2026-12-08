@@ -15,8 +15,10 @@
  * list already passed the Read the download routes need), and a project's Upload follows its list's `canCreate` alone.
  * This is only what is SHOWN: the server decides, and a refused upload shows its 403 as an error.
  *
- * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload, a row the caller
- * created (creator stamp = the signed-in principal) shows Delete, which asks first (shared ConfirmModal). 204 removes the
+ * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload AND the list's
+ * `canDelete` (R4 D-27: the delete route's list-level answer, absent = no), a row the caller
+ * created (creator stamp = the signed-in principal) and whose own `canDelete` (#3433, D-58 #3744: the delete route's own row
+ * decision, written on every row) is `true` shows Delete, which asks first (shared ConfirmModal). 204 removes the
  * row; a 403 / 409 / 503 / 500 shows a message and the row stays. Without `caller`, or for a View-only caller, there is no
  * Delete.
  *
@@ -70,16 +72,9 @@ import {
   type DocumentRoot,
   type ODataDocument,
 } from '../api/web-api-client';
-import { isCreatedByCaller, type CallerIdentity } from '../api/delete-own';
+import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
-import {
-  currentFocusTarget,
-  type FocusTarget,
-  restoreFocusTo,
-  useChildDialog,
-  useOfferCreateAction,
-  type CreateActionReporter,
-} from './createAction';
+import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
 import { bffApiCall, bffApiBlob, problemMessage } from '../auth/bff-client';
 import { levelVerdictOf, listCreateRightOf } from './record/recordAccess';
 import { gridDataverseClient } from '../services/gridDataverseClient';
@@ -87,6 +82,7 @@ import { ExternalDataGrid } from '../widgets/ExternalDataGrid';
 import { useGridSettings } from '../widgets/useGridSettings';
 import { useAmbientTheme } from '../widgets/useAmbientTheme';
 import { saveBlobAs } from './saveBlobAs';
+import { isNonPreviewableFileName } from './previewKind';
 import { AccessLevel, ApiError } from '../types';
 
 /**
@@ -118,6 +114,15 @@ function gridRowOf(doc: ODataDocument): Record<string, unknown> {
 /** The document a grid row stands for (the row is `gridRowOf`'s: the route's document plus the grid's own members). */
 function documentOfRow(row: Record<string, unknown>): ODataDocument {
   return row as unknown as ODataDocument;
+}
+
+/**
+ * The accessible name of a row action, made specific to its row: "Download Contract.pdf". A row with no usable name (missing,
+ * empty or blank) gets the plain action name instead ("Download"), never "Download undefined".
+ */
+function actionName(verb: string, row: Record<string, unknown>, plain: string = verb): string {
+  const name = documentOfRow(row).sprk_name;
+  return typeof name === 'string' && name.trim() ? `${verb} ${name}` : plain;
 }
 
 /** What the grid's error banner says when the list could not be read (a message fit for users: no status, no detail). */
@@ -681,12 +686,12 @@ export type DocumentLibraryProps = DocumentLibraryTarget & {
   /** Called with `true` while an upload is in flight and `false` otherwise (and on unmount), so the host can hold. */
   onBusyChange?: (busy: boolean) => void;
   /**
-   * Opens the document's record (task 013, owner 2026-11-14; the Project page too since the task 023c review). A click on
-   * a document's name calls this with the document's id and the control that was activated (focus returns to it when the
-   * record opened over this one closes; null when focus is on no control); a document with no file (`hasFile === false`)
-   * is still opened (FR-15: its record shows Information only). The record template passes its child-record opener, the
-   * Project page the shell's `useOpenRecord`. With none, the name is still the grid's link (the shared grid has no
-   * plain-text name) and a click does nothing; no host in the app omits it where a Documents list can be shown.
+   * Opens the document's record (task 013, owner 2026-11-14). A click on a document's name calls this with the document's
+   * id and the control that was activated (focus returns to it when the record opened over this one closes; null when focus
+   * is on no control); a document with no file (`hasFile === false`) is still opened (FR-15: its record shows Information
+   * only). A document whose name has an extension with no preview (.docx) is downloaded instead, when the caller may
+   * download it (owner 2026-12-05). The record template's Documents section passes its child-record opener. With none, the
+   * name is still the grid's link (the shared grid has no plain-text name) and a click does nothing.
    */
   onOpenDocument?: (documentId: string, trigger: HTMLElement | null) => void;
 };
@@ -739,6 +744,10 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // on `writeAccessPerRecord`, which is applied at render (below), never baked in by the read: `/me` may answer after the
   // list did, and a stored, already-interpreted value would then be stale (task 036 fix round 2).
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
+  // The BFF's `canDelete` on this record's document list (R4 D-27, #2962): the delete route's list-level answer, which
+  // carries the workforce role's Delete. Only `true` offers Delete; null (not said, or not loaded yet) and false hide it.
+  // The per-row half (#3433) travels on each row, not here.
+  const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   // True once a list read has answered, so a re-read after an upload does not withdraw the section's Upload (and with it
   // the control focus returns to).
   const [loadedOnce, setLoadedOnce] = React.useState<boolean>(false);
@@ -747,9 +756,8 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // Bumped after an upload or a delete: the grid re-reads page 1 (`rowSourceKey`).
   const [reloadCount, setReloadCount] = React.useState<number>(0);
   const upload = useChildDialog();
+  // The version history's dialog (a SprkModal) returns focus to the control that opened it when it closes (#2707).
   const [versionHistoryDoc, setVersionHistoryDoc] = React.useState<ODataDocument | null>(null);
-  // The control that opened the version history, so focus returns to it when the dialog closes.
-  const versionInvoker = React.useRef<FocusTarget | null>(null);
   // Documents whose download is in flight: a second click on the same row waits for the first.
   const downloading = React.useRef<Set<string>>(new Set());
   // Task 066: why the last download failed (null = none); cleared when the next download starts.
@@ -806,6 +814,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
         const data = root === 'projects' ? await getDocuments(recordId) : await getRecordDocuments(root, recordId);
         if (!signal.aborted) {
           setListCanCreate(data.canCreate ?? null);
+          setListCanDelete(data.canDelete ?? null);
           setLoadedOnce(true);
           setError(null);
         }
@@ -857,28 +866,49 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // `hasFile` is an old BFF, and its rows keep today's behaviour (FR-15). Delete is in the list only for a caller whose
   // write verdict is a known yes (`uploadAllowed`, the verdict that shows Upload: a View-only caller is offered no delete
   // the server would refuse), and `isVisible` shows it only on a row the caller created (the server re-checks; a refusal
-  // is shown as an error).
+  // is shown as an error). R4 D-27 (#2962): the list's `canDelete` must also be a known `true` (the delete route's own
+  // list-level answer, which carries the workforce role's Delete), so a role that may create but not delete a document is
+  // offered no Delete the route would refuse with 403. A failed read hides it too. #3433, D-58 (#3744): every row also carries
+  // its own `canDelete`, the route's own row decision (the stamp, Read on EVERY record the document is filed under, and for a
+  // Dataverse-decided caller Dataverse's Delete on the row); only an explicit `true` offers Delete
+  // (`rowDeleteAllowed`), so a row without that answer offers none.
+  const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;
     return [
       ...(canActOnDocuments
         ? [
-            { id: ACTION_DOWNLOAD, label: 'Download', icon: <ArrowDownloadRegular />, isVisible: hasFile },
-            { id: ACTION_VERSIONS, label: 'Version history', icon: <HistoryRegular />, isVisible: hasFile },
+            {
+              id: ACTION_DOWNLOAD,
+              label: 'Download',
+              ariaLabel: (row: Record<string, unknown>) => actionName('Download', row),
+              icon: <ArrowDownloadRegular />,
+              isVisible: hasFile,
+            },
+            {
+              id: ACTION_VERSIONS,
+              label: 'Version history',
+              ariaLabel: (row: Record<string, unknown>) =>
+                actionName('View version history for', row, 'View version history'),
+              icon: <HistoryRegular />,
+              isVisible: hasFile,
+            },
           ]
         : []),
-      ...(caller && uploadAllowed
+      ...(caller && deleteAllowed
         ? [
             {
               id: ACTION_DELETE,
               label: 'Delete',
+              ariaLabel: (row: Record<string, unknown>) => actionName('Delete', row),
               icon: <DeleteRegular />,
-              isVisible: (row: Record<string, unknown>) => isCreatedByCaller(documentOfRow(row), caller),
+              isVisible: (row: Record<string, unknown>) =>
+                isCreatedByCaller(documentOfRow(row), caller) && rowDeleteAllowed(documentOfRow(row)),
             },
           ]
         : []),
     ];
-  }, [canActOnDocuments, caller, uploadAllowed]);
+  }, [canActOnDocuments, caller, deleteAllowed]);
 
   const handleRecordAction = React.useCallback<DocumentsRecordAction>(
     (actionId, _recordId, row) => {
@@ -888,7 +918,6 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           void handleDownload(doc);
           break;
         case ACTION_VERSIONS:
-          versionInvoker.current = currentFocusTarget();
           setVersionHistoryDoc(doc);
           break;
         case ACTION_DELETE:
@@ -904,13 +933,24 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // The name is the grid's primary-name link. The record template opens the document's record over this one and the Project
   // page through the shell's opener. With no opener the click is a no-op: the grid cannot draw the name as plain text, and
   // its own default (Xrm navigation) must not run in this Xrm-free host, so a handler is always passed.
+  //
+  // A file with no inline preview (owner 2026-12-05: "if docx are not viewable in preview then might as well just download
+  // directly when clicked"): where a name opens a record, the name of a document whose file name has a non-previewable
+  // extension downloads the file instead, exactly as the row's Download does (same route, same errors), when that Download is
+  // offered (`canActOnDocuments`, a file). A previewable file, a name with no extension, a document with no file and a caller
+  // who may not download still open the record.
   const handleRecordOpen = React.useCallback<DocumentsRecordOpen>(
-    documentId => {
+    (documentId, row) => {
       if (!onOpenDocument) return;
+      const doc = row ? documentOfRow(row) : null;
+      if (doc && canActOnDocuments && doc.hasFile !== false && isNonPreviewableFileName(doc.sprk_name)) {
+        void handleDownload(doc);
+        return;
+      }
       const active = document.activeElement;
       onOpenDocument(documentId, active instanceof HTMLElement && active !== document.body ? active : null);
     },
-    [onOpenDocument]
+    [onOpenDocument, canActOnDocuments, handleDownload]
   );
 
   // The grid's column widths and sort are remembered per browser and "Clear all" (which also clears the column filters) is a command of its toolbar (FR-19, task 032).
@@ -1000,11 +1040,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
           documentId={versionHistoryDoc.sprk_documentid}
           documentName={versionHistoryDoc.sprk_name}
           open={versionHistoryDoc !== null}
-          onClose={() => {
-            setVersionHistoryDoc(null);
-            restoreFocusTo(versionInvoker.current);
-            versionInvoker.current = null;
-          }}
+          onClose={() => setVersionHistoryDoc(null)}
         />
       )}
     </div>

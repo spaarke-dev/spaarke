@@ -4,7 +4,7 @@
  *
  * While `offered`, the host offers its action to the record's toolbar (hide, don't disable); a click remembers a SNAPSHOT of
  * what the dialog needs (`snapshot()`, read at click time) and opens the dialog, a React descendant of the record modal
- * (`useChildDialog`: focus returns to the toolbar button on close). The dialog is rendered from that snapshot, not from the
+ * (its SprkModal returns focus to the toolbar button on close, #2707). The dialog is rendered from that snapshot, not from the
  * live record, so it survives the record being re-read behind it (a 403 re-read withdraws the action, but the dialog keeps
  * its refusal line until the user closes it). Each opening has its own `seq`, so each starts from a clean form.
  */

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="052" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Correct r2 status files</title>
+    <phase>5 Guards, rules and records</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation-only status correction in three markdown files; no code, no new files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Short documentation edit with the evidence already recorded</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>documentation</tags>
+    <estimated-effort>30-45 minutes</estimated-effort>
+  </metadata>
+
+  <prompt>Update `spaarke-mda-darkmode-theme-r2`'s `README.md`, `current-task.md` and `tasks/TASK-INDEX.md` so they show its ribbon work deployed to dev on 2026-03-31 and point every open gap to r3 (`spaarke-mda-darkmode-theme-r3`).</prompt>
+  <role>SPAARKE platform developer. Keeps project records accurate to the evidence.</role>
+  <goal>No r2 file says "pending deployment" or shows task 042 as blocked; each of the three files states the 2026-03-31 dev deployment and names r3 as the owner of the open gaps.</goal>
+
+  <context>
+    <background>FR-25 (F15): r2's tasks 020/021/022 merged in commit `39458007b7`, and dev's `ThemeMenuRibbons` solution was modified 2026-03-31 (evidence: `notes/theme-review-findings-2026-11-29.md` finding 15). The "missing entity" that blocked r2's 042 was the wrong name `sprk_eventtype` (the table is `sprk_eventtype_ref`); r3's FR-18 replaces those ribbon sources. Yet r2's README says "Code Complete (pending deployment)", `current-task.md` says "not-started" on 042, and `TASK-INDEX.md` lists 042 as pending/blocked.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r2/README.md (Status line; a short "Open gaps moved to r3" note under Graduation Criteria)</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r2/current-task.md (state, not history: deployed, no active task, gaps owned by r3)</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r2/tasks/TASK-INDEX.md (Status Summary rows; the 042 row)</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r2/tasks/042-deploy-to-dev.poml (the `status` element only, and only if the drift check reports a mismatch)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/theme-review-findings-2026-11-29.md (finding 15)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="FR-25">Applies to the three r2 files: only status text changes; no rewrite of r2's design, spec, plan or graduation criteria wording; unverified graduation criteria stay unticked.</constraint>
+    <constraint source="project">Applies to the TASK-INDEX 042 cell: use the bracketed status token, `✅ [done]`, with "deployed to dev 2026-03-31; open gaps: spaarke-mda-darkmode-theme-r3" in the same row (task-create Step 5 status tokens).</constraint>
+    <constraint source="project">Applies to current-task.md: it describes the present state (≤ 10 KB), not a new block above old ones (root CLAUDE.md §5).</constraint>
+    <constraint source="project">Applies to all text: no person names (public repo).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-25, Success Criterion 10)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/theme-review-findings-2026-11-29.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r2/CLAUDE.md</file>
+      <file>.claude/skills/task-create/SKILL.md (Step 5 status token table)</file>
+      <file>.claude/FAILURE-MODES.md (G-16)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the evidence: `git show --stat 39458007b7` shows r2 tasks 020/021/022; finding 15 records the 2026-03-31 dev modification. Quote neither beyond the commit id and date.</step>
+    <step order="2">README.md: set Status to "Deployed to dev (2026-03-31); open gaps moved to spaarke-mda-darkmode-theme-r3"; add one line under Graduation Criteria linking `../spaarke-mda-darkmode-theme-r3/README.md` as the owner of the unmet criteria.</step>
+    <step order="3">current-task.md: rewrite to the present state: no active task; ribbon deployed 2026-03-31; open gaps (wrong `sprk_eventtype` name in the old sources, entities without the switch, Auto, sync) owned by r3.</step>
+    <step order="4">TASK-INDEX.md: Status Summary shows no pending task; the 042 row reads `✅ [done]` with the deployment date and the r3 pointer.</step>
+    <step order="5">Run `pwsh scripts/check-task-status-drift.ps1` for r2; if 042's POML `status` disagrees, set it to `completed` and nothing else in that POML.</step>
+    <step order="6">Grep the r2 folder for "pending deployment" and for a 042 row marked blocked or pending; both return nothing.</step>
+    <step order="7">Update TASK-INDEX.md (r3): change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="8">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the git history or the findings note does not support the 2026-03-31 deployment, STOP and escalate rather than writing the date.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r2/README.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r2/current-task.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r2/tasks/TASK-INDEX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of the three r2 files states the dev deployment of 2026-03-31 and names spaarke-mda-darkmode-theme-r3 as the owner of the open gaps.</criterion>
+    <criterion testable="true">Negative: no file under `projects/spaarke-mda-darkmode-theme-r2/` contains "pending deployment".</criterion>
+    <criterion testable="true">Negative: r2's TASK-INDEX.md shows 042 neither blocked nor pending; its cell carries `✅ [done]`.</criterion>
+    <criterion testable="true">`pwsh scripts/check-task-status-drift.ps1` reports no drift for r2 task 042.</criterion>
+    <criterion testable="true">Negative: no r2 file other than the three listed (and, only if drift required it, the 042 POML `status` element) changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-25, Success Criterion 10. Parallel group B with 020 and 033 (no shared files).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

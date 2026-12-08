@@ -126,8 +126,13 @@ export interface DateRangeFilter {
 export interface DocumentSearchOptions {
   /** Maximum number of results to return. Range: 1-50, default: 20. */
   limit: number;
-  /** Number of results to skip for pagination. Range: 0-1000, default: 0. */
+  /**
+   * Where to start, for a search within a record or document set: the previous `metadata.nextOffset`. Range: 0-1000,
+   * default: 0. Always 0 for a cross-record search, which continues by `cursor` (#3422).
+   */
   offset: number;
+  /** To continue a cross-record search: the previous `metadata.nextCursor`, sent back unchanged (#3422). */
+  cursor?: string;
   /** Whether to include highlighted text snippets. Default: true. */
   includeHighlights: boolean;
   /** Hybrid search mode: "rrf", "vectorOnly", or "keywordOnly". Default: "rrf". */
@@ -215,6 +220,21 @@ export interface DocumentSearchMetadata {
   appliedFilters?: AppliedFilters;
   /** Any warnings generated during search execution. */
   warnings?: SearchWarning[];
+  /**
+   * For a search within a record or document set: where the next page starts; send it as `options.offset`. Null or
+   * absent when there is nothing more. Not always offset + limit, so never page by counting results (#3422).
+   */
+  nextOffset?: number | null;
+  /**
+   * For a cross-record search: send it back unchanged as `options.cursor` (with `offset: 0`) for the next page. Null or
+   * absent when there is nothing more. Expires after a short time (#3422).
+   */
+  nextCursor?: string | null;
+  /**
+   * True when a cross-record page is empty because the server stopped checking before it found a result the caller can
+   * open; the client stops loading rather than fetching more empty pages (#3422).
+   */
+  stoppedEarly?: boolean;
 }
 
 /**

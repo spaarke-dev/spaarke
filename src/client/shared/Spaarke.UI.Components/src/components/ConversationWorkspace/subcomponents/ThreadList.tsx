@@ -46,6 +46,7 @@ import {
   PinFilled,
   PinRegular,
 } from '@fluentui/react-icons';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 
 export interface IThreadListRow {
   threadId: string;
@@ -226,16 +227,8 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     // Thin modern scrollbar (owner UAT 2026-08-04 item 1 — consistency with the Email
-    // widget's list + reading pane). Semantic tokens (ADR-021) so it themes in dark mode.
-    scrollbarWidth: 'thin',
-    scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-    '::-webkit-scrollbar': { width: '8px', height: '8px' },
-    '::-webkit-scrollbar-thumb': {
-      backgroundColor: tokens.colorNeutralStroke1,
-      borderRadius: tokens.borderRadiusMedium,
-    },
-    '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-    '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+    // widget's list + reading pane): the canonical style, hidden until hover (ADR-051 A1).
+    ...thinScrollbarStyle,
     // Rows are separated by thin divider lines (round 7 item 6, Email-widget
     // style) — no inter-row gap, no card radius. Padding lives on the rows so the
     // divider spans the full row width.

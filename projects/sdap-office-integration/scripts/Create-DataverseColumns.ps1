@@ -490,7 +490,7 @@ New-DataverseChoice -TableLogicalName "sprk_processingjob" -SchemaName "sprk_sta
 
 New-DataverseMemo -TableLogicalName "sprk_processingjob" -SchemaName "sprk_stages" -DisplayName "Stages" -MaxLength 10000 -Description "JSON array of stage definitions"
 New-DataverseString -TableLogicalName "sprk_processingjob" -SchemaName "sprk_currentstage" -DisplayName "Current Stage" -MaxLength 100 -Searchable $false -Description "Name of currently executing stage"
-New-DataverseMemo -TableLogicalName "sprk_processingjob" -SchemaName "sprk_stagestatus" -DisplayName "Stage Status" -MaxLength 10000 -Description "JSON object tracking each stage's status"
+New-DataverseMemo -TableLogicalName "sprk_processingjob" -SchemaName "sprk_stagestatus" -DisplayName "Stage Status" -MaxLength 20000 -Description "JSON object tracking each stage's status"
 New-DataverseInteger -TableLogicalName "sprk_processingjob" -SchemaName "sprk_progress" -DisplayName "Progress" -MinValue 0 -MaxValue 100 -Description "0-100 percentage"
 New-DataverseDateTime -TableLogicalName "sprk_processingjob" -SchemaName "sprk_starteddate" -DisplayName "Started Date" -Description "When job began processing"
 New-DataverseDateTime -TableLogicalName "sprk_processingjob" -SchemaName "sprk_completeddate" -DisplayName "Completed Date" -Description "When job finished (success or failure)"

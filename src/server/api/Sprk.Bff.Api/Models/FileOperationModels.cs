@@ -84,7 +84,17 @@ public record DocumentIdentityResponse(
     /// </summary>
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<string>? SavedAttachmentNames = null
+    IReadOnlyList<string>? SavedAttachmentNames = null,
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 145: on <c>resolve-email-identity</c> only, exactly when <see cref="SavedAttachmentNames"/> is
+    /// present: per attachment name (<c>sprk_documentname</c>; case-insensitive keys, one per name, the first spelling seen), the
+    /// number of the saved attachment documents that list already covers. The pane marks an attachment name the email has N times
+    /// saved when the count is at least N, unsaved at 0, and partly saved in between. Omitted when the names are (an older pane,
+    /// and a read or check that faulted, behave as before).
+    /// </summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, int>? SavedAttachmentCounts = null
 )
 {
     public static DocumentIdentityResponse NoIdentity(string reason) => new(false, null, null, null, null, reason);

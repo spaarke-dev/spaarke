@@ -349,6 +349,41 @@ public sealed class InvoiceTotalsServiceTests
         }
     }
 
+    /// <summary>
+    /// DI-189 (#3432): the invoice row as the PRODUCTION record read returns it from Dataverse's JSON. A whole money value arrives as
+    /// a <see cref="long"/>, a fractional one (or one written with its scale) as a <see cref="double"/>; both are the billed total,
+    /// and the write is conditional on the version read.
+    /// </summary>
+    [Theory]
+    [InlineData("1500", 1500)]
+    [InlineData("1500.25", 1500.25)]
+    [InlineData("1500.0000", 1500)]
+    public async Task Recalculate_ReadsTheBilledTotal_AsTheRealRecordReadReturnsIt(string billedJson, double expected)
+    {
+        var row = await Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.ReadAsync(
+            "sprk_invoice",
+            $"{{\"sprk_totalamount\":{billedJson},\"sprk_totalamount@OData.Community.Display.V1.FormattedValue\":\"$1,500.00\","
+            + "\"_transactioncurrencyid_value\":null,\"versionnumber\":77}",
+            "sprk_totalamount", "versionnumber");
+        _records
+            .Setup(r => r.RetrieveRecordFieldsAsync("sprk_invoice", InvoiceId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+        var billed = (decimal)expected;
+        GivenLines(Line(InvoiceLineCostType.Fee, billed));
+        Dictionary<string, object?>? write = null;
+        long? versionUsed = null;
+        _records
+            .Setup(r => r.UpdateRecordFieldsIfUnchangedAsync("sprk_invoice", InvoiceId, It.IsAny<Dictionary<string, object?>>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object?>, long, CancellationToken>((_, _, f, v, _) => { write = f; versionUsed = v; })
+            .Returns(Task.CompletedTask);
+
+        var result = await CreateService().RecalculateAsync(InvoiceId);
+
+        result.IsRefused.Should().BeFalse();
+        versionUsed.Should().Be(77L);
+        write!["sprk_approvedtotal"].Should().Be(billed);
+    }
+
     [Fact]
     public async Task Recalculate_WithoutABilledTotal_ReturnsTheRefusal_AndWritesNothing()
     {

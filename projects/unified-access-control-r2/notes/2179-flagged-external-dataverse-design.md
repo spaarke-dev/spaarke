@@ -149,6 +149,7 @@ SPA/Teams (036 read set asks Dataverse) and AI tools: same Dataverse answer + th
 - **BU `External Collaborators`**: a child of the root BU, holding no rows and no container. Its default team is the
   share target. It receives **only** the document-link and secure-flag **reader** column profiles (defence in depth for
   forms), never a writer profile and never ebilling's Stored File profile.
+  - *Superseded by OQ-1 (a), 2026-12-06: the default team holds no field-security profile at all (task 191d notes).*
 - **Role `Spaarke External Collaborator`**, assigned directly to each user **from the External BU**:
   - Basic Read, Write, Append, AppendTo and Create on the lineage tables partners use (S1 used 30 privileges on matter,
     project, document, communication, event and to-do); Basic Read on the other visible lineage tables (spend tables

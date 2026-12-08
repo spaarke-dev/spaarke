@@ -73,6 +73,14 @@ public sealed class H1SubscriptionReadinessHandlerTests
     }
 
     [Fact]
+    public void DefaultRequiredResourceProviders_IncludeMicrosoftSecurity_ForTheProdEbillingDefenderSettings()
+    {
+        // A prod eBilling stamp deploys Microsoft.Security/defenderForStorageSettings (modules/ebilling-file-store.bicep);
+        // an unregistered namespace would fail H2a MissingSubscriptionRegistration well into the deploy.
+        new SubscriptionReadinessOptions().RequiredResourceProviders.Should().Contain("Microsoft.Security");
+    }
+
+    [Fact]
     public async Task AC1_SpaarkeOwnedHappyPath_ReturnsSuccess_RecordsH1Complete_AndDoesNotChainH2a()
     {
         var run = BuildRun(tenancy: "SpaarkeOwned");

@@ -603,6 +603,69 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task CreateAsync_WithAPreChosenId_CreatesThatRowUnderThatId_DI183()
+    {
+        var chosen = FreshRecordId.Create();
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.CreatedId.Should().Be(chosen.Value);
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen.Value);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithAPreChosenId_WhoseCreateFaults_HasSentThatIdBeforeItPropagates_DI183()
+    {
+        // The point of the pre-chosen id: a create that faulted after it may have landed can still be named by the caller.
+        var chosen = FreshRecordId.Create();
+        _createFaults.Enqueue(new HttpRequestException("Dataverse answered 500", null, System.Net.HttpStatusCode.InternalServerError));
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var create = () => Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<HttpRequestException>();
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen.Value);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithNoPreChosenId_GeneratesAFreshIdPerCreate_AsBefore_DI183()
+    {
+        var first = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "One" }), AsCaller(), CancellationToken.None);
+        var second = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "Two" }), AsCaller(), CancellationToken.None);
+
+        first.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty);
+        second.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty).And.NotBe(first.CreatedId!.Value);
+        _createAttempts.Select(a => a.Id).Should().Equal(first.CreatedId!.Value, second.CreatedId!.Value);
+    }
+
+    [Fact]
+    public void FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183()
+    {
+        // The create (step 11) is an upsert by id, so an id that already names a row must be unrepresentable as PreChosenId.
+        // Must-fire check (done by hand when written): adding `public FreshRecordId(Guid g)`, an `implicit operator FreshRecordId(Guid)`,
+        // or turning the class into a record or struct each made this test fail.
+        var type = typeof(FreshRecordId);
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly;
+
+        type.IsValueType.Should().BeFalse("a struct's default value would carry Guid.Empty");
+        type.GetMethod("<Clone>$", all).Should().BeNull("a record's generated copy would be a second way to make one");
+        type.GetConstructors(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            .Where(c => !c.IsPrivate).Should().BeEmpty("only the private constructor behind FreshRecordId.Create may exist");
+        type.GetMethods(all).Where(m => m.IsStatic && m.Name is "op_Implicit" or "op_Explicit"
+                && m.GetParameters().Any(p => p.ParameterType == typeof(Guid)))
+            .Should().BeEmpty("no conversion from a Guid");
+        type.GetMethods(all).Where(m => m.IsStatic && !m.IsPrivate && m.ReturnType == type)
+            .Select(m => m.Name).Should().Equal("Create");
+        FreshRecordId.Create().Value.Should().NotBe(Guid.Empty);
+        FreshRecordId.Create().Value.Should().NotBe(FreshRecordId.Create().Value);
+    }
+
+    [Fact]
     public async Task CreateAsync_ADuplicateOnATableWithNoAutonumber_PropagatesAfterOneAttempt()
     {
         _createFaults.Enqueue(NumberTaken());

@@ -243,6 +243,9 @@ export function createXrmNavigationService(): INavigationService {
       if (options.filters !== undefined && options.filters.length > 0) {
         lookupObjectsOptions['filters'] = options.filters;
       }
+      if (options.disableMru === true) {
+        lookupObjectsOptions['disableMru'] = true;
+      }
 
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -19,6 +19,14 @@ export { EvidenceLine } from '../../../../client/shared/Spaarke.UI.Components/sr
 export type { ConsoleStatusOverride } from '../../../../client/shared/Spaarke.UI.Components/src/components/ConsoleKit/consoleStatus';
 export { AiFieldTag } from '../../../../client/shared/Spaarke.UI.Components/src/components/AiFieldTag/AiFieldTag';
 export { FormModal } from '../../../../client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/FormModal';
+// DEF-074 (#3367): the command bar, the record header, the column header menu and the thin scrollbar the page and grid compose.
+export { RecordCommandBar } from '../../../../client/shared/Spaarke.UI.Components/src/components/RecordCommandBar/RecordCommandBar';
+export type { RecordCommandBarAction } from '../../../../client/shared/Spaarke.UI.Components/src/components/RecordCommandBar/types';
+export { RECORD_ACTION_ICONS } from '../../../../client/shared/Spaarke.UI.Components/src/components/RecordCommandBar/recordActionIcons';
+export { RecordFormHeader } from '../../../../client/shared/Spaarke.UI.Components/src/components/RecordHeader/RecordFormHeader';
+export { HeaderCellContent } from '../../../../client/shared/Spaarke.UI.Components/src/components/DataGrid/HeaderCellContent';
+export type { ChipDescriptor, ChipState } from '../../../../client/shared/Spaarke.UI.Components/src/components/DataGrid/filterChips/types';
+export { thinScrollbarStyle } from '../../../../client/shared/Spaarke.UI.Components/src/theme/scrollbar';
 export { RecordRow } from '../../../../client/shared/Spaarke.UI.Components/src/components/ConsoleKit/RecordRow';
 export type { RecordClass } from '../../../../client/shared/Spaarke.UI.Components/src/components/ConsoleKit/consoleStatus';
 export { WizardShell } from '../../../../client/shared/Spaarke.UI.Components/src/components/Wizard/WizardShell';

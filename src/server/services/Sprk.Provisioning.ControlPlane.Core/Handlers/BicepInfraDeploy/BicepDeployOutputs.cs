@@ -113,4 +113,27 @@ public sealed class BicepDeployOutputs
     /// for H4b's keyless connection string (ISS-022).
     /// </summary>
     public string SignalRHostName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Whether the eBilling resources were deployed this run (ARM output <c>ebillingDeployed</c>, customer.bicep
+    /// <c>deployEbilling</c>; #2232 / #1915). When true, H2a requires the three eBilling strings below and persists them.
+    /// </summary>
+    public bool EbillingDeployed { get; init; }
+
+    /// <summary>
+    /// The eBilling file store's blob endpoint (ARM output <c>ebillingFileStoreBlobEndpoint</c>) — blank unless
+    /// <see cref="EbillingDeployed"/>. Persisted to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.EbillingFileStoreBlobEndpoint"/>
+    /// for H4b's <c>Finance__FileStore__BlobEndpoint</c>. Not a secret: managed identity only.
+    /// </summary>
+    public string EbillingFileStoreBlobEndpoint { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The stamp's Azure Content Understanding endpoint (ARM output <c>contentUnderstandingEndpoint</c>) — blank unless
+    /// <see cref="EbillingDeployed"/>. Persisted to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.ContentUnderstandingEndpoint"/>
+    /// for H4b's analyzer setup (step 5b) and H4b's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
+    /// </summary>
+    public string ContentUnderstandingEndpoint { get; init; } = string.Empty;
+
+    /// <summary>The Content Understanding account name (ARM output <c>contentUnderstandingName</c>) — blank unless <see cref="EbillingDeployed"/>; logged.</summary>
+    public string ContentUnderstandingName { get; init; } = string.Empty;
 }

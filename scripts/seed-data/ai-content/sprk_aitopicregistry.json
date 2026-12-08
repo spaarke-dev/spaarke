@@ -1,0 +1,49 @@
+{
+  "table": "sprk_aitopicregistry",
+  "entitySet": "sprk_aitopicregistries",
+  "primaryKey": "sprk_aitopicregistryid",
+  "nameColumn": "sprk_name",
+  "match": "fixedId",
+  "matchKeys": [["sprk_topicname", "sprk_mode"], ["sprk_name"]],
+  "columns": [
+    "sprk_cachettlminutes",
+    "sprk_displayname",
+    "sprk_enabled",
+    "sprk_hostentity",
+    "sprk_icon",
+    "sprk_mode",
+    "sprk_name",
+    "sprk_playbookname",
+    "sprk_targetfield",
+    "sprk_topicname"
+  ],
+  "lookups": [],
+  "rows": [
+    {
+      "sprk_aitopicregistryid": "c46b940e-4b65-f111-ab0c-70a8a590c51c",
+      "sprk_cachettlminutes": 60,
+      "sprk_displayname": "Matter Health Insight",
+      "sprk_enabled": true,
+      "sprk_hostentity": "sprk_matter",
+      "sprk_icon": "Sparkle24Filled",
+      "sprk_mode": "single",
+      "sprk_name": "matter-health/single",
+      "sprk_playbookname": "matter-health-single",
+      "sprk_targetfield": "sprk_performancesummary",
+      "sprk_topicname": "matter-health"
+    },
+    {
+      "sprk_aitopicregistryid": "cfca6a65-ab79-f111-ab0e-7ced8ddc4cc6",
+      "sprk_cachettlminutes": 60,
+      "sprk_displayname": "Matter Summary",
+      "sprk_enabled": true,
+      "sprk_hostentity": "sprk_matter",
+      "sprk_icon": "Sparkle24Filled",
+      "sprk_mode": "single",
+      "sprk_name": "matter-summary/single",
+      "sprk_playbookname": "matter-summary",
+      "sprk_targetfield": "sprk_recordsummary",
+      "sprk_topicname": "matter-summary"
+    }
+  ]
+}

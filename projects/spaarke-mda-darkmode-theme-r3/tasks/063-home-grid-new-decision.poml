@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="063" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Home-grid "New": owner decision and implementation</title>
+    <phase>6 Record launches in SprkModal</phase>
+    <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 6 (integration) with explicit ADR constraints; the code change, if any, is a small option change in one ribbon script</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>The judgment is the owner's; the task records it and applies a scoped change with a clear reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Needs the owner's decision in the session (main session); may modify sprk_wizard_commands.js (file-overlap with task 061)</parallel-reason>
+    <deps>003</deps>
+    <tags>ribbon, frontend, fluent-ui</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Get the owner's decision on how a home-grid "New" opens a create wizard when no form host exists, record it in notes/decisions.md, and then implement it or deliberately leave navigateTo in place.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in model-driven ribbon scripts and Xrm.Navigation.</role>
+  <goal>notes/decisions.md has a dated home-grid "New" entry with the chosen option and its reason, and the home-grid launchers behave as decided: unchanged navigateTo, full page (target: 1), or a new grid-level host task added to TASK-INDEX.md.</goal>
+
+  <context>
+    <background>Spec FR-21 and Unresolved Question 1; design.md D1 ("a home-grid New has no form host, so it keeps navigateTo, unless the spike shows a grid-level host works too"); spike A answer 6 says whether a grid-level host is possible. Home-grid launchers are the openCreate*Standalone functions in sprk_wizard_commands.js (:358-379: Matter, Project, Event, Work Assignment, To Do; the email page is out of scope), wired from HomepageGrid locations in the entity RibbonDiff.xml files. They pass no primaryControl, so there is no form refresh to preserve.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</file>
+      <file role="modify">src/client/webresources/js/sprk_wizard_commands.js (only for option "full page")</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_wizard_commands (byte-identical copy, same condition)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/adapters/__tests__/projectMatterSubgridCommands.test.ts (only for option "full page")</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-a-form-host.md (answer 6)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_WorkAssignment/RibbonDiff.xml (HomepageGrid New wiring)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Spike A verdict and answer 6</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-006">Any change in sprk_wizard_commands.js for this task stays invocation-only: the standalone launchers change only their navigateTo options (or nothing); no new logic.</constraint>
+    <constraint source="ADR-050">Whatever opens from a home grid shows one header and one close control and injects nothing into platform chrome; under platform chrome the wizard keeps hideTitle as today.</constraint>
+    <constraint source="project">Option "grid-level host" adds new surface: this task records the decision and a new task, it does not build the host.</constraint>
+    <constraint source="project">If task 061 is in progress, do not edit sprk_wizard_commands.js concurrently; apply the change on top of 061's version.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/design.md (D1 section)</file>
+    </files>
+    <patterns>
+      <pattern name="Ribbon launcher options" location="src/client/webresources/js/sprk_wizard_commands.js">openWizardWithBff(null, page, data, title, options): the options argument already exists (openNewEmailStandalone passes its own); a full-page option uses it, no new helper.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the spike A note. If its verdict is not "pass", STOP. Extract answer 6.</step>
+    <step order="2">Output 🔔 Human Input Required with the three options and their effects: (a) keep navigateTo (light frame stays on home-grid launches); (b) full page, target: 1 (no dialog frame, the wizard replaces the grid until closed); (c) grid-level host (only if answer 6 says it is possible; new surface, own task). Give a recommendation from answer 6. Wait for the owner's answer.</step>
+    <step order="3">Write the dated entry in notes/decisions.md (anchor #home-grid-new) with the option, the reason and the spike evidence; mark spec Unresolved Question 1 resolved in the task notes (the spec text is updated at wrap-up).</step>
+    <step order="4">Option (a): change no code; state in the entry that navigateTo stays deliberately. Option (b): pass a full-page options object from the five standalone launchers only, copy the script to its SpaarkeMaster copy, extend the test. Option (c): add a new task to TASK-INDEX.md through the main session (id, deps 060, justification needed) and change no code here.</step>
+    <step order="5">For option (b), check that the wizard code page at full page shows one header (hideTitle behaviour) and closes back to the grid; if it needs a code-page change, STOP and escalate.</step>
+    <step order="6">Run tests and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>The owner decision is the escalation: do not pick an option without the owner's answer in this session.</trigger>
+    <trigger>If the spike A note does not record a "pass" verdict, STOP: phase 6 does not start and D1 returns to the owner.</trigger>
+    <trigger>If option (b) needs any change in a wizard code page or in WizardShell, STOP and escalate rather than adapting.</trigger>
+    <trigger>No dev write here: the web resource upload is task 065, behind the owner's go.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Home-grid New behaves as decided">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entitylist&amp;etn=sprk_matter</url>
+      <steps>
+        <step>From the Matter view use New; repeat on the Event, To Do, Project and Work Assignment views</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Each opens as the decision says (navigateTo dialog, or full page); one header and one close; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and repeat the Matter view New</step>
+        <step>Verify the wizard body uses dark tokens; for option (a) note the light frame as the known limit</step>
+      </steps>
+      <expected>Wizard content dark; for option (b) no light frame at all</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</output>
+    <output type="code">src/client/webresources/js/sprk_wizard_commands.js (option b only)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/decisions.md has a dated #home-grid-new entry naming the owner-chosen option, its reason and the spike A answer 6 evidence.</criterion>
+    <criterion testable="true">Option (a): no code file changed, and the entry says navigateTo stays deliberately.</criterion>
+    <criterion testable="true">Option (b): the five standalone launchers open full page; tests assert the options; the SpaarkeMaster copy is byte-identical.</criterion>
+    <criterion testable="true">Option (c): a new task exists in TASK-INDEX.md and no host code was written in this task.</criterion>
+    <criterion testable="true">Negative: form and subgrid launchers (openWizardDialog with a primaryControl) behave exactly as task 061 left them.</criterion>
+    <criterion testable="true">Negative: the email page standalone launcher is unchanged.</criterion>
+    <criterion testable="true">All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-21: "the decision is recorded in notes/ and implemented, or deliberately left on navigateTo". Task 062's record-modal-selection.md text references this decision.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

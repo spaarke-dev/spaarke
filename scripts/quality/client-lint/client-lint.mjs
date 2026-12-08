@@ -43,10 +43,24 @@ const MARK_QUIET = /^\s*\/\/ @control must-not-fire\b/;
 
 const NUC_RULE = "@typescript-eslint/no-unnecessary-condition";
 // Exact number of must-fire controls per rule: deleting or silently skipping a fixture fails the run.
-const EXPECTED_FIRE = { [NUC_RULE]: 2, "no-restricted-syntax": 6, "spaarke-client/catch-disable-needs-reason": 3 };
+const EXPECTED_FIRE = {
+  [NUC_RULE]: 2,
+  "no-restricted-syntax": 6,
+  "spaarke-client/catch-disable-needs-reason": 3,
+  "@typescript-eslint/no-floating-promises": 2,
+  "@typescript-eslint/no-misused-promises": 2,
+  "@typescript-eslint/no-deprecated": 1,
+};
 
 // Rules whose existing violations are recorded in eslint-suppressions.json by `baseline`.
-const SUPPRESSED_RULES = [NUC_RULE, "no-restricted-syntax", "spaarke-client/catch-disable-needs-reason"];
+const SUPPRESSED_RULES = [
+  NUC_RULE,
+  "no-restricted-syntax",
+  "spaarke-client/catch-disable-needs-reason",
+  "@typescript-eslint/no-floating-promises",
+  "@typescript-eslint/no-misused-promises",
+  "@typescript-eslint/no-deprecated",
+];
 
 /** What ESLint is pointed at for a package: its `src/` plus any folder of shared source it imports (`extraDirs`, issue 2965). */
 const lintTargets = (p) => [`${p.dir}/src`, ...(p.extraDirs ?? [])];

@@ -213,12 +213,10 @@ internal sealed class UpdateRecordActionCore
             && InheritedAccessPermission.RefuseAppOnlyWrite(
                 input.EntityLogicalName, updatePayload.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
         {
-            // The writer-only column refusal (EB-D-207) is about an update to an existing row: not the owner constructor, whose
-            // message is about a create's owner. The update's own words, the same as the fixed-after-create refusal below.
-            throw documentRefusal.RefusalCode == RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode
-                ? new RecordOwnerUnresolvedException(input.EntityLogicalName, documentRefusal.RefusalCode,
-                    $"The update was NOT written: {documentRefusal.Reason} ({documentRefusal.RefusalCode}).")
-                : new RecordOwnerUnresolvedException(input.EntityLogicalName, documentRefusal);
+            // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
+            // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own
+            // words, the same as the fixed-after-create refusal below.
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, documentRefusal);
         }
 
         // The core record pair (sprk_corerecordtype + sprk_corerecordid) is fixed after create on BFF update paths
@@ -457,7 +455,13 @@ internal sealed class UpdateRecordActionCore
                 cancellationToken).ConfigureAwait(false);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the generic update handler answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                        input.EntityLogicalName, input.ImpersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
             }
 
             // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file.
@@ -499,6 +503,16 @@ internal sealed class UpdateRecordActionCore
         await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
             _scopeFactory, input.EntityLogicalName, input.RecordId, updatePayload.Keys, grantorOid: null, _logger,
             cancellationToken).ConfigureAwait(false);
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the node AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract its callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                input.EntityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
+        }
 
         return updatePayload.Keys.ToArray();
     }

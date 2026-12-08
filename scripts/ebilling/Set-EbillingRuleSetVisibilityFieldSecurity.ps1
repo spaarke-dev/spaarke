@@ -24,8 +24,8 @@
            application users: each is a member, and there is no other user (human or application) and no team (a team would make
            every member a writer). A missing BFF member refuses the run before the column is secured, with nothing changed;
       (p2) the readers profile exists, exactly once, and is in -SolutionUniqueName;
-      (p3) the readers profile is on EVERY business unit's default team (the ontology writer unit's default team excepted, as the
-           other scripts do);
+      (p3) the readers profile is on EVERY business unit's default team (the reserved units' default teams excepted - the ontology writer's and the
+           External Collaborators', OQ-1 (a) - as the other scripts do);
       (p4) no sprk_fieldmappingrule, sprk_aitopicregistry or sprk_emailupdatefield row targets the column (maker configuration
            writing outside the BFF, refused once secured);
       (p5) the column is in -SolutionUniqueName (its own row, or its table with rootcomponentbehavior 0);
@@ -244,16 +244,16 @@ if ($writer) {
     foreach ($tm in @($writer.teamprofiles_association)) { Report 'FAIL' "(p1) $WriterProfileName has TEAM '$($tm.name)' - every member could change $Column" }
 }
 
-# The ontology writer's business unit's default team (scripts/common/OntologyWriterUnit.ps1) is left out of the set that must hold the
-# readers profile, and is a FAIL when it does hold it (reported, never removed).
+# The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are left out of the set that must hold the
+# readers profile, and each is a FAIL when it does hold it (reported, never removed).
 function Test-ReaderOnDefaultTeam([string[]]$OnReader, $ReaderProfileId) {
     $defaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
     if ($defaultTeams.Count -eq 0) { Report 'FAIL' '(p3) no business-unit default team was read - the query is wrong' }
     $split = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $defaultTeams
     $left = @($split.WriterUnitTeams | ForEach-Object { "'$($_.name)' ($($_.teamid))" })
-    Report 'INFO' "(p3) ontology writer business unit: default team left out of the readers profile: $(if ($left.Count) { $left -join ', ' } else { 'none' })"
+    Report 'INFO' "(p3) reserved business units (ontology writer, External Collaborators): default teams left out of the readers profile: $(if ($left.Count) { $left -join ', ' } else { 'none' })"
     foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $Api -Headers $headers -ProfileId $ReaderProfileId -WriterUnitTeams $split.WriterUnitTeams)) {
-        Report 'FAIL' "(p3) the ontology writer business unit's default team '$($w.name)' holds the readers profile - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member"
+        Report 'FAIL' "(p3) the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds the readers profile - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member"
     }
     foreach ($t in $split.ReaderTeams) {
         if ($OnReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'OK' "(p3) readers profile on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }

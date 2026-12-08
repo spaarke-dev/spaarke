@@ -379,6 +379,66 @@ public partial class SignalReevaluationJobTests
         (await h.Cache.GetStringAsync(SignalReevaluationJob.LastSuccessCacheKey)).Should().Be(RunAt.ToString("o"));
     }
 
+    private static async Task<WorklistRefresh.LastRun> ReadLastRunAsync(Harness h)
+    {
+        var raw = await h.Cache.GetStringAsync(WorklistRefresh.LastRunCacheKey);
+        raw.Should().NotBeNull("every finished run leaves its finish for the Worklist refresh");
+        return System.Text.Json.JsonSerializer.Deserialize<WorklistRefresh.LastRun>(raw!, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+    }
+
+    [Fact]
+    public async Task Run_SuccessfulRun_RecordsItsFinishAsSuccess_NotRetrying()
+    {
+        var h = new Harness().WithPathBPolicy();
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeTrue();
+        last.Retrying.Should().BeFalse();
+        last.FinishedOn.Should().Be(RunAt);
+    }
+
+    [Fact]
+    public async Task Run_UnsuccessfulRun_RecordsItsFinishAsFailed_NotRetrying()
+    {
+        var h = new Harness(writerClientId: "").WithPathBPolicy().WithMatterHit(MatterId);
+
+        (await h.RunAsync(attempt: 1, maxAttempts: 3)).Success.Should().BeFalse();
+
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeFalse();
+        last.Retrying.Should().BeFalse("a run that returns failed is final: the host retries only a run that throws");
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task Run_PolicyReadThrows_RecordsFailed_RetryingUntilTheLastAttempt(int attempt, bool retrying)
+    {
+        var h = new Harness().WithPathBPolicy();
+        h.Sysadmin.CorruptShortName(PolicyCode);
+
+        var act = () => h.RunAsync(attempt, maxAttempts: 3);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*could not read the enabled policies*");
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeFalse();
+        last.Retrying.Should().Be(retrying, "attempt {0} of 3", attempt);
+    }
+
+    [Fact]
+    public async Task Run_PolicyReadThrows_WithNoAttemptLimitInTheContext_TreatsTheAttemptAsTheLast()
+    {
+        var h = new Harness().WithPathBPolicy();
+        h.Sysadmin.CorruptShortName(PolicyCode);
+
+        await ((Func<Task>)(() => h.RunAsync(1))).Should().ThrowAsync<InvalidOperationException>();
+
+        (await ReadLastRunAsync(h)).Retrying.Should().BeFalse("a context without a limit (MaxAttempts defaults to 1): the attempt is final");
+    }
+
     [Fact]
     public async Task Run_PathBHit_WritesOneWitnessLinePerExistsClause_AndNoWitnessValueInTheSentence()
     {
@@ -2735,8 +2795,8 @@ public partial class SignalReevaluationJobTests
             Sysadmin.Stub(new Entity("sprk_project", ProjectId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
         }
 
-        public Task<JobRunResult> RunAsync() =>
-            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>()), default);
+        public Task<JobRunResult> RunAsync(int attempt = 1, int maxAttempts = 1) =>
+            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>(), attempt, maxAttempts), default);
 
         public SignalEvaluationPolicy PathBPolicy() =>
             new(PolicyId, PolicyCode, SignalWriter.LaneDecide, VersionId, Existence.ToString(), PathBBody, PathBTemplate);
@@ -2895,6 +2955,13 @@ public partial class SignalReevaluationJobTests
                 lock (_measurements) _measurements.Add((instrument.Name, value, tags.ToArray()));
             });
             _listener.Start();
+        }
+
+        /// <summary>ISS-064: the total of a counter with no dimension.</summary>
+        public long Counter(string name)
+        {
+            lock (_measurements)
+                return _measurements.Where(m => m.Name == name).Sum(m => m.Value);
         }
 
         public long Counter(string name, string tag, string value)
@@ -3064,6 +3131,10 @@ public partial class SignalReevaluationJobTests
             return this;
         }
 
+        /// <summary>The enabled-policies read throws (outside the paged read, which answers a fault as an incomplete read): the row's short name
+        /// is the wrong type, so mapping it to a policy row throws a cast fault.</summary>
+        public void CorruptShortName(string code) => _policies.Single(p => p.GetAttributeValue<string>("sprk_policycode") == code)["sprk_shortname"] = 5;
+
         /// <summary>Task 145 F1: the policy is switched Off (sprk_enabled = No) after its Signals were raised.</summary>
         public void SwitchOff(string code) => _policies.Single(p => p.GetAttributeValue<string>("sprk_policycode") == code)["sprk_enabled"] = false;
 
@@ -3202,6 +3273,9 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>#1661 round 2: a read that faults (a Dataverse timeout), chosen per query.</summary>
         public Func<QueryExpression, Exception?>? FaultOn { get; set; }
+
+        /// <summary>ISS-064: an exception to throw for a FetchXML read of the named subject table (the evaluator's own read).</summary>
+        public Func<string, Exception?>? FetchFaultOn { get; set; }
 
         /// <summary>Task 102b fix round 4 (K c): a smaller page than the query asks for, so a test can reach a second page or the per-run
         /// bound without seeding thousands of rows. Null: the query's own <c>PageInfo.Count</c>.</summary>
@@ -3644,6 +3718,7 @@ public partial class SignalReevaluationJobTests
         {
             var entity = XElement.Parse(fetch.Query).Element("entity")!;
             var name = entity.Attribute("name")!.Value;
+            if (FetchFaultOn?.Invoke(name) is { } fetchFault) throw fetchFault;
             if (name is "sprk_invoice" or "sprk_budget") return Task.FromResult(Aggregate(name, entity, fetch.Query));
             Fetches.Add(fetch.Query);
             var result = new EntityCollection();

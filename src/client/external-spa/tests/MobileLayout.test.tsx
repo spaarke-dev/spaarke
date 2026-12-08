@@ -14,7 +14,29 @@
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { FluentProvider, makeStyles, tokens, webLightTheme, buttonClassNames } from '@fluentui/react-components';
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  Button,
+  Dropdown,
+  FluentProvider,
+  Link,
+  Option,
+  SpinButton,
+  Tab,
+  TabList,
+  Table,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+  ToggleButton,
+  makeStyles,
+  tokens,
+  webLightTheme,
+  buttonClassNames,
+} from '@fluentui/react-components';
 import { DocumentRegular } from '@fluentui/react-icons';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,6 +49,7 @@ vi.mock('../src/auth/bff-client', async () => {
 });
 
 import {
+  CUSTOM_BUTTON_SELECTOR,
   PHONE_MAX_WIDTH_PX,
   PHONE_MEDIA,
   PHONE_MEDIA_QUERY,
@@ -36,6 +59,7 @@ import {
 } from '../src/components/phoneLayout';
 import { createDOMRenderer, makeStaticStyles as coreMakeStaticStyles } from '@griffel/core';
 import { AppHeader, PARTNER_PORTAL_TITLE } from '../src/components/AppHeader';
+import { RecordDetailFields, type RecordDetailEntity } from '../src/components/detail/RecordDetailFields';
 import { PHONE_OVERFLOW_ACTIONS, RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
 import { RECORD_SECTION_LABELS, type RecordSectionId } from '../src/components/record/recordTemplate.types';
 import { RecordTemplateModal } from '../src/components/record/RecordTemplateModal';
@@ -188,6 +212,91 @@ describe('phone breakpoint (FR-32)', () => {
     expect(app).toMatch(/import\s*\{\s*usePhoneTouchTargetStyles\s*\}\s*from\s*'\.\/components\/phoneLayout'/);
     const shell = app.slice(app.indexOf('const AppShell'));
     expect(shell).toMatch(/^\s*usePhoneTouchTargetStyles\(\);/m);
+  });
+
+  // D-49 (#3370): the SPA's own native buttons (a record section's open row or title, a field link) were 36-40px high
+  // at 375px because the rule above listed only Fluent classes.
+  it('D-49: the rule also gives custom native buttons (no fui- class) 44 x 44px, inside the phone query', () => {
+    expect(CUSTOM_BUTTON_SELECTOR).toBe('button:not([class*="fui-"])');
+    const block = PHONE_TOUCH_TARGET_CSS.slice(PHONE_TOUCH_TARGET_CSS.indexOf('{') + 1);
+    const firstRule = block.slice(0, block.indexOf('}'));
+    expect(firstRule).toContain(CUSTOM_BUTTON_SELECTOR);
+    expect(firstRule).toContain('min-height: 44px');
+    expect(firstRule).toContain('min-width: 44px');
+
+    const renderer = createDOMRenderer(document);
+    const stylesBefore = document.querySelectorAll('style').length;
+    coreMakeStaticStyles(PHONE_TOUCH_TARGET_CSS)({ renderer });
+    const inserted = [...document.querySelectorAll('style')].slice(stylesBefore);
+    const cssText = inserted
+      .flatMap(el => [...((el as HTMLStyleElement).sheet?.cssRules ?? [])].map(rule => rule.cssText))
+      .join('\n');
+    expect(cssText).toContain('button:not([class*="fui-"])');
+    inserted.forEach(el => el.remove());
+  });
+
+  it('D-49 must fire: a record field link (a custom native button) matches the custom-button selector', () => {
+    const cfg = {
+      entity: 'sprk_event',
+      label: 'Event',
+      idAttribute: 'sprk_eventid',
+      titleAttributes: ['sprk_name'],
+      fields: [
+        {
+          attribute: 'sprk_regarding',
+          label: 'Regarding',
+          link: () => ({ entity: 'sprk_matter', id: guid(41), noun: 'matter' }),
+        },
+      ],
+    } as unknown as RecordDetailEntity;
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <RecordDetailFields cfg={cfg} record={{ sprk_regarding: 'Matter M' }} onOpenLink={() => undefined} />
+      </FluentProvider>
+    );
+    const link = screen.getByRole('button', { name: /^Open matter/ });
+    expect(link.className).not.toMatch(/fui-/);
+    expect(link.matches(CUSTOM_BUTTON_SELECTOR)).toBe(true);
+    // The 44px link stays level with its label: the rows align on the first baseline at phone width only.
+    const list = screen.getByTestId('record-detail-fields');
+    expectPhoneRule(list, { alignItems: 'baseline' });
+    expect(atomicClassesOf({ alignItems: 'baseline' }).some(c => list.classList.contains(c))).toBe(false);
+  });
+
+  it('D-49 must not fire: no button Fluent renders matches the custom-button selector (their fui- class rules size them)', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <Button>Fluent</Button>
+        <ToggleButton>Toggle</ToggleButton>
+        <TabList defaultSelectedValue="a">
+          <Tab value="a">Tab A</Tab>
+        </TabList>
+        <Accordion>
+          <AccordionItem value="1">
+            <AccordionHeader>Accordion header</AccordionHeader>
+            <AccordionPanel>panel</AccordionPanel>
+          </AccordionItem>
+        </Accordion>
+        <Link as="button">Link button</Link>
+        <Dropdown aria-label="Dropdown" clearable defaultValue="One" defaultSelectedOptions={['One']}>
+          <Option>One</Option>
+        </Dropdown>
+        <SpinButton aria-label="Spin" defaultValue={1} />
+        <Table aria-label="Table" sortable>
+          <TableHeader>
+            <TableRow>
+              <TableHeaderCell sortDirection="ascending">Name</TableHeaderCell>
+            </TableRow>
+          </TableHeader>
+        </Table>
+      </FluentProvider>
+    );
+    const buttons = Array.from(document.body.querySelectorAll('button'));
+    // Every kind rendered at least one native button, so the check is not vacuous.
+    expect(buttons.length).toBeGreaterThanOrEqual(9);
+    const caught = buttons.filter(b => b.matches(CUSTOM_BUTTON_SELECTOR)).map(b => b.outerHTML.slice(0, 120));
+    expect(caught).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Fluent' }).classList.contains(buttonClassNames.root)).toBe(true);
   });
 
   it('useIsPhoneWidth follows the viewport', () => {

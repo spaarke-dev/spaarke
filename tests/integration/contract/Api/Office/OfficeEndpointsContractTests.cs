@@ -1387,14 +1387,23 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>The root business unit: it owns every row and stamps every drive in this world.</summary>
     public static readonly Guid PointerRootBusinessUnit = Guid.Parse("17140000-0000-4000-8000-0000000000b0");
 
+    /// <summary>
+    /// Task 145: items another person uploaded, so the pointer check's ITEM half does not verify a row naming them. Empty by
+    /// default (every pointer verifies, as before).
+    /// </summary>
+    public HashSet<string> UnverifiedPointerItems { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Who created an item (Graph <c>createdBy</c>) — the pointer check's ITEM half.</summary>
     internal SpeItemCreator? ItemCreator(string driveId, string itemId)
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
-                ? new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null)
-                : null;
+            if (!SpeItems.TryGetValue(itemId, out var item) || !string.Equals(item.DriveId, driveId, StringComparison.Ordinal))
+                return null;
+
+            return UnverifiedPointerItems.Contains(itemId)
+                ? new SpeItemCreator(item.Name, "17140000-0000-4000-8000-0000000000ff", ApplicationId: null)
+                : new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null);
         }
     }
 
@@ -2123,11 +2132,15 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDownloads { get; set; }
 
     /// <summary>Task 047: the item's CURRENT content (its newest version); <c>null</c> for an unknown item (the facade's 404 shape).</summary>
+    /// <summary>Task 145: every item whose content was read, in order (one entry per <see cref="Download"/> call).</summary>
+    public List<string> DownloadedItemIds { get; } = new();
+
     internal Stream? Download(string itemId)
     {
         lock (_gate)
         {
             DownloadCalls++;
+            DownloadedItemIds.Add(itemId);
             if (FailDownloads)
                 throw new InvalidOperationException("Test: Failed to download file: Graph refused the read.");
             return SpeItems.TryGetValue(itemId, out var item) ? new MemoryStream(item.Versions[^1].ToArray()) : null;
@@ -2287,11 +2300,17 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
     /// <summary>
     /// Task 138: sets the "processed" mark the upload-finalization worker sets when it has finished a message, under that
     /// message's key — through the same cache resource, version and tenant id the worker uses, so the re-save's read sees it.
+    /// Call it on the factory the test saves through: a factory made from this one with <c>WithWebHostBuilder</c> runs a
+    /// host of its own.
     /// </summary>
-    public async Task MarkFinalizationProcessedAsync(string messageKey)
+    public Task MarkFinalizationProcessedAsync(string messageKey) => MarkProcessedAsync(
+        Services.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(),
+        Services.GetRequiredService<IConfiguration>(),
+        messageKey);
+
+    private static async Task MarkProcessedAsync(
+        Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration, string messageKey)
     {
-        var cache = Services.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>();
-        var configuration = Services.GetRequiredService<IConfiguration>();
         await cache.SetAsync<string>(
             Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker.TenantIdForCache(configuration),
             Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker.ProcessedMarkResource,
@@ -2450,26 +2469,43 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton(access.Object);
 
-            var sender = new Mock<ServiceBusSender>();
-            sender
-                .Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
-                // Awaited, never blocked on: a sync-over-async wait here held a thread-pool thread inside every save request
-                // and added about 1.8 s to each test that queues a finalization.
-                .Returns(async (ServiceBusMessage message, CancellationToken _) =>
-                {
-                    world.OnFinalizationSend?.Invoke(message.Body.ToString());
-                    var messageKey = world.RecordFinalization(message.Body.ToString());
-                    if (world.WorkersFinishInstantly && messageKey is not null)
-                        await MarkFinalizationProcessedAsync(messageKey);
-                });
-            var serviceBus = new Mock<ServiceBusClient>();
-            serviceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
             services.RemoveAll<OfficeJobQueue>();
             services.AddScoped(sp => new OfficeJobQueue(
-                serviceBus.Object,
+                FinalizationBus(world, sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), sp.GetRequiredService<IConfiguration>()),
                 Options.Create(new ServiceBusOptions()),
                 sp.GetRequiredService<ILogger<OfficeJobQueue>>()));
         });
+    }
+
+    /// <summary>
+    /// The Service Bus double for one host: it records each finalization message in the world and, while
+    /// <see cref="OfficeVersionSaveWorld.WorkersFinishInstantly"/>, sets the message's "processed" mark in
+    /// <paramref name="cache"/>, the cache of the host that sent it.
+    /// </summary>
+    /// <remarks>
+    /// The mark must not go through this factory's own <see cref="WebApplicationFactory{TEntryPoint}.Services"/>. For a factory
+    /// made with <c>WithWebHostBuilder</c>, the host that saves is the derived one, and reading <c>Services</c> here started
+    /// this factory's own host instead: the mark landed in a cache the save never reads, and that second host was never
+    /// disposed, so it and the derived host stayed in memory for the rest of the test run.
+    /// </remarks>
+    private static ServiceBusClient FinalizationBus(
+        OfficeVersionSaveWorld world, Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration)
+    {
+        var sender = new Mock<ServiceBusSender>();
+        sender
+            .Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
+            // Awaited, never blocked on: a sync-over-async wait here held a thread-pool thread inside every save request
+            // and added about 1.8 s to each test that queues a finalization.
+            .Returns(async (ServiceBusMessage message, CancellationToken _) =>
+            {
+                world.OnFinalizationSend?.Invoke(message.Body.ToString());
+                var messageKey = world.RecordFinalization(message.Body.ToString());
+                if (world.WorkersFinishInstantly && messageKey is not null)
+                    await MarkProcessedAsync(cache, configuration, messageKey);
+            });
+        var serviceBus = new Mock<ServiceBusClient>();
+        serviceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
+        return serviceBus.Object;
     }
 }
 

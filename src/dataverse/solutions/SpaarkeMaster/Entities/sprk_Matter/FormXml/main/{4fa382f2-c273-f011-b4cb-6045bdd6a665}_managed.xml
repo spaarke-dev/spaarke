@@ -689,7 +689,7 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{29d89fe6-46ed-4cb7-bd29-c97ea616f595}" locklevel="0" colspan="1" rowspan="1">
+                      <cell id="{29d89fe6-46ed-4cb7-bd29-c97ea616f595}" locklevel="0" colspan="1" rowspan="1" visible="false">
                         <labels>
                           <label description="" languagecode="1033" />
                         </labels>
@@ -1252,25 +1252,31 @@
               <datafieldname>sprk_matternumber</datafieldname>
             </parameters>
           </customControl>
-          <customControl formFactor="0" name="sprk_Spaarke.Records.MatterHeader">
+          <customControl formFactor="0" name="sprk_Spaarke.Records.RecordHeader">
             <parameters>
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+</layoutJson>
             </parameters>
           </customControl>
-          <customControl formFactor="2" name="sprk_Spaarke.Records.MatterHeader">
+          <customControl formFactor="2" name="sprk_Spaarke.Records.RecordHeader">
             <parameters>
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+</layoutJson>
             </parameters>
           </customControl>
-          <customControl formFactor="1" name="sprk_Spaarke.Records.MatterHeader">
+          <customControl formFactor="1" name="sprk_Spaarke.Records.RecordHeader">
             <parameters>
               <boundField type="SingleLine.Text">sprk_matternumber</boundField>
               <title type="SingleLine.Text" static="true">MATTER INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Matter Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_matternumber","span":1,"required":true},{"name":"sprk_mattername","span":2},{"name":"sprk_mattertype","span":1},{"name":"sprk_practicearea","span":1},{"name":"sprk_matterdescription","span":3,"renderer":"textarea"}]}
+</layoutJson>
             </parameters>
           </customControl>
         </controlDescription>

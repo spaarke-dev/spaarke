@@ -1,6 +1,6 @@
 {
   "name": "@spaarke/ui-components",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Spaarke shared UI component library - Fluent UI v9 (selective imports)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -38,6 +38,7 @@
     "@fluentui/react-message-bar": "^9.6.8",
     "@fluentui/react-progress": "^9.4.6",
     "@fluentui/react-provider": "^9.22.6",
+    "@fluentui/react-tabster": "^9.26.1",
     "@fluentui/react-spinner": "^9.7.6",
     "@fluentui/react-theme": "^9.2.0",
     "@fluentui/react-tooltip": "^9.8.6",

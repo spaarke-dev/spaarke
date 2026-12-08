@@ -2,11 +2,13 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.ServiceModel;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -19,6 +21,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 
@@ -51,11 +54,29 @@ internal sealed class IntakeRunTestBed
     public RecordingDoor Door { get; } = new(IntakeChannels.FrontDoor);
     public List<JobContract> Enqueued { get; } = new();
 
+    /// <summary>The job queue boundary (task 017): every job submitted is recorded in <see cref="Enqueued"/>.</summary>
+    public Mock<JobSubmissionService> Jobs { get; } = new(MockBehavior.Loose,
+        Microsoft.Extensions.Options.Options.Create(new ServiceBusOptions { QueueName = "sdap-jobs" }),
+        NullLogger<JobSubmissionService>.Instance,
+        new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+
+    /// <summary>The Signal trigger enqueue (task 017): every trigger the run raised, in order.</summary>
+    public List<(SignalTriggerKind Kind, string Entity, Guid SubjectId, Guid SourceId)> Triggers { get; } = new();
+    public Mock<SignalEvaluationTrigger> Signals { get; }
+
     public int ClassifyCalls;
     public int TextReads;
 
     public IntakeRunTestBed(int requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
     {
+        Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((JobContract job, CancellationToken _) => { lock (Enqueued) { Enqueued.Add(job); } })
+            .Returns(Task.CompletedTask);
+        Signals = new Mock<SignalEvaluationTrigger>(MockBehavior.Loose, Jobs.Object, NullLogger<SignalEvaluationTrigger>.Instance);
+        Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) => { lock (Triggers) { Triggers.Add((kind, entity, subject, source)); } })
+            .ReturnsAsync(true);
+
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {
             [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
@@ -73,15 +94,21 @@ internal sealed class IntakeRunTestBed
             [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, RequestId),
         });
 
+        // Task 015 review: every question is recorded, and one that names no parent (nothing to own the row from) is refused
+        // rather than answered, so a writer that drops its parents from the question fails here instead of passing on a blanket yes.
         Ownership
             .Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RecordOwnerResolution.Owned(RunOwnerTeamId));
+            .Callback((RecordOwnershipContext question, CancellationToken _) => OwnershipQuestions.Enqueue(question))
+            .ReturnsAsync((RecordOwnershipContext question, CancellationToken _) => NamesAParent(question)
+                ? RecordOwnerResolution.Owned(RunOwnerTeamId)
+                : new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, "test_question_names_no_parent", "test"));
 
         AgreementAi
             .Setup(a => a.ClassifyAsync(It.IsAny<AgreementClassifyRequest>(), It.IsAny<CancellationToken>()))
             .Callback(() => Interlocked.Increment(ref ClassifyCalls))
             .ReturnsAsync(Classified(confidence));
 
+        Status = new IntakeStatusTestRig(Dataverse, Options);
         var entities = Dataverse.Object;
         TextReader = new Mock<IntakeContentTextReader>(
             entities,
@@ -95,6 +122,18 @@ internal sealed class IntakeRunTestBed
             .ReturnsAsync(SecretDocumentText);
     }
 
+    /// <summary>Every ownership question asked, in order (task 015 review: the parents asked are asserted, not assumed).</summary>
+    public ConcurrentQueue<RecordOwnershipContext> OwnershipQuestions { get; } = new();
+
+    /// <summary>The parents a question names: its target, its parents and its secure-only parents.</summary>
+    public static IReadOnlyList<RecordOwnershipParent> ParentsAsked(RecordOwnershipContext question) =>
+        (question.TargetEntityLogicalName is { } table && question.TargetRecordId is { } id
+            ? new[] { new RecordOwnershipParent(table, id) }
+            : Array.Empty<RecordOwnershipParent>())
+        .Concat(question.Parents).Concat(question.SecureOnlyParents).ToList();
+
+    private static bool NamesAParent(RecordOwnershipContext question) => ParentsAsked(question).Count > 0;
+
     public static AgreementClassifyResult Classified(double confidence = 0.93) => new()
     {
         IsAgreement = true,
@@ -103,13 +142,29 @@ internal sealed class IntakeRunTestBed
         Reasoning = SecretReasoning,
     };
 
-    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Time, Logs.CreateLogger<IntakeRunStore>());
+    /// <summary>Task 020: the status email arrangement (the real notifier over a recording mail channel). Off until <see cref="IntakeStatusTestRig.Enable"/>.</summary>
+    public IntakeStatusTestRig Status { get; }
+
+    public IntakeRunStore Store => new(Dataverse.Object, Ownership.Object, Signals.Object, Status.Notifier, Time, Logs.CreateLogger<IntakeRunStore>());
 
     /// <summary>Creates the run as a door does, through the production create (deterministic id, lookups as references).</summary>
     public Task<Guid> CreateRunAsync(string passKey = "front-door-submit", params Guid[] content) =>
         Store.CreateRunAsync(RequestId, passKey, content.Length == 0 ? [DocumentId] : content, CorrelationId, initiatedBy: null, CancellationToken.None);
 
-    public IntakeRunJobHandler CreateHandler()
+    /// <summary>Task 021c-4: the classification cache (Redis in production; process-local here).</summary>
+    public Sprk.Bff.Api.Infrastructure.Cache.ITenantCache Cache { get; set; } = new Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache();
+
+    /// <summary>Task 021c-4: the stamp tenant the classification cache is keyed by (a synthetic value).</summary>
+    public Microsoft.Extensions.Configuration.IConfiguration Configuration { get; } = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["TENANT_ID"] = "00000000-0000-4000-8000-00000000c4c4" })
+        .Build();
+
+    /// <summary>Task 021c-4: the real classifier the run's Classify stage and the classify route share, over this bed's doubles.</summary>
+    public IntakeSubjectClassifier CreateClassifier() =>
+        new(AgreementAi.Object, TextReader.Object, Cache, Options, Configuration, Logs.CreateLogger<IntakeSubjectClassifier>());
+
+    /// <summary>The handler over this bed; <paramref name="door"/> replaces <see cref="Door"/> (task 021b: a door that writes markers).</summary>
+    public IntakeRunJobHandler CreateHandler(IIntakeDoorReturn? door = null)
     {
         var routing = new Mock<IConsumerRoutingService>();
         routing
@@ -121,10 +176,10 @@ internal sealed class IntakeRunTestBed
         return new IntakeRunJobHandler(
             Store,
             registry,
-            AgreementAi.Object,
-            TextReader.Object,
-            [Door],
+            CreateClassifier(),
+            [door ?? Door],
             Options,
+            Signals.Object,
             Time,
             Logs.CreateLogger<IntakeRunJobHandler>());
     }
@@ -144,6 +199,49 @@ internal sealed class IntakeRunTestBed
 
     public int? RequestStage() => Dataverse.Get(IntakeRunStore.RequestEntity, RequestId).GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage)?.Value;
 
+    /// <summary>Task 021c-1: files one more live document on the request.</summary>
+    public Guid SeedDocument(Guid documentId)
+    {
+        Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, documentId)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, RequestId),
+        });
+        return documentId;
+    }
+
+    /// <summary>
+    /// Task 021c-1: the classifier's answer for one document (its text is <c>DOC-{id}</c>, so the classify call is matched by text). Every
+    /// call still counts in <see cref="ClassifyCalls"/> and <see cref="TextReads"/>.
+    /// </summary>
+    public void ClassifyAs(Guid documentId, string subDomain, double confidence, bool isAgreement = true)
+    {
+        var text = $"DOC-{documentId:N}";
+        TextReader
+            .Setup(r => r.ReadTextAsync(documentId, It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref TextReads))
+            .ReturnsAsync(text);
+        AgreementAi
+            .Setup(a => a.ClassifyAsync(It.Is<AgreementClassifyRequest>(r => r.DocumentText == text), It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref ClassifyCalls))
+            .ReturnsAsync(new AgreementClassifyResult
+            {
+                IsAgreement = isAgreement,
+                Candidates = [new AgreementCandidate(subDomain, confidence)],
+                Composite = false,
+                Reasoning = SecretReasoning,
+            });
+    }
+
+    /// <summary>Task 021c-1: what a door that lets the requester tick the subjects stores on the run (design §2, 021c-5).</summary>
+    public void FixSubjects(Guid runId, params Guid[] subjects)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.SubjectDocumentIds = subjects.ToList();
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
     /// <summary>What the approval endpoint (task 017) will do: record the approval and enqueue the run again.</summary>
     public void Approve(Guid runId)
     {
@@ -151,6 +249,45 @@ internal sealed class IntakeRunTestBed
         var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
         state.ApprovedOn = Time.GetUtcNow();
         Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
+    /// <summary>Issue #3519: the run's persisted outputs gain one more released document (by role), so a run can release two output ids.</summary>
+    public void AddOutputDocument(Guid runId, string role, Guid documentId)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var outputs = state.Outputs!;
+        state.Outputs = outputs with { DocumentIdsByRole = new Dictionary<string, Guid>(outputs.DocumentIdsByRole) { [role] = documentId } };
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
+    /// <summary>Issue #3519: the run's persisted outputs lose the role entries that name <paramref name="documentId"/>.</summary>
+    public void RemoveOutputDocument(Guid runId, Guid documentId)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var outputs = state.Outputs!;
+        state.Outputs = outputs with
+        {
+            DocumentIdsByRole = outputs.DocumentIdsByRole.Where(p => p.Value != documentId).ToDictionary(p => p.Key, p => p.Value),
+        };
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
+    /// <summary>
+    /// Issue #3519: a second run of the request that is approved and released the same outputs as <paramref name="fromRunId"/> (so one request
+    /// can hold a run that lost an output id and a run that lost none). Returns the new run's id.
+    /// </summary>
+    public async Task<Guid> CreateApprovedRunWithOutputsOfAsync(Guid fromRunId, string passKey)
+    {
+        var runId = await CreateRunAsync(passKey);
+        var source = IntakeRunState.Parse(Dataverse.Get(IntakeRunStore.RunEntity, fromRunId).GetAttributeValue<string>(IntakeRunStore.RunState));
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.Outputs = source.Outputs;
+        state.ApprovedOn = Time.GetUtcNow();
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+        return runId;
     }
 
     private static Entity Clone(Entity row, params (string Column, object Value)[] set)
@@ -177,6 +314,12 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
     public int PersistCalls;
     public HashSet<Guid> CreatedDocuments { get; } = new();
 
+    /// <summary>Task 015b: the edits the persist step reports as left to make by hand (codes and ids only), as the NDA harness reports them.</summary>
+    public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; set; } = [];
+
+    /// <summary>Task 021c-2: when set, the refused edits the persist step reports for a subject (else <see cref="RefusedEdits"/> for every subject).</summary>
+    public Func<int, IReadOnlyList<IntakeRefusedEdit>>? RefusedEditsOf { get; set; }
+
     public string Key { get; } = key;
 
     public bool CanHandle(IntakeHarnessRoute route) => true;
@@ -188,6 +331,16 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         new("redline", IntakeHarnessStage.Build, External: externalEngineSteps),
     ];
 
+    /// <summary>Task 021c-1: every step call in order: the step, the subject, the content it was given and the completed step names it saw.</summary>
+    public ConcurrentQueue<(string Step, int Subject, Guid[] Content, string[] Completed, int DispatchAttempt)> Calls { get; } = new();
+
+    /// <summary>Task 021c-1: the subject of every persist call, in order.</summary>
+    public ConcurrentQueue<(int Subject, Guid[] Content, string[] Completed)> Persists { get; } = new();
+
+    /// <summary>Task 021c-1: the output document the double files for a subject (subject 0: <see cref="IntakeRunTestBed.OutputDocumentId"/>).</summary>
+    public static Guid OutputFor(int subject) =>
+        subject == 0 ? IntakeRunTestBed.OutputDocumentId : Guid.Parse($"01300000-0000-4000-8000-0000000000e{subject}");
+
     public Task<IntakeHarnessStepOutcome> RunStepAsync(
         IntakeHarnessStep step,
         IntakeHarnessRequest request,
@@ -195,6 +348,8 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         CancellationToken cancellationToken)
     {
         StepCalls.AddOrUpdate(step.Name, 1, (_, n) => n + 1);
+        Calls.Enqueue((step.Name, request.Subject, request.Content.Select(c => c.DocumentId ?? Guid.Empty).ToArray(),
+            completedSteps.Keys.Order(StringComparer.Ordinal).ToArray(), request.DispatchAttempt));
         return Task.FromResult(step.External
             ? IntakeHarnessStepOutcome.Dispatched($"exec-{step.Name}")
             : IntakeHarnessStepOutcome.Completed(Reference(step.Name, request.RunId)));
@@ -209,16 +364,19 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
         CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref PersistCalls);
+        Persists.Enqueue((request.Subject, request.Content.Select(c => c.DocumentId ?? Guid.Empty).ToArray(), completedSteps.Keys.Order(StringComparer.Ordinal).ToArray()));
+        var output = OutputFor(request.Subject);
         lock (CreatedDocuments)
         {
-            CreatedDocuments.Add(IntakeRunTestBed.OutputDocumentId); // deterministic id: a repeat creates nothing new
+            CreatedDocuments.Add(output); // deterministic id: a repeat creates nothing new
         }
 
         return Task.FromResult(new IntakeHarnessPersistResult
         {
-            DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = IntakeRunTestBed.OutputDocumentId },
-            OutputDocumentId = IntakeRunTestBed.OutputDocumentId,
+            DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = output },
+            OutputDocumentId = output,
             ReturnPayload = new IntakeHarnessReturnPayload { DocumentRoles = ["redline"] },
+            RefusedEdits = RefusedEditsOf?.Invoke(request.Subject) ?? RefusedEdits,
         });
     }
 }
@@ -227,16 +385,24 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
 internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
 {
     public List<string> Keys { get; } = new();
+
+    /// <summary>Task 021 review: the <see cref="IntakeReturnContext.SubjectCount"/> of each call, in order.</summary>
+    public List<int> SubjectCounts { get; } = new();
+
     public int Channel { get; } = channel;
 
-    public Task ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+    /// <summary>Task 021b: when set, the door answers Held with this code (and records the key first).</summary>
+    public string? HoldWith { get; set; }
+
+    public Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         lock (Keys)
         {
             Keys.Add(context.IdempotencyKey);
+            SubjectCounts.Add(context.SubjectCount);
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code) : IntakeDoorReturnOutcome.Returned);
     }
 }
 
@@ -267,19 +433,44 @@ internal sealed class InMemoryDataverse
     public Func<Task>? RunReadGate { get; set; }
 
     /// <summary>
+    /// The columns a table really has, by table (task 020 review F1-1): a read of any other column of a listed table faults the way
+    /// Dataverse does (a column that does not exist), so a read of a missing column cannot pass in a test. An unlisted table is not checked.
+    /// </summary>
+    public Dictionary<string, IReadOnlySet<string>> ColumnAllowList { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Runs inside every run-row update, before it is applied, with the state the write would store and its fields. A returned
     /// exception is thrown instead of applying the write (a transient Dataverse fault). Lets a test watch, or refuse, one
     /// delivery's claim heartbeats (a heartbeat writes the state column alone).
     /// </summary>
     public Func<IntakeRunState, IReadOnlyDictionary<string, object>, Exception?>? RunWriteHook { get; set; }
+
+    /// <summary>
+    /// The calling identity the platform stamps as <c>createdby</c> on every create that does not carry one (task 015: the NDA harness
+    /// checks who created a row it finds at one of its ids). Null (the default) stamps nothing, as before.
+    /// </summary>
+    public EntityReference? CreatedBy { get; set; }
+
+    /// <summary>
+    /// Task 022: columns the platform fills on a create (a team-owned row's <c>owningbusinessunit</c>, which the container resolver reads),
+    /// by table. Applied to the stored row only, never to <see cref="Writes"/>, and never over a column the create sent.
+    /// </summary>
+    public Dictionary<string, Action<Entity>> PlatformDefaults { get; } = new(StringComparer.Ordinal);
+
     public Mock<IGenericEntityService> Mock { get; } = new();
     public IGenericEntityService Object => Mock.Object;
 
     public InMemoryDataverse()
     {
         Mock.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string table, Guid id, string[] _, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
             {
+                if (ColumnAllowList.TryGetValue(table, out var known) && columns.FirstOrDefault(c => !known.Contains(c)) is { } missing)
+                {
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147217149 }, $"Entity '{table}' does not contain attribute with Name = '{missing}'");
+                }
+
                 Entity copy;
                 lock (_gate)
                 {
@@ -316,10 +507,35 @@ internal sealed class InMemoryDataverse
                     Writes.Add(new WriteRecord(entity.LogicalName, entity.Id, entity.Attributes.ToDictionary(a => a.Key, a => (object?)a.Value)));
                     var row = Copy(entity);
                     row["versionnumber"] = ++_version;
+                    if (!row.Contains("createdon"))
+                    {
+                        row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
+                    if (PlatformDefaults.TryGetValue(entity.LogicalName, out var defaults))
+                    {
+                        var sent = row.Attributes.Keys.ToHashSet(StringComparer.Ordinal);
+                        var stamped = Copy(row);
+                        defaults(stamped);
+                        foreach (var attribute in stamped.Attributes.Where(a => !sent.Contains(a.Key)))
+                        {
+                            row[attribute.Key] = attribute.Value;
+                        }
+                    }
+
+                    if (CreatedBy is { } creator && !row.Contains("createdby"))
+                    {
+                        row["createdby"] = creator; // the platform stamps the calling identity
+                    }
+
                     _rows[(entity.LogicalName, entity.Id)] = row;
                     return entity.Id;
                 }
             });
+
+        // Task 023: the run list. Equal conditions on one level, order expressions and a page, which is all the admin list asks.
+        Mock.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => Query(query));
 
         Mock.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
@@ -334,7 +550,128 @@ internal sealed class InMemoryDataverse
                 Apply(table, id, version, fields);
                 return Task.CompletedTask;
             });
+
+        // Task 017: a transaction of conditional updates, all or nothing. Every version is compared before anything is applied; a mismatch
+        // throws as production does (DataverseTransactionException over the ConcurrencyVersionMismatch fault, naming the request's index).
+        Mock.Setup(s => s.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    if (TransactionFault is { } fault && fault() is { } thrown)
+                    {
+                        throw thrown;
+                    }
+
+                    var updates = requests.Select(r => (Microsoft.Xrm.Sdk.Messages.UpdateRequest)r).ToList();
+                    for (var index = 0; index < updates.Count; index++)
+                    {
+                        var target = updates[index].Target;
+                        if (!_rows.TryGetValue((target.LogicalName, target.Id), out var row))
+                        {
+                            throw new DataverseTransactionException("row missing", index, false,
+                                new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 }, "does not exist"));
+                        }
+
+                        if (updates[index].ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                            && target.RowVersion != Convert.ToString(row["versionnumber"]))
+                        {
+                            throw new DataverseTransactionException("version mismatch", index, false,
+                                new FaultException<OrganizationServiceFault>(
+                                    new OrganizationServiceFault { ErrorCode = DataverseServiceClientImpl.ConcurrencyVersionMismatch }, "version mismatch"));
+                        }
+                    }
+
+                    Transactions.Add(updates.Select(u => (u.Target.LogicalName, u.Target.Id)).ToList());
+                    foreach (var update in updates)
+                    {
+                        Apply(update.Target.LogicalName, update.Target.Id, expectedVersion: null,
+                            update.Target.Attributes.ToDictionary(a => a.Key, a => a.Value ?? (object)DBNull.Value));
+                    }
+
+                    // Task 016 review: the transaction committed, then the answer was lost (a timeout after the commit).
+                    if (TransactionFaultAfterCommit is { } late && late() is { } lost)
+                    {
+                        throw lost;
+                    }
+                }
+
+                return Task.CompletedTask;
+            });
     }
+
+    private EntityCollection Query(QueryExpression query)
+    {
+        lock (_gate)
+        {
+            var rows = _rows.Where(r => r.Key.Item1 == query.EntityName).Select(r =>
+            {
+                var copy = Copy(r.Value);
+                copy.RowVersion = Convert.ToString(r.Value["versionnumber"]);
+                return copy;
+            }).ToList();
+
+            foreach (var condition in query.Criteria.Conditions)
+            {
+                if (condition.Operator != ConditionOperator.Equal)
+                {
+                    throw new NotSupportedException($"The in-memory Dataverse answers Equal conditions only, not {condition.Operator}.");
+                }
+
+                rows = rows.Where(row => Matches(row, condition.AttributeName, condition.Values[0])).ToList();
+            }
+
+            IOrderedEnumerable<Entity>? ordered = null;
+            foreach (var order in query.Orders)
+            {
+                object? Key(Entity row) => order.AttributeName == query.EntityName + "id" ? row.Id : row.Contains(order.AttributeName) ? row[order.AttributeName] : null;
+                ordered = ordered is null
+                    ? order.OrderType == OrderType.Descending ? rows.OrderByDescending(Key) : rows.OrderBy(Key)
+                    : order.OrderType == OrderType.Descending ? ordered.ThenByDescending(Key) : ordered.ThenBy(Key);
+            }
+
+            var sorted = (ordered ?? rows.OrderBy(_ => 0)).ToList();
+            var collection = new EntityCollection();
+            if (query.PageInfo is { Count: > 0 } paging)
+            {
+                var page = Math.Max(paging.PageNumber, 1);
+                collection.Entities.AddRange(sorted.Skip((page - 1) * paging.Count).Take(paging.Count));
+                collection.MoreRecords = sorted.Count > page * paging.Count;
+            }
+            else
+            {
+                collection.Entities.AddRange(sorted);
+            }
+
+            return collection;
+        }
+    }
+
+    private static bool Matches(Entity row, string attribute, object? expected)
+    {
+        if (!row.Contains(attribute))
+        {
+            return false;
+        }
+
+        // A lookup condition compares the referenced id, as Dataverse does (tasks 020 and 024).
+        var actual = row[attribute] switch
+        {
+            OptionSetValue option => option.Value,
+            EntityReference reference => reference.Id,
+            var value => value,
+        };
+        return Equals(actual, expected) || (actual is int a && expected is int b && a == b);
+    }
+
+    /// <summary>Every transaction applied, as the (table, id) of each row it wrote, in order.</summary>
+    public List<IReadOnlyList<(string Table, Guid Id)>> Transactions { get; } = new();
+
+    /// <summary>When set and it returns an exception, the next transaction throws it and applies nothing (a fault, or a timeout).</summary>
+    public Func<Exception?>? TransactionFault { get; set; }
+
+    /// <summary>When set and it returns an exception, the next transaction is APPLIED and then throws it (a timeout after the commit).</summary>
+    public Func<Exception?>? TransactionFaultAfterCommit { get; set; }
 
     /// <summary>Arms a crash: the first run write that turns <paramref name="condition"/> true is applied, then throws.</summary>
     public void CrashAfter(Func<IntakeRunState, bool> condition) => _crash = condition;

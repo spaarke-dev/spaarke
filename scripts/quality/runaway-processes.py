@@ -39,6 +39,11 @@ still the top of a safe-to-stop, likely-leaked or idle-leftover tree; `check` an
 most restrictive verdict of its members (any busy member: busy; else any check member: check). It names every PID it stops (no `taskkill /T`, which would
 also take children it never checked). Agents run it only after the user says yes.
 
+Open sessions. Each scan also totals the memory every open session holds: its claude.exe and every process whose
+nearest Claude session it is (shells, MCP servers, builds). Sessions idle SESSION_LIST_IDLE or longer are listed by
+name (the app's session title, else the folder) in the report and the banner, so the user can close the ones they are
+done with in the Claude app. They are the user's open conversations, not leaks: this script never stops a claude.exe.
+
 Usage:
   python scripts/quality/runaway-processes.py [scan] [--json]    scan now (about 20 s) and print the report
   python scripts/quality/runaway-processes.py kill PID [PID ...]  stop listed trees (the user's yes first)
@@ -59,12 +64,14 @@ import base64
 import datetime as dt
 import glob
 import json
+import ntpath
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 SAMPLE_SECONDS = 15
@@ -73,9 +80,13 @@ SPIN_CORE = 0.5                # half a core
 IDLE_CORE = 0.1                # below this a leftover counts as idle
 SPIN_MIN_AGE = 15 * 60         # alive (or seen hot) at least this long
 SESSION_IDLE = 30 * 60         # no session file written for this long: the session is idle
+SESSION_LIST_IDLE = 4 * 3600   # an open session idle this long is listed for the user to close
+TITLE_TAIL = 2 * 1024 * 1024   # bytes read from the end of a transcript to find the session's title
+UNTITLED = {"", "new session"}
 LEFTOVER_AGE = 6 * 3600
 REFRESH_AFTER = 10 * 60
 STALE_REPORT = 30 * 60
+NOTIFY_STATE_FRESH = 2 * 3600  # a notify-run record older than this means the scheduled task is not running
 LOCK_STALE = 5 * 60
 SNAPSHOT_TIMEOUT = SAMPLE_SECONDS + 150
 
@@ -132,7 +143,8 @@ PS_SNAPSHOT = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $fmt = 'yyyy-MM-ddTHH:mm:ss.ffffffZ'
-$props = 'ProcessId', 'ParentProcessId', 'Name', 'CommandLine', 'CreationDate', 'KernelModeTime', 'UserModeTime'
+$props = 'ProcessId', 'ParentProcessId', 'Name', 'CommandLine', 'CreationDate', 'KernelModeTime', 'UserModeTime',
+  'PrivatePageCount'
 function Get-Snap {
   # WMI can fail one enumeration on a loaded machine (a process exits mid-query); retry before giving up.
   for ($i = 1; $i -le 3; $i++) {
@@ -141,7 +153,7 @@ function Get-Snap {
         [pscustomobject]@{
           pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; cmd = $_.CommandLine
           created = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString($fmt) } else { $null }
-          cpu = [int64]$_.KernelModeTime + [int64]$_.UserModeTime
+          cpu = [int64]$_.KernelModeTime + [int64]$_.UserModeTime; mem = [int64]$_.PrivatePageCount
         } })
     } catch {
       if ($i -eq 3) { throw }
@@ -187,7 +199,7 @@ def iso_now():
 # ------------------------------------------------------------------------------------------------------------ model
 
 class Proc:
-    __slots__ = ("pid", "ppid", "name", "cmd", "created", "created_raw", "cpu_s", "age", "cur", "life", "key")
+    __slots__ = ("pid", "ppid", "name", "cmd", "created", "created_raw", "cpu_s", "age", "cur", "life", "key", "mem")
 
     def __init__(self, raw, now):
         self.pid = int(raw["pid"])
@@ -197,6 +209,7 @@ class Proc:
         self.created_raw = raw.get("created")
         self.created = parse_time(raw["created"]) if raw.get("created") else 0.0
         self.cpu_s = int(raw.get("cpu") or 0) / 1e7
+        self.mem = int(raw.get("mem") or 0)               # private bytes; 0 in a snapshot taken without it
         self.age = max(now - self.created, 0.0) if self.created else 0.0
         self.life = self.cpu_s / self.age if self.age >= 1 else 0.0
         self.cur = 0.0
@@ -312,6 +325,88 @@ def session_info(sid, dirs, now, memo):
 
 def is_active(info):
     return info["idle_s"] is not None and info["idle_s"] < SESSION_IDLE
+
+
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def session_title(sid, projects_dir):
+    """The name the app shows for the session: the last custom-title record, read from the transcript's tail (a
+    transcript can be hundreds of MB; the title is re-recorded as the session runs). None when untitled."""
+    main = glob.glob(os.path.join(glob.escape(projects_dir), "*", sid + ".jsonl"))
+    if not main:
+        return None
+    path = max(main, key=lambda f: mtime(f) or 0)
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(f.tell() - TITLE_TAIL, 0))
+            tail = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    title = ""
+    for line in reversed(tail.splitlines()):
+        if "custom-title" not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue                                         # the first tail line may be cut mid-record
+        if isinstance(rec, dict) and rec.get("type") == "custom-title" and isinstance(rec.get("customTitle"), str):
+            title = CONTROL_RE.sub(" ", rec["customTitle"]).strip()
+            break
+    return None if title.lower() in UNTITLED else title[:60]
+
+
+def open_sessions(procs, owners, session_sid, excluded, dirs, now, memo):
+    """One row per open session (several claude.exe for one id are summed): the memory it holds (its claude.exe and
+    every process whose nearest Claude session it is; a nested session counts only for itself) and its idle time.
+    A lower bound: a new session whose id nothing names, and children that outlived their parent, are not counted."""
+    held = {}
+    for p in procs.values():
+        _, end = owners[p.pid]
+        if isinstance(end, Proc) and not is_claude_session(p):
+            held[end.pid] = held.get(end.pid, 0) + p.mem
+    rows = {}
+    for cpid, sid in session_sid.items():
+        if cpid in excluded:
+            continue
+        info = session_info(sid, dirs, now, memo)
+        row = rows.setdefault(sid, {"session_id": sid, "claude_pids": [], "mem": 0,
+                                    "idle_s": info["idle_s"], "cwd": info["cwd"]})
+        row["claude_pids"].append(cpid)
+        row["mem"] += procs[cpid].mem + held.get(cpid, 0)
+    out = []
+    for row in rows.values():
+        row["mem_mb"] = round(row.pop("mem") / 2 ** 20)
+        if row["idle_s"] is not None:
+            row["idle_s"] = round(row["idle_s"])
+            if row["idle_s"] >= SESSION_LIST_IDLE:
+                row["title"] = session_title(row["session_id"], dirs[0])
+        out.append(row)
+    out.sort(key=lambda r: -r["mem_mb"])
+    return out
+
+
+def idle_sessions(report):
+    return [s for s in report.get("sessions") or []
+            if isinstance(s, dict) and (s.get("idle_s") or 0) >= SESSION_LIST_IDLE]
+
+
+def session_name(s):
+    # ntpath: a Windows cwd splits on both separators even when the controls run on Linux CI.
+    name = s.get("title") or (ntpath.basename(s["cwd"].rstrip("\\/")) if s.get("cwd") else "")
+    if len(name) > 28:
+        name = name[:27].rstrip() + "…"
+    return "%s (%s)" % (name, s["session_id"][:8]) if name else s["session_id"][:8]
+
+
+def gb(mb):
+    return "%.1f GB" % (mb / 1024)
+
+
+def hours(idle_s):
+    return "%d min" % (idle_s // 60) if idle_s < 3600 else "%.0f h" % (idle_s / 3600)
 
 
 def hint_session(cmds):
@@ -479,6 +574,7 @@ def classify(snapshot, projects_dir, previous_hot, exclude_root=None, tasks_dir=
     return {
         "scanned_at": snapshot["t1"], "cores": os.cpu_count() or 1, "cores_busy": round(total, 1),
         "entries": entries, "hot": hot,
+        "sessions": open_sessions(procs, owners, session_sid, excluded, dirs, now, memo),
     }
 
 
@@ -521,11 +617,30 @@ def report_time(report):
                                 "h" if age >= 3600 else "min"), True
 
 
+def sessions_lines(report):
+    """The open-sessions summary and the idle ones, for the scan report."""
+    sessions = [s for s in report.get("sessions") or [] if isinstance(s, dict)]
+    if not sessions:
+        return []
+    lines = ["%d open Claude session(s) hold %s (each with the processes it started)."
+             % (len(sessions), gb(sum(s.get("mem_mb") or 0 for s in sessions)))]
+    idle = idle_sessions(report)
+    if idle:
+        lines.append("Idle %s or longer: %d, holding %s. Close the ones you are done with in the Claude app "
+                     "(this script never stops a session):" % (hours(SESSION_LIST_IDLE), len(idle),
+                                                               gb(sum(s.get("mem_mb") or 0 for s in idle))))
+        for s in sorted(idle, key=lambda s: -(s.get("idle_s") or 0)):
+            lines.append("    %-40s idle %5s  %7s  %s" % (session_name(s), hours(s["idle_s"]),
+                                                       gb(s.get("mem_mb") or 0), s.get("cwd") or ""))
+    return lines
+
+
 def render(report):
     when, _ = report_time(report)
     head = "Runaway process scan %s: processes using %.1f of %d cores." % (when, report["cores_busy"], report["cores"])
+    tail = sessions_lines(report)
     if not report["entries"]:
-        return head + "\nNothing flagged."
+        return "\n".join([head, "Nothing flagged."] + ([""] + tail if tail else []))
     counts = {v: sum(1 for e in report["entries"] if e["verdict"] == v) for v in ORDER}
     lines = [head, ", ".join("%d %s" % (counts[v], LABEL[v].lower()) for v in ORDER if counts[v]), ""]
     for e in report["entries"]:
@@ -549,6 +664,7 @@ def render(report):
                 "build-server" in r for m in e["processes"] for r in m["reasons"]):
             lines.append("    build server: when no build is running, `dotnet build-server shutdown` stops it cleanly")
         lines.append("")
+    lines += tail
     return "\n".join(lines).rstrip()
 
 
@@ -587,6 +703,18 @@ def entry_key(e):
     return "%d@%s" % (e["root_pid"], e["root_created"])
 
 
+NOTIFY_STATE = ("notify_blocked", "notify_error")
+
+
+def carry_notify_state(previous, report):
+    """Keep what the scheduled notify run recorded (keys notified, why notifications cannot reach the user) when a
+    banner scan or kill rewrites the report; only a notify run changes it."""
+    report["notified"] = list(previous.get("notified") or [])
+    for k in NOTIFY_STATE:
+        if previous.get(k):
+            report[k] = previous[k]
+
+
 def scan_and_cache(args):
     """Scan, write the report (keeping the keys already notified that are still listed) and return it. A failure is
     recorded in the cache, keeping the last good report, and re-raised."""
@@ -595,8 +723,9 @@ def scan_and_cache(args):
         previous = read_cache(args.cache) or {}
         report = classify(snap, args.projects_dir, previous.get("hot") or {},
                           exclude_root=None if args.snapshot else os.getpid(), tasks_dir=args.tasks_dir)
+        carry_notify_state(previous, report)
         listed = {entry_key(e) for e in report["entries"]}
-        report["notified"] = [k for k in previous.get("notified") or [] if k in listed]
+        report["notified"] = [k for k in report["notified"] if k in listed]
         write_cache(args.cache, report)
         return report
     except Exception as e:
@@ -671,7 +800,7 @@ def cmd_kill(args):
         if r.returncode != 0:
             rc = 1
         report["entries"] = [x for x in report["entries"] if x["root_pid"] != pid]
-    report["notified"] = previous.get("notified") or []     # the next scan drops keys no longer listed
+    carry_notify_state(previous, report)                     # the next scan drops keys no longer listed
     if not args.snapshot:
         write_cache(args.cache, report)
     return rc
@@ -710,7 +839,50 @@ def start_background_scan(cache):
     return True
 
 
-def banner_message(report):
+def idle_session_lines(report, own_sid=None):
+    """Banner lines for sessions idle SESSION_LIST_IDLE or longer, leaving out the session the banner is shown in
+    (a resumed session looks idle until it writes)."""
+    idle = [s for s in idle_sessions(report) if s.get("session_id") != own_sid]
+    if not idle:
+        return []
+    idle.sort(key=lambda s: -(s.get("mem_mb") or 0))
+    when, stale = report_time(report)
+    names = "; ".join("%s idle %s, %s" % (session_name(s), hours(s["idle_s"]), gb(s.get("mem_mb") or 0))
+                      for s in idle[:5])
+    more = " and %d more" % (len(idle) - 5) if len(idle) > 5 else ""
+    lines = ["💤 %d Claude session(s) idle %s or longer hold %s (scan %s): %s%s. Close the ones you are done with in "
+             "the Claude app to free that memory." % (len(idle), hours(SESSION_LIST_IDLE),
+                                                      gb(sum(s.get("mem_mb") or 0 for s in idle)), when, names, more)]
+    if stale:
+        lines.append("  (stale: some of these may be closed already)")
+    return lines
+
+
+STDIN_STUCK = False
+
+
+def hook_session_id():
+    """The session_id Claude Code passes a SessionStart hook on stdin; None when run by hand (a terminal) or when
+    nothing arrives within 2 s (a pipe nobody closes must not hold the session start)."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return None
+    except (AttributeError, ValueError):
+        return None
+    global STDIN_STUCK
+    box = []
+    t = threading.Thread(target=lambda: box.append(sys.stdin.read()), daemon=True)
+    t.start()
+    t.join(2)
+    STDIN_STUCK = t.is_alive()        # main() then exits without waiting on the reader (see there)
+    try:
+        sid = json.loads(box[0]).get("session_id") if box and box[0].strip() else None
+        return sid.lower() if isinstance(sid, str) else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def banner_message(report, own_sid=None):
     lines = []
     failed_at = report.get("failed_at")
     if report.get("error") and (not report.get("scanned_at") or failed_at > report["scanned_at"]):
@@ -734,10 +906,29 @@ def banner_message(report):
                     e["root_pid"], e["root_name"], core, age, owner_text(e["owner"]), LABEL[e["verdict"]].lower()))
             if stale:
                 lines.append("  (stale: PIDs may have changed; rescan before acting)")
+        lines += idle_session_lines(report, own_sid)
+    lines += notify_problem_lines(report)
     if not lines:
         return None
     lines.append("Details: python scripts/quality/runaway-processes.py")
     return "\n".join(lines)
+
+
+def notify_problem_lines(report):
+    """Why the scheduled notifications cannot reach the user, from a recent notify run (the banner is then the only
+    alert). A record older than NOTIFY_STATE_FRESH means the task stopped running, so it is not shown."""
+    lines = []
+    blocked = report.get("notify_blocked")
+    try:
+        fresh = isinstance(blocked, dict) and time.time() - parse_time(blocked["at"]) <= NOTIFY_STATE_FRESH
+    except (KeyError, TypeError, ValueError, AttributeError):
+        fresh = False                                   # a malformed record must not drop the rest of the banner
+    if fresh:
+        lines.append("⚠️ Runaway-process notifications cannot reach you: %s. Until then this banner is the only "
+                     "warning." % blocked.get("reason"))
+    if report.get("notify_error"):
+        lines.append("⚠️ Runaway-process notification failed: %s" % report["notify_error"])
+    return lines
 
 
 def cmd_banner(args):
@@ -748,19 +939,23 @@ def cmd_banner(args):
             start_background_scan(args.cache)
         if report is None:
             return 0
-        msg = banner_message(report)
+        own_sid = hook_session_id()
+        msg = banner_message(report, own_sid)
         if not msg:
             return 0
+        guidance = ("\nMention this to the user at a natural point.")
+        if report.get("entries"):
+            guidance = ("\nThese processes were started by Claude Code sessions and are not this "
+                        "session's work. Mention them to the user at a natural point. Stop one only after the user says "
+                        "yes, with `python scripts/quality/runaway-processes.py kill <pid>` (it rescans and refuses "
+                        "anything no longer stoppable). A 'check with session' entry belongs to a live session: ask the "
+                        "user, and stop it only with `kill --force <pid>` after their yes.")
+        if idle_session_lines(report, own_sid):
+            guidance += (" Idle sessions are the user's open conversations, not leaks: never stop a claude.exe; only "
+                         "the user closes them, in the Claude app.")
         out = {
             "systemMessage": msg,
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": msg + "\nThese processes were started by Claude Code sessions and are not this "
-                "session's work. Mention them to the user at a natural point. Stop one only after the user says "
-                "yes, with `python scripts/quality/runaway-processes.py kill <pid>` (it rescans and refuses anything "
-                "no longer stoppable). A 'check with session' entry belongs to a live session: ask the user, and "
-                "stop it only with `kill --force <pid>` after their yes.",
-            },
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg + guidance},
         }
         sys.stdout.reconfigure(encoding="utf-8")
         print(json.dumps(out, ensure_ascii=False))
@@ -775,10 +970,48 @@ $ErrorActionPreference = 'Stop'
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:RUNAWAY_TOAST_XML)
-$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show(
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:RUNAWAY_TOAST_APP).Show(
   [Windows.UI.Notifications.ToastNotification]::new($xml))
 """
+
+
+# Notifications go out as their own app, "Spaarke runaway processes": Windows shows a desktop program's notifications
+# only for an app ID that a Start-menu shortcut carries, and Register-RunawayScan.ps1 installs that shortcut.
+TOAST_APP = "Spaarke.RunawayProcesses"
+SHORTCUT_NAME = "Spaarke runaway processes.lnk"
+NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
+APP_NOTIFICATIONS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" + "\\" + TOAST_APP
+
+
+def shortcut_path():
+    return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", SHORTCUT_NAME)
+
+
+def notifications_blocked():
+    """Why Windows would drop this script's notifications, or None. Windows accepts a notification it then drops
+    without telling the sender, so the conditions are checked directly: the Start-menu shortcut that registers the app,
+    the system-wide switch (Settings > System > Notifications) and the per-app switch. Do Not Disturb is not readable
+    here (a known limit: those notifications still land in the notification centre)."""
+    if os.name != "nt":
+        return None
+    if not os.path.exists(shortcut_path()):
+        return ("the Start-menu shortcut that lets Windows show them is missing "
+                "(run scripts/quality/Register-RunawayScan.ps1)")
+    import winreg
+
+    def value(path, name):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                return winreg.QueryValueEx(k, name)[0]
+        except OSError:
+            return None
+
+    if value(NOTIFICATIONS_KEY, "ToastEnabled") == 0:
+        return "Windows notifications are turned off (Settings > System > Notifications, the top switch)"
+    if value(APP_NOTIFICATIONS_KEY, "Enabled") == 0:
+        return ("notifications from Spaarke runaway processes are turned off (Settings > System > Notifications, "
+                "Spaarke runaway processes)")
+    return None
 
 
 def show_toast(title, body):
@@ -789,7 +1022,7 @@ def show_toast(title, body):
     encoded = base64.b64encode(PS_TOAST.encode("utf-16-le")).decode("ascii")
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                        capture_output=True, text=True, errors="replace", timeout=60, stdin=subprocess.DEVNULL,
-                       env=dict(os.environ, RUNAWAY_TOAST_XML=xml),
+                       env=dict(os.environ, RUNAWAY_TOAST_XML=xml, RUNAWAY_TOAST_APP=TOAST_APP),
                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     if r.returncode != 0:
         raise RuntimeError("toast failed: " + r.stderr.strip()[:300])
@@ -821,11 +1054,19 @@ def cmd_notify(args):
             report = scan_and_cache(args)
         except Exception:
             return 1                                    # recorded in the cache; the banner shows it
+        # Checked every run, so the banner says so while notifications are off, flagged trees or not.
+        report.pop("notify_error", None)                # describes the last attempt only; set again below if it fails
+        blocked = notifications_blocked()
+        if blocked:
+            report["notify_blocked"] = {"reason": blocked, "at": iso_now()}
+        else:
+            report.pop("notify_blocked", None)
+        write_cache(args.cache, report)
         act = [e for e in report["entries"] if e["verdict"] in ACT_ON]
         seen = set(report.get("notified") or [])
         new = [e for e in act if entry_key(e) not in seen]
-        if not new:
-            return 0
+        if not new or blocked:
+            return 0                                    # blocked: not marked notified, so it is sent once allowed
         try:
             show_toast(*toast_text(new, act))
         except Exception as e:
@@ -870,4 +1111,11 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    if STDIN_STUCK:
+        # The stdin reader thread is still blocked holding the stdin buffer lock; a normal interpreter shutdown can
+        # then abort ("Fatal Python error: _enter_buffered_busy") and fail the hook after its output was printed.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc or 0)
+    sys.exit(rc)

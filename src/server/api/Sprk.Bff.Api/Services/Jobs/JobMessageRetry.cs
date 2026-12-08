@@ -1,5 +1,6 @@
 using System.Globalization;
 using Azure.Messaging.ServiceBus;
+using Sprk.Bff.Api.Infrastructure.Auth;
 
 namespace Sprk.Bff.Api.Services.Jobs;
 
@@ -201,31 +202,27 @@ internal static class JobMessageRetry
     }
 
     /// <summary>
-    /// The sender of one processor's retry copies, to that processor's OWN queue: created on the first retry (lock-guarded) and
-    /// disposed after the processor has stopped.
+    /// One processor's retry copies, to that processor's OWN queue. The sender is the shared per-queue sender of
+    /// <see cref="ServiceBusSenderCache"/> (created on the first retry, replaced if it reports closed); the cache owns its lifetime,
+    /// so nothing here disposes it.
     /// </summary>
     internal sealed class RetrySender
     {
         private readonly ServiceBusClient _client;
-        private readonly object _gate = new();
-        private ServiceBusSender? _sender;
+        private readonly ServiceBusSenderCache _senderCache;
 
-        public RetrySender(ServiceBusClient client, string queueName)
+        /// <param name="senderCache">The cache over <paramref name="client"/>; null builds a private one (standalone construction).</param>
+        public RetrySender(ServiceBusClient client, string queueName, ServiceBusSenderCache? senderCache = null)
         {
             _client = client;
+            _senderCache = senderCache ?? new ServiceBusSenderCache(client);
             QueueName = queueName;
         }
 
         /// <summary>The queue the copies go to: the processor's own.</summary>
         public string QueueName { get; }
 
-        public ServiceBusSender Get()
-        {
-            lock (_gate)
-            {
-                return _sender ??= _client.CreateSender(QueueName);
-            }
-        }
+        public ServiceBusSender Get() => _senderCache.Get(QueueName);
 
         /// <summary>
         /// Peeks the processor's OWN queue at <paramref name="fromSequenceNumber"/> with a short-lived receiver from the same client: the
@@ -248,30 +245,6 @@ internal static class JobMessageRetry
                 {
                     // A failed close of the peek link does not change what the peek answered.
                 }
-            }
-        }
-
-        public async Task DisposeAsync(ILogger logger)
-        {
-            ServiceBusSender? sender;
-            lock (_gate)
-            {
-                sender = _sender;
-                _sender = null;
-            }
-
-            if (sender is null)
-            {
-                return;
-            }
-
-            try
-            {
-                await sender.DisposeAsync();
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error disposing the retry sender for queue {QueueName} during shutdown", QueueName);
             }
         }
     }

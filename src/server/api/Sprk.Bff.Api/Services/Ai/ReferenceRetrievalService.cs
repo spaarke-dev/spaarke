@@ -221,7 +221,7 @@ public sealed partial class ReferenceRetrievalService
                     Score = effectiveScore,
                     SemanticScore = semanticScore,
                     ChunkIndex = result.Document.ChunkIndex ?? 0,
-                    ChunkCount = result.Document.ChunkCount,
+                    ChunkCount = result.Document.ChunkCount ?? 0,
                     Highlights = GetHighlights(result)
                 });
             }

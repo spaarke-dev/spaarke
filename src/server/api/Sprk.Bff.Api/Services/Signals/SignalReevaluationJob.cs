@@ -136,6 +136,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
+            // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last (the host passes its limit in the context, so the job
+            // stays host-neutral, A1 rule 7): the Console must not read a retried attempt as the outcome.
+            await RecordLastRunAsync(
+                success: false, retrying: context.Attempt < context.MaxAttempts, cancellationToken).ConfigureAwait(false);
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Signal re-evaluation could not read the enabled policies; nothing was evaluated this attempt (attempt={Attempt}).",
                 context.Attempt);
@@ -171,6 +175,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        await RecordLastRunAsync(success, retrying: false, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
             Success: success,
@@ -209,7 +215,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         var counts = new RunCounts();
         await EvaluatePolicyAsync(ToPolicyRow(row), counts, cancellationToken).ConfigureAwait(false);
-        return new PolicyReevaluationResult(counts.IsSuccess, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary());
+        // ISS-064: for ONE policy, "could not be evaluated here" is not a success the caller can rely on (the nightly run's tolerance of it
+        // is about the OTHER policies), so a publish that re-evaluates its own policy reports it failed.
+        return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary(), counts.Unevaluable);
     }
 
     /// <summary>The one subject a matter scope is allowed on (task 102b, D-165).</summary>
@@ -307,7 +315,33 @@ public sealed class SignalReevaluationJob : IScheduledJob
             if (lane == SignalWriter.LaneDo) counts.DoLanePolicies++;
             else counts.DecideLanePolicies++;
 
-            var evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            SignalEvaluation evaluation;
+            try
+            {
+                evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            }
+            catch (SignalPolicyUnevaluableException unevaluable)
+            {
+                // ISS-064: the policy's subject or related table, or a column its rule names, is not in THIS environment's schema (the
+                // stamp's solution is older or narrower than the policy), so it cannot be evaluated here. The evaluator throws this only
+                // from its rule reads (the subject query, the witness queries) and only for a fault naming a table or column in the
+                // rule's own read set; a fault about anything else (a catalog display column, the due-date column, a finance read, the
+                // owner derivation) is an ordinary exception and still fails the run (the catch below).
+                var missing = unevaluable.Reason;
+                counts.PoliciesEvaluated--;
+                if (lane == SignalWriter.LaneDo) counts.DoLanePolicies--;
+                else counts.DecideLanePolicies--;
+                if (counts.UnevaluablePolicies.TryAdd(policy.Code, missing))
+                {
+                    _logger.LogWarning(OntologyWriterEvents.PolicyUnevaluableInEnvironment,
+                        "Policy {PolicyCode} cannot be evaluated in this environment (a table or column it names is not in the Dataverse " +
+                        "schema); it was skipped, nothing was changed for it, and the run is not failed for it. Reason: {Reason}",
+                        policy.Code, missing);
+                }
+
+                return;
+            }
+
             if (!evaluation.PolicyValid)
             {
                 // Logged and metered by the validator gate (50301). Nothing is closed on an unknown truth value.
@@ -1340,17 +1374,17 @@ public sealed class SignalReevaluationJob : IScheduledJob
     {
         var duration = _timeProvider.GetElapsedTime(started);
         var now = _timeProvider.GetUtcNow();
-        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction());
+        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction(), counts.Unevaluable);
         // THE HEARTBEAT (ADR-036 A1 rule 5) and the run-level last-evaluated (D-61): every attempt.
         _logger.Log(success ? LogLevel.Information : LogLevel.Warning, OntologyWriterEvents.EvaluatorHeartbeat,
             "[SIGNAL-EVALUATOR] heartbeat outcome={Outcome} lastEvaluated={LastEvaluated:o} policies={Policies} hits={Hits} " +
             "written={Written} reraised={Reraised} updated={Updated} closed={Closed} supersededClosed={SupersededClosed} policyRetiredClosed={PolicyRetiredClosed} reassigned={Reassigned} refused={Refused} " +
             "unchanged={Unchanged} suppressed={Suppressed} quietWindow={QuietWindow} dateUnchanged={DateUnchanged} awaitingEvidence={AwaitingEvidence} noDatedEvidence={NoDatedEvidence} clearedMarked={ClearedMarked} missingInputs={MissingInputs} " +
-            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} attempt={Attempt} durationMs={DurationMs} " +
+            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} unevaluable={Unevaluable} attempt={Attempt} durationMs={DurationMs} " +
             "trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             success ? "succeeded" : "failed", now, counts.PoliciesEvaluated, counts.Hits, counts.Written, counts.Reraised,
             counts.Updated, counts.Closed, counts.SupersededClosed, counts.RetiredClosed, counts.Reassigned, counts.Refused, counts.Unchanged, counts.Suppressed,
-            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, context.Attempt,
+            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, counts.Unevaluable, context.Attempt,
             (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
         return duration;
     }
@@ -1366,6 +1400,26 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             // The run itself succeeded; the health check will report it stale, which is the visible symptom.
             _logger.LogWarning(ex, "Signal re-evaluation succeeded but its last-success time could not be stored.");
+        }
+    }
+
+    /// <summary>
+    /// The Console's on-demand check (<see cref="WorklistRefresh"/>) waits for this: the finish of every full run, any trigger, in the
+    /// distributed cache, because the run history store is per instance and the poll may land on another one. Written last (after the
+    /// last success), so a poll that sees it also sees the new last-evaluated time. A failed attempt that throws is recorded too, with
+    /// <paramref name="retrying"/> true when the host will retry it (the check then still reads running, not failed; the retry's finish
+    /// overwrites it); a store fault only leaves the check waiting until its window ends.
+    /// </summary>
+    private async Task RecordLastRunAsync(bool success, bool retrying, CancellationToken ct)
+    {
+        try
+        {
+            await WorklistRefresh.WriteLastRunAsync(_cache, new WorklistRefresh.LastRun(_timeProvider.GetUtcNow(), success, retrying), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Signal re-evaluation finished (success={Success}) but its finish could not be stored for the Worklist refresh.", success);
         }
     }
 
@@ -1732,6 +1786,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
         public int PoliciesEvaluated, DecideLanePolicies, DoLanePolicies, InvalidPolicies, PolicyFailures, ScopedNotEvaluated;
         public int Hits, Written, Reraised, Updated, Closed, Reassigned, Refused, ChangedSinceRead;
 
+        /// <summary>ISS-064: policies whose subject table or a named column is not in this environment's schema (policy code to the
+        /// Dataverse fault's capped message). Not a failure: they are excluded from <see cref="IsSuccess"/> and kept visible in the
+        /// log (50319), the result JSON and <c>ontology.evaluator.policies_unevaluable</c>.</summary>
+        public Dictionary<string, string> UnevaluablePolicies { get; } = new(StringComparer.Ordinal);
+
+        public int Unevaluable => UnevaluablePolicies.Count;
+
         /// <summary>K1: the part of <see cref="Refused"/> that is a Dataverse privilege refusal (deterministic, so not retried by a trigger).</summary>
         public int AccessDenied;
         public int SupersededClosed, RetiredClosed;
@@ -1794,7 +1855,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         public string FailureSummary() =>
             $"refused={Refused}, invalidPolicies={InvalidPolicies}, policyFailures={PolicyFailures}, unparseableKeys={UnparseableKeys}, " +
-            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}";
+            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}, unevaluable={Unevaluable}";
 
         public IReadOnlyDictionary<string, long> ByAction() => new Dictionary<string, long>(StringComparer.Ordinal)
         {
@@ -1814,6 +1875,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
             doLanePolicies = DoLanePolicies,
             invalidPolicies = InvalidPolicies,
             policyFailures = PolicyFailures,
+            unevaluable = Unevaluable,
+            unevaluablePolicies = UnevaluablePolicies
+                .OrderBy(u => u.Key, StringComparer.Ordinal)
+                .Select(u => new { policyCode = u.Key, reason = u.Value })
+                .ToArray(),
             scopedNotEvaluated = ScopedNotEvaluated,
             hits = Hits,
             written = Written,
@@ -1857,7 +1923,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 /// Callers MUST check it: the publish is not "done" while Signals are unreconciled.</param>
 /// <param name="SupersededClosed">Open Signals of older versions closed Superseded.</param>
 /// <param name="Raised">New Signals raised (first episodes and re-raised episodes, including those citing the new version).</param>
-public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary);
+/// <param name="Unevaluable">ISS-064: 1 when the policy's subject or related table, or a column its rule names, is not in this
+/// environment's schema (also makes <paramref name="Success"/> false: nothing was evaluated); no retry fixes it.</param>
+public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary, int Unevaluable = 0);
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's
 /// secure-family partition, set by <see cref="SignalSuppressionService.ReconcileAsync"/> for every Signal of a record that carries a live

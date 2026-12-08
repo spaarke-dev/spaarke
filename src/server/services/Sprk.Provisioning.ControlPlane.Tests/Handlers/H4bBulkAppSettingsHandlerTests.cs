@@ -75,6 +75,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Core.Models;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
+using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
@@ -197,6 +198,13 @@ public sealed class H4bBulkAppSettingsHandlerTests
             ["openai_monthly_limit_usd"] = "500",   // T254: the optional OpenAI spend limit (intake)
             ["signalr_msi_connection_string"] = ExpectedSignalRConnectionString,   // ISS-022: H2a SignalRHostName + MiClientId
             ["signalr_enabled"] = "true",   // ISS-022: SignalR deployed (a host name is present)
+            // eBilling (#2232 / #1915): deployed on a non-prod stamp, so every eBilling source resolves.
+            ["ebilling_file_store_blob_endpoint"] = EbillingBlobEndpoint,
+            ["content_understanding_endpoint"] = ContentUnderstandingEndpoint,
+            ["ebilling_file_store_tenant_id"] = DataverseOrganizationId,
+            ["ebilling_enabled"] = "true",
+            ["ebilling_stored_file_reconcile_enabled"] = "false",
+            ["ebilling_malware_scanning_enabled"] = "false",
         };
         // T255: list sources write {key}__0..__{n-1}.
         var expectedLists = new Dictionary<string, string[]>(StringComparer.Ordinal)
@@ -216,6 +224,12 @@ public sealed class H4bBulkAppSettingsHandlerTests
         var writer = FakeSettingsWriter.Succeeds();
         var run1b = BuildRun();
         run1b.InterStepState.SignalRHostName = SignalRHostName;   // ISS-022: SignalR deployed, so its sources resolve
+        // eBilling deployed on a non-prod stamp, so all six eBilling sources resolve (prod writes no malware setting).
+        run1b.Parameters.NonSecret[IntakeParameterCatalog.EnvironmentName] = "dev";
+        run1b.InterStepState.EbillingDeployed = true;
+        run1b.InterStepState.EbillingFileStoreBlobEndpoint = EbillingBlobEndpoint;
+        run1b.InterStepState.ContentUnderstandingEndpoint = ContentUnderstandingEndpoint;
+        run1b.InterStepState.DataverseOrganizationId = DataverseOrganizationId;
         var handler = Build(new FakeRepository(run1b, "etag-1b"), FakePerEnvManifest.Success(oneEntryPerSource),
             writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
 
@@ -514,6 +528,223 @@ public sealed class H4bBulkAppSettingsHandlerTests
         writer.LastRequest!.Settings.Should().BeEquivalentTo(scriptSettings,
             "H4b and the generated Configure script must agree when SignalR is deployed (re-run Invoke-CatalogGenerator.ps1)");
         scriptSettings["Notifications__SignalR__ConnectionString"].Should().Be(ExpectedSignalRConnectionString);
+    }
+
+    // ---------- eBilling (#2232 / #1915): six settings, written only when H2a deployed eBilling ----------
+
+    private const string EbillingBlobEndpoint = "https://sprkacmeprodbill.blob.core.windows.net/";
+    private const string ContentUnderstandingEndpoint = "https://sprk-acme-prod-cu.services.ai.azure.com/";
+    private const string DataverseOrganizationId = "7a1c6d2e-0b3f-4c5d-9e8f-112233445566";
+
+    private static readonly string[] EbillingSettingKeys =
+    [
+        "Ebilling__Enabled",
+        "Ebilling__StoredFileReconcileEnabled",
+        "Finance__FileStore__BlobEndpoint",
+        "Finance__FileStore__TenantId",
+        "Finance__FileStore__MalwareScanningEnabled",
+        "ContentUnderstanding__Endpoint",
+    ];
+
+    private static ProvisioningRun BuildEbillingRun(string environmentName)
+    {
+        var run = BuildRun();
+        run.Parameters.NonSecret[IntakeParameterCatalog.EnvironmentName] = environmentName;
+        run.InterStepState.EbillingDeployed = true;
+        run.InterStepState.EbillingFileStoreBlobEndpoint = EbillingBlobEndpoint;
+        run.InterStepState.ContentUnderstandingEndpoint = ContentUnderstandingEndpoint;
+        run.InterStepState.DataverseOrganizationId = DataverseOrganizationId;
+        return run;
+    }
+
+    // ---------- review finding C: Ebilling__Enabled=true is written only after the CU setup succeeded ----------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task Ebilling_NotDeployed_SkipsTheContentUnderstandingSetup(bool? deployed)
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = deployed;
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("must not run"));
+        var handler = Build(new FakeRepository(run, "etag-cu-off"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            FakeSettingsWriter.Succeeds(), FakeHealthzProbe.Success(), new FakeContainerLogFetcher(), cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        cu.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Ebilling_Deployed_SetsUpContentUnderstanding_BeforeTheSettingsWrite()
+    {
+        var run = BuildEbillingRun("dev");
+        var calls = new List<string>();
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("defaults set"), calls);
+        var writer = new OrderedSettingsWriter(calls);
+        var handler = Build(new FakeRepository(run, "etag-cu-on"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher(), cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        calls.Should().Equal("cu", "write");
+        cu.LastEndpoint.Should().Be(ContentUnderstandingEndpoint);
+        cu.LastAccountName.Should().Be($"sprk-{CustomerId}-dev-cu");
+        writer.Settings!["Ebilling__Enabled"].Should().Be("true");
+    }
+
+    public static TheoryData<string> CuFailures => new() { "failed", "differs", "refused", "throws", "timeout" };
+
+    [Theory]
+    [MemberData(nameof(CuFailures))]
+    public async Task Ebilling_ContentUnderstandingSetupFails_WritesNoSetting(string how)
+    {
+        var run = BuildEbillingRun("dev");
+        var repo = new FakeRepository(run, "etag-cu-fail");
+        var cu = how switch
+        {
+            "failed" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Failed("PATCH defaults returned HTTP 403")),
+            "differs" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Differs("'sprk_invoice_v2' differs")),
+            "refused" => FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Refused("host 'evil.example.com' is not the stamp's account")),
+            // An HttpClient timeout surfaces as TaskCanceledException while the caller's token is not cancelled.
+            "timeout" => FakeContentUnderstandingDeployer.Throws(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout")),
+            _ => FakeContentUnderstandingDeployer.Throws(new HttpRequestException("403 from Content Understanding")),
+        };
+        var writer = FakeSettingsWriter.Succeeds();
+        var handler = Build(repo, new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher(), cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(how switch
+        {
+            "differs" => BulkAppSettingsRejectionCodes.ContentUnderstandingAnalyzerDiffers,
+            "refused" => BulkAppSettingsRejectionCodes.ContentUnderstandingEndpointRefused,
+            _ => BulkAppSettingsRejectionCodes.ContentUnderstandingSetupFailed,
+        });
+        failure.Diagnostic.Should().Contain("No setting was written");
+        if (how == "refused") failure.Diagnostic.Should().Contain("start a new one");
+        writer.CallCount.Should().Be(0, "Ebilling__Enabled=true must not reach the BFF before the analyzers exist");
+        repo.LastWrittenRun!.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H4b);
+    }
+
+    [Fact]
+    public async Task Ebilling_DeployedWithoutAnEndpoint_FailsBeforeAnyWrite()
+    {
+        var run = BuildEbillingRun("dev");
+        run.InterStepState.ContentUnderstandingEndpoint = null;
+        var cu = FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("must not run"));
+        var writer = FakeSettingsWriter.Succeeds();
+        var handler = Build(new FakeRepository(run, "etag-cu-noep"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher(), cu);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>()
+            .Which.RejectionCode.Should().Be(BulkAppSettingsRejectionCodes.ContentUnderstandingEndpointMissing);
+        cu.CallCount.Should().Be(0);
+        writer.CallCount.Should().Be(0);
+    }
+
+    /// <summary>A settings writer that records its turn in a shared call log.</summary>
+    private sealed class OrderedSettingsWriter(List<string> calls) : IAppServiceSettingsWriter
+    {
+        public IReadOnlyDictionary<string, string>? Settings { get; private set; }
+
+        public Task<AppServiceSettingsWriteResult> MergeAsync(AppServiceSettingsWriteRequest request, CancellationToken cancellationToken)
+        {
+            calls.Add("write");
+            Settings = request.Settings;
+            return Task.FromResult<AppServiceSettingsWriteResult>(new AppServiceSettingsWriteResult.Success(new[] { "production", "staging" }));
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]    // a run whose H2a predates eBilling
+    [InlineData(false)]   // ebillingEnabled omitted / false
+    public async Task Ebilling_NotDeployed_WritesNoneOfTheSixSettings(bool? deployed)
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = deployed;
+        // Even a stray value on the run (an H5 organization id is always captured) writes nothing without the flag.
+        run.InterStepState.DataverseOrganizationId = DataverseOrganizationId;
+        var writer = FakeSettingsWriter.Succeeds();
+        var handler = Build(new FakeRepository(run, "etag-ebill-off"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        writer.LastRequest!.Settings.Keys.Should().NotContain(EbillingSettingKeys);
+    }
+
+    [Theory]
+    [InlineData("prod", false)]   // prod: Defender scans; MalwareScanningEnabled absent (= on in the BFF)
+    [InlineData("dev", true)]     // non-prod: no scanning; told "false"
+    public async Task Ebilling_Deployed_WritesExactlyTheEbillingSettings(string environmentName, bool expectMalwareSetting)
+    {
+        // Baseline: the same stamp without eBilling.
+        var baselineRun = BuildRun();
+        baselineRun.Parameters.NonSecret[IntakeParameterCatalog.EnvironmentName] = environmentName;
+        var baselineWriter = FakeSettingsWriter.Succeeds();
+        await Build(new FakeRepository(baselineRun, "etag-ebill-base"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            baselineWriter, FakeHealthzProbe.Success(), new FakeContainerLogFetcher()).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var writer = FakeSettingsWriter.Succeeds();
+        var handler = Build(new FakeRepository(BuildEbillingRun(environmentName), "etag-ebill-on"),
+            new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var added = writer.LastRequest!.Settings
+            .Where(kv => !baselineWriter.LastRequest!.Settings.ContainsKey(kv.Key))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Ebilling__Enabled"] = "true",
+            ["Ebilling__StoredFileReconcileEnabled"] = "false",   // HARD RULE (DEF-044): never "true"
+            ["Finance__FileStore__BlobEndpoint"] = EbillingBlobEndpoint,
+            ["Finance__FileStore__TenantId"] = DataverseOrganizationId,   // the Dataverse organization id, not the Entra tenant
+            ["ContentUnderstanding__Endpoint"] = ContentUnderstandingEndpoint,
+        };
+        if (expectMalwareSetting) expected["Finance__FileStore__MalwareScanningEnabled"] = "false";
+        added.Should().BeEquivalentTo(expected);
+        added["Finance__FileStore__TenantId"].Should().NotBe(TenantId);
+        writer.LastRequest.Settings.Count.Should().Be(baselineWriter.LastRequest!.Settings.Count + expected.Count,
+            "eBilling adds settings and changes none of the others");
+    }
+
+    [Fact]
+    public async Task Ebilling_Parity_Deployed_WritesExactlyTheSettingsTheGeneratedScriptWrote()
+    {
+        var run = BuildEbillingRun("dev");
+        var arguments = new Dictionary<string, string>(ScriptArguments, StringComparer.Ordinal)
+        {
+            ["EbillingFileStoreBlobEndpoint"] = EbillingBlobEndpoint,
+            ["EbillingFileStoreTenantId"] = DataverseOrganizationId,
+            ["ContentUnderstandingEndpoint"] = ContentUnderstandingEndpoint,
+            ["EbillingEnabled"] = "true",
+            ["EbillingStoredFileReconcileEnabled"] = "false",
+            ["EbillingMalwareScanningEnabled"] = "false",
+        };
+        var writer = FakeSettingsWriter.Succeeds();
+        var handler = Build(new FakeRepository(run, "etag-ebill-parity"),
+            new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var (scriptSettings, _) = EvaluateGeneratedConfigureScript(KeyVaultName, arguments);
+        writer.LastRequest!.Settings.Should().BeEquivalentTo(scriptSettings,
+            "H4b and the generated Configure script must agree when eBilling is deployed (re-run Invoke-CatalogGenerator.ps1)");
+        scriptSettings["Finance__FileStore__TenantId"].Should().Be(DataverseOrganizationId);
     }
 
     // ---------- AC-2 per-env-input missing ----------
@@ -1288,6 +1519,13 @@ public sealed class H4bBulkAppSettingsHandlerTests
         ["OpenaiMonthlyLimitUsd"] = "500",
         ["SignalrMsiConnectionString"] = string.Empty,   // ISS-022: optional parameters of the generated script,
         ["SignalrEnabled"] = string.Empty,               // defaulted '' (SignalR not deployed)
+        // eBilling (#2232 / #1915): optional parameters, defaulted '' (eBilling not deployed).
+        ["EbillingFileStoreBlobEndpoint"] = string.Empty,
+        ["EbillingFileStoreTenantId"] = string.Empty,
+        ["ContentUnderstandingEndpoint"] = string.Empty,
+        ["EbillingEnabled"] = string.Empty,
+        ["EbillingStoredFileReconcileEnabled"] = string.Empty,
+        ["EbillingMalwareScanningEnabled"] = string.Empty,
     };
 
     /// <summary>T255: the generated script's [string[]] parameters → BuildRun()'s lists.</summary>
@@ -1335,6 +1573,19 @@ public sealed class H4bBulkAppSettingsHandlerTests
         scriptSettings["AzureOpenAI__Endpoint"].Should().Be("@Microsoft.KeyVault(VaultName=sprk-prod-kv;SecretName=AzureOpenAI-Endpoint)");
         scriptSettings.ContainsKey("AiSpendLimit__MonthlyLimitUsd").Should().Be(runCarriesSpendLimit,
             "T254: the optional spend limit is written only when the run carries it");
+    }
+
+    [Fact]
+    public void GeneratedConfigureScript_StoredFileReconcileParameter_AcceptsOnlyFalse()
+    {
+        // DEF-044: the reconcile job deletes blobs — the operator script must refuse any value but "false".
+        var path = LocateRepoFile(Path.Combine(
+            "scripts", "canonical-secret-catalog", "generated", "Configure-AppServiceSettings.generated.ps1"));
+        var lines = File.ReadAllLines(path).Select(l => l.Trim()).ToList();
+        var index = lines.FindIndex(l => l.StartsWith("[string]$EbillingStoredFileReconcileEnabled", StringComparison.Ordinal));
+
+        index.Should().BeGreaterThan(0, "the generated script declares the parameter");
+        lines[index - 1].Should().Be("[ValidateSet('false')]");
     }
 
     // ---------- T258 (204e F5–F8): the startup keys a stamp BFF demands, with stamp-correct values ----------
@@ -1528,10 +1779,12 @@ public sealed class H4bBulkAppSettingsHandlerTests
         IPerEnvSettingsManifest manifest,
         IAppServiceSettingsWriter writer,
         IHealthzProbe probe,
-        IContainerLogFetcher fetcher)
+        IContainerLogFetcher fetcher,
+        IContentUnderstandingAnalyzerDeployer? contentUnderstanding = null)
     {
         return new H4bBulkAppSettingsHandler(
             repo, manifest, writer, probe, fetcher,
+            contentUnderstanding ?? FakeContentUnderstandingDeployer.Returns(new ContentUnderstandingSetupOutcome.Success("cu OK")),
             Options.Create(new BulkAppSettingsOptions()),
             Options.Create(new ReservedTenantsOptions { SpaarkeTenantId = SpaarkeTenantId, CiamTenantIds = [CiamTenantId] }),
             NullLogger<H4bBulkAppSettingsHandler>.Instance);
@@ -1704,6 +1957,40 @@ public sealed class H4bBulkAppSettingsHandlerTests
         new("AzureAd__TenantId", "TenantId"),
         new("TENANT_ID", "TenantId"),
     ];
+
+    /// <summary>Content Understanding deployer fake (eBilling step 5b): canned outcome or exception, optional shared call log.</summary>
+    private sealed class FakeContentUnderstandingDeployer : IContentUnderstandingAnalyzerDeployer
+    {
+        private readonly ContentUnderstandingSetupOutcome? _outcome;
+        private readonly Exception? _throw;
+        private readonly List<string>? _calls;
+
+        private FakeContentUnderstandingDeployer(ContentUnderstandingSetupOutcome? outcome, Exception? ex, List<string>? calls)
+        {
+            _outcome = outcome;
+            _throw = ex;
+            _calls = calls;
+        }
+
+        public int CallCount { get; private set; }
+        public string? LastEndpoint { get; private set; }
+        public string? LastAccountName { get; private set; }
+
+        public static FakeContentUnderstandingDeployer Returns(ContentUnderstandingSetupOutcome outcome, List<string>? calls = null)
+            => new(outcome, null, calls);
+
+        public static FakeContentUnderstandingDeployer Throws(Exception ex) => new(null, ex, null);
+
+        public Task<ContentUnderstandingSetupOutcome> SetUpAsync(string endpoint, string expectedAccountName, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            LastEndpoint = endpoint;
+            LastAccountName = expectedAccountName;
+            _calls?.Add("cu");
+            if (_throw is not null) throw _throw;
+            return Task.FromResult(_outcome!);
+        }
+    }
 
     private sealed class FakeSettingsWriter : IAppServiceSettingsWriter
     {

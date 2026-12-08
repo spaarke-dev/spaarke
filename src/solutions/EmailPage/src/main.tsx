@@ -2,11 +2,11 @@
  * Email Code Page entry point (email-communication-solution-r5 task 042,
  * spec FR-02 / NFR-07, design Lens 2).
  *
- * Mirrors `src/solutions/DailyBriefing/src/main.tsx` exactly: `createRoot` +
- * host `FluentProvider` (theme via `resolveCodePageTheme` /
- * `setupCodePageThemeListener`) + `AppErrorBoundary` + an async, non-blocking
- * `bootstrapAuth()` (`resolveRuntimeConfig` → `setRuntimeConfig` →
- * `ensureAuthInitialized`). This is mount #2 of the dual-use Pattern D surface
+ * Mirrors `src/solutions/CommunicationReconciliation/src/main.tsx`: `createRoot` +
+ * host `FluentProvider` + `AppErrorBoundary` + the shared `useCodePageBootstrap`
+ * from `@spaarke/ui-components` (theme listener, Navigator side pane and the
+ * async, non-blocking auth bootstrap: `resolveRuntimeConfig` → `setRuntimeConfig`
+ * → `ensureAuthInitialized`, #3052). This is mount #2 of the dual-use Pattern D surface
  * — mount #1 is the SpaarkeAi `email` workspace widget (task 041). BOTH mounts
  * render the SAME shared `EmailWorkspace` from `@spaarke/communication-components`
  * unchanged (dual-mount parity, NFR-06); this file's only job is to bootstrap
@@ -18,7 +18,7 @@
  * authenticated MDA session and do not depend on this page's own auth
  * bootstrap. Only the BFF-backed `.eml` render + composer send calls require
  * `authenticatedFetch` (ADR-028). `EmailWorkspace` itself is gated on
- * `bootstrapAuth()` completing: while config/auth resolve, the pane shows a
+ * the auth bootstrap completing: while config/auth resolve, the pane shows a
  * loading state; if bootstrap throws (no resolvable auth context — e.g. no
  * signed-in account, unreachable BFF config), the pane shows an error/retry
  * state instead of mounting `EmailWorkspace` — no email content is ever
@@ -31,20 +31,17 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { FluentProvider, Spinner, Text, Button, makeStyles, tokens } from '@fluentui/react-components';
 import {
-  resolveCodePageTheme,
-  setupCodePageThemeListener,
   AppErrorBoundary,
-  AppInsightsService,
   useXrmEmailHostProps,
   type XrmEmailHostProps,
   getXrm,
-  ensureNavigatorSidePane,
+  CodePageThemeBarFrame,
+  useCodePageBootstrap,
 } from '@spaarke/ui-components';
-import { resolveRuntimeConfig, getAuthProvider, getTelemetryConnectionString } from '@spaarke/auth';
 import {
   EmailWorkspace,
   useEmailComposeActions,
-  type EmailWorkspaceWebApi,
+  createXrmWebApi,
 } from '@spaarke/communication-components';
 import { setRuntimeConfig, getBffBaseUrl } from './config/runtimeConfig';
 import { ensureAuthInitialized, authenticatedFetch } from './services/authInit';
@@ -76,55 +73,7 @@ const useStyles = makeStyles({
   },
 });
 
-/**
- * Bootstrap auth (config + MSAL + tenant ID). Non-blocking for the FluentProvider
- * shell — called from inside the component tree so the page paints immediately;
- * `EmailWorkspace` itself waits on this promise before mounting (see `Root`).
- */
-async function bootstrapAuth(): Promise<void> {
-  const config = await resolveRuntimeConfig();
-  // Application Insights, so AppErrorBoundary.componentDidCatch routes errors to the
-  // "Failures" pane via reportClientError(). #1537: the connection string is THIS
-  // environment's, from the BFF at runtime (cached) — never a build-time key. Not
-  // awaited and never rejects: a failed lookup means telemetry off, not a broken page.
-  void AppInsightsService.initializeFromRuntime(() => getTelemetryConnectionString(config.bffBaseUrl));
-  setRuntimeConfig(config);
-  await ensureAuthInitialized();
-
-  if (!config.tenantId) {
-    const tenantId = await getAuthProvider().getTenantId();
-    if (tenantId) {
-      setRuntimeConfig({ ...config, tenantId });
-    }
-  }
-}
-
-/**
- * Builds the `EmailWorkspaceWebApi` bridge from `Xrm.WebApi` — lazily resolved
- * at call time (mirrors `createXrmDataService`/`XrmDataverseClient`) so
- * construction never throws even before Xrm is available; only individual
- * calls do, if Xrm truly never becomes available.
- */
-function buildXrmWebApi(): EmailWorkspaceWebApi {
-  function requireXrmWebApi() {
-    const xrm = getXrm();
-    if (!xrm?.WebApi) {
-      throw new Error('Xrm.WebApi is not available. The Email code page requires a Dataverse-hosted context.');
-    }
-    return xrm.WebApi;
-  }
-
-  return {
-    retrieveMultipleRecords: (entityLogicalName: string, query?: string, maxPageSize?: number) =>
-      requireXrmWebApi().retrieveMultipleRecords(entityLogicalName, query, maxPageSize),
-    retrieveRecord: (entityLogicalName: string, id: string, options?: string) =>
-      requireXrmWebApi().retrieveRecord(entityLogicalName, id, options),
-    updateRecord: (entityLogicalName: string, id: string, data: Record<string, unknown>) =>
-      requireXrmWebApi().updateRecord(entityLogicalName, id, data),
-  };
-}
-
-/** Loading state shown while `bootstrapAuth()` resolves config + MSAL init. */
+/** Loading state shown while the auth bootstrap resolves config + MSAL init. */
 const EmailPageLoading: React.FC = () => {
   const s = useStyles();
   return (
@@ -137,7 +86,7 @@ EmailPageLoading.displayName = 'EmailPageLoading';
 
 /**
  * Fail-closed error state (NFR-07). Rendered instead of `EmailWorkspace` when
- * `bootstrapAuth()` rejects — e.g. no resolvable auth context. No email
+ * the auth bootstrap rejects — e.g. no resolvable auth context. No email
  * content is ever rendered without a resolved auth context.
  */
 const EmailPageAuthError: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
@@ -229,40 +178,22 @@ const EmailComposeStandalone: React.FC<EmailComposeStandaloneProps> = ({
 EmailComposeStandalone.displayName = 'EmailComposeStandalone';
 
 function Root() {
-  const [theme, setTheme] = React.useState(resolveCodePageTheme);
-  const [bffBaseUrl, setBffBaseUrl] = React.useState<string | null>(null);
-  const [bootstrapError, setBootstrapError] = React.useState<unknown>(null);
-  const [attempt, setAttempt] = React.useState(0);
-
-  React.useEffect(() => {
-    return setupCodePageThemeListener(() => setTheme(resolveCodePageTheme()));
-  }, []);
-
-  // Global Navigator side pane (spaarke-side-pane-navigation-history-r1):
-  // register the app-level Navigator pane on mount so it docks whenever a user
-  // lands on this code page (modern UCI has no global app-load hook, so every
-  // code-page host registers it). Idempotent + never throws — the shared
-  // ensureNavigatorSidePane() no-ops if the pane already exists.
-  React.useEffect(() => {
-    ensureNavigatorSidePane();
-  }, []);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    setBootstrapError(null);
-    bootstrapAuth()
-      .then(() => {
-        if (!cancelled) setBffBaseUrl(getBffBaseUrl());
-      })
-      .catch(err => {
-        console.warn('[EmailPage] Auth bootstrap failed — Email workspace unavailable:', err);
-        if (!cancelled) setBootstrapError(err);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt]);
+  // Theme listener, global Navigator side pane (spaarke-side-pane-navigation-history-r1: modern UCI has no global
+  // app-load hook, so every code-page host registers it) and the fail-closed auth bootstrap with its retry (NFR-07),
+  // shared with every other code page (#3052). The page's own runtime-config store and auth initializer are passed in.
+  const {
+    theme,
+    ready,
+    bootstrapError,
+    retry: handleRetry,
+  } = useCodePageBootstrap({
+    label: 'EmailPage',
+    registerNavigator: true,
+    setRuntimeConfig,
+    ensureAuthInitialized,
+  });
+  // `null` until the bootstrap has set the runtime config (`getBffBaseUrl` throws before that).
+  const bffBaseUrl = React.useMemo<string | null>(() => (ready ? getBffBaseUrl() : null), [ready]);
 
   // Host-specific (Xrm-backed) adapters `EmailWorkspace` expects as props (ADR-012 — the shared component stays
   // Xrm-agnostic). The Xrm-backed adapters, compose handlers (recipient lookup, record lookup, add-relationship, upload,
@@ -270,7 +201,7 @@ function Root() {
   // the LegalWorkspace section use, so the mounts stay in parity (NFR-06, #2973). Its compose handlers are rebuilt
   // once `bffBaseUrl` resolves.
   const hostProps = useXrmEmailHostProps({ authenticatedFetch, bffBaseUrl });
-  const webApi = React.useMemo(() => buildXrmWebApi(), []);
+  const webApi = React.useMemo(() => createXrmWebApi('Email'), []);
 
   // Resolve the incoming record + view mode ONCE from the launch context (URL
   // `data`/`id` param → embedded host form). Drives `initialSelectedId` (pre-select)
@@ -290,7 +221,10 @@ function Root() {
     []
   );
 
-  const handleRetry = React.useCallback(() => setAttempt(n => n + 1), []);
+  // FR-19: the Light/Dark toggle shows at full page only. The sitemap entry carries no launch data, so there is
+  // no compose request and no record to open. A compose window or a record launch (the Navigator, a form tab)
+  // hides it.
+  const isFullPage = !launch.compose && !launch.initialSelectedId;
 
   let body: React.ReactNode;
   if (bootstrapError) {
@@ -321,7 +255,13 @@ function Root() {
 
   return (
     <FluentProvider theme={theme} style={{ height: '100%' }}>
-      <AppErrorBoundary surfaceName="Email">{body}</AppErrorBoundary>
+      <AppErrorBoundary surfaceName="Email">
+        {isFullPage ? (
+          <CodePageThemeBarFrame>{body}</CodePageThemeBarFrame>
+        ) : (
+          body
+        )}
+      </AppErrorBoundary>
     </FluentProvider>
   );
 }

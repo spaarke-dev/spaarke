@@ -353,16 +353,35 @@ describe('TodoDataverseService', () => {
       success: true,
       data: 'pref-1',
     });
-    expect(webApi.updateRecord).toHaveBeenCalledWith('sprk_userpreference', 'pref-1', { sprk_preferencevalue: '{}' });
+    expect(webApi.updateRecord).toHaveBeenCalledWith('sprk_userpreferences', 'pref-1', { sprk_preferencevalue: '{}' });
 
     expect(await service.saveUserPreferences(USER_ID, 100000000, '{"a":1}')).toEqual({
       success: true,
       data: 'new-pref',
     });
-    expect(webApi.createRecord).toHaveBeenCalledWith('sprk_userpreference', {
+    expect(webApi.createRecord).toHaveBeenCalledWith('sprk_userpreferences', {
       sprk_preferencetype: 100000000,
       sprk_preferencevalue: '{"a":1}',
-      'sprk_User@odata.bind': `/systemusers(${USER_ID})`,
+      'sprk_UserId@odata.bind': `/systemusers(${USER_ID})`,
+    });
+  });
+
+  it('user preferences use the sprk_userpreferences table names (as on dev and in SpaarkeMaster)', async () => {
+    const webApi = fakeWebApi({
+      retrieveMultipleRecords: jest.fn(async () => ({
+        entities: [{ sprk_userpreferencesid: 'pref-7', sprk_preferencevalue: '{}' }],
+      })),
+    });
+    const service = new TodoDataverseService(webApi, jest.fn(), jest.fn());
+
+    expect(await service.saveUserPreferences(USER_ID, 100000000, '{"b":2}')).toEqual({ success: true, data: 'pref-7' });
+
+    const [entity, query] = webApi.retrieveMultipleRecords.mock.calls[0] as unknown as [string, string];
+    expect(entity).toBe('sprk_userpreferences');
+    expect(query).toContain(`_sprk_userid_value eq ${USER_ID}`);
+    expect(query).toMatch(/\$select=sprk_userpreferencesid,/);
+    expect(webApi.updateRecord).toHaveBeenCalledWith('sprk_userpreferences', 'pref-7', {
+      sprk_preferencevalue: '{"b":2}',
     });
   });
 });
@@ -395,7 +414,7 @@ describe('useTodoKanbanPreferences', () => {
     const getUserPreferences = jest.fn(async () => ({
       success: true as const,
       data:
-        storedValue === null ? [] : [{ sprk_userpreferenceid: 'pref-1', sprk_preferencevalue: storedValue } as never],
+        storedValue === null ? [] : [{ sprk_userpreferencesid: 'pref-1', sprk_preferencevalue: storedValue } as never],
     }));
     const saveUserPreferences = jest.fn(async () => ({ success: true as const, data: 'pref-1' }));
     const service = { getUserPreferences, saveUserPreferences };
@@ -512,7 +531,7 @@ describe('useTodoKanbanPreferences — save ordering and early updates', () => {
         success: true,
         data: [
           {
-            sprk_userpreferenceid: 'pref-1',
+            sprk_userpreferencesid: 'pref-1',
             sprk_preferencevalue: JSON.stringify({
               todayThreshold: 80,
               tomorrowThreshold: 40,

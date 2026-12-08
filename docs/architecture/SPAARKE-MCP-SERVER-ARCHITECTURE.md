@@ -1,6 +1,6 @@
 # Spaarke MCP Server Architecture
 
-> **Last Updated**: 2026-11-24
+> **Last Updated**: 2026-11-30 (Host/Origin check, ISS-007 #2835)
 > **Purpose**: How the BFF hosts Spaarke's MCP server (`/mcp/{area}`), who may call it, and how the Decide lane and Decision wizard reach Microsoft 365 Copilot Chat and Cowork through it.
 
 ---
@@ -22,6 +22,7 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 | DI module | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs` | Stateless transport; kill-switch swap; per-request tool and resource sets |
 | Tool catalog | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs` | `McpAreaAttribute`, `McpToolDefinition`, `McpAreaMetadata`; finds tools by attribute and partitions them by area; `NullMcpToolCatalog` |
 | Authorization | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolAuthorization.cs` | The A10 token rule (`McpConnectorTokenFilter`); the per-tool rule (`ValidateTool`) |
+| Host/Origin check | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpOriginCheckFilter.cs` | The MCP transport's DNS-rebinding guard (`Mcp:OriginCheck`); the startup misconfiguration warnings |
 | Error results | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolResults.cs` | Turns a decision failure into an `isError` tool result |
 | Result mapper | `src/server/api/Sprk.Bff.Api/Api/Signals/DecisionResultMapper.cs` (and `DecisionResultMapper.Lookup.cs`) | The one place decision-slice results map to a tool error, with the REST route's `reasonCode` |
 | Decision capability | `src/server/api/Sprk.Bff.Api/Services/Signals/IDecisionCapability.cs`, `DecisionCapability.cs`, `DecisionCapability.Commit.cs` | List the lane, page it, read a plan and suppression, commit a decision, all as the caller |
@@ -32,7 +33,8 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 | Widget source | `src/client/widgets/spaarke-decisions/` | The single-file React widget (lane and wizard) |
 | Rate limit | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/RateLimitingModule.cs` | The `mcp` policy |
 | Plugin package | `src/solutions/CopilotPlugins/spaarke/` | Skills only; carries the `spaarke-decisions` skill |
-| Route and tool guard | `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs` | The `McpRoutes` and `McpTools` ledgers |
+| Route and tool guard | `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`, tool rows in `RouteAuthorizationGuardTests.Mcp.{Area}.cs` | The `McpRoutes` ledger and the rules; `McpTools` is the concatenation of one partial per area |
+| Long-running results | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpLongRunning.cs` | FR-14 start `{ runId, status, consoleLink }` and status `{ runId, status, progress?, result? }` builders; the 30 s budget |
 
 ## The route and area model
 
@@ -50,14 +52,31 @@ A chat turn through the connector:
 1. Copilot (Chat or Cowork) posts a JSON-RPC call to `/mcp/legal-operations` with a bearer token the connector obtained by OAuth. A turn is two to four stateless requests (`initialize`, `tools/list`, `tools/call`, plus the widget's own calls).
 2. `.RequireAuthorization()` runs the default workforce JwtBearer scheme: signature, lifetime, Spaarke-tenant issuer, BFF audience. No token gives `401` with `WWW-Authenticate: Bearer`.
 3. `McpConnectorTokenFilter` applies the A10 rule (next section). A refused token gives `401` with `invalid_token` and `errorCode` `mcp.token_not_accepted`; no tool, list or handshake runs.
-4. The `mcp` rate-limit policy, the 256 KiB body limit and response-buffering-off apply. Over the limit gives `429` or `413`.
-5. `McpEnabledFilter` checks the kill switch. Off gives `503` `mcp.disabled`.
-6. The SDK transport dispatches. Its authorization filters check each tool's `[Authorize]` on `tools/list` (hides the tool) and `tools/call` (refuses it).
-7. The tool reads `IHttpContextAccessor.HttpContext` and passes exactly that to the capability. A null context or an unauthenticated caller is `UserContextRequired` before any read; nothing falls back to app-only.
-8. The capability acts as the caller (OBO to Dataverse). A domain failure comes back as an `isError` tool result, never a transport error.
-9. The tool writes one telemetry line and returns `content` (short text) and `structuredContent`.
+4. `McpOriginCheckFilter` checks `Host` and `Origin` ([Host/Origin check](#hostorigin-check)). In Enforce mode a refused request gives `403` with `errorCode` `mcp.origin_not_allowed` or `mcp.host_not_allowed`.
+5. The `mcp` rate-limit policy, the 256 KiB body limit and response-buffering-off apply. Over the limit gives `429` or `413`.
+6. `McpEnabledFilter` checks the kill switch. Off gives `503` `mcp.disabled`.
+7. The SDK transport dispatches. Its authorization filters check each tool's `[Authorize]` on `tools/list` (hides the tool) and `tools/call` (refuses it).
+8. The tool reads `IHttpContextAccessor.HttpContext` and passes exactly that to the capability. A null context or an unauthenticated caller is `UserContextRequired` before any read; nothing falls back to app-only.
+9. The capability acts as the caller (OBO to Dataverse). A domain failure comes back as an `isError` tool result, never a transport error.
+10. The tool writes one telemetry line and returns `content` (short text) and `structuredContent`.
 
-Route-guard order, outermost first, as built in `McpEndpoints.cs`: authorization, A10 token filter, rate limit, request-size limit, area metadata, buffering off, kill switch. The kill switch runs after authorization, so a switched-off server still answers an anonymous caller `401`.
+Route-guard order, outermost first, as built in `McpEndpoints.cs`: authorization, A10 token filter, Host/Origin check, rate limit, request-size limit, area metadata, buffering off, kill switch. The kill switch runs after authorization, so a switched-off server still answers an anonymous caller `401`.
+
+## Host/Origin check
+
+The MCP Streamable HTTP transport requires a server to validate `Origin` so that a web page cannot use DNS rebinding to reach it through a user's browser. `McpOriginCheckFilter` (ISS-007, #2835) does this on every `/mcp/{area}` route.
+
+- **The rule.** An `Origin` header that is present and not in `Mcp:OriginCheck:AllowedOrigins` is refused. A request with no `Origin` passes: Copilot and Cowork call the server from Microsoft's service, not from a browser, and a browser always sends `Origin` on a cross-origin request. `Host` must match `Mcp:OriginCheck:AllowedHosts`. That list allows `host`, `host:port` and `*.domain`. When it is empty, the check falls back to the top-level `AllowedHosts` (ignored when it is `*`), then to the host of `Insights:CitationHref:BffBaseUrl`. When none of those is set, `Host` is not checked at all.
+- **Modes.** `Mcp:OriginCheck:Mode` is `LogOnly` (the code default) or `Enforce`. A value that is neither is treated as `Enforce` and logged.
+  - `LogOnly` refuses nothing and logs one Information line per request with what Enforce would decide.
+  - `Enforce` answers `403` ProblemDetails and logs a Warning for each refusal.
+- **After authentication, on purpose.** An unauthenticated request gets the same `401` whatever its `Origin`. The filter can only turn a request that would have been served into a `403`. A rebinding page has no bearer token for the BFF, so `401` already stops it; the check is defence in depth, and the spec requires it. Answering `403` before `401` would also let an unauthenticated probe tell an allowed `Origin` from a refused one.
+- **What Copilot sends** (observed on dev, 2026-11-30, in Chat and in Cowork, including the widget's app-only calls): no `Origin`, and `Host` equal to the App Service host name. So `AllowedOrigins` stays empty, and `AllowedHosts` lists the BFF's public host names, including any custom domain.
+- **Per environment.** Every environment that turns the server on sets `Mcp__OriginCheck__AllowedHosts__0..n` and `Mcp__OriginCheck__Mode=Enforce`. The App Service form of a list needs an index on every entry; a value with no index is ignored, and startup warns. The runbook has the steps and checks ([`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](../guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md)). Dev has run in Enforce since 2026-11-30.
+- **Startup warnings** (`WarnIfMisconfigured`, only when `Mcp:Enabled` is true), each naming the setting and never its value:
+  - a `Mode` that is neither `LogOnly` nor `Enforce`;
+  - `Enforce` with no allowed host resolved, so only `Origin` is checked;
+  - a list set without an index.
 
 ## A10 auth flow and refusals
 
@@ -91,7 +110,7 @@ A token that passes but resolves to no Dataverse `systemuser` reaches the tool, 
 - **`IDecisionCapability`** is the decision slice's host-neutral seam. The tools call `ListDecideAsync` (the whole lane, for counts), `ListDecidePageAsync` (one page, cursor-continued), `GetPlanAsync`, `GetSuppressionAsync` and `CommitAsync`. The REST Signals routes call the same capability, so the two hosts share one rule set.
 - **`IDecisionLookupSearch.SearchAsync`** finds the person, budget or firm for a plan parameter, read as the caller. The decision plan, not the caller, names the table and scope. At most 25 candidates (`DecisionLookupSearch.MaxResults`).
 - **`DecisionResultMapper`** is the one mapping from a decision result to a `DecisionToolError` (reason code, fix-the-call message, HTTP status, and for a failed commit the `partial` facts). The vocabulary equals the REST route's `reasonCode`. Messages never carry record text (ADR-015).
-- **`McpToolResults.FromError`** wraps it as an `isError: true` tool result, with `structuredContent` `{ reasonCode, message, status, correlationId?, partial? }`. A domain failure is a successful JSON-RPC answer carrying a failed tool result (ADR-019), so Copilot reads it and can correct the call.
+- **`McpToolResults.FromError`** wraps it (or any tool's `McpToolError`, the general record a `DecisionToolError` maps onto field for field) as an `isError: true` tool result, with `structuredContent` `{ reasonCode, message, status, correlationId?, partial? }`. A domain failure is a successful JSON-RPC answer carrying a failed tool result (ADR-019), so Copilot reads it and can correct the call.
 - **`DecideLaneCategories`** is the server-side partition of the lane into the Console's category cards. It mirrors `laneCountFilters.ts`; both are asserted against one shared corpus, `tests/fixtures/decide-lane-category-parity/cases.json`, so they cannot drift.
 
 ## The five tools
@@ -127,6 +146,7 @@ Conventions common to the tools:
 | Control | Value | Where |
 |---|---|---|
 | Kill switch | `Mcp:Enabled` (environment variable `Mcp__Enabled`), default `false`. Off: the route stays mapped and answers `503` `mcp.disabled` before any tool runs. Read once at startup; a change needs a restart. | `McpOptions.cs`, `McpModule.cs`, `McpToolCatalog.cs` (`NullMcpToolCatalog`), `McpEndpoints.cs` (`McpEnabledFilter`) |
+| Host/Origin check | `Mcp:OriginCheck:Mode` (`LogOnly` default, `Enforce` in every environment that turns the server on), `AllowedHosts` (the BFF's public host names), `AllowedOrigins` (empty). Read per request; an App Service setting change restarts the app anyway. | `McpOriginCheckFilter.cs`; [Host/Origin check](#hostorigin-check) |
 | Rate limit | Policy `mcp`: 60 requests per minute per caller, sliding window of 6 segments, no queue. Keyed on the caller (`oid`, else `sub`). | `RateLimitingModule.cs` |
 | Request size | 256 KiB per request (`McpEndpoints.MaxRequestBodyBytes`), enforced by Kestrel; over it gives `413`. | `McpEndpoints.cs` |
 | Result size | Every tool result under 64 KiB (Cowork's inline cap). The plan row is bounded: at most 100 evidence lines and 20,000 bytes of them, clipped text; a plan too large to leave room is the fixed error `mcp.plan_too_large`. | `PlanAndLookupToolSupport.cs`; test `tests/integration/regression/Mcp/McpResultSizeTests.cs` |
@@ -139,6 +159,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 
 - **One line per tool call** (`DecisionToolCall.LogCompleted`): tool name, outcome (`ok` or the error's `reasonCode`, or `exception`), row count, elapsed milliseconds and correlation id (the request's `TraceIdentifier`, the same value REST ProblemDetails carry as `correlationId`). It carries no argument, token, claim or record text (ADR-015). This line is the latency source for the NFR measurements.
 - **A10 refusals** log `sdap.auth.deny.mcp_connector_token` with the deny reason only (`McpConnectorTokenFilter`).
+- **Host/Origin check** lines start `[MCP-ORIGIN]`. Each holds whether `Origin` was present, its value (capped at 200 characters), the `Host`, and the decision; never a token, the caller or any other header. In LogOnly there is one Information line per request (`wouldReject`, `wouldReason`). In Enforce there is a Warning per refusal (`refused (mcp.origin_not_allowed)` or `refused (mcp.host_not_allowed)`). Query: `traces | where message startswith '[MCP-ORIGIN]'`.
 - **Not logged** on `/mcp/*`: the bearer token or its claim values, beyond the audit enrichment ADR-028 already requires.
 - **Application Insights samples** some request rows (25 to 33 percent seen on dev), so a missing row is not proof a call did not happen.
 
@@ -161,6 +182,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 | Token rule | Explicit A10 filter, not library defaults | The shared scheme accepts more than A10 allows | ADR-028 A10 |
 | Connector sign-in | OAuth 2.0, Spaarke-tenant authority, confidential client | Entra SSO issues home-directory tokens that match no `systemuser`; the Developer Portal needs a secret | ADR-028 A10 |
 | 401 challenge | Plain `Bearer` (and `invalid_token` on A10 refusals), no RFC 9728 metadata route | The federated connector works without discovery (Phase 0); a metadata route would be a second anonymous route | ADR-028 |
+| DNS-rebinding guard | Host/Origin endpoint filter after authentication; no `Origin` passes; Enforce per environment after a LogOnly observation | The MCP transport requires `Origin` validation; Copilot calls server to server and sends no `Origin`; running after auth keeps `401` the answer to anonymous probes | ADR-028 A10 |
 | Disabled state | Null-object catalog, 503 | A feature kill switch that cannot leave a dependency missing | ADR-032, ADR-018 |
 | Errors | `isError` tool result with REST `reasonCode` | The model and widget can read and correct; a transport error shows as "connector failed" | ADR-019 |
 | Writes | App-only, server-enforced | The host's confirmation cannot be relied on | ADR-028 A10 |
@@ -178,6 +200,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - **MUST** keep every tool result under 64 KiB and every request under 256 KiB.
 - **MUST** register the server once per tenant. **MUST NOT** also add an `agentConnectors` entry for the same URL in a plugin package.
 - **MUST NOT** use the connector's Entra SSO option.
+- **MUST** set `Mcp__OriginCheck__AllowedHosts__0..n` (every public host name of the BFF) and `Mcp__OriginCheck__Mode=Enforce` in every environment where `Mcp__Enabled` is true. **MUST NOT** put `*` in `AllowedHosts` or any browser origin in `AllowedOrigins` without a recorded reason.
 
 ## Related
 

@@ -109,21 +109,44 @@ Describe 'application ribbon, whole path (plan to ParameterXml)' {
         $p = Resolve-PublishPlan -Lookup { param($kind, $id) $null } -Components @([pscustomobject]@{ componenttype = 50; objectid = 'r' })
         New-PublishParameterXmlFromPlan -Plan $p | Should -Be '<importexportxml><ribbons><ribbon /></ribbons></importexportxml>'
     }
-    It 'Publish-SolutionComponents posts it for a solution that holds only an application ribbon' {
-        $script:Calls = @()
-        Mock Invoke-RestMethod {
-            $script:Calls += [pscustomobject]@{ Method = $Method; Uri = "$Uri"; Body = $Body }
-            switch -Wildcard ("$Uri") {
-                '*/solutions?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 's1' }) } }
-                '*/solutioncomponents?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ componenttype = 50; objectid = 'r1' }) } }
-                '*/ribboncustomizations(*' { return [pscustomobject]@{ entity = $null } }
-                default { return $null }
+    BeforeAll {
+        # Dataverse as observed on spaarkedev1 (2026-12-03): a GET by key on ribboncustomizations fails with 0x80040800; a $filter on
+        # the id answers. $script:RibbonRows is what that filter returns.
+        $script:RibbonId = '{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}'
+        $script:Ctx = @{ Api = 'https://x/api/data/v9.2'; Headers = @{} }
+        function Set-RibbonDataverse([object[]]$RibbonRows) {
+            $script:RibbonRows = $RibbonRows
+            $script:Calls = @()
+            Mock Invoke-RestMethod {
+                $script:Calls += [pscustomobject]@{ Method = $Method; Uri = "$Uri"; Body = $Body }
+                switch -Wildcard ("$Uri") {
+                    '*/solutions?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 's1' }) } }
+                    '*/solutioncomponents?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ componenttype = 50; objectid = $script:RibbonId }) } }
+                    '*/ribboncustomizations(*' { throw 'Response status code does not indicate success: 400 (0x80040800)' }
+                    '*/ribboncustomizations?*' { return [pscustomobject]@{ value = @($script:RibbonRows) } }
+                    default { return $null }
+                }
             }
         }
-        { Publish-SolutionComponents -Context @{ Api = 'https://x/api/data/v9.2'; Headers = @{} } -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Not -Throw
+    }
+    It 'Publish-SolutionComponents posts it for a solution that holds only an application ribbon (lookup by $filter, not by key)' {
+        Set-RibbonDataverse @([pscustomobject]@{ entity = $null })
+        { Publish-SolutionComponents -Context $script:Ctx -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Not -Throw
+        @($script:Calls | Where-Object { $_.Uri -like '*/ribboncustomizations?*' })[0].Uri | Should -Match 'filter=ribboncustomizationid eq bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
         $post = @($script:Calls | Where-Object { $_.Method -eq 'Post' })
         $post.Count | Should -Be 1
         $post[0].Body | Should -Match 'ribbons'
+    }
+    It 'publishes an entity ribbon through its entity' {
+        Set-RibbonDataverse @([pscustomobject]@{ entity = 'sprk_budget' })
+        $p = Get-SolutionPublishPlan -Context $script:Ctx -SolutionUniqueName S
+        @($p.Entities) | Should -Be @('sprk_budget')
+        $p.ApplicationRibbon | Should -BeFalse
+    }
+    It 'stops without publishing when the ribbon row is not found (never read as the application ribbon)' {
+        Set-RibbonDataverse @()
+        { Publish-SolutionComponents -Context $script:Ctx -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Throw '*was not found*'
+        @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
     }
 }
 
@@ -217,6 +240,14 @@ Describe 'Get-ZipSolutionInfo (customizations.xml and folders)' {
         try {
             $i = Get-ZipSolutionInfo -ZipPath $zp
             @($i.AllTypes) | Should -Be @(1, 20, 380, 10075)
+            @($i.UnknownParts).Count | Should -Be 0
+        } finally { Remove-Item $zp -Force }
+    }
+    It 'reads a top-level RibbonDiffXml (the ApplicationRibbon solution export) as the application ribbon, type 50' {
+        $zp = New-TestZip '<ImportExportXml><RibbonDiffXml><CustomActions><CustomAction Id="x" /></CustomActions></RibbonDiffXml><Languages><Language>1033</Language></Languages></ImportExportXml>' @()
+        try {
+            $i = Get-ZipSolutionInfo -ZipPath $zp
+            @($i.AllTypes) | Should -Contain 50
             @($i.UnknownParts).Count | Should -Be 0
         } finally { Remove-Item $zp -Force }
     }
