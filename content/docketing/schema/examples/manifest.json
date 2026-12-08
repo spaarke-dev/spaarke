@@ -1,0 +1,45 @@
+{
+  "examples": [
+    { "file": "rule.valid.deadline-family.json", "schema": "rule", "expect": "valid", "reason": "DeadlineFamily, Unique, firstCompletes (inferred, Confirm) + each, block-closing Action, migrated-draft" },
+    { "file": "rule.valid.deadline-family-closed-by-action.json", "schema": "rule", "expect": "valid", "reason": "DeadlineFamily, Priority, closedByAction, Missed(member) remedy anchored on a rolled member date, cap with whenNull ignore, decision close" },
+    { "file": "rule.valid.watch.json", "schema": "rule", "expect": "valid", "reason": "Watch with a parameterised period, confirming Action and lapse Action" },
+    { "file": "rule.valid.cycle-schedule.json", "schema": "rule", "expect": "valid", "reason": "CycleSchedule (US maintenance): firstPeriod, period, count stop, grace tier, window" },
+    { "file": "rule.valid.cycle-schedule-helios.json", "schema": "rule", "expect": "valid", "reason": "CycleSchedule helios-draft: all 14 Helios parameters plus instruction task and decision close" },
+    { "file": "rule.valid.field-derivation.json", "schema": "rule", "expect": "valid", "reason": "FieldDerivation, Collect, code value and date formula" },
+    { "file": "rule.valid.notice.json", "schema": "rule", "expect": "valid", "reason": "Notice, Collect, Notify + external Email as Draft" },
+    { "file": "rule.valid.synthetic-operator-coverage.json", "schema": "rule", "expect": "valid", "reason": "Synthetic: all 13 operators, all six anchor kinds, all four activations, all three roll modes" },
+
+    { "file": "rule.invalid.reserved-plus-business-days.json", "schema": "rule", "expect": "invalid", "failingKeyword": "not", "failingPath": "/members/0/formula/1", "reason": "plusBusinessDays is reserved (AC-3)" },
+    { "file": "rule.invalid.unknown-property.json", "schema": "rule", "expect": "invalid", "failingKeyword": "additionalProperties", "failingPath": "", "reason": "unknown property; closed schema (AC-4)" },
+    { "file": "rule.invalid.inferred-group-auto-close.json", "schema": "rule", "expect": "invalid", "failingKeyword": "const", "failingPath": "/closureGroups/0/closeGate", "reason": "inferred unreviewed group must be Confirm" },
+    { "file": "rule.invalid.two-offsets.json", "schema": "rule", "expect": "invalid", "failingKeyword": "contains", "failingPath": "/members/0/formula", "reason": "at most one plus/minus (maxContains)" },
+    { "file": "rule.invalid.label-in-test-value.json", "schema": "rule", "expect": "invalid", "failingKeyword": "pattern", "failingPath": "/match/tests/0/values/0", "reason": "label instead of code" },
+    { "file": "rule.invalid.verified-assurance.json", "schema": "rule", "expect": "invalid", "failingKeyword": "enum", "failingPath": "/assurance", "reason": "verified is not a v1 assurance" },
+    { "file": "rule.invalid.reserved-action-fact-date.json", "schema": "rule", "expect": "invalid", "failingKeyword": "not", "failingPath": "/members/0/formula/0", "reason": "actionFactDate anchor is reserved" },
+    { "file": "rule.invalid.external-email-auto.json", "schema": "rule", "expect": "invalid", "failingKeyword": "const", "failingPath": "/outcomes/1/gate", "reason": "external Email must be Draft" },
+    { "file": "rule.invalid.non-canonical-period.json", "schema": "rule", "expect": "invalid", "failingKeyword": "pattern", "failingPath": "/members/0/formula/1/period", "reason": "P12M is not canonical (P1Y)" },
+    { "file": "rule.invalid.missing-roll.json", "schema": "rule", "expect": "invalid", "failingKeyword": "contains", "failingPath": "/members/0/formula", "reason": "exactly one roll (minContains)" },
+    { "file": "rule.invalid.cycle-without-until.json", "schema": "rule", "expect": "invalid", "failingKeyword": "required", "failingPath": "/cycle", "reason": "cycle needs a stop condition" },
+    { "file": "rule.invalid.priority-without-priority.json", "schema": "rule", "expect": "invalid", "failingKeyword": "required", "failingPath": "", "reason": "hit policy Priority needs priority" },
+    { "file": "rule.invalid.field-derivation-wrong-outcome.json", "schema": "rule", "expect": "invalid", "failingKeyword": "const", "failingPath": "/outcomes/2/type", "reason": "FieldDerivation carries UpdateField only" },
+
+    { "file": "catalog.valid.us-pat.json", "schema": "catalog", "expect": "valid", "reason": "Action kinds incl. milestone, Task completion outcomes and completion Actions, reference codes" },
+    { "file": "catalog.invalid.not-applicable-with-action.json", "schema": "catalog", "expect": "invalid", "failingKeyword": "not", "failingPath": "/taskTypes/0/completionOutcomes/3", "reason": "NotApplicable records no completion Action" },
+    { "file": "catalog.invalid.maintenance-without-completion-action.json", "schema": "catalog", "expect": "invalid", "failingKeyword": "contains", "failingPath": "/taskTypes/1/completionOutcomes", "reason": "maintenance Task type needs a completion Action on Completed" },
+    { "file": "catalog.invalid.milestone-without-fact.json", "schema": "catalog", "expect": "invalid", "failingKeyword": "required", "failingPath": "/actionTypes/3", "reason": "milestone needs recordsFact" },
+
+    { "file": "signal-map.valid.us-pat.json", "schema": "signal-map", "expect": "valid", "reason": "structured code, document code and title phrase entries" },
+    { "file": "signal-map.invalid.unknown-precedence.json", "schema": "signal-map", "expect": "invalid", "failingKeyword": "enum", "failingPath": "/entries/0/precedence", "reason": "precedence is a closed set" },
+    { "file": "signal-map.invalid.title-phrase-green.json", "schema": "signal-map", "expect": "invalid", "failingKeyword": "enum", "failingPath": "/entries/3/maxTrust", "reason": "a title phrase cannot earn green" },
+
+    { "file": "calendar.valid.uspto-2027.json", "schema": "calendar", "expect": "valid", "reason": "office calendar, provisional closed days, bitemporal recordedAt" },
+    { "file": "calendar.valid.epo-union.json", "schema": "calendar", "expect": "valid", "reason": "union calendar with dated notification fictions" },
+    { "file": "calendar.invalid.missing-time-zone.json", "schema": "calendar", "expect": "invalid", "failingKeyword": "required", "failingPath": "", "reason": "timeZone is required" },
+    { "file": "calendar.invalid.bad-date.json", "schema": "calendar", "expect": "invalid", "failingKeyword": "pattern", "failingPath": "/closedDays/0/date", "reason": "dates are yyyy-mm-dd" },
+    { "file": "calendar.invalid.union-with-closed-days.json", "schema": "calendar", "expect": "invalid", "failingKeyword": "propertyNames", "failingPath": "", "reason": "a union calendar has no closed days of its own" },
+
+    { "file": "parameters.valid.treaty-periods.json", "schema": "parameters", "expect": "valid", "reason": "per-office dated period values and reminder sets" },
+    { "file": "parameters.invalid.label-period.json", "schema": "parameters", "expect": "invalid", "failingKeyword": "pattern", "failingPath": "/parameters/0/values/0/value", "reason": "period value must be canonical ISO-8601" },
+    { "file": "parameters.invalid.missing-sources.json", "schema": "parameters", "expect": "invalid", "failingKeyword": "required", "failingPath": "", "reason": "sources is required" }
+  ]
+}

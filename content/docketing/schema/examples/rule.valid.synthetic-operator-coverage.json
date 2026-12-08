@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-SYNTHETIC-OPERATOR-COVERAGE",
+  "version": 1,
+  "title": "Synthetic: every operator and anchor kind",
+  "description": "Schema example only. SYNTHETIC - not a real rule and not legal content. It exists so every v1 operator and every anchor kind appears in at least one valid example.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "effective": { "from": "2024-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "EP.PAT.COMMUNICATION.ISSUED",
+    "tests": [
+      { "attr": "asset.claimCount", "test": "range", "min": 1, "max": 15, "minInclusive": true, "maxInclusive": true },
+      { "attr": "asset.parent.routeCode", "test": "isNull", "value": true }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "XX-SYNTHETIC",
+  "members": [
+    {
+      "key": "fictionResponse",
+      "taskType": "PAT.RESP.OA",
+      "class": "Mandatory",
+      "closureGroup": "ALL",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "notificationFiction", "fiction": "EPO.R126", "calendar": "EPO" },
+        { "op": "plus", "period": "P4M" },
+        { "op": "roll", "mode": "forward", "calendar": "EPO" }
+      ]
+    },
+    {
+      "key": "latestOfLink",
+      "taskType": "PAT.REVIEW.GENERAL",
+      "class": "Recommended",
+      "closureGroup": "ALL",
+      "closeMode": "quick",
+      "activation": { "on": "action", "actionTypeCode": "EP.PAT.SEARCH_REPORT.PUBLISHED" },
+      "gate": "Confirm",
+      "formula": [
+        { "op": "anchor", "kind": "firstNonEmpty", "fact": "asset.dates.priority", "orElse": "asset.dates.filing" },
+        { "op": "plus", "param": "PCT.NATIONAL_PHASE_PERIOD" },
+        { "op": "latestOf", "kind": "linkDate", "linkTypeCode": "PCT_PARENT", "select": "earliest", "sign": "plus", "period": "P6M", "whenNull": "cannotEvaluate" },
+        { "op": "roll", "mode": "forward", "calendar": "EPO" }
+      ]
+    },
+    {
+      "key": "anniversaryEom",
+      "taskType": "PAT.REVIEW.GENERAL",
+      "class": "Optional",
+      "closureGroup": "ALL",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.filing" },
+        { "op": "anniversary", "of": "asset.dates.filing", "strict": true, "leapDay": "feb28" },
+        { "op": "endOfMonth" },
+        { "op": "roll", "mode": "none" }
+      ]
+    },
+    {
+      "key": "windowGrace",
+      "taskType": "PAT.REVIEW.GENERAL",
+      "class": "Optional",
+      "closureGroup": "ALL",
+      "closeMode": "quick",
+      "activation": { "on": "outcome", "member": "anniversaryEom", "outcome": "Completed" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "memberDate", "member": "anniversaryEom", "date": "completion" },
+        { "op": "window", "edge": "open", "sign": "minus", "period": "P6M", "from": "anchor" },
+        { "op": "graceAfter", "period": "P6M" },
+        { "op": "roll", "mode": "forward", "calendar": "EPO" }
+      ]
+    },
+    {
+      "key": "ruleOutputShift",
+      "taskType": "PAT.REVIEW.GENERAL",
+      "class": "Optional",
+      "closureGroup": "ALL",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Draft",
+      "formula": [
+        { "op": "anchor", "kind": "ruleOutput", "ruleKey": "XX-ORG-INTERNAL-TARGET", "member": "target", "basis": "rolled" },
+        { "op": "shiftDays", "days": -1 },
+        { "op": "earliestOf", "kind": "assetDate", "fact": "asset.dates.expiry", "whenNull": "ignore" },
+        { "op": "roll", "mode": "backward", "calendar": "EPO" }
+      ]
+    },
+    {
+      "key": "minusCap",
+      "taskType": "PAT.REVIEW.GENERAL",
+      "class": "Optional",
+      "closureGroup": "ALL",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "memberDate", "member": "fictionResponse", "date": "due", "basis": "computed" },
+        { "op": "minus", "period": "P14D" },
+        { "op": "cap", "kind": "actionBaseDate", "whenNull": "cannotEvaluate" },
+        { "op": "roll", "mode": "none" }
+      ]
+    }
+  ],
+  "closureGroups": [
+    { "code": "ALL", "policy": "each", "closeGate": "Auto" }
+  ],
+  "sources": [
+    { "authorityCode": "SYNTHETIC", "part": "general", "locator": "Synthetic schema example; no authority" }
+  ]
+}

@@ -266,7 +266,7 @@ One rule version is one canonical JSON document (sorted keys, normalized periods
 3. **Date formula**, a **flat ordered step list** over a closed operator set:
    - `anchor(ref)`, `plus(period)` (always from the anchor), `endOfMonth`, `anniversary`;
    - `earliestOf` / `latestOf`, `window(open, close)`, `cap(max)`;
-   - `roll(forward|none, calendarId)`, `notificationFiction(kind)`, `graceAfter`.
+   - `roll(forward|none|backward, calendarId)` (backward per §12.1 R6), `notificationFiction(kind)`, `graceAfter`.
 
    Flat lists keep the schema within Azure OpenAI strict structured-output limits (5 nesting levels), so AI can draft it under constrained decoding.
 4. **Outcomes**: typed intents from the closed catalog (§8.1), each with its gate class.
@@ -344,7 +344,7 @@ A `Watch` rule type creates an "expected by / lapses on" item. It auto-closes on
   - EPO R.134(1): a closure at **any** filing office extends the period, so the effective EPO calendar is the union of all three offices.
   - USPTO ad hoc closures arrive late: 24 and 26 Dec 2025 were announced after deadlines were computed. A late calendar entry produces the standard recalculation diff.
   - Public-holiday libraries are not a source of truth. Nager.Date needs a paid key and does not model office closures `[Research §3.2]`.
-- Explicit per-rule `roll` (`forward` | `none`) and documented month-end handling (EPC R.131(4), PCT R.80.2).
+- Explicit per-rule `roll` (`forward` | `none` | `backward`; backward per §12.1 R6) and documented month-end handling (EPC R.131(4), PCT R.80.2).
 - Notification fictions: EPO since 1 Nov 2023, the document date with a 7-day excess extension, and the 10-day rule for older documents.
 - The engine version, date-library version and calendar release are all stamped on outcomes. A date-arithmetic defect is as consequential as a rule defect.
 

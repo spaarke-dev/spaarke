@@ -20,7 +20,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 
 | ID | Title | Phase | Status | Dependencies | Group | P-safe | Tier / effort | Rigor | Tags | FRs | Gate |
 |----|-------|-------|--------|--------------|-------|--------|---------------|-------|------|-----|------|
-| 001 | Rule schema v1 draft (rules, catalog, signal map, calendars, parameters) | 0 | 🔲 [open] | none | W01a | true | opus / high | STANDARD | migration, testing | FR-01, FR-04–07, FR-40 | startable |
+| 001 | Rule schema v1 draft (rules, catalog, signal map, calendars, parameters) | 0 | ✅ [done] | none | W01a | true | opus / high | STANDARD | migration, testing | FR-01, FR-04–07, FR-40 | startable |
 | 002 | Date edge-case golden corpus (38 + extensions) | 0 | ✅ [done] | none | W01a | true | opus / high | STANDARD | testing, unit-test | FR-02, FR-40 | startable |
 | 003 | Migration spike steps 0–3: freeze, normalise, classify, vocabulary | 0 | 🔲 [open] | none | W01a | true | sonnet / xhigh | FULL | migration, backend | FR-11, FR-40 | startable |
 | 004 | Migration spike steps 4–7: US blocks, cycles, US signal map, EP/PCT slice | 0 | 🔲 [open] | 001, 003 | W02b | true | opus / high | FULL | migration, backend | FR-11, FR-05, FR-29, FR-40 | startable after deps |
