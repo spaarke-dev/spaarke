@@ -32,6 +32,22 @@
 
 **Source skill**: `.claude/skills/bff-deploy/SKILL.md`
 
+### Step 0: Edge-Column Probe (runs before the package is made)
+
+`Deploy-BffApi.ps1` checks, after the build and before it packages or uploads anything, that every Dataverse column the build selects for its record-family edges exists on the target environment. The list is `RecordFamilyEdges.All` read from the `Sprk.Bff.Api.dll` of the publish folder that is about to be zipped (`tools/BffEdgeColumns`); there is no committed copy. The family reader selects every edge column, so a build deployed to an environment missing one breaks every Decision Record family read there.
+
+```
+[pre-deploy] Edge column probe (target Dataverse has every column this build selects)...
+  The build selects <n> edge column(s) on <m> table(s) ...
+    All <n> column(s) present.
+```
+
+- The Dataverse URL is read from the target App Service's `Dataverse__ServiceUrl` setting (fallback `Dataverse__EnvironmentUrl`; both slots on a slot deploy). Pass `-DataverseUrl https://<org>.crm.dynamics.com` when the setting is a Key Vault reference.
+- It makes metadata GETs only, with the `az` CLI's token for that environment (`az login` as an account that can read its metadata).
+- A column or table missing on the target prints `MISSING: <table>.<column>` and the deploy exits non-zero before it uploads. Create the column on the target (the schema scripts), then deploy again.
+- A probe that cannot answer (no token, no URL, HTTP error other than 404) also stops the deploy. There is no skip switch.
+- Check without deploying (read-only, builds and uploads nothing): `.\scripts\Deploy-BffApi.ps1 -ProbeOnly -DataverseUrl https://<org>.crm.dynamics.com -PublishPath <publish folder>`; exit 0 = every column present, 1 = missing or no answer.
+
 ### Step 1: Package Size Check
 
 After running `.\scripts\Deploy-BffApi.ps1`, verify the output:
