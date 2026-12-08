@@ -32,8 +32,11 @@
 | 300 | `sprk_event` confirmation-state options Pending / Confirmed / Corrected / Auto-created / Dismissed (option values are permanent once deployed); optional columns not added | — | `docs/data-model/sprk_event-related-tables.md` |
 | 204 | USPTO calendar covers 2015–2037 (2027+ provisional, statute-derived) because four golden scenarios compute 2029–2037 dates | Otherwise those return OutsideCalendarCoverage | `notes/task-204-calendars-content.md` |
 
+| Q-203-1 | Full migration: accept 1,537 of 1,734 automatic rules (88.6%) for R1; the 197 unconverted are a review backlog; IP asked to add missing codes (utility models outside CN/DE/FR/JP/KR, a Priority filing kind, route/kind values MG-16, fact names MG-04), then re-run. Not taken: dropping subtype tests the tool can't express (would fire on filings legacy excluded) | Unblocks packs; every draft stays draft until verified | `notes/task-203-migration-full.md`, `coverage-full.json` |
+
 ## C. Content and legal questions (needed before the relevant pack, not now)
 
+- **Task 203:** Q-203-2 G11 null handling in migrated tests; Q-203-3 U-14 still unanswered (deferred rules under `drafts/_deferred/`); Q-203-4 roll `none` for offices without a calendar; Q-203-5 `OFFICE_{CC}` signal source names. Two-letter legacy office codes (e.g. `ZN`) are not yet checked against WIPO ST.3.
 - **Q-R3b-1 (wave 3b review K4):** an Action that closes a deadline family today closes the matching groups in EVERY open block of that rule, so a response to one office communication can also close a second, unrelated open block (automatically when the group gate is Auto). Should closes target one block (needs a block reference on the Action, e.g. the communication it answers), or is all-open-blocks right for some families? Detail: `notes/review-wave-3b.md`.
 - **Q-108-1 working decision taken (wave 3b review R3b-6):** one public entry point. `Evaluator.Evaluate` now does what `Reenter` did (overlays, derivations, watch resolution).
 - **Task 400 (`notes/task-400-fact-resolver.md`):** Q-400-1 should `linkDate` anchors read only outgoing links with `claimed: true`? Q-400-2 IP gap G-1 (unknown vs does not apply) is still open; a null is NotApplicable only where the contract says so, every other null is Unknown.
