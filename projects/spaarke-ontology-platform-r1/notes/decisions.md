@@ -930,3 +930,16 @@ Task 168, owner questions Q1 and Q2 (asked 2026-10-28, explained in detail 2026-
   - Migrated rows are written directly, never through filing or enrichment routes.
   - Their `Services/Signals/**` PR comes to ontology for review.
 - **Related:** ISS-007 / #1381 (landing contract columns, delivered by onboarding task 012).
+
+## D-241 — Historical records are exempted from monitoring by a per-record "Don't Monitor" flag (owner, 2026-12-08)
+
+- **Decision (owner, "Simple flag", ontology session):** a record can be exempted from Signal evaluation by a Yes/No flag on the record, not by a filter query.
+- **Why:** the flag is visible on the record and reversible there; a filter query is a second rule language whose edits silently change coverage. The flag also covers Signal rules enabled after an import's release, which the per-batch baseline (data onboarding D-ON-21) does not.
+- **Shape (ontology recommendation, relayed to spaarke-data-onboarding-r1):**
+  - One Yes/No column, default No, on each table a Signal rule reads as subject or as an Existence witness. Exact table list from the live rules; each table's column is a schema change the owner approves (some tables are other projects').
+  - One "not flagged" term in the same `PredicateCompiler` guard as D-240, applied to subjects and to witness rows.
+  - The import trigger policy sets the flag on inactive historical rows; active rows before the cutoff are baselined (`Baselined` resolution) instead.
+  - Clearing the flag later baselines that record, so stale conditions do not all raise at once.
+  - Audited; editable only by an admin role (with uac-r2; any role or field-security change is the owner's).
+  - Built by data onboarding in the same `Services/Signals/**` PR as the baseline mode; ontology reviews.
+- **Related owner answers the same day:** mixed-row hits are live only when the subject and at least one witness are live; rollback deletes Baselined Signals through a delete role the owner assigns; the baseline pass reports "N baselined, M will raise" and waits for a person to confirm.
