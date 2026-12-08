@@ -27,7 +27,7 @@
 | 032 | Contracts area agent in the plugin, plus package gates | 4 | 🔲 [open] | 020–025 | W4 | sonnet / high | FULL |
 | 031 | Profile Code Page | 4 | 🔲 [open] | 030 | W4b | sonnet / high | FULL |
 | 033 | Routing eval: three hard rules plus the call rate | 4 | 🔲 [open] | 012, 032 | W4b | sonnet / high | STANDARD |
-| 040 | Dataverse deploy to DEV: tables, columns, rows, Actions | 5 | 🔲 [open] | 002, 010, 021, 022, 023 | alone (owner go) | sonnet / high | STANDARD |
+| 040 | Dataverse deploy to DEV: tables, columns, rows, Actions | 5 | 🔄 [wip] | 002, 010, 021, 022, 023 | alone (owner go) | sonnet / high | STANDARD |
 | 041 | BFF and engine-job dev deploy through uac-r2 | 5 | 🔲 [open] | 020–025, 030, 040; umbrella 031 | alone (owner per-SHA go) | sonnet / high | STANDARD |
 | 042 | Profile Code Page deploy and plugin package | 5 | 🔲 [open] | 031, 032, 041 | alone (owner go) | sonnet / high | STANDARD |
 | 043 | Golden sets for two profiles, ratchet probes, document checks | 5 | 🔲 [open] | 040, 041, 042 | alone | sonnet / high | STANDARD |

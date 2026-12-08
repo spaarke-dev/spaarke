@@ -4,7 +4,7 @@
     <title>Dataverse deploy to DEV: tables, columns, rows, Actions</title>
     <phase>5 Deploy and verify</phase>
     <gate>owner go</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task with a live DEV write</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -87,7 +87,7 @@
     <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
   </acceptance-criteria>
 
-  <notes></notes>
+  <notes>Pass 1 deployed 2026-12-08 (decisions.md). Remaining: the agreement-position-plan consumer row after task 041 deploys the BFF; the Action rows of tasks 021-023 under a new owner go.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

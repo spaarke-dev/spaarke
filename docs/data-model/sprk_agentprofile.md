@@ -75,7 +75,7 @@ Consulting agreements review under `svc` (FR-17).
 
 ## Security-role intent
 
-Security roles for this solution are defined in `src/dataverse/solutions/SpaarkeMaster/Roles/*.xml` (one file per role, `<RolePrivilege name="prvRead<table>" level="..." />`). **This task does not edit them**; the entries below are the intent for task 040 or the role owner.
+Security roles for this solution are defined in `src/dataverse/solutions/SpaarkeMaster/Roles/*.xml` (one file per role, `<RolePrivilege name="prvRead<table>" level="..." />`). Task 040 applied the user rows below (config gap `CR2-AGENTPROFILE` in `config/feature-role-privileges.json`, on DEV 2026-12-08); the external collaborator role holds nothing on either table (`config/external-collaborator-role.json` never list).
 
 | Principal | `sprk_agentprofile` | `sprk_agentprofileversion` | `sprk_playbookrun` new columns |
 |---|---|---|---|
@@ -84,7 +84,7 @@ Security roles for this solution are defined in `src/dataverse/solutions/Spaarke
 | Any other role | none | none | none |
 
 - **No user holds Create, Write, Delete, Assign or Share** on either table. That is what stops a client write from raising authority (FR-15, ADR-002 WP-3).
-- **Read depth: User (Basic), decided by the owner 2026-12-07.** A person-layer version carries an attorney's positions; Global would let every user read every attorney's layer through the Web API. User depth means a user can read only rows they **own** (`ownerid`). The BFF creates these rows with its application identity, so by default it owns them and users can read none directly. That is fine: the profile Code Page and the resolver both read through the BFF. If an attorney should also be able to read their own Person row directly, task 030 must set `ownerid` to that attorney on the Person row and its versions; Firm and Role rows stay owned by the BFF.
+- **Read depth: User (Basic), decided by the owner 2026-12-07.** A person-layer version carries an attorney's positions; Global would let every user read every attorney's layer through the Web API. User depth means a user can read only rows they **own** (`ownerid`). The BFF creates these rows with its application identity, so by default it owns them and users can read none directly. That is fine: the profile Code Page and the resolver both read through the BFF. If an attorney should also be able to read their own Person row directly, task 030 must set `ownerid` to that attorney on the Person row and its versions; Firm, Role and **Matter** rows stay owned by the BFF and are never assigned to a person. A Matter-layer row names a matter (`sprk_matter`) and may hold positions written for that matter, so it must not become readable through a role (uac-r2 condition, 2026-12-08); a row or version that would embed text or ids from a matter, document or other record beyond that one lookup goes back to uac-r2 for record-family ownership.
 - The table is not yet in the write-path invariant registry (`DATAVERSE-WRITE-PATH-ARCHITECTURE.md` section 5). Task 030 registers the invariants (one server-side owner each) when it adds the write path.
 
 ## What is not in the solution files yet

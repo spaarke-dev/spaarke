@@ -238,6 +238,15 @@ public class FeatureRolePrivilegeGuardTests
             "prvReadsprk_analysisskill", "prvReadsprk_analysisknowledge", "prvReadsprk_analysistool"),
         .. For("Analysis from a playbook (Basic User + AI Analysis User)", [Basic, AiUser], "Deep",
             Bff + "Api/Filters/AnalysisAuthorizationFilter.cs:152,781-788 (analysis.attach)", "prvReadsprk_Document", "prvAppendTosprk_Document"),
+        // Agent profile tables (specialist-legal-agents-contracts-r2 task 040, gap CR2-AGENTPROFILE): owner 2026-12-07 "User/Basic". Users
+        // read only their own profile rows (User depth follows ownerid; the profile page assigns a Person row to its attorney); every write
+        // is the BFF's. Read only, never Global, never Create/Write/Delete/Assign/Share.
+        .. For("Agent profile tables, Read at User depth (Core User)", [Core], "Basic",
+            "docs/data-model/sprk_agentprofile.md:82,87 (Security-role intent: Read at User depth only, owner 2026-12-07)",
+            "prvReadsprk_agentprofile", "prvReadsprk_agentprofileversion"),
+        .. For("Agent profile tables, Read at User depth (Basic User)", [Basic], "Basic",
+            "docs/data-model/sprk_agentprofile.md:82,87 (Security-role intent: Read at User depth only, owner 2026-12-07)",
+            "prvReadsprk_agentprofile", "prvReadsprk_agentprofileversion"),
         // Agreement type on an analysis (task 046c): the Create Analysis wizard binds the agreement-type row on the create it posts to the
         // child-records route (RecordCreationService as the caller), and the Console classifier sets it on an existing analysis. AppendTo
         // is asked on the row, which is organization-owned: any depth reaches it. Core User holds it from task 046c (owner, 2026-11-06),
@@ -2283,11 +2292,14 @@ public class FeatureRolePrivilegeGuardTests
     /// uac-r2 agreement e876f5b6ff), raised against 1.3.7.0 (owner 2026-12-06: the 1.3.7.0 release goes first, #3810, so 121 ships in
     /// 1.3.8.0). Until master holds the 1.3.7.0 file this entry fails by design. 1.3.8.0 carries it at Global, with the rest of 121's grants (Billing Administrator: Create and Write on sprk_procedure, Read on sprk_procedureversion, all Global). Core User's Read on the
     /// Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1
-    /// applies it per environment after every release import.</summary>
+    /// applies it per environment after every release import. Pending also: CR2-AGENTPROFILE (specialist-legal-agents-contracts-r2 task 040,
+    /// owner 2026-12-07 "User/Basic"): Core User and Basic User Read on sprk_agentprofile and sprk_agentprofileversion at Basic, raised against
+    /// 1.3.7.0; the first release that ships the two tables carries it in both roles' present lists.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
             ["G5"] = new Version(1, 3, 7, 0),
+            ["CR2-AGENTPROFILE"] = new Version(1, 3, 7, 0),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>

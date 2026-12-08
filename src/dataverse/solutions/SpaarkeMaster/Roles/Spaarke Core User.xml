@@ -483,6 +483,8 @@
     <RolePrivilege name="prvReadSLAKPIInstance" level="Basic" />
     <RolePrivilege name="prvReadSocialProfile" level="Basic" />
     <RolePrivilege name="prvReadsprk_AccountType_Ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_agentprofile" level="Basic" />
+    <RolePrivilege name="prvReadsprk_agentprofileversion" level="Basic" />
     <RolePrivilege name="prvReadsprk_Agreement" level="Deep" />
     <RolePrivilege name="prvReadsprk_AgreementType" level="Global" />
     <RolePrivilege name="prvReadsprk_aiactiontype" level="Global" />

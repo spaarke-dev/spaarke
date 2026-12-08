@@ -161,6 +161,42 @@
       "depth": "Global",
       "from": "Deep",
       "feature": "Event types readable on stamps (provisioning seeds them in the root unit; ISS-039). Office Add In User only: Core and Basic User get the same Read from config/product-configuration-read-role.json"
+    },
+    {
+      "gap": "CR2-AGENTPROFILE",
+      "role": "Spaarke Core User",
+      "table": "sprk_agentprofile",
+      "privilege": "prvReadsprk_agentprofile",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Specialist contracts agent profile tables: Read at User depth only, no Create/Write/Delete/Assign/Share (owner 2026-12-07; specialist-legal-agents-contracts-r2 task 040)"
+    },
+    {
+      "gap": "CR2-AGENTPROFILE",
+      "role": "Spaarke Core User",
+      "table": "sprk_agentprofileversion",
+      "privilege": "prvReadsprk_agentprofileversion",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Specialist contracts agent profile tables: Read at User depth only, no Create/Write/Delete/Assign/Share (owner 2026-12-07; specialist-legal-agents-contracts-r2 task 040)"
+    },
+    {
+      "gap": "CR2-AGENTPROFILE",
+      "role": "Spaarke Basic User",
+      "table": "sprk_agentprofile",
+      "privilege": "prvReadsprk_agentprofile",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Specialist contracts agent profile tables: Read at User depth only, no Create/Write/Delete/Assign/Share (owner 2026-12-07; specialist-legal-agents-contracts-r2 task 040)"
+    },
+    {
+      "gap": "CR2-AGENTPROFILE",
+      "role": "Spaarke Basic User",
+      "table": "sprk_agentprofileversion",
+      "privilege": "prvReadsprk_agentprofileversion",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Specialist contracts agent profile tables: Read at User depth only, no Create/Write/Delete/Assign/Share (owner 2026-12-07; specialist-legal-agents-contracts-r2 task 040)"
     }
   ],
   "removals": [
