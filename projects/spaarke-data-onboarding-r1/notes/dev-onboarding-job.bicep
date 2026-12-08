@@ -35,6 +35,9 @@ param dataverseServiceUrl string = ''
 @secure()
 param appInsightsConnectionString string
 
+@description('Object (principal) id of mi-bff-api-dev, the dev BFF identity. Supplied at run time (az identity show -g rg-spaarke-dev -n mi-bff-api-dev --query principalId). Granted Storage Blob Data Reader on the staging container only. Empty = no BFF grant.')
+param bffPrincipalId string = ''
+
 param location string = 'westus2'
 
 var tags = {
@@ -73,6 +76,7 @@ module onboardingStagingStorage '../../../infrastructure/bicep/modules/onboardin
   params: {
     storageAccountName: 'sprkspaarkedevebillsa'
     jobPrincipalId: uamiOnboardingJob.outputs.principalId
+    bffPrincipalId: bffPrincipalId
   }
 }
 

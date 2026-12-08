@@ -979,7 +979,7 @@ module intakeEngineJob 'modules/intake-engine-job.bicep' = if (deployIntakeEngin
 // The onboarding stages run as a MANUALLY triggered Container Apps Job (the operator starts each stage; no queue,
 // no scale rule). It runs as its own identity (uamiOnboardingJob above, never the stamp UAMI), reads and writes the
 // stamp-private `onboarding-staging` container in the stamp storage account (one Storage Blob Data Contributor grant,
-// container scope, that identity only) and reaches Dataverse as an application user (task 021). It has its own
+// container scope, that identity only; plus a read-only Reader grant to the stamp UAMI for the approve report read) and reaches Dataverse as an application user (task 021). It has its own
 // managed environment, separate from the intake job's, so neither can block the other. Gated on deployOnboardingJob
 // (default false): nothing here deploys until it is true. An empty onboardingJobImage deploys the identity,
 // environment and staging container but no Job.
@@ -991,6 +991,7 @@ module onboardingStagingStorage 'modules/onboarding-staging-storage.bicep' = if 
   params: {
     storageAccountName: storage.outputs.storageAccountName
     jobPrincipalId: uamiOnboardingJob!.outputs.principalId
+    bffPrincipalId: uami.outputs.principalId
   }
 }
 

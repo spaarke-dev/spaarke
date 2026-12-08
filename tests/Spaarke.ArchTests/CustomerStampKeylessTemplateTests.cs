@@ -48,6 +48,7 @@ public class CustomerStampKeylessTemplateTests
     private const string L2PrincipalExpression = "[parameters('controlPlaneUamiPrincipalId')]";
 
     private const string StorageBlobDataContributorRoleId = "ba92f5b4-2d11-453d-a403-e96b0029c9fe";
+    private const string StorageBlobDataReaderRoleId = "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1";
 
     /// <summary>Built-in Storage Blob Data Contributor, Owner and Reader.</summary>
     private static readonly string[] BlobDataRoleIds =
@@ -312,6 +313,55 @@ public class CustomerStampKeylessTemplateTests
         Assert.Equal(2, violations.Count);
         Assert.Contains(violations, v => v.Contains("'account'", StringComparison.Ordinal));
         Assert.Contains(violations, v => v.Contains("'unscoped'", StringComparison.Ordinal));
+    }
+
+    // ---- Onboarding staging container (spaarke-data-onboarding-r1 task 018 follow-up; unified-access-control-r2 accepted 2026-12-08) --
+
+    [Fact(DisplayName = "onboarding-staging: the BFF read grant is built-in Storage Blob Data Reader, container scope, for the stamp UAMI only; the job keeps its one Contributor grant")]
+    public void OnboardingStaging_BffGrant_IsReaderAtContainerScope()
+    {
+        var violations = OnboardingStagingGrantViolations(CustomerTemplate(), out var deployments);
+
+        Assert.True(deployments == 1, $"customer.json has {deployments} onboarding-staging deployments (expected exactly 1) — the scan is no longer seeing the module.");
+        Assert.True(violations.Count == 0, "onboarding-staging grants differ from the accepted shape (uac-r2 2026-12-08, condition a): " + string.Join("; ", violations));
+    }
+
+    [Fact(DisplayName = "onboarding-staging: negative control — account-scope Reader, an unconditional Reader, a Contributor for the BFF, a stray third grant and the job identity as BFF principal are flagged; the accepted shape is not")]
+    public void OnboardingStaging_BffGrant_NegativeControl()
+    {
+        const string container = "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', 'sa', 'default', 'c')]";
+        const string account = "[resourceId('Microsoft.Storage/storageAccounts', 'sa')]";
+        const string condition = "\"condition\": \"[not(empty(parameters('bffPrincipalId')))]\",";
+        const string stamp = "[reference(extensionResourceId('x', 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]";
+        const string job = "[reference(extensionResourceId('x', 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]";
+        const string stray = ", { \"type\": \"Microsoft.Authorization/roleAssignments\", \"name\": \"third\", \"scope\": \"" + container + "\", \"properties\": { \"principalId\": \"[parameters('other')]\", \"roleDefinitionId\": \"[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataReaderRoleId'))]\" } }";
+
+        static JsonNode Deployment(string passed, string readerScope, string readerCondition, string bffRoleVariable, string extra) => JsonNode.Parse($$"""
+            { "resources": [ { "type": "Microsoft.Resources/deployments", "name": "onboarding-staging",
+              "properties": {
+                "parameters": { "bffPrincipalId": { "value": "{{passed}}" } },
+                "template": {
+                  "parameters": { "containerName": { "type": "string", "defaultValue": "onboarding-staging" } },
+                  "variables": { "storageBlobDataContributorRoleId": "{{StorageBlobDataContributorRoleId}}", "storageBlobDataReaderRoleId": "{{StorageBlobDataReaderRoleId}}" },
+                  "resources": [
+                    { "type": "Microsoft.Authorization/roleAssignments", "name": "job",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', 'sa', 'default', 'c')]",
+                      "properties": { "principalId": "[parameters('jobPrincipalId')]", "principalType": "ServicePrincipal",
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]" } },
+                    { "type": "Microsoft.Authorization/roleAssignments", "name": "bff", {{readerCondition}}
+                      "scope": "{{readerScope}}",
+                      "properties": { "principalId": "[parameters('bffPrincipalId')]", "principalType": "ServicePrincipal",
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('{{bffRoleVariable}}'))]" } }{{extra}}
+                  ] } } } ] }
+            """)!;
+
+        Assert.Empty(OnboardingStagingGrantViolations(Deployment(stamp, container, condition, "storageBlobDataReaderRoleId", string.Empty), out var accepted));
+        Assert.Equal(1, accepted);
+        Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, account, condition, "storageBlobDataReaderRoleId", string.Empty), out _), v => v.Contains("scope", StringComparison.Ordinal));
+        Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, container, string.Empty, "storageBlobDataReaderRoleId", string.Empty), out _), v => v.Contains("no condition", StringComparison.Ordinal));
+        Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, container, condition, "storageBlobDataContributorRoleId", string.Empty), out _), v => v.Contains("Contributor assignment", StringComparison.Ordinal));
+        Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, container, condition, "storageBlobDataReaderRoleId", stray), out _), v => v.Contains("3 role assignments", StringComparison.Ordinal));
+        Assert.Contains(OnboardingStagingGrantViolations(Deployment(job, container, condition, "storageBlobDataReaderRoleId", string.Empty), out _), v => v.Contains("stamp UAMI", StringComparison.Ordinal));
     }
 
     // ---- eBilling file store (ebilling-r1 091, option A; unified-access-control-r2 conditions 1 and 4) -----------
@@ -668,6 +718,89 @@ public class CustomerStampKeylessTemplateTests
             else
             {
                 violations.Add($"role assignment '{Name(resource)}' grants a Storage Blob Data role at scope '{(scope.Length == 0 ? "(deployment scope)" : scope)}'");
+            }
+        }
+
+        return violations;
+    }
+
+    /// <summary>Shape of the <c>onboarding-staging</c> module's role assignments (the deployment whose <c>containerName</c>
+    /// default is <c>onboarding-staging</c>): exactly two, both at container scope. One is the job's built-in Storage Blob
+    /// Data Contributor grant (unconditional, <c>jobPrincipalId</c>). The other is the BFF's built-in Storage Blob Data
+    /// Reader grant for <c>bffPrincipalId</c>, emitted only when that parameter is non-empty. The outer deployment must pass
+    /// <c>bffPrincipalId</c> from the stamp UAMI deployment (<c>uami-{baseName}</c>), never from the job identity.</summary>
+    private static List<string> OnboardingStagingGrantViolations(JsonNode template, out int deployments)
+    {
+        var violations = new List<string>();
+        deployments = 0;
+        foreach (var (deployment, _) in Resources(template).Where(r => IsType(r.Resource, "Microsoft.Resources/deployments")))
+        {
+            var inner = deployment["properties"]?["template"];
+            if (inner?["parameters"]?["containerName"]?["defaultValue"]?.GetValue<string>() != "onboarding-staging")
+            {
+                continue;
+            }
+
+            deployments++;
+            var variables = inner["variables"] as JsonObject;
+            var assignments = Resources(inner).Select(r => r.Resource)
+                .Where(r => IsType(r, "Microsoft.Authorization/roleAssignments")).ToList();
+            if (assignments.Count != 2)
+            {
+                violations.Add($"{assignments.Count} role assignments (expected exactly 2: job Contributor, BFF Reader)");
+            }
+
+            var contributors = 0;
+            var readers = 0;
+            foreach (var assignment in assignments)
+            {
+                var roleExpression = assignment["properties"]?["roleDefinitionId"]?.GetValue<string>() ?? string.Empty;
+                var variable = Regex.Match(roleExpression, @"variables\('([^']+)'\)").Groups[1].Value;
+                var role = variable.Length > 0 ? variables?[variable]?.GetValue<string>() ?? roleExpression : roleExpression;
+                var scope = assignment["scope"]?.GetValue<string>() ?? string.Empty;
+                var principal = assignment["properties"]?["principalId"]?.GetValue<string>() ?? string.Empty;
+                var condition = assignment["condition"]?.GetValue<string>();
+                if (!scope.Contains("Microsoft.Storage/storageAccounts/blobServices/containers", StringComparison.Ordinal))
+                {
+                    violations.Add($"assignment '{Name(assignment)}' has scope '{(scope.Length == 0 ? "(deployment scope)" : scope)}' (expected the container)");
+                }
+
+                if (role.Contains(StorageBlobDataReaderRoleId, StringComparison.OrdinalIgnoreCase))
+                {
+                    readers++;
+                    if (principal != "[parameters('bffPrincipalId')]")
+                    {
+                        violations.Add($"Reader assignment '{Name(assignment)}' is for '{principal}' (expected the bffPrincipalId parameter)");
+                    }
+
+                    if (condition is null || !condition.Contains("empty(parameters('bffPrincipalId'))", StringComparison.Ordinal))
+                    {
+                        violations.Add($"Reader assignment '{Name(assignment)}' has no condition on a non-empty bffPrincipalId (an empty principal must emit no grant)");
+                    }
+                }
+                else if (role.Contains(StorageBlobDataContributorRoleId, StringComparison.OrdinalIgnoreCase))
+                {
+                    contributors++;
+                    if (principal != "[parameters('jobPrincipalId')]" || condition is not null)
+                    {
+                        violations.Add($"Contributor assignment '{Name(assignment)}' must be the unconditional jobPrincipalId grant (principal '{principal}', condition '{condition ?? "none"}')");
+                    }
+                }
+                else
+                {
+                    violations.Add($"assignment '{Name(assignment)}' has an unexpected role '{role}'");
+                }
+            }
+
+            if (assignments.Count == 2 && (contributors != 1 || readers != 1))
+            {
+                violations.Add($"{contributors} Contributor and {readers} Reader assignments (expected 1 and 1)");
+            }
+
+            var passed = deployment["properties"]?["parameters"]?["bffPrincipalId"]?["value"]?.GetValue<string>() ?? string.Empty;
+            if (!passed.Contains("format('uami-{0}'", StringComparison.Ordinal))
+            {
+                violations.Add($"bffPrincipalId is passed from '{(passed.Length == 0 ? "(nothing)" : passed)}' (expected the stamp UAMI deployment)");
             }
         }
 

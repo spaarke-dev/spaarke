@@ -11,14 +11,22 @@
 //
 // SHAPE (copied from intake-staging-storage.bicep, with the differences below)
 //   - Private container (publicAccess None) and the container-scoped role assignment, as the intake module.
-//   - ONE grantee, not two: the onboarding job identity only. The approval reads the report hash from the batch
-//     row, not from staging, so the BFF gets no grant here. A later task that needs BFF read access adds a
-//     Reader grant with its reason (ADR-028: least privilege, per resource scope).
+//   - TWO grantees, one role each: the onboarding job identity (Storage Blob Data Contributor) and, optionally,
+//     the BFF identity (Storage Blob Data Reader). The job is the only writer.
+//
+// WHY THE BFF GETS A READ GRANT (task 036, unified-access-control-r2 acceptance 2026-12-08)
+//   Approving a batch reads and hashes the staged validation report (`{batchId}/reports/{name}.json`, see
+//   Sprk.Onboarding.Job/Staging/StagingPaths.cs) and copies it to `onboarding-reports` (ebilling-file-store.bicep),
+//   where the BFF stays the only StoredFile writer. Reader is the least role that allows that read; the BFF holds no
+//   write right here. The grant is container-wide, so it also allows reading the raw staged rows
+//   (`{batchId}/raw/...`). The BFF code MUST NOT do that: it reads report blobs only, through StagingPaths.
+//   Empty `bffPrincipalId` = no second assignment (the job-only shape of task 018).
 //
 // SECURITY (ADR-015, ADR-028)
-//   Storage Blob Data Contributor, built-in, at CONTAINER scope (never the account or the group; pinned by
-//   CustomerStampKeylessTemplateTests "StampBlobDataRoles_AreContainerScoped"). No key, connection string or SAS;
-//   the only outputs are names and the blob endpoint.
+//   Storage Blob Data Contributor (job) and Storage Blob Data Reader (BFF), both built-in, both at CONTAINER scope
+//   (never the account or the group; pinned by CustomerStampKeylessTemplateTests "StampBlobDataRoles_AreContainerScoped"
+//   and "OnboardingStaging_BffGrant_IsReaderAtContainerScope"). No key, connection string or SAS; the only outputs
+//   are names and the blob endpoint.
 //
 // NO LIFECYCLE POLICY HERE -- READ BEFORE ADDING ONE
 //   This module deploys NO `managementPolicies` resource, on purpose. `managementPolicies/default` is a singleton
@@ -39,9 +47,16 @@ param containerName string = 'onboarding-staging'
 @minLength(36)
 param jobPrincipalId string
 
+@description('Principal (object) id of the BFF identity that reads the staged validation report when a batch is approved (task 036). On a stamp: the stamp UAMI (customer.bicep uami). Granted Storage Blob Data Reader on this container only. Empty = no BFF grant.')
+param bffPrincipalId string = ''
+
 // Storage Blob Data Contributor (built-in)
 // https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-contributor
 var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+
+// Storage Blob Data Reader (built-in)
+// https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-reader
+var storageBlobDataReaderRoleId = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
   name: storageAccountName
@@ -73,6 +88,18 @@ resource containerBlobRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' 
     principalId: jobPrincipalId
     principalType: 'ServicePrincipal'
     description: 'Data onboarding job: staging container only (container scope; spaarke-data-onboarding-r1 task 018)'
+  }
+}
+
+// BFF read access (task 036): Reader, container scope only, only when a principal is supplied.
+resource bffReaderRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(bffPrincipalId)) {
+  name: guid(stagingContainer.id, bffPrincipalId, storageBlobDataReaderRoleId)
+  scope: stagingContainer
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataReaderRoleId)
+    principalId: bffPrincipalId
+    principalType: 'ServicePrincipal'
+    description: 'BFF read of the staged validation report on approve: staging container only, read-only (container scope; spaarke-data-onboarding-r1 task 036)'
   }
 }
 

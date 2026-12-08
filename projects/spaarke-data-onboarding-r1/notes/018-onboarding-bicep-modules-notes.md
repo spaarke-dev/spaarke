@@ -71,3 +71,27 @@ customer-provisioning-orchestration-r1 owns the stamp Bicep call and provisionin
   - The template reaches stamps only via the CI publish on master; we remove/rename no existing output (`RequiredOutputNames` passes). Do not rename any existing output.
   - ACME gets nothing new (incl. a what-if targeting it) without the owner's OK.
   - Send provisioning-r1 the PR number; it reviews the customer.bicep hunk.
+
+## Follow-up 2026-12-08: BFF read grant
+
+Why: task 036's approval endpoint reads and hashes the staged validation report (`{batchId}/reports/{name}.json`, from `Sprk.Onboarding.Job/Staging/StagingPaths.cs`) and copies it to `onboarding-reports`. Task 018 had granted `onboarding-staging` to the job identity only. This supersedes the 018 constraint line "the BFF gets no grant here".
+
+Conditions (unified-access-control-r2 accepted the grant 2026-12-08; binding):
+- (a) Built-in Storage Blob Data Reader (`2a2b9908-6ea1-4ae2-8e65-a410df84e7d1`), at CONTAINER scope only, never the account or resource group. Keyless: no `listKeys`, SAS or connection string. Pinned in `tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs`.
+- (e) Nothing is deployed. The live what-if stays pending owner OK.
+- Residual risk, stated: the grant is container-wide, so it also allows reading the raw staged rows (`{batchId}/raw/...`). The BFF code must read report blobs only, through `StagingPaths`. The BFF stays the only StoredFile writer, and it holds no write right on this container.
+
+Files changed:
+- `infrastructure/bicep/modules/onboarding-staging-storage.bicep`: optional `bffPrincipalId` (default empty) and a second role assignment (Reader, container scope, `ServicePrincipal`, `if (!empty(bffPrincipalId))`); the job's Contributor grant is unchanged; header comment fixed.
+- `infrastructure/bicep/customer.bicep`: passes `bffPrincipalId: uami.outputs.principalId` (the stamp UAMI, as the intake and eBilling container grants do). No output added or renamed.
+- `infrastructure/bicep/customer.json`: rebuilt with `az bicep build --file customer.bicep --outfile customer.json` (the procedure in the ArchTests header).
+- `projects/spaarke-data-onboarding-r1/notes/dev-onboarding-job.bicep`: `bffPrincipalId` parameter (empty default; supply `mi-bff-api-dev`'s object id at run time, no id hard-coded).
+- `tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs`: `OnboardingStaging_BffGrant_IsReaderAtContainerScope` and its negative control.
+
+Evidence (offline):
+- `az bicep build` on the module, `customer.bicep` and the dev wrapper: same diagnostics as before the change (customer.bicep: the same known set, line numbers +1; module and wrapper: none). The compiled `customer.json` was rebuilt and a second build is byte-identical.
+- `CustomerStampKeyless*` tests pass, and the full ArchTests project passes (counts in the task report).
+- Seed proof: the Reader grant's scope temporarily set to the storage account made both `OnboardingStaging_BffGrant_IsReaderAtContainerScope` and `StampBlobDataRoles_AreContainerScoped` fail. Restored; `customer.json` rebuilt identical.
+- Empty principal: the compiled assignment carries `condition: [not(empty(parameters('bffPrincipalId')))]`, so no second assignment is emitted.
+
+Updated what-if expectation: the step 1 what-if now shows TWO role assignments on the `onboarding-staging` container: Contributor for `mi-onboarding-job-dev` and Reader for `mi-bff-api-dev` (add `bffPrincipalId=<object id of mi-bff-api-dev>` to `--parameters`; omit it to get one assignment). Flag-off stamp what-if is unchanged: 0 changes. Pending owner OK; nothing was run.
