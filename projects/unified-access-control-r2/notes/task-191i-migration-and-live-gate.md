@@ -283,7 +283,7 @@ The unrelated visible matter kept its share throughout. Heartbeats: 21:54Z `team
 | Visible matter `3a785f76…` | found | found | found |
 | Internal-only communication `4243815e…` | found (13 hits) | found (13) | 0 hits |
 
-The 24-hour search re-check (F3) is due on 2026-12-07 after ~22:00Z.
+The 24-hour search re-check (F3) ran on 2026-12-08 at 03:25Z: PASS, the same answers as above (Restricted matter: admin and control find it, flagged 0 hits; visible matter: found by all three; internal-only communication: admin and control 13 hits, flagged 0). The 4 rows deleted at undo no longer appear in search (`"UAC 191i"`: 0 document and 0 to-do hits, admin).
 
 ### Undo (done ~22:13Z, read back)
 
