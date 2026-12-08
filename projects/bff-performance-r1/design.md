@@ -3,6 +3,7 @@
 > **Status:** design final (2026-12-08). Owner rulings R1–R3 recorded (§3). Next: `/design-to-spec`.
 > **Evidence base:** [`docs/assessments/bff-performance-2026-12.md`](../../docs/assessments/bff-performance-2026-12.md) (PR #3914), plus an
 > independent top-tier verification of that assessment (`notes/assessment-verification.md`; its corrections are binding).
+> **Portfolio**: [Project #3918](https://github.com/spaarke-dev/spaarke/issues/3918) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#425](https://github.com/spaarke-dev/spaarke/issues/425) · label `bff-performance-r1` — _registered 2026-12-08_
 > **Worktree:** `C:\code_files\spaarke-wt-bff-performance-r1`, branch `work/bff-performance-r1`.
 
 ## 1. Goal
