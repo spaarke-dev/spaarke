@@ -846,3 +846,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **191j issue closures (2026-12-08):**
   - Closed with evidence: #2201 (no container role; the item-invite defect is #3861), #2369 (part 1 by 130-0b #2689, part 2 by 191h #2726), #2189 (classified by `ExternalVisibility`).
   - Held for the owner (escalation trigger 1): #2179, #1864, #2125. The gate differs from the design windows in #3836 (an out-of-product per-user share on an unchanged hidden row lasts until the hourly sweep) and in #3861 (AC-8).
+- **Owner 2026-12-08 (in uac-r2): "Yes, close them".** #2179, #1864 and #2125 are closed with evidence comments. #3836 (the out-of-product per-user share window) and #3861 (AC-8 Office edit) are tracked separately. All six 191j issues are now closed; docs PR #3939 is open.
