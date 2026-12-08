@@ -4,7 +4,7 @@
     <title>Per-route call-count budget tests with ratchet baseline</title>
     <phase>0 Baseline and guard</phase>
     <gate>after 002</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Tests only (tags testing, integration-test); creates new test files</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -89,6 +89,9 @@
     <criterion testable="true">Negative: no file under src/ changed.</criterion>
     <criterion testable="true">Test scope: the four routes and the ratchet demonstration; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-08. Four budget tests (matter create, document create, attach, send) on the route call profile, one ratchet baseline file, and the ratchet's controls. Placed under tests/integration/data-mutation/ (a KEEP path that already compiles into Sprk.Bff.Api.Tests), not tests/integration/performance/, which is no KEEP path and compiles nowhere. Details, per-route numbers and known limits: projects/bff-performance-r1/notes/task-003-notes.md.
+rework: none task 003</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

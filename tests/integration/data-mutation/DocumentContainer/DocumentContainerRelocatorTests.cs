@@ -66,9 +66,11 @@ public class DocumentContainerRelocatorTests
     internal static readonly string Creator = TestRecordContainerResolver.PointerWorldCreatorObjectId.ToString("D");
     internal static readonly string BffApplication = TestRecordContainerResolver.PointerWorldBffApplicationId.ToString("D");
 
-    internal static World Environment()
+    internal static World Environment(
+        Func<IGenericEntityService, IGenericEntityService>? entitySeam = null,
+        Func<Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations, Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations>? itemReaderSeam = null)
     {
-        var world = new World { ArchiveContainerId = ArchiveContainer };
+        var world = new World { ArchiveContainerId = ArchiveContainer, EntitySeam = entitySeam, ItemReaderSeam = itemReaderSeam };
         world.BusinessUnits[CustomerA] = (Root, CustomerAContainer);
         world.BusinessUnits[CustomerA1] = (CustomerA, CustomerA1Container);
         world.BusinessUnits[CustomerB] = (Root, CustomerBContainer);
