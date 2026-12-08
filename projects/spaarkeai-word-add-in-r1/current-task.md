@@ -11,6 +11,7 @@
 - **Worktree `C:\wt158`:** removal via `Remove-WorktreeSafe.ps1` started 2026-12-08 (background, slow); confirm `Test-Path C:\wt158` is False and `git worktree list` no longer shows it. Branch `task/wai-158-email-filing-safety-net` stays (never delete).
 
 ## NEXT ACTIONS
+0. **Candidate 67 ANNOUNCED (uac-r2 BEFORE, 2026-12-08):** 875882bc14 = live 5e9f2c610c + master 20dc923205; carries #3907 (verified: 77481bba14 is an ancestor of both), #3942, #3874, #3906, #3857; rollback 5e9f2c610c; WritesEnabled stays off. On the LIVE notice: run our signed-in probe (`/healthz`, `/api/office/search/matter-types` with a token for `api://<BFF_API_CLIENT_ID>`; expect not 404) and record it. Only then count it as deployed.
 1. **Deploys (owner go each):**
    - BFF candidate 67 via uac-r2. The owner gives the go per exact SHA in uac-r2's session. After the LIVE notice: run our own signed-in probe (`/healthz`, `/api/office/search/matter-types`) and record it.
    - `EmailDocumentFilingAlignment__WritesEnabled=true` on dev: a SEPARATE owner go, after 67's gate passes.
