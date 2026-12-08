@@ -4,7 +4,7 @@
     <title>Content CI workflow</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>/conflict-check (ci-workflows hot path)</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>CI touches tests and is a hot path; task-create FULL for tasks that modify tests/CI behaviour (CLAUDE.md 8).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -99,7 +99,8 @@
     <criterion testable="true">Negative: the workflow is not marked as a required check and uses no secrets.</criterion>
   </acceptance-criteria>
 
-  <notes>Record the run URL and the owner decision on required status in the task notes.</notes>
+  <notes>Record the run URL and the owner decision on required status in the task notes.
+2026-12-08 (agent run, no commit/push allowed): BLOCKED only on the hosted-run evidence. Built and proven locally: .github/workflows/rules-content-ci.yml (advisory, path-filtered, no secrets, Stryker nightly/dispatch only), scripts/ci/rules-content-check.ps1 (same steps, -Step, -SelfTest), scripts/ci/rules-content-ajv.cjs, scripts/ci/rules-content-reference/ip-family-purposes.json (U-08 list; not beside the IP lists because ReferenceSeedColumnsExistTests/ReferencePackContentTests scan scripts/seed-data/reference). Local run: self-test, ajv (46 rules, 37 control examples), validate, analyze, purposes, golden (46 of 46 rules), tests (2508 + 145 passed), bundle (two builds identical) all pass; invalid rule fails ajv, validate and golden; unlisted purpose and a zero-rule golden run fail. Still to do after a push: record the PR run URL, show the throwaway-branch failure and delete the branch, run /conflict-check, owner decision on required status (not requested; stays advisory). analyze runs at the LOAD stage until scripts/seed-data/reference/sprk_ipfilingtype_ref.json (ip-module-r1, only on origin/work/spaarke-ip-module-r1 at ce84261759) is on master; then set REQUIRE_IP_LIST to 'true' in the workflow. actionlint was not available locally; workflows-validate.yml lints it on the PR.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
