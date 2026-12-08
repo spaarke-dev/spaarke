@@ -4,7 +4,7 @@
     <title>Volume workload model with Helios multipliers</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Analysis note only; documentation and sizing arithmetic with no code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -73,7 +73,9 @@
     <criterion testable="true">Negative: no derived number is labelled "measured".</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11 justification is n/a (note).</notes>
+  <notes>Section 11 justification is n/a (note).
+Completed 2026-12-08: notes/volume-model.md written (Small/Mid/Large, Base and Stress scenarios, build and recalculation write counts, M1-M9 targets, 15 Helios source ids H1-H15). Headline: Mid 4.58M (Base) to 10.77M (Stress) sprk_event rows at go-live, 221,250 to 442,500 open Tasks; Large 9.96M to 23.4M. The 60M-row escalation trigger is not reached. Rule-data counts (3,355 active rules, trigger split) were recomputed from the decoded legacy tables as aggregates and agree with the Helios review. Deviation: the design names the later deliverable notes/volume-sizing.md; this task's output is notes/volume-model.md, the model that feeds it. TASK-INDEX.md and the drift check were left to the main session by instruction.
+rework: none task 014</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
