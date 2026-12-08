@@ -4,7 +4,7 @@
     <title>Property, metamorphic and mutation test suites</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -105,6 +105,7 @@
   </acceptance-criteria>
 
   <notes>Stryker full run is slow: it runs on schedule or dispatch only in task 202.</notes>
+  <notes>2026-12-08 done: 22 properties, 7 metamorphic relations, content-mutation sweep 192 mutants all killed except 2 listed equivalents (case-024), Stryker baseline recorded; TASK-INDEX left to the main session per dispatch. See notes/task-113-property-mutation.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

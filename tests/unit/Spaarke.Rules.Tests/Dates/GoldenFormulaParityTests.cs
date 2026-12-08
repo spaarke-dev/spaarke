@@ -106,7 +106,8 @@ public sealed class GoldenFormulaParityTests
 
     // ── mapping ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private sealed record Mapped(EvaluationContext Context, NotificationFictionKind? FictionKind);
+    /// <summary>A scenario written as a rule: the context to evaluate, the fiction kind it must apply, and the rule's JSON (the content-mutation suite edits a copy of it, task 113).</summary>
+    internal sealed record Mapped(EvaluationContext Context, NotificationFictionKind? FictionKind, JsonObject Rule);
 
     private sealed class Segment
     {
@@ -119,7 +120,8 @@ public sealed class GoldenFormulaParityTests
 
     private static string FactName(string goldenName) => "asset.dates." + goldenName;
 
-    private static Mapped Map(GoldenScenario scenario)
+    /// <summary>Writes <paramref name="scenario"/> as the formula of one DeadlineFamily trigger member; throws <see cref="NotSupportedException"/> when the rule grammar cannot express it.</summary>
+    internal static Mapped Map(GoldenScenario scenario)
     {
         var segments = new List<Segment>();
         foreach (var step in scenario.Chain.EnumerateArray())
@@ -271,7 +273,7 @@ public sealed class GoldenFormulaParityTests
             AsOf = baseDate,
             CalendarKnownAt = scenario.CalendarKnownAt ?? KnownAt,
         };
-        return new Mapped(context, fictionKind);
+        return new Mapped(context, fictionKind, rule);
     }
 
     private static JsonObject Bound(string op, IReadOnlyDictionary<string, Segment> saved, string name, GoldenScenario scenario, Dictionary<string, FactValue> dates)

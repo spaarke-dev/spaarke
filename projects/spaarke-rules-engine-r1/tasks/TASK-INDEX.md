@@ -51,7 +51,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 110 | Static analysis I: structural, code and reference checks | 1 | ✅ [done] | 102, 105 | W04a | true | sonnet / xhigh | FULL | backend, unit-test | FR-06, FR-08 | startable after deps |
 | 111 | Static analysis II: overlap, gap, cycles, field-write conflicts | 1 | ✅ | 105, 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-08 | startable after deps |
 | 112 | Explanation renderer | 1 | ✅ [done] | 101, 106 | W04a | true | sonnet / high | FULL | backend, unit-test | FR-09 | startable after deps |
-| 113 | Property, metamorphic and mutation test suites | 1 | 🔲 [open] | 107, 109 | W06a | true | opus / high | FULL | testing, unit-test | FR-03, NFR-10 | startable after deps |
+| 113 | Property, metamorphic and mutation test suites | 1 | ✅ [done] | 107, 109 | W06a | true | opus / high | FULL | testing, unit-test | FR-03, NFR-10 | startable after deps |
 | 114 | Projected timeline and possible next steps (pure) | 1 | 🔲 [open] | 108, 109 | W06a | true | sonnet / xhigh | FULL | backend, unit-test | FR-20, FR-37 | startable after deps |
 | 115 | Signal-map resolver (pure) | 1 | ✅ [done] | 102 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-29 | startable after 102 |
 | 200 | Content layout and `Spaarke.Rules.Cli` (validate, analyze, golden) | 1 | ✅ | 105, 107 | W05b | true | sonnet / high | FULL | backend, ci-cd | FR-10 | startable after deps |
