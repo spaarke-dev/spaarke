@@ -179,6 +179,7 @@ $settings = @(
     "DocumentIntelligence__OpenAiEndpoint=$(Format-KvRef 'AzureOpenAI-Endpoint')",
     "Email__WebhookSecret=$(Format-KvRef 'Email-WebhookSecret')",
     "Email__WebhookSigningKey=$(Format-KvRef 'Email-WebhookSigningKey')",
+    "EmailDocumentFilingAlignment__WritesEnabled=false",
     "EmailProcessing__DefaultContainerId=$SpeContainerId",
     "ExternalAccess__CustomerBusinessUnitId=$CustomerBusinessUnitId",
     "Graph__ClientId=$(Format-KvRef 'BFF-API-ClientId')",

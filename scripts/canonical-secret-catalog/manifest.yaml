@@ -1211,3 +1211,18 @@ per_env_settings:
       T240a (2026-10-07). The production External Access SPA, which is also the
       Teams tab (Static Web App swa-spaarke-external-spa-prod, owner-chosen
       custom domain). One origin covers the browser and Teams.
+
+  - key: 'EmailDocumentFilingAlignment__WritesEnabled'
+    per_env_source: 'literal'
+    literal_value: 'false'
+    iOptionsModule: 'CommunicationModule (EmailDocumentFilingAlignmentJob)'
+    required: true
+    notes: >-
+      word-add-in-r1 task 158 (#3907; provisioning-r1 P2 build decision 8).
+      The email-document filing alignment job writes only when
+      EmailDocumentFilingAlignment:WritesEnabled is true; absent, false or
+      unrecognised it reports only (#3876). Every stamp starts report-only.
+      Turning it on is a separate owner go per environment, never a catalog
+      change. A literal is merged on every H4b run, so an L2 run against a
+      stamp where it was turned on sets it back to false: turn it on again
+      after such a run.

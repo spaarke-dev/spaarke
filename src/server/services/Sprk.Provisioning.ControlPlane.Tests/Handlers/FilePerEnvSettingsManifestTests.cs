@@ -394,6 +394,20 @@ public sealed class FilePerEnvSettingsManifestTests
     }
 
     [Fact]
+    public async Task ReadAsync_RealEmbeddedManifest_EmailDocumentFilingAlignmentWrites_IsAFalseLiteral_NeverOn()
+    {
+        // word-add-in-r1 task 158 (#3907; provisioning-r1 P2 build decision 8): every stamp starts report-only. The BFF
+        // reads EmailDocumentFilingAlignment:WritesEnabled; turning it on is a separate owner go per environment, so the
+        // catalog never carries it on.
+        var entries = ((PerEnvSettingsManifestReadResult.Success)await NewManifest().ReadAsync(CancellationToken.None)).Entries;
+
+        var alignment = entries.Should().ContainSingle(e => e.Key == "EmailDocumentFilingAlignment__WritesEnabled").Subject;
+        alignment.PerEnvSource.Should().Be(PerEnvSettingSource.Literal);
+        alignment.LiteralValue.Should().Be("false");
+        alignment.Required.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ReadAsync_RealEmbeddedManifest_CorsAllowedOrigins_AreTheSharedClientSites_AsExactHttpsOrigins()
     {
         // T240a: CorsModule throws at startup outside Development when Cors:AllowedOrigins is empty, so every stamp
