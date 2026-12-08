@@ -31,7 +31,7 @@ public sealed class SpikeDraftsAnalysisTests(ITestOutputHelper output)
         throw new DirectoryNotFoundException(SpikeRoot + " was not found above " + AppContext.BaseDirectory);
     }
 
-    private static List<AnalysisRuleFile> LoadDraftRules()
+    internal static List<AnalysisRuleFile> LoadDraftRules()
     {
         var root = RepoRoot();
         var files = RuleFolders
@@ -45,7 +45,7 @@ public sealed class SpikeDraftsAnalysisTests(ITestOutputHelper output)
             .ToList();
     }
 
-    private static SignalMapDocument LoadDraftSignalMap()
+    internal static SignalMapDocument LoadDraftSignalMap()
     {
         var path = Path.Combine(RepoRoot(), SpikeRoot, "signal-map", "US.json");
         return SignalMapLoader.Load(File.ReadAllText(path), "signal-map/US.json").Value
@@ -57,7 +57,7 @@ public sealed class SpikeDraftsAnalysisTests(ITestOutputHelper output)
     /// and block-closing Actions are filings, the rest are office Actions; every Task type can be closed as Completed, Extended, Waived
     /// and Abandoned. What it can show: unused codes, and the structure of each rule.
     /// </summary>
-    private static CatalogSet DerivedCatalog(IReadOnlyList<AnalysisRuleFile> rules, SignalMapDocument map)
+    internal static CatalogSet DerivedCatalog(IReadOnlyList<AnalysisRuleFile> rules, SignalMapDocument map)
     {
         var actions = new SortedDictionary<string, string>(StringComparer.Ordinal);
         var tasks = new SortedSet<string>(StringComparer.Ordinal);

@@ -4,7 +4,7 @@
     <title>Static analysis II: overlap, gap, cycles, field-write conflicts</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -102,7 +102,9 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>If task 110 has not landed, define AnalysisReport minimally and reconcile when it lands (record in notes).</notes>
+  <notes>If task 110 has not landed, define AnalysisReport minimally and reconcile when it lands (record in notes).
+2026-12-08 done (not committed; coordinator commits). SA2xx family: SA201-205 overlap/hit policy/versions, SA211/212/219 gaps (exact box subtraction, bounded at 4096 boxes -> SA219), SA221-223 cycles, SA231 field-write conflicts, SA241 unclosable closure group by Action scope. Overlap exact via per-fact value classes judged by RuleMatcher (read-only). Spike drafts: 0 deep findings (10 rules, 10 slots, none shared); no ratchet pin. Deep tests 93/93, Analysis 253/253, RulesPurity 13/13, build 0 warnings; full Rules suite 1929/1931 (2 failures in task 109's in-flight Evaluation tests). Decisions, hand-offs (108, 109, 200, 203) and owner questions OQ-111-1..3: notes/task-111-static-analysis-deep.md.
+rework: one in-task fix round (hull widened by never-matching rules; iterator purity) task 111</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

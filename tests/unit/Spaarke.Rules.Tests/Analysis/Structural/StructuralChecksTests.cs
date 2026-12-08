@@ -64,10 +64,11 @@ public sealed partial class StructuralChecksTests
         Assert.True(expected.SequenceEqual(CheckIds(report)), "expected exactly the checks [" + string.Join(", ", expected) + "]; got:" + Environment.NewLine + Describe(report));
     }
 
-    [Fact(DisplayName = "Every check has at least one must-fire and one must-not-fire case, and every case names a registered check")]
+    [Fact(DisplayName = "Every structural check has at least one must-fire and one must-not-fire case, and every case names a registered check")]
     public void EveryCheckHasBothKindsOfCase()
     {
-        foreach (var info in AnalysisChecks.All)
+        // The SA2xx family has its own table (Analysis/Deep/DeepCases.cs, task 111).
+        foreach (var info in StructuralChecks.Info)
         {
             Assert.True(StructuralCases.All.Any(c => c.CheckId == info.Id && c.Fires), info.Id + " has no must-fire case");
             Assert.True(StructuralCases.All.Any(c => c.CheckId == info.Id && !c.Fires), info.Id + " has no must-not-fire case");
@@ -375,8 +376,8 @@ public sealed partial class StructuralChecksTests
             .Where(f => f.IsLiteral && f.FieldType == typeof(string))
             .ToDictionary(f => f.Name, f => (string)f.GetRawConstantValue()!, StringComparer.Ordinal);
 
-        Assert.Equal(AnalysisChecks.All.Select(c => c.Id).Order(StringComparer.Ordinal), constants.Values.Order(StringComparer.Ordinal));
-        Assert.All(AnalysisChecks.All, info => Assert.Equal(info.Id, constants[info.Name]));
+        Assert.Equal(StructuralChecks.Info.Select(c => c.Id).Order(StringComparer.Ordinal), constants.Values.Order(StringComparer.Ordinal));
+        Assert.All(StructuralChecks.Info, info => Assert.Equal(info.Id, constants[info.Name]));
     }
 
     [Fact(DisplayName = "A check that repeats a validator code names a code that exists, and no two checks name the same one")]
