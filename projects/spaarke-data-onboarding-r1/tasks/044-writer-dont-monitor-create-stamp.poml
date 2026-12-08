@@ -3,7 +3,7 @@
   <metadata>
     <title>Bulk writer's Create-only Don't Monitor stamp, flagged count and one Decision Record per batch</title>
     <phase>2 Mapping, validation and lineage</phase>
-    <gate>after 014 round 2 merges, 021, 040, 012 (Don't Monitor section) and 036a</gate>
+    <gate>after 014 round 2 merges, 021, 040, 012 (Don't Monitor section) and 036a; uac-r2 gate before merge</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the shared bulk writer and its send-guard ArchTest, adds a Decision Record entry and a field-security grant: a stamp on the wrong row silences monitoring.</rigor-reason>
@@ -118,9 +118,10 @@
     <criterion testable="true">The DR entry writes one record per batch and policy hash with counts only; a retry finds it and writes none; a total of zero is not written by the caller contract (tested on the entry's guard).</criterion>
     <criterion testable="true">ArchTests green; uac-r2's review has no open F-class finding; the PR states placement and publish-size delta.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+    <criterion testable="true">ontology-r1 2026-12-08 (10 tables): the writer stamps only on Create targets whose table is one of the 10 flag tables (task 041's guard list, read from code). Negative: a policy that would flag a `sprk_memo` or `sprk_billingevent` row stamps nothing, and validation (034) reports it as an unknown flag table.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the Create-only guard (a stamp on Update silences monitoring on live records). `sprk_billingevent` is not a flag table (ebilling-r1).</notes>
+  <notes>Seeding proof requested for the Create-only guard (a stamp on Update silences monitoring on live records). `sprk_billingevent` (ebilling-r1) and `sprk_memo` (ontology-r1 correction, 10 tables) are not flag tables.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

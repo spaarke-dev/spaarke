@@ -150,18 +150,21 @@ Nothing was changed except this section. Context was read: the POML, the rulings
 
 Detail: the three D-ON-23 constraints and criteria in the 036 POML, and `notes/d-on-23-task-changes.md`.
 
-**Q-O7 answered** (D-ON-18, D-ON-23): the stager is `sprk_stagedby` on the batch, written by the BFF stage-start route (task 042) from the calling person before the job starts. The job never writes a person. Four-eyes is the per-environment switch `OnboardingAdminOptions.RequireFourEyes` (default true), not a batch column. With the switch ON, an unknown stager refuses. The "Stage run `sprk_initiatedby` written by the job" recommendation above is superseded.
+**Q-O7 answered** (D-ON-18, D-ON-23): the stager is `sprk_stagedby` on the batch, written by the BFF stage-start route (task 042) from the calling person before the job starts. The job never writes a person. Four-eyes is the per-environment switch `OnboardingAdminOptions.RequireFourEyes` (default true), not a batch column. With the switch ON, an unknown stager refuses, and the check covers every stage run's person, not only `sprk_stagedby` (uac-r2 2026-12-08). The "Stage run `sprk_initiatedby` written by the job" recommendation above is superseded.
 
 **036a:** unchanged.
 
 **036b round 2** (one agent, sonnet / high; reviewer uac-r2):
 - `ImportBatchStatus.Baselining = 100000010`. Transitions `Verified -> Baselining -> Released`; `Verified -> Released` is removed. Baselining may also go to Failed or Rolled back; a repeat with equal inputs is a NoOp. Baselining -> Released only after the baseline pass completed (task 045) and when the confirmed N and M equal the stored counts. Matrix test 11 x 11.
 - `ApprovedFieldsMatch` includes the trigger-policy hash; `Approved -> Staged` clears `sprk_triggerpolicyhash`.
-- Stage-run create is Routed (uac-r2 ruling), replacing the proposed census waiver: `StartAsync` takes the owner resolved by the BFF caller (`RecordOwnershipResolver.ForChild` over the batch); an empty owner is refused. An optional person sets `sprk_createdbyperson` and `sprk_initiatedby` together or neither.
-- Runs are created Queued. New `FindQueuedAsync`, `MarkRunningAsync`, `CompleteAsync` for the job. Only the BFF creates runs; the job adopts the Queued run matching its correlation id (task 017).
+- Stage-run create (uac-r2 2026-12-08, final): only the BFF creates runs, in a BFF store (`OnboardingStageRunCreator`) that copies `IntakeRunStore.cs:254`. It resolves the owner itself through `RecordOwnershipResolver` over the run's own `sprk_importbatch` lookup. The caller NEVER passes an owner id. The shared store loses its public create (round 1's `StartAsync` with an owner parameter is removed), and an ArchTest keeps the job from referencing any run create. The BFF create stamps `sprk_createdbyperson` and `sprk_initiatedby` (census `PersonBearingWriters`).
+- Runs are created Queued. The job keeps `FindQueuedAsync`, `AdoptAsync` and `CompleteAsync` and writes no person (census `PersonLessWriters`; the census counts both). `AdoptAsync` is one conditional update, Queued -> Running, matching the run id (correlation id) AND the batch id. Two executions can never adopt one run. No match, a different batch, or a lost race fails closed and creates nothing. One negative test per case.
 
 **036c** (unchanged parts stand; added):
 - The approve request carries `triggerPolicyHash`. It must equal the stored `sprk_triggerpolicy` hash and the staged report's hash. Approved sets `sprk_triggerpolicyhash`. The Decision Record records the policy hash, the stager and the four-eyes state.
-- Four-eyes switch: ON and `sprk_stagedby` empty -> 409 `ONBOARDING_STAGER_UNKNOWN`; ON and approver equals stager -> 403 `ONBOARDING_FOUR_EYES_REQUIRED`; OFF -> both people recorded and the Decision Record says the switch was off.
+- Four-eyes switch (uac-r2 2026-12-08: NOT "last stager only"): with it ON, the approver is checked against `sprk_createdbyperson` on EVERY stage run of the batch, whatever the re-stage history.
+  - Any run with no person -> 409 `ONBOARDING_STAGER_UNKNOWN`.
+  - The approver equal to the person on any run -> 403 `ONBOARDING_FOUR_EYES_REQUIRED`.
+  - Switch OFF -> both people recorded, and the Decision Record says the switch was off.
 - New dependencies: task 040 (policy hash) and the task 011 amendment (columns).
 - Batch create and the policy request are task 048; stage start is task 042. Neither is part of 036c.

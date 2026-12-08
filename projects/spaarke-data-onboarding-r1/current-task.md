@@ -55,7 +55,7 @@
   - Finding 5 (ADR text) and the WP-1 wording: fixed by the main session.
   - Findings 1–4 and 6: fixed by the `wave1fix` agent and rechecked (schema Verify, workflow input handling, JobRunner stage resolution, bulk-builder bypass refusal, Dockerfile header).
 - K-class: K1 (row-level throttle in ExecuteMultiple) and K4 (SDK retry re-send) are to confirm in task 004.
-- A workflow-hardening item outside this project was reported privately to its owners and to the owner (the repo is public, so it was not filed as a public issue). intake-pipeline-r1 fixed both workflows in PR #3926 (2026-12-08); its merge waits on the owner.
+- A workflow-hardening item outside this project was reported privately to its owners and to the owner (the repo is public, so it was not filed as a public issue). intake-pipeline-r1 fixed both workflows in PR #3926; merged to master as f0fdc10792 (2026-12-08). Closed.
 
 ### Owner questions (consolidated)
 - **Q-O1:** approve the WP-7 amendment. It now also covers rules-engine runs.

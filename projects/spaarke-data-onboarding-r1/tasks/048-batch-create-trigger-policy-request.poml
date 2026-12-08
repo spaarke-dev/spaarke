@@ -3,7 +3,7 @@
   <metadata>
     <title>BFF batch create and trigger-policy request routes</title>
     <phase>2 Mapping, validation and lineage</phase>
-    <gate>after 036 (036a owner rule, 036c admin group) and 040</gate>
+    <gate>after 036 (036a owner rule, 036c admin group) and 040; uac-r2 gate before merge; two adversarial passes</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth: two new authorized admin routes; the batch create is a new owned-record create counted by the census.</rigor-reason>

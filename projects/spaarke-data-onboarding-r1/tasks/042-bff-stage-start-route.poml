@@ -3,7 +3,7 @@
   <metadata>
     <title>BFF stage-start route: person committed, stage run created, job started with the batch id only</title>
     <phase>2 Mapping, validation and lineage</phase>
-    <gate>after 036 (036a, 036b round 2, 036c) and 048; live start needs 047 deployed (owner go)</gate>
+    <gate>after 036 (036a, 036b round 2, 036c) and 048; uac-r2 gate before merge; two adversarial passes; live start needs 047 deployed (owner go)</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth: a new authorized admin route that records a person and starts an Azure job with the BFF identity.</rigor-reason>
@@ -38,7 +38,8 @@
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs (run row Routed through the resolver, stable refusal)</file>
     </relevant-files>
     <dependencies>
-      <dependency task="036" status="pending">036a: no-core batch owner rule; 036b round 2: `ImportBatchStageRuns.StartAsync` Routed with a person and a Queued status; 036c: admin group, `ImportBatchAuthorizationFilter`, options.</dependency>
+      <dependency task="036" status="pending">036a: no-core batch owner rule; 036b round 2: the BFF `OnboardingStageRunCreator` (owner resolved inside it from the run's `sprk_importbatch` lookup, person stamped, status Queued; no owner id parameter anywhere); 036c: admin group, `ImportBatchAuthorizationFilter`, options.</dependency>
+      <dependency task="062" status="pending">The rollback role name the lock checks (uac-r2 2026-12-08); the check itself is written here.</dependency>
       <dependency task="048" status="pending">Batch create route (a batch must exist to start a stage).</dependency>
       <dependency task="011" status="pending">Amendment: `sprk_stagedby`, `sprk_createdbyperson` (field-secured).</dependency>
       <dependency task="017" status="pending">Amendment: the job adopts the queued run and writes no person.</dependency>
@@ -48,7 +49,9 @@
 
   <constraints>
     <constraint source="uac-r2 2026-12-08; ADR-008">Scope: the route. `.RequireAuthorization()` on the group; `ImportBatchAuthorizationFilter` with capability `OperateBatch`: the caller is an internal systemuser (WhoAmI over the caller's own token) AND a member of the batch's owner team, read app-only from `teammembership` on every call (no token claim, no cache beyond 60 s, fail closed on a read fault). An unknown batch and a batch the caller is not authorized for get the SAME response (404 `ONBOARDING_BATCH_NOT_FOUND`, identical body). Ledger entry in `RouteAuthorizationGuardTests`.</constraint>
-    <constraint source="uac-r2 2026-12-08 (order)">Scope: `OnboardingStageStartService`. Order: (1) filter; (2) stage in the allow-list (else 400 `ONBOARDING_INVALID_REQUEST`), batch status allows the stage (else 409 `ONBOARDING_BATCH_WRONG_STATE`), no Queued or Running run for the same stage (else 409 `ONBOARDING_STAGE_ALREADY_RUNNING`); (3) for extract, profile, map and validate, set `sprk_stagedby` to the caller's systemuserid under the row version read in (2) (lost race → 409 `ONBOARDING_BATCH_CHANGED`); (4) create the run (next attempt) with `sprk_createdbyperson` and `sprk_initiatedby` = the same server-side value, status Queued; (5) start the execution; (6) return 202 with run id and execution name. Nothing in the request body names a person.</constraint>
+    <constraint source="uac-r2 2026-12-08 (order)">Scope: `OnboardingStageStartService`. Order: (1) filter; (2) stage in the allow-list (else 400 `ONBOARDING_INVALID_REQUEST`), batch status allows the stage (else 409 `ONBOARDING_BATCH_WRONG_STATE`), no Queued or Running run for the same stage (else 409 `ONBOARDING_STAGE_ALREADY_RUNNING`); (3) for extract, profile, map and validate, set `sprk_stagedby` to the caller's systemuserid under the row version read in (2) (lost race → 409 `ONBOARDING_BATCH_CHANGED`); (4) create the run (next attempt) through 036b round 2's `OnboardingStageRunCreator`, which resolves the owner itself through `RecordOwnershipResolver` over the run's `sprk_importbatch` lookup (as `IntakeRunStore.cs:254`; this route never passes an owner id; a refusal → 409 `ONBOARDING_OWNER_UNRESOLVED`, no run, no start), with `sprk_createdbyperson` and `sprk_initiatedby` = the same server-side value, status Queued; (5) start the execution; (6) return 202 with run id and execution name. Nothing in the request body names a person.</constraint>
+    <constraint source="uac-r2 2026-12-08 (rollback-role lock)">Scope: every stage except `rollback`, on ANY batch. Before step (3), read (app-only) whether the "Spaarke Onboarding Rollback" role (062) is assigned to the job's migration application user (`OnboardingAdminOptions.MigrationApplicationUserId`); while it is, refuse 409 `ONBOARDING_ROLLBACK_ROLE_HELD` and write nothing; a read fault refuses too (fail closed). The job checks the same lock (017). The `rollback` stage is started only by 062's confirm path.</constraint>
+    <constraint source="uac-r2 2026-12-08 (gates)">Scope: review. uac-r2 reviews before merge (route census, person columns, run create); TWO adversarial-reviewer passes.</constraint>
     <constraint source="uac-r2 2026-12-08 (start failure)">Scope: a start that fails or times out. The run is marked start-failed with `ONBOARDING_STAGE_START_FAILED`, no execution exists, the route returns 502 with that code; `sprk_stagedby` stays as committed (it names who tried). A retry creates a new attempt.</constraint>
     <constraint source="uac-r2 2026-12-08 (job input)">Scope: the execution's args. Exactly `--stage {name} --batch {batchId:D} --correlation-id {runId:D}`; no person, path, policy, token or free text. The values come from the server-side route values and the created run, never from the body.</constraint>
     <constraint source="ADR-028">Scope: `OnboardingJobStarter`. Token from the BFF's managed identity for `https://management.azure.com/.default`; the target is `OnboardingAdminOptions.JobResourceId` only (validated at start: a `Microsoft.App/jobs` resource id); no other ARM call; no secret; no `Azure.ResourceManager*` package.</constraint>
@@ -120,6 +123,7 @@
   <acceptance-criteria>
     <criterion testable="true">Given a Draft batch and a member of its owner team, starting `extract` returns 202: `sprk_stagedby` is the caller, one Queued run exists with `sprk_createdbyperson` = `sprk_initiatedby` = the caller, and exactly one ARM start was sent with args `--stage extract --batch {id} --correlation-id {runId}`.</criterion>
     <criterion testable="true">Order: the batch person and the run are committed before the ARM call (test records call order); starting `load` on an Approved batch records the run's person but leaves `sprk_stagedby` unchanged.</criterion>
+    <criterion testable="true">uac-r2 2026-12-08: Negative: with the rollback role assigned to the migration application user, starting any non-rollback stage on any batch → 409 `ONBOARDING_ROLLBACK_ROLE_HELD`, no person written, no run, no ARM call; a fault reading the role assignment refuses the same way (must-fire); with the role absent the start proceeds (must-not-fire). No route or service signature carries an owner id (reflection test); a resolver refusal → 409 `ONBOARDING_OWNER_UNRESOLVED` with no run and no ARM call.</criterion>
     <criterion testable="true">Negative: when the ARM start fails or times out, the response is 502 `ONBOARDING_STAGE_START_FAILED`, the run is start-failed, and no second ARM call is made.</criterion>
     <criterion testable="true">Negative: no token → 401; a caller who is not an internal systemuser → 403 `ONBOARDING_CAPABILITY_REQUIRED`; a non-member and an unknown batch → the same 404 body; a faulting membership read → refused, nothing written, no ARM call.</criterion>
     <criterion testable="true">Negative: an unknown stage name → 400; a stage the batch status does not allow → 409 `ONBOARDING_BATCH_WRONG_STATE`; a stage already Queued or Running → 409 `ONBOARDING_STAGE_ALREADY_RUNNING`; a row-version change between read and write → 409 `ONBOARDING_BATCH_CHANGED`; nothing written and no ARM call in each case.</criterion>
@@ -130,7 +134,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). Known limit to confirm with the owner: `sprk_stagedby` names the LAST person to start a pre-approval stage; an earlier stager can approve after someone else re-runs validate.</notes>
+  <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). `sprk_stagedby` names the last pre-approval stager, but four-eyes does NOT rely on it alone: uac-r2 (2026-12-08) requires 036c to check the approver against `sprk_createdbyperson` on every stage run of the batch, so this route must stamp the person on every run it creates.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

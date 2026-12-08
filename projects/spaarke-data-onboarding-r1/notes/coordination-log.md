@@ -486,3 +486,49 @@ All of it is folded into the 041/043/044 drafts.
    - it stays out of the external SPA invoice projection and allow-list;
    - our PR names the column so ebilling can check the census seam for #3934.
 3. **Gap for the owner (new question Q-O8).** An imported invoice without a `sprk_invoicesubmission` row is not a Duplicate prior today, so a resubmitted historical invoice is not caught. Catching it is a separate change and needs the owner's decision. D-ON-23 does not block on it.
+
+## 2026-12-08 — uac-r2 on the four D-ON-23 task points (folded into the POMLs)
+
+1. **Stage runs: only the BFF creates them.**
+   - The owner comes from `RecordOwnershipResolver` over the batch lookup; the caller never passes an owner id.
+   - The job adopts a run by a conditional Queued → Running update on the correlation id and the batch id. With no match it fails closed.
+   - The BFF stamps `sprk_createdbyperson` (PersonBearingWriters). The job writes no person (PersonLessWriters).
+2. **Rollback runs as the same migration app user, holding a separate role for a window.**
+   - An operator assigns the role on the owner's go; agents never do. Its removal is verified.
+   - The send guard refuses Delete outside the rollback class (must-fire seed).
+   - No stage or job runs while the role is held.
+   - Delete depth stays within the unit, never the Secure Record unit.
+3. **Rollback four-eyes: agreed.**
+   - The confirmer's membership is read server-side.
+   - An unknown `sprk_rolledbackby` refuses.
+   - The D-ON-18 switch covers rollback.
+   - MUST: a row with any child not created by this batch is reported, never deleted (cascade risk).
+   - Later stamp or reconcile writes count as modified.
+4. **Four-eyes is NOT the last stager only.** The approver is checked against `sprk_createdbyperson` on every stage run of the batch. A run with no person refuses approval.
+
+Gates: 042, 043, 044, 046 and 048. 042, 046 and 048 get two adversarial passes.
+
+## 2026-12-08 — ontology-r1 corrections and its two calls
+
+1. **"Not flagged" goes on the subject and in `exists` links only, never inside `notExists`.** Flagged counter-evidence must still block. 041 gets must-fire and must-not-fire tests for all three cases.
+2. **10 tables, memo dropped.** The guard list is (`EvaluatorGlobalReadableEntities` ∩ `SignalWriter.VerifiedSubjects`) ∪ the `VerifiedJoins` related tables, minus billingevent.
+   - Subjects: matter, project, communication, event, todo, workassignment, invoice, servicerequest.
+   - Witness-only: budget, budgetrevision.
+3. **The column `sprk_dontmonitor` is OK.** Check it on DEV before the PR. Ontology's owner approves it per table.
+4. **Decision Record subject: Option B. There is no generic fallback.** Two new lookups on `sprk_decisionrecord`: `sprk_regardingbudget` and `sprk_regardingbudgetrevision`.
+   - They go in the Decision-Record-only map entry.
+   - Ontology's owner approves them.
+   - uac-r2 registers them in SecureChildLineage (asked).
+   - Deploy order: schema → roles → BFF.
+   - 046 gets a test: a Decision Record written under the budget or revision, with the Signal map unchanged.
+
+Folded into the POMLs.
+
+## 2026-12-08 — uac-r2 on the two new Decision Record lookups
+
+They are ordinary secure-if-any children. Our 046 PR adds the lineage rows and uac-r2 reviews them (uac-r2 is in wrap-up). Conditions:
+- `Regarding("sprk_budget", "sprk_budgetrevision")` goes on the `sprk_decisionrecord` row, with `ExternalMarker` None;
+- the rows are registered only after both columns are live on DEV (a query proves it), and in the same BFF build as the writer, or earlier;
+- the typed core is stamped through `CoreAncestorResolver`, and ownership comes from `RecordOwnershipResolver`;
+- the guards are updated from code;
+- tests: a Decision Record on a budget or budget revision under a Secure matter is secure and owned by the Secure team.
