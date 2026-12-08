@@ -36,7 +36,7 @@ The pattern to copy is `SignalReevaluationJob` and `TodoGenerationService`.
   - `SecureFamilyConsistencyTests` must pass. The diff goes to uac-r2 for review (a gate).
 - **Clarification (uac-r2, 2026-12-08):** each IP table enters the secure lists in the same change that adds its write path, and no engine write path to a table merges before that table's plumbing. The core root and the family stamp go in the first change that gives the family children: IP task 030 (it precedes 031 in this project).
 - **(b)** Background writes on a walled family go through the same resolver, so they are owned by the Secure team.
-- **(c)** Nothing emitted outside the family may carry walled content to people outside the wall. That covers docket views, impact previews, release reports, notifications, provider instructions and Decision Records (secure-if-any applies through their subject). Either leave walled items out, or show at most one aggregate count of them. **That choice is the owner's: open.**
+- **(c)** Nothing emitted outside the family may carry walled content to people outside the wall. That covers docket views, impact previews, release reports, notifications, provider instructions and Decision Records (secure-if-any applies through their subject). **Owner, 2026-12-08: walled records are treated like any other record.** The engine runs on all records, walled or not, unless a user switches it off. Each output shows a person only the records they can access, so walled items are left out with no aggregate count.
 - **(d)** If a family enters or leaves a wall during a run, the resolver decides at write time and the reconciler corrects. Ownership is never cached across a run.
 
 ## 4. Background fact reads

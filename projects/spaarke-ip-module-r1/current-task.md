@@ -17,10 +17,8 @@
 | **Next Action** | When 012 reports:<br>1. review its diff and dev writes;<br>2. if `sprk_importbatch` is missing, file the GitHub issue for its defer entry (`/project-defer-issue-tracking`);<br>3. update TASK-INDEX;<br>4. commit its files only (explicit paths);<br>5. BFF build check;<br>6. send the rules engine the filing-type code list (below).<br>Then ask the owner about wave 4 (013, 014, 015, 021: dev schema writes). |
 
 ### Open owner questions
-1. **§3c, walled items in outputs outside the family**: leave them out, or one aggregate count? (uac-r2 condition; rules engine U-22). Asked 2026-12-08, not answered.
-2. **Filing-type subtype** is empty on 20 rows (all 13 trademark rows and 7 design rows): the subtype choice has no trademark or design values (`notes/task-016-notes.md`). Add values, or accept empty?
-3. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
-4. **For later review:**
+1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
+2. **For later review:**
    - Helios review R-05..R-27 (R-07 is adopted);
    - contract gaps G-1 (unknown vs not applicable), G-5 (expiry for annuity patents) and G-8 (legacy facts);
    - unverified seed content: OA Madrid/Hague, CN/AU Hague, JP/IN one-design; and `XX-TM-REREG` / `XX-DES-REREG` name HK and SG, which are not seeded offices.
@@ -36,12 +34,12 @@
   - OQ-2: in-process engine identity;
   - ownership split with the rules engine (`notes/ownership-split-rules-engine-2026-12.md`);
   - uac-r2 conditions (`notes/engine-identity-uac-r2-conditions-2026-12.md`): the secure-root plumbing is in task 030, and the merge-order rule is in the project CLAUDE.md §2.
+- **Owner 2026-12-08:** walled records are treated like any other record (engine runs on all, outputs show each person only what they can access, no count); filing-type subtype stays empty for trademarks and designs.
 - **Fact contract 1.3.0** is agreed by both sessions (rules engine `8d14e254ad`).
 - **Owed to the rules engine:**
   - the 47 filing-type codes, listed in `notes/task-016-notes.md` (e.g. XX-PAT-NP, US-PAT-NS, EP-PAT-UP);
   - later, task 017's stage, closed-reason and link-type lists.
 - **Owed to uac-r2:**
-  - the §3c answer;
   - before 030/062/063 merge: the census entries, the 030 plumbing diff and the batch-read filter.
 - **Working rules:**
   - New IP tests go under KEEP paths (`tests/unit/domain/Ip/` etc.).
