@@ -210,7 +210,7 @@ async function saveField(fieldName: string, newValue: string): Promise<void> {
 }
 ```
 
-For lookups the setValue payload is `[{ id, name, entityType }]`. `null` clears. Reference: `AssociationResolver/handlers/FieldMappingHandler.ts` line 440.
+For lookups the setValue payload is `[{ id, name, entityType }]`. `null` clears. (The former reference, `AssociationResolver/handlers/FieldMappingHandler.ts`, was deleted with that control.)
 
 ---
 
