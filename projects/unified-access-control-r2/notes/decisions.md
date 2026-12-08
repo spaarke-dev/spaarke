@@ -956,3 +956,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - (3) Before merge, run `-ProbeOnly` on every target the script deploys to, the ACME demo first, so a sign-in gap isn't found mid-deploy.
   - Dev's two URL settings are plain (checked kind only).
   - Accepted known limit: the rollback path also runs the probe.
+- **word-add-in 155, Q1 and Q2 (2026-12-08).**
+  - C Resolved and undecided: the save is refused before any write, naming no record.
+  - The D3 path when undecided: create the document with the round-122 provisional Restricted (the one setter; the guard's allow-list may grow only by one named caller), with the value, the marker and `sprk_relatedcommunication` in the same create. The link releases it on the next pass, and an undecided floor keeps it Restricted.
+  - A new-capture C is decided from the pick's tops, so it is never refused for this reason.
