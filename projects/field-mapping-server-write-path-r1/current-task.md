@@ -18,8 +18,8 @@
 ## Open owner questions
 
 1. (Answered 2026-12-08: #3936 merged.)
-2. Go for one matter create on dev to re-time (expect PostCreate < ~1.5 s, `MakerGrantSkipped` log)?
-3. Go for the Console `sprk_spaarkeai` deploy (code-page-deploy, Deploy-SpaarkeAi.ps1; carries #3900), then browser check DI-063/064?
+2. Matter re-time + DI-063/064 browser check: owner said yes 2026-12-08 (one Create Matter run from PRJ-000044, one test PDF, notification email to the owner only, project kept in place, cleanup only on a later yes). First attempt cancelled at Enter Info, nothing created: the standalone `sprk_creatematterwizard` on dev predates #3900 (deployed 2026-12-07 02:53Z). The Console needs no deploy (CI ships it on every master push; #3900 live there).
+3. Go for a wizard-page deploy to dev: clean origin/master worktree, build the five Create wizards #3900 touches (Matter, Project, Event, To Do, Work Assignment), run `scripts/Deploy-WizardCodePages.ps1` (it skips pages without a built dist). Then redo the run in item 2.
 4. DI-013: delete the two `scripts/backfill-multi-container-multi-index/` scripts (contradict FR-40) or keep with a warning?
 
 ## Peers

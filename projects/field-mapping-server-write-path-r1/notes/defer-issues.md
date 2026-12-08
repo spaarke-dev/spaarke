@@ -635,7 +635,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3897 |
 | **Class** | Feature gap, user-visible. The "Send Notification Email" follow-on step lists none of the files added in the same wizard run, so they cannot be attached; the email goes out without them. |
 | **Need** | The step lists the wizard's files with an include/exclude choice; at Finish the chosen files' new documents are attached through the send route's document-attachment path. One shared helper for every create wizard with a files step. |
-| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (also fixes positional document-id mapping in `indexUploadedFiles`). Browser check on dev waits on the next Console deploy. |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (also fixes positional document-id mapping in `indexUploadedFiles`). The Console (sprk_spaarkeai) carries it on dev since 2026-12-07 (CI deploy). The standalone wizard pages (sprk_creatematterwizard and the other Create wizards, deployed only by Deploy-WizardCodePages.ps1) were last deployed 2026-12-07 02:53Z, before #3900: on 2026-12-08 the subgrid New Matter wizard on dev still showed the old behaviour. Browser check waits on a wizard-page deploy (owner go). |
 
 ## DI-064 — Project filing banner overlaps the Create Matter "Enter Info" heading
 
@@ -645,4 +645,4 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3898 |
 | **Class** | Defect, user-visible layout. |
 | **Need** | The banner and its keep/move options sit in normal flow without overlapping the step heading. |
-| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (wizard shell keeps a direct-child MessageBar at content height). Browser check on dev waits on the next Console deploy. |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (wizard shell keeps a direct-child MessageBar at content height). The Console (sprk_spaarkeai) carries it on dev since 2026-12-07 (CI deploy). The standalone wizard pages (sprk_creatematterwizard and the other Create wizards, deployed only by Deploy-WizardCodePages.ps1) were last deployed 2026-12-07 02:53Z, before #3900: on 2026-12-08 the subgrid New Matter wizard on dev still showed the old behaviour. Browser check waits on a wizard-page deploy (owner go). |
