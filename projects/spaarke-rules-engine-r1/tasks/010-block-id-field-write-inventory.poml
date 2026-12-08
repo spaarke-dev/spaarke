@@ -4,7 +4,7 @@
     <title>Block-id decision and field-write inventory</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable; owner picks trust order (U-05)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Analysis note only; inventory with no code changes.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -81,7 +81,14 @@
     <criterion testable="true">Negative: no file other than the note and TASK-INDEX.md is changed.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11 justification is n/a (note).</notes>
+  <notes>Section 11 justification is n/a (note).
+Completed 2026-12-08. Output: notes/block-id-and-field-writes.md.
+- U-09: recommend a `sprk_blockid` column on sprk_event; sprk_EventSet stays unused (no code reads or writes it).
+- U-05: options A/B/C and owner question in the note section 6; Option A recommended.
+- Multi-owner defects (reported, not fixed): D1 status triple (statuscode, statecode, sprk_completeddate), D2 sprk_duedate. Proposal for those fields is stopped per the escalation trigger.
+- Not verified: live sprk_eventset row count (Dataverse MCP read not entitled).
+- TASK-INDEX.md not edited in this parallel run; the main session marks 010 as done.
+rework: none task 010</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

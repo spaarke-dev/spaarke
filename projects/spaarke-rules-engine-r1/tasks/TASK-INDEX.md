@@ -29,7 +29,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 007 | NodaTime on .NET 10 check | 0 | 🔲 [open] | none | W01a | true | sonnet / high | STANDARD | backend, config | FR-02, NFR-11 | startable |
 | 008 | Todo-rules schema fit check | 0 | 🔲 [open] | 001 | W02b | true | sonnet / high | MINIMAL | backend | FR-40 | startable after 001 |
 | 009 | Policy-store fit and ontology agreement | 0 | 🔲 [open] | 001 | W02b | true | opus / high | STANDARD | dataverse | FR-13–15, FR-40 | ontology owner sign-off (U-06) |
-| 010 | Block-id decision and field-write inventory | 0 | 🔲 [open] | none | W01a | true | sonnet / high | MINIMAL | dataverse, fields | FR-05, FR-17, FR-40 | startable; owner picks trust order (U-05) |
+| 010 | Block-id decision and field-write inventory | 0 | ✅ [done] | none | W01a | true | sonnet / high | MINIMAL | dataverse, fields | FR-05, FR-17, FR-40 | startable; owner picks trust order (U-05) |
 | 011 | IP fact fixtures (contract 1.2.0) and alignment note | 0 | 🔲 [open] | none | W01a | true | sonnet / high | STANDARD | testing | FR-03, FR-04, FR-40 | startable |
 | 012 | Labelled synthetic notice corpus | 0 | 🔲 [open] | none | W01a | true | sonnet / high | STANDARD | testing, ai | FR-29, FR-32, FR-33 | startable |
 | 013 | Extraction probe (D-DK-17) | 0 | 🔲 [open] | 012 | W02b | true | opus / high | STANDARD | ai, azure-openai, document-intelligence | FR-32, FR-40 | CU arm needs owner-approved resource |
