@@ -19,6 +19,7 @@ import {
   useCurrentContactId,
   useTodoItems,
   useTodoKanbanPreferences,
+  type ITodo,
   type ITodoWebApi,
   type ITodoKanbanPreferences,
   type ITodoMutationResult,
@@ -27,7 +28,6 @@ import {
 } from '@spaarke/smart-todo-components';
 import { createTodoThroughBff, updateTodoThroughBff } from '../services/childRecordWrites';
 import { useLaunchContext, LAUNCH_ACTION_OPEN_TODOS } from './useLaunchContext';
-import type { ITodo } from '../types/entities';
 
 /** The contact id used before the current user's contact resolves, or when they have none: matches no to-dos. */
 const NO_CONTACT_ID = '00000000-0000-0000-0000-000000000000';

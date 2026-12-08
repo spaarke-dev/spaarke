@@ -266,6 +266,17 @@ public static class AnalysisServicesModule
         // hoist reconciles code with the documented intent.
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam, Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>();
 
+        // GitHub #1548 (D-98) — the recipient access check every live appnotification write through NotificationActionCore
+        // passes (IActionSeam above; the CreateNotification executor is dead under D-100 and does not ask). UNCONDITIONAL, like
+        // the seam that resolves it (§10 F.1): its dependencies are AddExternalAccess's (CallerRecordAccessProbe,
+        // SecureShareNoAccessGuard, AppOnlyExternalVisibility; unconditional in Program.cs), AddNotificationsModule's
+        // ISystemUserIdentityResolver (unconditional), AddCommunicationModule's IDirectThreadAccessService (unconditional),
+        // AddCoreAncestorResolver (above, unconditional) and IGenericEntityService. SCOPED: the guard and the visibility seam are
+        // scoped, and its memo must last one run only; the singleton seam resolves it from a scope of its own per call
+        // (NotificationRecipientAccessLease).
+        // Concrete (ADR-010: one implementation). §11 justification: the class's own doc comment.
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
+
         var documentIntelligenceEnabled = configuration.GetValue<bool>("DocumentIntelligence:Enabled");
         if (documentIntelligenceEnabled)
         {
@@ -497,6 +508,12 @@ public static class AnalysisServicesModule
         // Registered here (not a new module) per CLAUDE.md §11 — mirrors the NotificationService B1
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
+
+        // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
+        // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by
+        // DailyBriefingEndpoints.RenderForCallerAsync (the MCP briefing tool). It has no AI dependency, so it is registered here, not behind
+        // the compound AI gate: the tool resolves it before the composite (which is the Null peer when AI is off) answers its 503.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>();
 
         // B4 — IChatDataverseRepository + ChatDataverseRepository
         // (deps: IGenericEntityService, ILogger — all unconditional).

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
@@ -52,6 +53,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     // and both are stateless facades — behavior is unchanged.
     private readonly ITenantCache _cache;
     private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ServiceBusOptions _serviceBusOptions;
     private readonly GraphOptions _graphOptions;
@@ -102,11 +104,14 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         IProcessingJobService processingJobService,
         JobSubmissionService jobSubmissionService,
         IConfiguration configuration,
-        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownershipResolver)
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownershipResolver,
+        ServiceBusSenderCache? senderCache = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
+        // The shared per-queue sender for the retry copy; null builds a private cache (standalone construction).
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _serviceBusOptions = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
         _graphOptions = graphOptions?.Value ?? throw new ArgumentNullException(nameof(graphOptions));
@@ -684,7 +689,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         // Create retry message with incremented attempt
         var retryMessage = message with { Attempt = message.Attempt + 1 };
-        var sender = _serviceBusClient.CreateSender(QueueName);
+        var sender = _senderCache.Get(QueueName);
 
         var sbMessage = new ServiceBusMessage(JsonSerializer.Serialize(retryMessage, JsonOptions))
         {
@@ -702,7 +707,6 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         };
 
         await sender.SendMessageAsync(sbMessage);
-        await sender.DisposeAsync();
 
         // Complete the original message since we've scheduled a retry
         await args.CompleteMessageAsync(args.Message);

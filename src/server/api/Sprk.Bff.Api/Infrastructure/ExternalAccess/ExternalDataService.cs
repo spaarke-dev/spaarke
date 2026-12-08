@@ -191,6 +191,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the list decided this row on (GetDocumentsAsync), carried to the DTO so
+        // the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>
@@ -305,6 +309,16 @@ public class ExternalDataService
             ExternalMultiRootRule.StampOf(_regardingProjectRead, _regardingProject),
             ExternalMultiRootRule.StampOf(_regardingMatterRead, _regardingMatter),
             ExternalMultiRootRule.StampOf(_regardingWorkAssignmentRead, _regardingWorkAssignment));
+
+        /// <summary>D-58 (#3744): the three root lookups as delete-target columns. A column the row did not carry is left out, which
+        /// <see cref="ParseDeleteTarget"/> reads as an unreadable parent link (fail closed), never as "not filed".</summary>
+        internal IEnumerable<(string Column, string? Value)> ReadRootLookups()
+        {
+            if (_regardingProjectRead) yield return ("_sprk_regardingproject_value", _regardingProject);
+            if (_regardingMatterRead) yield return ("_sprk_regardingmatter_value", _regardingMatter);
+            if (_regardingWorkAssignmentRead) yield return ("_sprk_regardingworkassignment_value", _regardingWorkAssignment);
+        }
+
         [JsonPropertyName(CreatedByPersonValueAttribute)] public string? CreatedByPersonValue { get; set; }
         [JsonPropertyName(CreatedByContactValueAttribute)] public string? CreatedByContactValue { get; set; }
 
@@ -324,6 +338,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the read decided this row on (ReadableEventsAsync), carried to the DTO
+        // so the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>The OData annotation suffix of a column's display label (Prefer <c>odata.include-annotations</c>).</summary>
@@ -635,6 +653,9 @@ public class ExternalDataService
         var links = read.Rows.Select(DocumentLinksOf).ToList();
         var live = await ReadLiveParentRootsAsync(links.Select(l => l.LiveParents), ct);
         var roots = links.Select(l => l.RuleInput(live)).ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < read.Rows.Count; i++)
+            read.Rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         var readable = read.Rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList();
         if (readable.Count != read.Rows.Count)
@@ -2329,6 +2350,9 @@ public class ExternalDataService
         var roots = rows
             .Select(r => ChildRowRoots.Of(EventTable, r.Extra, r.RootStamps(), live))
             .ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         return (rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList(), flags, live);
     }
@@ -2338,7 +2362,9 @@ public class ExternalDataService
     /// <see cref="GetNonSecureRootsAsync"/>): one app-only read for the distinct linked roots the caller cannot read, none
     /// when there are none. Fails closed (see the rule).
     /// </summary>
-    public Task<SecureRootFlags> ReadSecureRootFlagsAsync(
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam): a test observes the rule input a list and the delete route's
+    /// live-parent check each decide one row on (<c>ExternalDocumentRowRootsParityTests</c>).</remarks>
+    public virtual Task<SecureRootFlags> ReadSecureRootFlagsAsync(
         CallerPrincipal caller,
         IEnumerable<IEnumerable<(ExternalGrantRootType Root, string? LookupValue)>> rowRoots,
         CancellationToken ct = default) =>
@@ -5297,7 +5323,39 @@ public class ExternalDataService
         InvoiceLinks = ancestorLinks is null
             ? InvoiceLinksOf(DocumentTable, r.Extra)
             : InvoiceLinksOf(DocumentTable, r.Extra).Concat(ancestorLinks).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of a document row a list read returned, parsed by the delete
+    /// route's own <see cref="ParseDeleteTarget"/> so the list's per-row <c>canDelete</c> and <c>DELETE /documents/{id}</c> decide on
+    /// the same parents. The six root links are typed columns of <see cref="DocumentRow"/> (a column the read did not return is
+    /// <see cref="DocumentRootLinks.Unreadable"/>, which the parse reports as an unreadable parent link: fail closed); every other
+    /// parent lookup comes from the row's other selected columns. Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(DocumentRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        var links = DocumentLinksOf(r);
+        var values = new[]
+        {
+            links.Project, links.RelatedProject, links.Matter, links.RelatedMatter, links.WorkAssignment, links.RelatedWorkAssignment,
+        };
+        for (var i = 0; i < values.Length; i++)
+            row[DocumentRootLinks.SelectColumns[i]] = JsonSerializer.SerializeToElement(values[i]);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Document, row);
+    }
 
     private static ExternalTodoDto MapTodo(TodoRow r, IReadOnlyList<Guid>? ancestorLinks = null) => new()
     {
@@ -5347,7 +5405,33 @@ public class ExternalDataService
         Parents = ParentsOf(r),
         // task 130-0 fix round 1; never serialized. F3b fix round 1: plus the invoices of the rows it is filed under.
         InvoiceLinks = InvoiceLinksOf(EventTable, r.Extra).Concat(ancestorLinks ?? Array.Empty<Guid>()).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of an event row a read returned, parsed by the delete route's
+    /// own <see cref="ParseDeleteTarget"/> so the events list's per-row <c>canDelete</c> and <c>DELETE /events/{id}</c> decide on the
+    /// same parents (its three root lookups). A lookup column the read did not return is left out, which the parse reports as an
+    /// unreadable parent link (fail closed). Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(EventRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        foreach (var (column, value) in r.ReadRootLookups())
+            row[column] = JsonSerializer.SerializeToElement(value);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Event, row);
+    }
 
     /// <summary>R4 task 014b: the roots an event row is filed under, with their names (server-side only).</summary>
     private static IReadOnlyList<ExternalEventParent> ParentsOf(EventRow r)

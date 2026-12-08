@@ -107,9 +107,11 @@ export interface SearchResult {
    */
   modifiedAt: string | null;
   /**
-   * Name of the person who last modified the document. Null for now: `modifiedby` is usually the
-   * BFF's app user, so the server leaves it empty until a person column exists (GitHub #3677).
-   * Consumed by the list view "Modified by" column.
+   * Name of the person who last changed the document (GitHub #3677): the `modifiedby` user when
+   * that is a person, else the person in `sprk_modifiedbyperson` (stamped by the BFF on changes a
+   * person made), else null — never the BFF application user. Null for a caller who is not an
+   * internal user. A person's form edit followed by a system write shows the earlier stamped person
+   * (or none). Consumed by the list view "Modified by" column.
    */
   modifiedBy: string | null;
   /**

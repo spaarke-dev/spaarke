@@ -131,7 +131,7 @@ public sealed record AgreementEditPlan
     /// <summary>The standard the plan was written against, for example "Spaarke NDA – Mutual" (NFR-09).</summary>
     public required string StandardName { get; init; }
 
-    /// <summary>The pinned version of that standard, for example "1.2" (NFR-09).</summary>
+    /// <summary>The pinned version of that standard, for example "1.3" (NFR-09).</summary>
     public required string StandardVersion { get; init; }
 
     /// <summary>The distinct topic ids the plan edits, in order of first appearance.</summary>

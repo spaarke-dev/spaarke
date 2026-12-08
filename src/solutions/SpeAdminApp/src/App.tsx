@@ -4,6 +4,7 @@ import {
   tokens,
   Text,
 } from "@fluentui/react-components";
+import { parseDataParams } from "@spaarke/ui-components";
 import { resolveTheme, setupThemeListener } from "./providers/ThemeProvider";
 import { BuProvider, useBuContext } from "./contexts/BuContext";
 import { AppShell, type SpeAdminPage } from "./components/layout/AppShell";
@@ -75,33 +76,6 @@ function toSpeAdminPage(value: string | null | undefined): SpeAdminPage | null {
   if (!value) return null;
   const match = DEEP_LINKABLE_PAGES.find((p) => p === value);
   return match ?? null;
-}
-
-/**
- * Parse the `data` query parameter from the URL.
- *
- * Dataverse passes custom data via:
- *   ?data=key1%3Dvalue1%26key2%3Dvalue2
- *
- * The `data` value is URL-encoded once, and its content is a
- * key=value&key=value string.
- */
-function parseDataParams(): Record<string, string> {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const raw = params.get("data") ?? "";
-    const result: Record<string, string> = {};
-    if (!raw) return result;
-    const decoded = decodeURIComponent(raw);
-    for (const pair of decoded.split("&")) {
-      const [key, ...rest] = pair.split("=");
-      if (key) result[key.trim()] = rest.join("=").trim();
-    }
-    return result;
-  } catch {
-    // URL parsing failed — return empty params
-    return {};
-  }
 }
 
 /**

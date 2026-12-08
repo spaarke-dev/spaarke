@@ -50,7 +50,11 @@ import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignm
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
-import { EMAIL_NOT_SENT_NO_SERVER, sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  EMAIL_NOT_SENT_NO_SERVER,
+  attachWizardFilesToEmail,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/userLookup';
@@ -777,6 +781,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         // business-unit container, and the correct stamp was discarded. Resolving server-side from
         // `projectId` closes that window: provisioning has already run by the time we get here, so
         // the server reads the container provisioning just stamped.
+        // #3897: the document created for each wizard file, by the file's id, for the Finish email's attachments. Stays
+        // empty when the files were held back (secure-blocked), and the held-back email is not sent either.
+        let documentIdByFileId: Record<string, string> = {};
         if (secureBlocked && context.uploadedFiles.length > 0) skippedForSecure.push('the files you attached');
         if (!secureBlocked && context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
           try {
@@ -806,6 +813,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
               if (docResult.warnings.length > 0) {
                 warnings.push(...docResult.warnings);
               }
+              documentIdByFileId = docResult.documentIdByClientFileId ?? {};
 
               // Trigger RAG indexing per file (canonical sync OBO path via
               // SdapApiClient.indexFile in services/sdap). Non-fatal —
@@ -820,7 +828,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
                   entityId: projectId,
                   entityName: projectName,
                 },
-                docResult.createdDocumentIds
+                documentIdByFileId
               );
               if (indexingWarnings.length > 0) {
                 warnings.push(...indexingWarnings);
@@ -839,7 +847,10 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         if (secureBlocked && wantsEmail) skippedForSecure.push('the email');
         if (!secureBlocked && wantsEmail && authFetch && bffBaseUrl) {
           // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the project.
-          const emailResult = await sendComposedEmail(context.followOn.email, {
+          // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+          const withFiles = attachWizardFilesToEmail(context.followOn.email, context.uploadedFiles, documentIdByFileId);
+          if (withFiles.warning) warnings.push(withFiles.warning);
+          const emailResult = await sendComposedEmail(withFiles.email, {
             associations: [{ entityType: 'sprk_project', entityId: projectId, entityName: projectName }],
             authenticatedFetch: authFetch,
             bffBaseUrl,

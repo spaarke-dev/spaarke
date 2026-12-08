@@ -24,8 +24,7 @@ public static class FinanceModule
         // Finance Intelligence Module Configuration (ADR-013: Extend BFF)
         // ============================================================================
         // Bind FinanceOptions from "Finance" configuration section
-        // Provides: ClassificationConfidenceThreshold, BudgetWarningPercentage,
-        //           VelocitySpikePct, FinanceSummaryCacheTtlMinutes
+        // Provides: ClassificationConfidenceThreshold, FinanceSummaryCacheTtlMinutes (and the file store settings)
         // task 061 fail-fast sweep: canonical AddOptions chain with ValidateOnStart. No member is required (all have
         // safe defaults).
         // ebilling-r1 tasks 092 and 124 retired both eBilling SPE container keys (Finance:EbillingOutputContainerId and
@@ -317,14 +316,6 @@ public static class FinanceModule
         services.AddScoped<IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.InvoiceSubmissionRerunJobHandler>();
 
         // ============================================================================
-        // Signal Evaluation Service (threshold-based signal detection, no AI)
-        // ============================================================================
-        // Scoped: evaluates spend snapshots against configurable threshold rules
-        // Rules: BudgetExceeded (100%), BudgetWarning (configurable), VelocitySpike (configurable)
-        // Upserts sprk_spendsignal records via IDataverseService
-        services.AddScoped<ISignalEvaluationService, SignalEvaluationService>();
-
-        // ============================================================================
         // Invoice Review Service (human-in-the-loop confirmation workflow)
         // ============================================================================
         // Scoped: confirms a classified document as an invoice by creating its Internal submission through InvoiceSubmissionService
@@ -356,20 +347,18 @@ public static class FinanceModule
         }
 
         // ============================================================================
-        // Spend Snapshot Service (deterministic financial aggregation, no AI)
-        // ============================================================================
-        // Scoped: aggregates BillingEvents into SpendSnapshots per matter
-        // Computes: Monthly + ToDate periods, budget variance, MoM velocity
-        // Upserts sprk_spendsnapshot records via 5-field alternate key
-        services.AddScoped<ISpendSnapshotService, SpendSnapshotService>();
-
-        // ============================================================================
-        // Finance Summary Service (aggregates snapshots, signals, and invoices with caching)
+        // Finance Summary Service (counted spend, budget and recent invoices, with caching)
         // ============================================================================
         // Scoped: composes financial summary for a matter from multiple sources
-        // Sources: latest ToDate snapshot, active signals (last 30 days), recent invoices (last 5)
+        // Sources (ebilling-r1 task 198, ISS-063 #3832): the counted invoices from FinanceBaseValues.ReadCountedInvoicesAsync (D-103
+        // statuses with the approve record, EB-D-208), the budget sum and the spend/velocity formulas of FinanceRollupService, so the
+        // figures equal the rollup's; recent invoices (last 5). A budget with no counted invoice gives spend 0 (EB-D-275). Active signals:
+        // always empty; spend alerts are "not available here" until task 201 reads them as the caller (EB-D-277).
+        // sprk_spendsnapshot and sprk_spendsignal are no longer read. Takes BillingDecisionRecorder (writer id) and TimeProvider,
+        // both already registered.
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)
-        // Invalidation: explicit via InvalidateSummaryAsync after snapshot updates
+        // Invalidation: TTL only. InvalidateSummaryAsync has no caller; the summary reads base rows, not the rollup's stored columns,
+        // so the rollup path does not invalidate it.
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
         // ============================================================================
@@ -432,14 +421,11 @@ public static class FinanceModule
             services.AddScoped<IJobHandler, AttachmentClassificationJobHandler>();
         }
 
-        // NOTE (verified 2026-08-20): no code anywhere submits a SpendSnapshotGeneration job. The
-        // snapshots → signals → rollup analytics chain has no automatic trigger; FinanceRollupService
-        // runs via the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints and (ontology
-        // task 232, D-230) from SignalReevaluationJob for the one record it raises a finance Threshold Signal on.
-        // Whether the missing enqueue is a wiring gap or intended is an owner decision — do not wire
-        // it without validating the side effects (same class as the TodoGenerationService trap in
-        // docs/architecture/DATAVERSE-ACCESS-LAYER-ROUTING.md). (This note used to sit on the
-        // InvoiceExtractionJobHandler registration, which ebilling-r1 task 050b deleted.)
+        // NOTE (ebilling-r1 task 197, #2641): the dormant spend snapshot job (its handler, the spend snapshot service and the
+        // spend signal evaluation service) was retired: nothing ever enqueued it, and it counted spend without the approve-record
+        // rule (165b-4). A message of its old job type still on a queue dead-letters as NoHandler. FinanceRollupService runs via
+        // the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints and (ontology task 232, D-230) from
+        // SignalReevaluationJob for the one record it raises a finance Threshold Signal on.
 
         // ============================================================================
         // Invoice Indexing Job Handler (indexes invoices into Azure AI Search)
@@ -458,21 +444,12 @@ public static class FinanceModule
         services.AddScoped<IJobHandler, InvoiceIndexingJobHandler>();
 
         // ============================================================================
-        // Spend Snapshot Generation Job Handler (deterministic aggregation, no AI)
-        // ============================================================================
-        // Scoped: aggregates BillingEvents into SpendSnapshots, then evaluates signals
-        // Calls: SpendSnapshotService (create/update snapshots) + SignalEvaluationService (threshold detection)
-        // IdempotencyKey: snapshots-{matterId}
-        // Idempotent: Services use upsert via alternate keys (SpendSnapshot) and deterministic IDs (SpendSignal)
-        // No downstream job enqueues - end of analytics chain
-        services.AddScoped<IJobHandler, SpendSnapshotGenerationJobHandler>();
-
-        // ============================================================================
         // Finance Rollup Service (denormalized field write-back to Matter/Project)
         // ============================================================================
         // Scoped: recalculates 9 financial fields on parent Matter/Project records
         // Called by: FinanceRollupEndpoints (subgrid parent rollup web resource)
-        //            SpendSnapshotGenerationJobHandler (after background invoice processing)
+        //            InvoiceApprovalService and InvoiceLifecycleService (task 199: RefreshInvoiceParentsAsync after an approve
+        //            and after Approved -> Cancelled; both take it as a constructor dependency resolved here)
         //            SignalReevaluationJob (ontology task 232: the matter/project a finance Threshold Signal was raised on)
         // Fields: TotalSpendToDate, InvoiceCount, MonthlySpendCurrent, TotalBudget,
         //         RemainingBudget, BudgetUtilizationPercent, MonthOverMonthVelocity,

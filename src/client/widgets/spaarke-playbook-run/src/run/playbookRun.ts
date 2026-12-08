@@ -33,7 +33,7 @@ export const MAX_FAILED_POLLS = 5;
 export const NOT_FOUND_REASON = 'sdap.access.deny.record_unavailable';
 
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed';
-export type RunOutcome = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+export type RunOutcome = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'timed_out';
 /** `unsaved` (task 037 review F-A): the run completed, but saving its results to the analysis failed. */
 export type ResultsState = 'pending' | 'available' | 'none' | 'unsaved';
 
@@ -108,7 +108,15 @@ function runIdOf(value: unknown): string | null {
 }
 
 const STATUSES: readonly RunStatus[] = ['queued', 'running', 'completed', 'failed'];
-const OUTCOMES: readonly RunOutcome[] = ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'];
+const OUTCOMES: readonly RunOutcome[] = [
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+  'interrupted',
+  'timed_out',
+];
 const RESULT_STATES: readonly ResultsState[] = ['pending', 'available', 'none', 'unsaved'];
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
@@ -283,6 +291,8 @@ export function outcomeLabel(outcome: RunOutcome): string {
       return 'Stopped';
     case 'interrupted':
       return 'Interrupted';
+    case 'timed_out':
+      return 'Timed out';
     default:
       return 'Failed';
   }

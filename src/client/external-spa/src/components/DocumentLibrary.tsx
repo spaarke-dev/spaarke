@@ -17,8 +17,8 @@
  *
  * DELETE-OWN (task 054, FR-26). With a `caller` identity AND the same write verdict that shows Upload AND the list's
  * `canDelete` (R4 D-27: the delete route's list-level answer, absent = no), a row the caller
- * created (creator stamp = the signed-in principal) and whose own `canDelete` (#3433: answered for a Dataverse-decided caller
- * only) is absent or `true` shows Delete, which asks first (shared ConfirmModal). 204 removes the
+ * created (creator stamp = the signed-in principal) and whose own `canDelete` (#3433, D-58 #3744: the delete route's own row
+ * decision, written on every row) is `true` shows Delete, which asks first (shared ConfirmModal). 204 removes the
  * row; a 403 / 409 / 503 / 500 shows a message and the row stays. Without `caller`, or for a View-only caller, there is no
  * Delete.
  *
@@ -868,9 +868,10 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // the server would refuse), and `isVisible` shows it only on a row the caller created (the server re-checks; a refusal
   // is shown as an error). R4 D-27 (#2962): the list's `canDelete` must also be a known `true` (the delete route's own
   // list-level answer, which carries the workforce role's Delete), so a role that may create but not delete a document is
-  // offered no Delete the route would refuse with 403. A failed read hides it too. #3433: for a Dataverse-decided caller the
-  // per-row half is now answered too — the row's own `canDelete` (the route's check of Dataverse's Delete on that row), which
-  // `rowDeleteAllowed` reads; it can only hide Delete, and is absent for every other caller.
+  // offered no Delete the route would refuse with 403. A failed read hides it too. #3433, D-58 (#3744): every row also carries
+  // its own `canDelete`, the route's own row decision (the stamp, Read on EVERY record the document is filed under, and for a
+  // Dataverse-decided caller Dataverse's Delete on the row); only an explicit `true` offers Delete
+  // (`rowDeleteAllowed`), so a row without that answer offers none.
   const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;

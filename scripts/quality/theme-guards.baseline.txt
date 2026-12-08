@@ -7,8 +7,6 @@
 hex-colour|src/client/shared/Spaarke.UI.Components/src/theme/brand.ts|Spaarke brand ramp: Fluent BrandVariants takes hex values and the file is the one place the palette is defined; every surface reads it through tokens.
 #
 # local-theme-detector: per-PCF wrappers that only delegate to the shared themeStorage (spec Technical Notes, "per-PCF ThemeService wrappers").
-local-theme-detector|src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage; callers in the control still import it from here.
-local-theme-detector|src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/ThemeService.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage; callers in the control still import it from here.
 local-theme-detector|src/client/pcf/VisualHost/control/providers/ThemeProvider.ts|Pre-existing thin wrapper: getEffectiveDarkMode delegates to the shared themeStorage and adds a debug log; callers in the control still import it from here.
 #
 # prefers-color-scheme: a mirror-only spike page.

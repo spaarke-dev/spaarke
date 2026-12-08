@@ -66,7 +66,7 @@ the component itself stays host-agnostic per ADR-012.
 
 ## Blast radius
 
-Shared by ~14 surfaces: the twelve `Create*Wizard` steps, `MatterHeader`, and `RecordHeader`. Any
+Shared by ~13 surfaces: the twelve `Create*Wizard` steps and `RecordHeader` (`MatterHeader` retired 2026-12-07). Any
 change here ships to all of them on their next build, and **PCFs bundle `dist/`, not source** — rebuild
 the shared lib first. A narrow grep under-reports this; see
 `projects/record-header-and-notepad-r2/current-task.md` § "Update radius" for the verified list.

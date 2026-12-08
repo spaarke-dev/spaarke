@@ -2,6 +2,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Intake.Engine;
@@ -40,7 +41,8 @@ public class IntakeEngineCompletionProcessor : BackgroundService
         IServiceProvider serviceProvider,
         ILogger<IntakeEngineCompletionProcessor> logger,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ServiceBusSenderCache? senderCache = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
@@ -54,7 +56,7 @@ public class IntakeEngineCompletionProcessor : BackgroundService
             throw new InvalidOperationException("ServiceBus:IntakeEngineCompletionQueueName is not set; this processor is registered only when it is.");
         }
 
-        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName);
+        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName, senderCache);
         _maxConcurrentCalls = Math.Max(1, options.MaxConcurrentCalls / 2);
 
         _logger.LogInformation(
@@ -106,8 +108,6 @@ public class IntakeEngineCompletionProcessor : BackgroundService
                 catch (Exception ex) { _logger.LogWarning(ex, "Error disposing the intake engine completion processor"); }
             }
 
-            // After the processor has stopped, so no in-flight message is still scheduling a retry copy.
-            await _retrySender.DisposeAsync(_logger);
             _logger.LogInformation("Intake engine completion processor stopped");
         }
     }

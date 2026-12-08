@@ -45,6 +45,9 @@ module.exports = {
     // task 098: the dependency-free `dateLocal` module runs for real (deep import; no mock).
     "^@spaarke/ui-components/utils/dateLocal$":
       "<rootDir>/../Spaarke.UI.Components/src/utils/dateLocal.ts",
+    // #3100: `types/notifications.ts` re-exports the shared result helpers (import-free) — runs for real.
+    "^@spaarke/ui-components/utils/result$":
+      "<rootDir>/../Spaarke.UI.Components/src/utils/result.ts",
     // task 092, 2026-10-04 — `legalWorkspaceSectionRegistry.test.ts` imports
     // `sectionRegistry.ts`, whose `composeEditor.registration.ts` section
     // imports `@spaarke/compose-components` (not otherwise a dependency of

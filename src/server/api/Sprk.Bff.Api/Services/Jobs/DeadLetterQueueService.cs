@@ -2,6 +2,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Models.Jobs;
 using Sprk.Bff.Api.Telemetry;
 
@@ -38,6 +39,7 @@ public class DeadLetterQueueService
     public const int MaxScanMessages = ScanBatchSize * MaxScanBatches;
 
     private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly CommunicationTelemetry _telemetry;
     private readonly ILogger<DeadLetterQueueService> _logger;
     private readonly ServiceBusOptions _serviceBusOptions;
@@ -50,9 +52,12 @@ public class DeadLetterQueueService
         CommunicationTelemetry telemetry,
         IOptions<ServiceBusOptions> serviceBusOptions,
         ILogger<DeadLetterQueueService> logger,
-        IOptionsMonitor<IntakePipelineOptions>? intakeOptions = null)
+        IOptionsMonitor<IntakePipelineOptions>? intakeOptions = null,
+        ServiceBusSenderCache? senderCache = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
+        // The shared per-queue sender for re-drives; null builds a private cache (standalone construction).
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -275,7 +280,8 @@ public class DeadLetterQueueService
                 ReceiveMode = ServiceBusReceiveMode.PeekLock
             });
 
-        await using var sender = _serviceBusClient.CreateSender(queue);
+        // The shared per-queue sender: the cache owns its lifetime, so it is not disposed at the end of the call.
+        var sender = _senderCache.Get(queue);
 
         var messagesToRedrive = new List<ServiceBusReceivedMessage>();
 
