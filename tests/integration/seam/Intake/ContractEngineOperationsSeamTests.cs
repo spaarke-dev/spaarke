@@ -298,7 +298,8 @@ public sealed class ContractEngineOperationsSeamTests
         logging.SetupGet(l => l.Services).Returns(services);
         Sprk.Bff.Api.Infrastructure.DI.JobProcessingModule.AddJobProcessingModule(services, configuration, logging.Object);
 
-        var claims = services.Where(d => d.ServiceType == typeof(EngineCompletionClaim)).Select(d => (EngineCompletionClaim)d.ImplementationInstance!).ToList();
+        var claims = services.Where(d => d.ServiceType == typeof(EngineCompletionClaim)).Select(d => (EngineCompletionClaim)d.ImplementationInstance!)
+            .Where(c => c.HandlerType == typeof(IntakeEngineCompletionJobHandler)).ToList(); // the contract agents' own claims are covered in ContractEngineRegistrationTests
         claims.Should().BeEquivalentTo(new[]
         {
             new EngineCompletionClaim(Segment, typeof(IntakeEngineCompletionJobHandler)),

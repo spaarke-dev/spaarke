@@ -1385,6 +1385,11 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
+        // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
+        // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.
+        ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore::UpdateIfUnchangedAsync"] =
+            "Writes sprk_playbookrun (RunEntity: status, completed-on, error code) or sprk_playbooknoderun (NodeRunEntity: status, completed-on, " +
+            "duration, error code) only, literal keys built in the store, under the row version read.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordStatusEmailFailureAsync"] =
             "Writes sprk_processingjob only (RunEntity): the state column (a status-email-failed entry, codes only), under the row version read.",

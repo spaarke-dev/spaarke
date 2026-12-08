@@ -269,6 +269,295 @@ public sealed class PlaybookRunRecordStore
         return _dataverse.CreateAsync(entity, cancellationToken);
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Task 014 part B (specialist-legal-agents-contracts-r2): the engine-dispatch row of a contract review run. ADDITIVE to this store:
+    // no existing method, mapping or read changes behaviour (the stored-run reads skip these rows through ONE rule,
+    // EngineNodeRunName.IsEngineRow). Agreed with spaarkeai-mcp-bff-api-r2 (conditions A-F) and consolidation-r1, 2026-12-08.
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>Dataverse's row version column: the token <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> checks.</summary>
+    private const string VersionColumn = "versionnumber";
+
+    /// <summary>The error code a dispatch row is closed with when its parent run is no longer running (the engine's result is not used).</summary>
+    public const string ParentNotRunningCode = "parent_not_running";
+
+    /// <summary>
+    /// Creates the Running row of one engine dispatch (<see cref="EngineNodeRunName.Build"/>): <c>Sequence</c> is the attempt, no node, no
+    /// action, no completion time. Written BEFORE the request is sent, so a completion always finds it (consolidation-r1 condition 1). Throws
+    /// on failure: the caller must then not dispatch.
+    /// </summary>
+    /// <remarks>
+    /// One row per dispatch: its id is derived from the run id and the row name (<see cref="EngineNodeRunName.RowId"/>) and the row is looked
+    /// up by run id + name first. Running: already recorded, nothing is created (<see cref="EngineDispatchRow.AlreadyRunning"/>). Completed,
+    /// Failed or Skipped: the attempt already ended, nothing is created (<see cref="EngineDispatchRow.AlreadyEnded"/>). None: created with
+    /// the derived id; if that create fails and the row is there on a re-read (a concurrent create won), the same rules apply.
+    /// </remarks>
+    public async Task<EngineDispatchRow> CreateEngineDispatchRowAsync(Guid runId, string operation, int attempt, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A dispatch row needs its run.", nameof(runId));
+        }
+
+        var name = EngineNodeRunName.Build(operation, attempt);
+        if (ClassifyDispatchRow(await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false)) is { } existing)
+        {
+            return existing;
+        }
+
+        var entity = new Entity(NodeRunEntity, EngineNodeRunName.RowId(runId, name))
+        {
+            [NameColumn] = name,
+            [NodeRunRunColumn] = new EntityReference(RunEntity, runId),
+            [StatusColumn] = new OptionSetValue(ToNodeOption(PlaybookNodeRunOutcome.Running)),
+            [SequenceColumn] = attempt,
+            [StartedOnColumn] = startedAt.UtcDateTime,
+        };
+
+        try
+        {
+            await _dataverse.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
+            return EngineDispatchRow.Created;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The id may already exist (a concurrent dispatch created the row between the lookup and the create): read it again.
+            if (ClassifyDispatchRow(await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false)) is { } raced)
+            {
+                return raced;
+            }
+
+            throw;
+        }
+    }
+
+    private static EngineDispatchRow? ClassifyDispatchRow(Entity? row) =>
+        row is null
+            ? null
+            : TryFromNodeOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) == PlaybookNodeRunOutcome.Running
+                ? EngineDispatchRow.AlreadyRunning
+                : EngineDispatchRow.AlreadyEnded;
+
+    /// <summary>
+    /// The stored state of one dispatch row (by run id + name): its outcome and the closed code it was ended with, or <see langword="null"/>
+    /// when no such row exists. The handlers use it to finish a run a lost race or a failed write left Running.
+    /// </summary>
+    public async Task<EngineRowState?> GetEngineRowStateAsync(Guid runId, string operation, int attempt, CancellationToken cancellationToken)
+    {
+        var row = await FindEngineRowAsync(runId, EngineNodeRunName.Build(operation, attempt), runningOnly: false, cancellationToken).ConfigureAwait(false);
+        if (row is null || TryFromNodeOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome)
+        {
+            return null;
+        }
+
+        return new EngineRowState(outcome, row.GetAttributeValue<string>(ErrorMessageColumn));
+    }
+
+    /// <summary>
+    /// Ends the Running row of one engine dispatch, once. Looks the row up by run id + name + Running (never by the name alone) in its own
+    /// query; a row that is already Completed, Failed or Skipped is <see cref="EngineNodeRunCompletion.AlreadyTerminal"/> and nothing is
+    /// written; none at all is <see cref="EngineNodeRunCompletion.NotFound"/>. The parent run must still be Running: if it is not (completed,
+    /// failed, cancelled), the row is marked Failed (<see cref="ParentNotRunningCode"/>), never Completed, and the result is
+    /// <see cref="EngineNodeRunCompletion.ParentNotRunning"/>. The write is conditional on the row version read
+    /// (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>, <c>UpdateRequest.ConcurrencyBehavior = IfRowVersionMatches</c>), so of
+    /// two concurrent completions exactly one writes; the other gets <see cref="EngineNodeRunCompletion.AlreadyTerminal"/> with no second
+    /// write and no exception.
+    /// </summary>
+    /// <param name="outcome">Only <see cref="PlaybookNodeRunOutcome.Completed"/> or <see cref="PlaybookNodeRunOutcome.Failed"/>.</param>
+    /// <param name="errorCode">A closed code (never content) stored on a failed row; ignored for a completed one.</param>
+    public async Task<EngineNodeRunCompletion> CompleteEngineNodeRunAsync(
+        Guid runId,
+        string operation,
+        int attempt,
+        PlaybookNodeRunOutcome outcome,
+        string? errorCode,
+        DateTimeOffset completedAt,
+        CancellationToken cancellationToken)
+    {
+        if (outcome is not (PlaybookNodeRunOutcome.Completed or PlaybookNodeRunOutcome.Failed))
+        {
+            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "An engine dispatch ends Completed or Failed.");
+        }
+
+        var name = EngineNodeRunName.Build(operation, attempt);
+
+        // 1. The Running row of THIS run's dispatch, in its own query.
+        var running = await FindEngineRowAsync(runId, name, runningOnly: true, cancellationToken).ConfigureAwait(false);
+        if (running is null)
+        {
+            // 2. None is running: a terminal row means this is a duplicate or late completion; none at all means no dispatch was recorded.
+            var any = await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false);
+            return any is null ? EngineNodeRunCompletion.NotFound : EngineNodeRunCompletion.AlreadyTerminal;
+        }
+
+        // 3. The parent run must still be Running, even if this row reads Running (consolidation-r1 / mcp-r2 condition C).
+        // A Running run that the read-time stale rule (#3178) reads as timed out is not running either.
+        var parent = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (EffectiveRunState(parent, completedAt) != PlaybookRunState.Running)
+        {
+            await TryEndEngineRowAsync(running, PlaybookNodeRunOutcome.Failed, ParentNotRunningCode, completedAt, cancellationToken).ConfigureAwait(false);
+            return EngineNodeRunCompletion.ParentNotRunning;
+        }
+
+        return await TryEndEngineRowAsync(running, outcome, outcome == PlaybookNodeRunOutcome.Failed ? errorCode : null, completedAt, cancellationToken).ConfigureAwait(false)
+            ? EngineNodeRunCompletion.Completed
+            : EngineNodeRunCompletion.AlreadyTerminal;
+    }
+
+    /// <summary>
+    /// What the review identity wrote for <paramref name="runId"/>: the run's state, or <see langword="null"/> when there is no such row, it
+    /// is not a review run (no <c>sprk_reviewref</c>: the marker <see cref="GetOwnedReviewRunAsync"/> uses) or its state is not one this
+    /// code knows (fail closed). An engine completion's run id is untrusted, so the completion path checks it here before it changes anything.
+    /// </summary>
+    /// <remarks>
+    /// A run still Running whose latest activity is older than <see cref="PlaybookRunLimits.StaleRunningAfter"/> before
+    /// <paramref name="now"/> (<see cref="StoredRunStaleness"/>, the rule every read applies) is reported <see cref="PlaybookRunState.Failed"/>:
+    /// it is not running, so nothing more is dispatched for it.
+    /// </remarks>
+    public async Task<ReviewRunHeader?> GetReviewRunHeaderAsync(Guid runId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var row = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (row is null || string.IsNullOrEmpty(row.GetAttributeValue<string>(ReviewRefColumn)))
+        {
+            return null;
+        }
+
+        return EffectiveRunState(row, now) is { } state ? new ReviewRunHeader(runId, state) : null;
+    }
+
+    /// <summary>The run row's state as a read reports it: a Running run past the stale limit is Failed; an unknown state is <see langword="null"/>.</summary>
+    private static PlaybookRunState? EffectiveRunState(Entity? row, DateTimeOffset now)
+    {
+        if (row is null || TryFromRunOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } state)
+        {
+            return null;
+        }
+
+        var lastActivity = StoredRunStaleness.Latest(
+            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)));
+        return StoredRunStaleness.IsStale(state, lastActivity, now, PlaybookRunLimits.StaleRunningAfter) ? PlaybookRunState.Failed : state;
+    }
+
+    /// <summary>
+    /// Ends a run Failed with <paramref name="errorCode"/> (an existing failure code, so a read gives it its category), only while it is
+    /// still Running, conditional on the row version read: true when this call wrote it, false when the run was not Running (or changed
+    /// meanwhile) and nothing was written. Writes status, completion time and code only; the rest of the row is left as it is.
+    /// </summary>
+    /// <remarks>
+    /// A lost race (the row changed between the read and the write) is read again and retried, up to <see cref="FailRunAttempts"/> times in
+    /// all, while the run is still Running. Returns false as soon as the run is not Running (another writer ended it); throws
+    /// <see cref="InvalidOperationException"/> when every attempt lost the race and the run is still Running, so the caller retries.
+    /// </remarks>
+    public async Task<bool> FailRunIfRunningAsync(Guid runId, string errorCode, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(errorCode);
+        for (var attempt = 0; attempt < FailRunAttempts; attempt++)
+        {
+            var row = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+            if (row is null || TryFromRunOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) != PlaybookRunState.Running)
+            {
+                return false;
+            }
+
+            var fields = new Dictionary<string, object>
+            {
+                [StatusColumn] = new OptionSetValue(ToRunOption(PlaybookRunState.Failed)),
+                [CompletedOnColumn] = completedAt.UtcDateTime,
+                [ErrorCodeColumn] = Truncate(errorCode, ShortTextMaxLength),
+            };
+            if (await UpdateIfUnchangedAsync(RunEntity, row, fields, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        throw new InvalidOperationException("The run row kept changing; it could not be ended.");
+    }
+
+    private const int FailRunAttempts = 3;
+
+    private async Task<Entity?> ReadRunRowAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(StatusColumn, ReviewRefColumn, VersionColumn, ModifiedOnColumn, StartedOnColumn, CompletedOnColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return rows?.Entities?.FirstOrDefault();
+    }
+
+    /// <summary>One dispatch row of this run by its name: the Running one (<paramref name="runningOnly"/>) or any state. Always run id + name.</summary>
+    private async Task<Entity?> FindEngineRowAsync(Guid runId, string name, bool runningOnly, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity)
+        {
+            ColumnSet = new ColumnSet(NameColumn, StatusColumn, StartedOnColumn, ErrorMessageColumn, VersionColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.Equal, name);
+        if (runningOnly)
+        {
+            query.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, ToNodeOption(PlaybookNodeRunOutcome.Running));
+        }
+
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return rows?.Entities?.FirstOrDefault();
+    }
+
+    /// <summary>Ends one Running dispatch row conditionally: true when this call wrote it, false when it lost a race.</summary>
+    private async Task<bool> TryEndEngineRowAsync(
+        Entity row, PlaybookNodeRunOutcome outcome, string? errorCode, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        var fields = new Dictionary<string, object>
+        {
+            [StatusColumn] = new OptionSetValue(ToNodeOption(outcome)),
+            [CompletedOnColumn] = completedAt.UtcDateTime,
+        };
+
+        if (row.GetAttributeValue<DateTime?>(StartedOnColumn) is { } startedOn)
+        {
+            fields[DurationColumn] = (int)Math.Clamp((completedAt.UtcDateTime - startedOn).TotalMilliseconds, 0, int.MaxValue);
+        }
+
+        if (!string.IsNullOrEmpty(errorCode))
+        {
+            fields[ErrorMessageColumn] = Truncate(errorCode, ShortTextMaxLength);
+        }
+
+        return await UpdateIfUnchangedAsync(NodeRunEntity, row, fields, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> on the version <paramref name="row"/> was read at: true when written,
+    /// false when the row changed since (Dataverse <c>ConcurrencyVersionMismatch</c>, surfaced as <see cref="System.Data.DBConcurrencyException"/>).
+    /// A row read without a version is a programming error, never an unconditional write.
+    /// </summary>
+    private async Task<bool> UpdateIfUnchangedAsync(string entity, Entity row, Dictionary<string, object> fields, CancellationToken cancellationToken)
+    {
+        var version = row.GetAttributeValue<long?>(VersionColumn)
+            ?? (long.TryParse(row.RowVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null);
+        if (version is null)
+        {
+            throw new InvalidOperationException($"The {entity} row was read without a row version; a conditional update is not possible.");
+        }
+
+        try
+        {
+            await _dataverse.UpdateIfRowVersionMatchesAsync(
+                entity, row.Id, version.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), fields, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Reads a stored run and its node rows for the caller who started it: <see langword="null"/> when no row has this
     /// run id, or when the run's starter (<c>sprk_triggeredby</c> → <c>systemuser.azureactivedirectoryobjectid</c>) is
@@ -322,7 +611,17 @@ public sealed class PlaybookRunRecordStore
         var nodes = new List<StoredPlaybookNodeRun>(nodeRows.Entities.Count);
         foreach (var nodeRow in nodeRows.Entities)
         {
-            if (TryFromNodeOption(nodeRow.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome)
+            // Task 014 part B: an engine-dispatch row (any state) is the contract agents' record of an engine job, never a node of the
+            // run: the one exclusion rule (EngineNodeRunName.IsEngineRow) keeps the node view, the metrics, CurrentNodeId and every MCP
+            // run tool byte-identical to a run with no such row.
+            if (EngineNodeRunName.IsEngineRow(
+                    nodeRow.GetAttributeValue<string>(NameColumn), nodeRow.GetAttributeValue<EntityReference>(NodeRunNodeColumn) is not null))
+            {
+                continue;
+            }
+
+            if (TryFromNodeOption(nodeRow.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome
+                || outcome == PlaybookNodeRunOutcome.Running)
             {
                 continue; // Pending / Running are never written by the orchestrator; ignore a foreign row.
             }
@@ -721,17 +1020,23 @@ public sealed class PlaybookRunRecordStore
         _ => null,
     };
 
-    /// <summary><c>sprk_noderunstatus</c>: 2 Completed, 3 Failed, 4 Skipped (0 Pending and 1 Running are not written).</summary>
+    /// <summary>
+    /// <c>sprk_noderunstatus</c>: 0 Pending, 1 Running, 2 Completed, 3 Failed, 4 Skipped. The orchestrator writes 2, 3 and 4; 1 is the
+    /// engine-dispatch row of a contract review run while its engine job runs (task 014 part B). 0 is never written. Every outcome is
+    /// mapped explicitly: a new member must be added here, never reach a default branch.
+    /// </summary>
     internal static int ToNodeOption(PlaybookNodeRunOutcome outcome) => outcome switch
     {
+        PlaybookNodeRunOutcome.Running => 1,
         PlaybookNodeRunOutcome.Completed => 2,
         PlaybookNodeRunOutcome.Failed => 3,
         PlaybookNodeRunOutcome.Skipped => 4,
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown node outcome."),
     };
 
-    private static PlaybookNodeRunOutcome? TryFromNodeOption(int? value) => value switch
+    internal static PlaybookNodeRunOutcome? TryFromNodeOption(int? value) => value switch
     {
+        1 => PlaybookNodeRunOutcome.Running,
         2 => PlaybookNodeRunOutcome.Completed,
         3 => PlaybookNodeRunOutcome.Failed,
         4 => PlaybookNodeRunOutcome.Skipped,
@@ -776,6 +1081,12 @@ public enum PlaybookNodeRunOutcome
 
     /// <summary>The node was skipped before it produced an output (branch not selected, dependency skip).</summary>
     Skipped,
+
+    /// <summary>
+    /// Task 014 part B: an engine-dispatch row (<see cref="EngineNodeRunName"/>) whose engine job has not completed. Never a playbook
+    /// node's outcome and never part of a stored run's node view (<see cref="EngineNodeRunName.IsEngineRow"/>).
+    /// </summary>
+    Running,
 }
 
 /// <summary>The record subject of a run: a Dataverse table logical name and a row id.</summary>
@@ -883,6 +1194,41 @@ public sealed record StoredReviewRun(
     string? ConversationHash,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt = null);
+
+/// <summary>Task 014 part B: a review run's id and state (<see cref="PlaybookRunRecordStore.GetReviewRunHeaderAsync"/>).</summary>
+public sealed record ReviewRunHeader(Guid RunId, PlaybookRunState State);
+
+/// <summary>The closed result of <see cref="PlaybookRunRecordStore.CreateEngineDispatchRowAsync"/>.</summary>
+public enum EngineDispatchRow
+{
+    /// <summary>The Running row was created by this call.</summary>
+    Created,
+
+    /// <summary>A Running row of this dispatch already exists: nothing was created.</summary>
+    AlreadyRunning,
+
+    /// <summary>The row of this dispatch is already Completed, Failed or Skipped: nothing was created; the attempt cannot be dispatched again.</summary>
+    AlreadyEnded,
+}
+
+/// <summary>An engine-dispatch row's outcome and the closed code it was ended with (<see cref="PlaybookRunRecordStore.GetEngineRowStateAsync"/>).</summary>
+public sealed record EngineRowState(PlaybookNodeRunOutcome Outcome, string? ErrorCode);
+
+/// <summary>The closed result of <see cref="PlaybookRunRecordStore.CompleteEngineNodeRunAsync"/>.</summary>
+public enum EngineNodeRunCompletion
+{
+    /// <summary>This call moved the dispatch row from Running to Completed or Failed.</summary>
+    Completed,
+
+    /// <summary>The row was already Completed, Failed or Skipped, or another completion won the race: nothing was written by this call.</summary>
+    AlreadyTerminal,
+
+    /// <summary>No dispatch row of this name exists on this run: this dispatch was never recorded.</summary>
+    NotFound,
+
+    /// <summary>The parent run is no longer Running: the row was marked Failed (never Completed) and the engine's result is not to be used.</summary>
+    ParentNotRunning,
+}
 
 /// <summary>The node-level values written to <c>sprk_playbooknoderun</c>.</summary>
 public sealed record PlaybookNodeRunRecord
@@ -1100,7 +1446,7 @@ public sealed record StoredPlaybookRun(
             DocumentIds = DocumentIds,
             UserContext = null,
             NodeDetails = Nodes
-                .Where(n => n.Outcome != PlaybookNodeRunOutcome.Skipped)
+                .Where(n => n.Outcome is PlaybookNodeRunOutcome.Completed or PlaybookNodeRunOutcome.Failed) // Skipped and Running are not detail rows
                 .Select(n => new NodeRunDetail
                 {
                     NodeId = n.NodeId,

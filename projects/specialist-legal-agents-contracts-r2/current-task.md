@@ -13,8 +13,8 @@
 |-------|-------|
 | **Task** | 010 ✅ (`3c73a097f3`; intake-r1 approved the facade diff 2026-12-08). No PR: merge gate. Before any PR: full ArchTests + full Sprk.Bff.Api.Tests, and tell intake-r1 first |
 | **Step** | Verified 2026-12-08: focused tests 1093 passed, 0 failed; ArchTests 3092 passed + #1576 fix (guard 39/39); opus adversarial review fixed in scope; publish size +0.01 MB (42.17 MB); no vulnerable packages; restricted scan clean |
-| **Status** | 001, 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 014 🔄 (step 1 proposal + `review-segment` addendum sent; waiting on intake-r1 and acclerator-r1); 020 🔲 (now depends on 014; start-then-status) |
-| **Next Action** | Task 014-B (unblocked: intake, consolidation-r1 and mcp-r2 conditions in decisions.md 2026-12-08): `ContractEngineCompletionHandler`, `ContractEngineTimeout` handler, kill switch, BFF staging bounds, and the run-store `Running` row + conditional complete method. Then 020 (start-then-status). 014-C (`export-playbook` + python-docx) after acclerator-r1's renderer move. 014-A is committed; its commit went to intake-r1 and consolidation-r1 for review |
+| **Status** | 001, 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 014 🔄 (A ✅ approved; B ✅ local commit, reviews owed; C waits on the renderer move); 020 🔲 (now depends on 014; start-then-status) |
+| **Next Action** | 014-B committed locally (review fixes in; decisions.md 2026-12-08). Owed: store diff to mcp-r2 + consolidation-r1 and the full diff to intake-r1, before any PR. Next: task 020 (start-then-status). It carries K2 (re-check the cancel race; `ReviewIdentityService` upserts are unconditional) and turns the kill switch on only with 020 (K3). 014-C (`export-playbook` + python-docx) after acclerator-r1's renderer move |
 
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done.
