@@ -678,3 +678,24 @@ Fix diff 766ab4246a..dbbb62e647 (field-mapping-r1, create latency, access half).
   - 049b is derived from the role table plus written shares at return.
 - Nit (not blocking): the timeout test's 4.5 s upper bound may flake under load.
 - Merge: needs the owner's go in this session for head dbbb62e647, plus field-mapping-r1's second adversarial pass (0085683a34 condition).
+
+## 2026-12-08 ~03:00Z: data-onboarding-r1 WP-7 bulk-entry draft, uac-r2 gate positions
+
+Applies to rows 2, 5, 6, 12 and 14 of their `notes/invariant-registry-contract.md`.
+- **Q-U1, declined as written:**
+  - No pure `DecideOwner` extraction. `ResolveOwnerOnlyAsync` reads inside the decision: the secure-if-any decision, the #2468/197a-2 Direct exception, and the contact rule. This project is in wrap-up mode.
+  - Counter-proposal: a BFF admin route that resolves owners for a batch by calling `ResolveOwnerAsync` unchanged, with one lookup cache per batch. A refusal or fault rejects the row. They build it; it comes to my gate with two adversarial passes.
+- **Secure rows refused on the bulk path: accepted.**
+  - Secure means effective secure (own flag OR effectively secure filing parent), judged by the shared Secure Record BU predicate.
+  - An unknown parent counts as secure, so the row is rejected. The same applies to filed contacts.
+  - The route also refuses a secure answer, as a backstop.
+- **Q-U2:**
+  - No batch entry exists.
+  - Accepted shape: enqueue the existing `AssignedAccessCreateGrant` job (`NewJob`) per migrated root, throttled. Release waits for the jobs to drain, and failed roots are listed. No new materializer surface.
+- **Q-U3:** `sprk_externalidentifier` loads through the BFF single path or is dropped from R1. Don't admit the migration identity to I-24 (an owner decision; ebilling-r1 owns the guard).
+- **Step 5:** role + recorded approver is accepted, with conditions:
+  - its exact privileges are stated (team-owned creates need Assign);
+  - no Share privilege;
+  - not in the Secure Record BU;
+  - never a BFF caller, and never in `AccessConferringRoles`;
+  - row 2 also rejects the task 141 contact identity columns and the workforce link field.
