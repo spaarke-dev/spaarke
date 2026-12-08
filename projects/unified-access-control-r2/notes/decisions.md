@@ -902,3 +902,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - A new pre-deploy defect was filed as #3955: the container membership sync faults on `sprk_ipfamily` / `sprk_ipright`, which have `sprk_issecure` but no `sprk_containerid`.
   - intake-pipeline-r1 re-seeded E1 at 18:24Z. word-add-in-r1's probe is OK.
   - The old "do not deploy SemanticSearch 1.1.95" note is moot, since 1.1.96 was deployed.
+- **SemanticSearchControl 1.1.100 imported on dev, 2026-12-08 19:05Z** (owner in uac-r2: "Yes, import 1.1.100").
+  - Built from master d2b48b089e in C:/wtss100.
+  - Solution 1.1.100; import job 100%.
+  - The served bundle sha256 FEBB6974… equals the build. `customcontrols.version` lags at 1.1.96.
