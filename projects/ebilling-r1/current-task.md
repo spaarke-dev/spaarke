@@ -15,7 +15,7 @@
   - Worktree C:\wt202b, branch `fix/ebilling-todo-rule4-close` from origin/master dfba1b9fd2 (contains #3942).
   - Code: `CloseSettledInvoiceTodosAsync` + `ReadSettledInvoicesAsync` in TodoGenerationService, run first inside Rule 4 after the switch. Tests: `Rule4Close_*` in TodoGenerationAssignedToTests.
   - **OPEN with the owner:** the closing status, Completed (2, current constant `SettledInvoiceTodoStatusCode`) or Dismissed (659490002). Record the answer in the PR.
-  - NEXT: filtered tests → ArchTests (census, CoreRecordPairUpdateCheck, InvoiceFamilyFieldLock, ChildCreateHooks, GenericUpdatePaths) → publish delta vs fresh master → one adversarial review → PR to uac-r2's gate → master merge on the owner's go.
+  - **PR #3958** (head f24a775e34) is at uac-r2's gate. Done: 203/203 filtered tests, ArchTests incl. DEF-064 reviewed entry, seeding proof, +3,034 bytes, one Opus review (Superseded left open, count fix, tighter tests; limits in notes). NEXT: uac-r2 verdict; owner's status answer (one constant); master merge on the owner's go; then dev with a uac-r2 candidate.
 - **Task 202 DONE:** PR #3942 merged 20dc923205 (2026-12-08). #3935 closed, ISS-068 Done, C:\wt202 removed (C:\wt202m removal ran; check it is gone). uac-r2 candidate 67 (875882bc14) deploy to dev started 2026-12-08 on the owner's go there; after its LIVE notice, checklist AL (task 199) can run. Portfolio sync still to do.
 - **PR #3915 (task 200):** auto-merge set at tip 2cd0c4f4a9 on the owner's renewed go. Do NOT push to it.
   - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.

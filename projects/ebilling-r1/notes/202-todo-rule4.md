@@ -77,3 +77,17 @@ uac-r2 agreed the scope the same day:
 4. **Completed or Dismissed.** No access effect; the owner's product call, recorded in the PR.
 
 One review pass at uac-r2's gate.
+
+### 202b build and review (2026-12-08, C:\wt202b)
+
+- Seeding proof: with the `sprk_createdbyperson` Null condition removed, `Rule4Close_PersonMadeTodoOnTheSameInvoice_StaysOpen` fails (the person's own to-do is closed); restored.
+- Publish delta against fresh master at the same base (dfba1b9fd2), zipped Release publish: +3,034 bytes, 186 files on both sides.
+- One adversarial review (Opus). Fixed in scope:
+  - **F1, Superseded.** Superseded is the one status that can return to In Review (the supersede undo, `SubmissionCommitGate.ReopenSupersededAsync`, possibly days later). The Rule 4 dedup counts a closed to-do as existing, so closing them would leave a reopened invoice with no to-do for anyone. Superseded is no longer "settled": its to-dos stay open, as before 202b.
+  - **F1, count.** A faulted in-review scan dropped the close step's failure count; now `failed + 1`.
+  - **F2, tests.** The status-read fault and cut-off tests now fault only the status read and assert the exact count. A new test proves a dismissed to-do and a non-Rule 4 title on the same invoice are not touched. A new test pins the F1 count fix.
+- Known limits, recorded and not changed:
+  - **K2, scan cap.** The close scan reads open Rule 4 to-dos oldest first through the job's pager (5,000 rows). If the oldest 5,000 all belong to invoices still in review, newer to-dos of settled invoices wait; the cap warning is logged. Not reachable at R1 volumes. A link-entity filter to the invoice would remove it, but departs from the agreed shape.
+  - **K1, person marker.** `sprk_createdbyperson` is stamped only on app-only creates; a to-do a person made on the native form has it null. Such a to-do titled exactly "Invoice Pending: ..." and regarding a settled invoice would be closed. This matches the rule uac-r2 set; it is rare.
+  - **K1, job result.** The closed count appears in the log line, not in the job's result JSON.
+  - **Superseded to-dos stay open.** A correction that is accepted leaves the superseded invoice's to-dos open. Closing them safely needs the supersede undo to reopen them (a second writer); not built.
