@@ -440,3 +440,22 @@ The 036a agent resumed on these terms.
 - Deep in the customer unit never reaches the Secure Record unit, so rows that became secure are reported, not deleted.
 - If the owner wants a person to delete by hand: use a rollback team with temporary audited membership, never a user-level assignment.
 - These recommendations go to the owner for confirmation, together with D-ON-22.
+
+## 2026-12-08 — Owner confirms D-ON-23; peers told
+
+The owner typed "Confirm all" here, covering the trigger policy, D-ON-22, and uac-r2's flag lock and rollback design. I told uac-r2 (the gates for tasks 042–044 and 062), ontology-r1 (task 041; asked who adds the "Baselined" option value and the Don't Monitor column, and which tables) and rules-engine-r1. rules-engine-r1 got the contract `Spaarke.Dataverse.Onboarding.ImportTriggerPolicy` at `src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs`, stored as `sprk_triggerpolicy` + `sprk_triggerpolicyhash`.
+
+## 2026-12-08 — rules-engine-r1 on RowFacts (adopted for task 040)
+
+- **Shape:** `RowFacts(string? StatusCode, IReadOnlyDictionary<string,string?> Codes, IReadOnlyDictionary<string,DateOnly?> Dates, bool DontMonitor)`. Keys are descriptor column names, ordinal. An unknown key is an error, both at policy save and when a RowFacts is built.
+- **The flag:** `IsLive` takes DontMonitor into account. A flagged row is not live, and the decision names "Don't Monitor".
+- **Missing values:** a missing date or code fails its predicate, and the decision says "missing <field>".
+- **Determinism:**
+  - cutoffs are absolute only, never relative to today;
+  - the first rule in declared order decides;
+  - comparisons are ordinal, in the invariant culture.
+- **IP-right facts:**
+  - Codes: IP type, office, filing-type code, lifecycle status.
+  - Dates: filing, earliest priority, registration or grant, expiry, and next renewal due.
+  - Engine-only facts (renewal.*, parentChain) stay out of the policy.
+- Its idempotency key is (asset, release, cutover, `sprk_triggerpolicyhash`). It wants the 040 commit when the code lands.
