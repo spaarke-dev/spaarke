@@ -42,6 +42,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 205">Scope: release contents from 205: 19 US/PAT rules (15 migrated-draft, 4 authored-draft), 67 per-rule golden cases, 2 accepted analysis warnings (SA131 BENEFIT-CLAIM-PARENT, SA211 priority-claim slot), 15 recorded gaps G205-01..15. golden must run every per-rule case (RuleGoldenSuite) and the tree passes only when every rule has one.</constraint>
     <constraint source="task 201">Scope: seed release. Build the 2027.Q1-draft release with the build-bundle command line in notes/task-201-release-bundle.md; do not hand-assemble a bundle.</constraint>
     <constraint source="ADR-015">Scope: `content/docketing/releases/**`. The release label contains `draft`; every rule is `migrated-draft` and the manifest shows zero `verified` artifacts.</constraint>
     <constraint source="project">Scope: the release folder. Build with the task 201 builder only; do not hand-edit `bundle.json` or `manifest.json`.</constraint>

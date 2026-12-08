@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-BENEFIT-CLAIM-PARENT",
+  "description": "Draft - not counsel-verified. Benefit claim of a continuing application (authored from legacy 45). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-CON"
+  },
+  "cases": [
+    {
+      "key": "continuation-old-parent",
+      "title": "Parent filed in 2024: four months from the continuation's filing date governs",
+      "source": "37 CFR 1.78(d)(3); rule US-PAT-BENEFIT-CLAIM-PARENT",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-02-10"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-02-10",
+        "asset.parent.dates.filing": "2024-05-20",
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2027-06-10",
+            "due": "2027-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "continuation-recent-parent",
+      "title": "Parent filed three months earlier: sixteen months from the parent governs",
+      "source": "37 CFR 1.78(d)(3); rule US-PAT-BENEFIT-CLAIM-PARENT",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-03-01"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-03-01",
+        "asset.parent.dates.filing": "2026-11-30",
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2028-03-30",
+            "due": "2028-03-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "bypass-with-priority",
+      "title": "Bypass continuation: the claimed priority is earlier than the PCT parent, so 16 months from it governs",
+      "source": "37 CFR 1.78(d)(3); MPEP 1895; rule US-PAT-BENEFIT-CLAIM-PARENT",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-07-15"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-BYP",
+        "asset.dates.filing": "2026-07-15",
+        "asset.parent.dates.filing": "2026-01-12",
+        "asset.dates.earliestPriority": "2025-08-04"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2026-12-04",
+            "due": "2026-12-04"
+          }
+        ]
+      }
+    },
+    {
+      "key": "divisional-roll",
+      "title": "Divisional filed 4 Mar 2027: four months land on Sunday 4 Jul, observed Monday 5 Jul, due Tuesday",
+      "source": "37 CFR 1.78(d)(3); 35 U.S.C. 21(b); rule US-PAT-BENEFIT-CLAIM-PARENT",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-03-04"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-DIV",
+        "asset.dates.filing": "2027-03-04",
+        "asset.parent.dates.filing": "2023-02-01",
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2027-07-04",
+            "due": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "original-not-listed",
+      "title": "Negative: an original application uses US-PAT-PRIORITY-CLAIM",
+      "source": "rule US-PAT-BENEFIT-CLAIM-PARENT match tests",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-02-10"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.dates.filing": "2027-02-10",
+        "asset.parent.dates.filing": null,
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

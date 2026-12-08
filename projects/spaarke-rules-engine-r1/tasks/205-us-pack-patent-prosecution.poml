@@ -4,7 +4,7 @@
     <title>US pack: patent prosecution, Paris and PCT routes</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>U-14</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Authors legal content with more than 6 steps; a wrong deadline reading ships a wrong date (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -108,6 +108,7 @@
   </acceptance-criteria>
 
   <notes>Content stays migrated-draft; unclear readings are recorded as gap decisions for the owner.</notes>
+  <notes>2026-12-08 completed: 19 rules (15 migrated-draft, 4 authored-draft), 67 golden cases, CLI per-rule runner; see notes/task-205-us-pat-prosecution.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

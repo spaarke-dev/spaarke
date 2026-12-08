@@ -59,7 +59,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 202 | Content CI workflow | 1 | 🔲 [open] | 113, 201 | W07a | true | sonnet / high | FULL | ci-cd, testing | FR-10, NFR-10 | `/conflict-check` (ci-workflows hot path) |
 | 203 | Migration tool: all jurisdictions and taxonomy mapping | 1 | ✅ | 005, 101, 102 | W04b | true | opus / high | FULL | migration, backend | FR-06, FR-11, FR-12 | U-14 scope for coverage targets |
 | 204 | Office calendars USPTO, EPO, WIPO (content) | 0 | ✅ [done] | 104 | W04b | true | sonnet / high | STANDARD | testing | FR-02 | startable after 104 |
-| 205 | US pack: patent prosecution, Paris and PCT routes | 1 | 🔲 [open] | 107, 108, 203, 204 | W06b | true | opus / high | FULL | migration, testing | FR-05, FR-12 | U-14 |
+| 205 | US pack: patent prosecution, Paris and PCT routes | 1 | ✅ [done] | 107, 108, 203, 204 | W06b | true | opus / high | FULL | migration, testing | FR-05, FR-12 | U-14 |
 | 206 | US pack: patent maintenance fees, term and entity size | 1 | 🔲 [open] | 109, 203, 204 | W06b | true | opus / high | FULL | migration, testing | FR-04, FR-12 | startable after deps |
 | 207 | US pack: trademarks and Madrid into the US | 1 | 🔲 [open] | 108, 109, 203, 204 | W06b | true | opus / high | FULL | migration, testing | FR-07, FR-12 | IP OQ-3 (expiry writer) noted |
 | 208 | US pack: designs and Hague into the US | 1 | 🔲 [open] | 107, 203, 204 | W05c | true | opus / high | FULL | migration, testing | FR-12 | startable after deps |

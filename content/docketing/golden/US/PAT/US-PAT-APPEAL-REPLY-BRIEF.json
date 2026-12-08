@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-APPEAL-REPLY-BRIEF",
+  "description": "Draft - not counsel-verified. Reply brief after the examiner's answer (legacy 117). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "answer-mailed",
+      "title": "Two months, not extendable, rolled from Sunday",
+      "source": "37 CFR 41.41(a); MPEP 1207.05; rule US-PAT-APPEAL-REPLY-BRIEF",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-10-12"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.APPEAL.REPLY_BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-12-12",
+            "due": "2027-12-13"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-APPEAL-REPLY-BRIEF match tests",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-10-12"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

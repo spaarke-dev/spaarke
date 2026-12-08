@@ -1,0 +1,368 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-PAT",
+  "description": "Draft - not counsel-verified. US patent prosecution Action and Task types used by the rules of rules/US/PAT (task 205): office actions, restriction, Quayle, final rejection options (response, RCE, appeal), appeal briefs, missing parts, allowance and issue fee, oath, IDS windows, priority and benefit claims, provisional conversion and the PCT route into the US. Codes are proposals; labels are display text only. The two ASSET.* milestones are generic and belong in catalog/GENERIC.json (hand-off to the main session).",
+  "assurance": "migrated-draft",
+  "gaps": ["MG-08"],
+  "actionTypes": [
+    {
+      "code": "ASSET.FILING.RECORDED",
+      "label": "Filing date recorded",
+      "kind": "milestone",
+      "scope": { "offices": ["US", "WO"], "ipTypes": ["PATENT", "DESIGN"] },
+      "recordsFact": "asset.dates.filing"
+    },
+    {
+      "code": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+      "label": "National stage entry date recorded",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "recordsFact": "asset.dates.nationalPhaseEntry",
+      "migratedFrom": [3307]
+    },
+    {
+      "code": "US.PAT.OA.NONFINAL.MAILED",
+      "label": "Non-final Office action mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [23, 67, 68, 69, 88, 544, 633]
+    },
+    {
+      "code": "US.PAT.OA.FINAL.MAILED",
+      "label": "Final Office action mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [71, 72, 73, 92, 93, 95, 108, 123, 499, 545, 741, 820, 870, 1133]
+    },
+    {
+      "code": "US.PAT.OA.RESTRICTION.MAILED",
+      "label": "Restriction or election requirement mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [177]
+    },
+    {
+      "code": "US.PAT.OA.QUAYLE.MAILED",
+      "label": "Ex parte Quayle action mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [171]
+    },
+    {
+      "code": "US.PAT.MISSINGPARTS.MAILED",
+      "label": "Notice to file missing parts mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [82, 83, 84, 85, 86, 292, 743, 3775]
+    },
+    {
+      "code": "US.PAT.371.FORMALITIES.MAILED",
+      "label": "National stage notice of missing requirements mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [546, 3365, 3366, 3367, 3368, 3369, 3370, 3371]
+    },
+    {
+      "code": "US.PAT.NOA.MAILED",
+      "label": "Notice of allowance mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [104, 105, 206, 207]
+    },
+    {
+      "code": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+      "label": "Examiner's answer to the appeal brief mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [117]
+    },
+    {
+      "code": "US.PAT.ABANDONED.NOTICE",
+      "label": "Notice of abandonment mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [71, 72, 73, 89, 93, 499, 545, 741, 794, 795, 1133, 2950]
+    },
+    {
+      "code": "US.PAT.OA.RESPONSE.FILED",
+      "label": "Response to non-final Office action filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [67, 68, 69, 88, 544, 633]
+    },
+    {
+      "code": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+      "label": "Reply after final rejection filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [499]
+    },
+    {
+      "code": "US.PAT.RESTRICTION.RESPONSE.FILED",
+      "label": "Reply to restriction or election requirement filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [177]
+    },
+    {
+      "code": "US.PAT.QUAYLE.RESPONSE.FILED",
+      "label": "Reply to ex parte Quayle action filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [171]
+    },
+    {
+      "code": "US.PAT.MISSINGPARTS.RESPONSE.FILED",
+      "label": "Reply to notice to file missing parts filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [82]
+    },
+    {
+      "code": "US.PAT.RCE.FILED",
+      "label": "Request for continued examination filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [95]
+    },
+    {
+      "code": "US.PAT.APPEAL.NOTICE.FILED",
+      "label": "Notice of appeal filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [108]
+    },
+    {
+      "code": "US.PAT.APPEAL.BRIEF.FILED",
+      "label": "Appeal brief filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] }
+    },
+    {
+      "code": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+      "label": "Reply brief filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [117]
+    },
+    {
+      "code": "US.PAT.ISSUE_FEE.PAID",
+      "label": "Issue fee paid",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [104]
+    },
+    {
+      "code": "US.PAT.OATH.FILED",
+      "label": "Inventor oath or declaration filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [105]
+    },
+    {
+      "code": "US.PAT.IDS.FILED",
+      "label": "Information disclosure statement filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [47, 3307]
+    },
+    {
+      "code": "US.PAT.PRIORITY_CLAIM.FILED",
+      "label": "Priority or benefit claim presented",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [45]
+    },
+    {
+      "code": "US.PAT.PROV.CLAIMING_APPLICATION.FILED",
+      "label": "Application claiming the provisional filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] }
+    },
+    {
+      "code": "US.PAT.PCT_US_ENTRY.FILED",
+      "label": "US national stage entered or bypass continuation filed",
+      "kind": "filing",
+      "scope": { "offices": ["WO"], "ipTypes": ["PATENT"] }
+    },
+    {
+      "code": "US.PAT.PETITION.ABANDONMENT_WITHDRAWAL.FILED",
+      "label": "Petition to withdraw the holding of abandonment filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "migratedFrom": [2950]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "PAT.RESP.OA",
+      "label": "Respond to non-final Office action",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.OA.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.OA.FINAL",
+      "label": "Reply to final rejection",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.OA.FINAL.ADVISORY",
+      "label": "Reply to final rejection within 2 months (advisory action timing)",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.RESTRICTION",
+      "label": "Reply to restriction or election requirement",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.RESTRICTION.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.QUAYLE",
+      "label": "Reply to ex parte Quayle action",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.QUAYLE.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.MISSINGPARTS",
+      "label": "Reply to notice to file missing parts",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.MISSINGPARTS.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.RESP.371.FORMALITIES",
+      "label": "Reply to national stage notice of missing requirements",
+      "category": "response",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "Abandoned" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "PAT.RCE.FILE",
+      "label": "File request for continued examination",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.RCE.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.APPEAL.NOTICE.FILE",
+      "label": "File notice of appeal",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.APPEAL.NOTICE.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.APPEAL.BRIEF.FILE",
+      "label": "File appeal brief",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.APPEAL.BRIEF.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.APPEAL.REPLY_BRIEF.FILE",
+      "label": "File reply brief",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.APPEAL.REPLY_BRIEF.FILED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.ISSUE_FEE.PAY",
+      "label": "Pay issue fee",
+      "category": "fee",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.ISSUE_FEE.PAID" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.OATH.CHECK",
+      "label": "Check that the inventor oath or declaration is on file before the issue fee is paid",
+      "category": "review",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.OATH.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.IDS.FILE",
+      "label": "File information disclosure statement",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.IDS.FILED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.PRIORITY_CLAIM.FILE",
+      "label": "Present priority or benefit claim",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.PRIORITY_CLAIM.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.PROV.CLAIMING_FILE",
+      "label": "File nonprovisional or international application claiming the provisional",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.PROV.CLAIMING_APPLICATION.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.PCT.US_ENTRY",
+      "label": "Enter US national stage or file bypass continuation",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.PCT_US_ENTRY.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.PETITION.ABANDONMENT",
+      "label": "File petition to withdraw holding of abandonment",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.PETITION.ABANDONMENT_WITHDRAWAL.FILED" },
+        { "outcome": "NotApplicable" }
+      ]
+    }
+  ]
+}

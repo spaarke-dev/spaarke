@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-RESTRICTION",
+  "description": "Draft - not counsel-verified. Restriction or election requirement (legacy 177; SSP is gap G205-01). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "restriction-mailed",
+      "title": "Two-month SSP (legacy) rolled from Saturday; tiers to the 6-month bar",
+      "source": "37 CFR 1.142(a); MPEP 817; 37 CFR 1.136(a); 35 U.S.C. 133; rule US-PAT-RESTRICTION",
+      "action": {
+        "typeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "2027-01-20"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Mandatory",
+            "computed": "2027-03-20",
+            "due": "2027-03-22",
+            "finalDue": "2027-07-20"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-04-20",
+            "due": "2027-04-20",
+            "finalDue": "2027-07-20"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-05-20",
+            "due": "2027-05-20",
+            "finalDue": "2027-07-20"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-06-20",
+            "due": "2027-06-21",
+            "finalDue": "2027-07-20"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Mandatory",
+            "computed": "2027-07-20",
+            "due": "2027-07-20"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-RESTRICTION match tests",
+      "action": {
+        "typeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "2027-01-20"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "filing-type-missing",
+      "title": "Negative: an unknown filing type is reported missing, never guessed",
+      "source": "spec FR-03; rule US-PAT-RESTRICTION match tests",
+      "action": {
+        "typeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "2027-01-20"
+      },
+      "omitFacts": ["asset.filingType.code"],
+      "expect": {
+        "tasks": [],
+        "missingFacts": ["asset.filingType.code"]
+      }
+    }
+  ]
+}

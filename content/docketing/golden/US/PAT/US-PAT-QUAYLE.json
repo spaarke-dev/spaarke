@@ -1,0 +1,136 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-QUAYLE",
+  "description": "Draft - not counsel-verified. Ex parte Quayle action (legacy 171, test and tiers corrected). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "quayle-mailed",
+      "title": "Two-month SSP; the 4-month tier rolls from Sunday 9 Jan 2028",
+      "source": "MPEP 714.14; MPEP 710.02(b); 37 CFR 1.136(a); rule US-PAT-QUAYLE",
+      "action": {
+        "typeCode": "US.PAT.OA.QUAYLE.MAILED",
+        "baseDate": "2027-09-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2027-11-09",
+            "due": "2027-11-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2027-12-09",
+            "due": "2027-12-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2028-01-09",
+            "due": "2028-01-10",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2028-02-09",
+            "due": "2028-02-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2028-03-09",
+            "due": "2028-03-09"
+          }
+        ]
+      }
+    },
+    {
+      "key": "continuation-now-matches",
+      "title": "A continuation matches (the legacy test named reissue only, G205-08)",
+      "source": "rule US-PAT-QUAYLE match tests; gap G205-08",
+      "action": {
+        "typeCode": "US.PAT.OA.QUAYLE.MAILED",
+        "baseDate": "2027-09-09"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-CON"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2027-11-09",
+            "due": "2027-11-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2027-12-09",
+            "due": "2027-12-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2028-01-09",
+            "due": "2028-01-10",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2028-02-09",
+            "due": "2028-02-09",
+            "finalDue": "2028-03-09"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2028-03-09",
+            "due": "2028-03-09"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-QUAYLE match tests",
+      "action": {
+        "typeCode": "US.PAT.OA.QUAYLE.MAILED",
+        "baseDate": "2027-09-09"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

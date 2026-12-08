@@ -1,0 +1,221 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-APPEAL-NOTICE",
+  "version": 1,
+  "title": "US final rejection: file a notice of appeal (option)",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L108); codes are proposals and every roll is new content. Runs beside the final-rejection response block (Q-205-1). The legacy close on an after-final reply is dropped, so the 6-month bar stays docketed until the appeal, an RCE, allowance or abandonment (G205-10). A notice of appeal after a second non-final rejection is not triggered (G205-14).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [108, 109, 110, 111, 497, 549, 795],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-12", "MS-15", "G205-09", "G205-10", "G205-14"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.FINAL.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT",
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-APPEAL-NOTICE",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "PAT.APPEAL.NOTICE.FILE",
+      "class": "Mandatory",
+      "closureGroup": "APPEAL",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "PAT.APPEAL.NOTICE.FILE",
+      "class": "Recommended",
+      "closureGroup": "APPEAL",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "PAT.APPEAL.NOTICE.FILE",
+      "class": "Recommended",
+      "closureGroup": "APPEAL",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "PAT.APPEAL.NOTICE.FILE",
+      "class": "Mandatory",
+      "closureGroup": "APPEAL",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "APPEAL",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.RCE.FILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.NOA.MAILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC134",
+      "part": "general",
+      "locator": "35 U.S.C. 134(a)"
+    },
+    {
+      "authorityCode": "37CFR41.31",
+      "part": "trigger",
+      "locator": "37 CFR 41.31(a)"
+    },
+    {
+      "authorityCode": "35USC133",
+      "part": "offset",
+      "member": "bar",
+      "locator": "35 U.S.C. 133"
+    },
+    {
+      "authorityCode": "37CFR1.134",
+      "part": "offset",
+      "member": "ssp",
+      "locator": "37 CFR 1.134"
+    },
+    {
+      "authorityCode": "37CFR1.136",
+      "part": "extension",
+      "locator": "37 CFR 1.136(a)"
+    },
+    {
+      "authorityCode": "MPEP-1204",
+      "part": "general",
+      "locator": "MPEP 1204"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-ABANDONMENT-PETITION",
+  "description": "Draft - not counsel-verified. Petition to withdraw the holding of abandonment (legacy 2950). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "notice-mailed",
+      "title": "Two months from the notice",
+      "source": "37 CFR 1.181(f); MPEP 711.03(c); rule US-PAT-ABANDONMENT-PETITION",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-09-23"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-11-23",
+            "due": "2027-11-23"
+          }
+        ]
+      }
+    },
+    {
+      "key": "veterans-day-roll",
+      "title": "Two months land on Veterans Day 2027 and roll to Friday",
+      "source": "37 CFR 1.181(f); 35 U.S.C. 21(b); rule US-PAT-ABANDONMENT-PETITION",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-09-11"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-11-11",
+            "due": "2027-11-12"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-out-of-scope",
+      "title": "Negative: the migrated rule covers patents only",
+      "source": "rule US-PAT-ABANDONMENT-PETITION scope (PATENT)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-09-23"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

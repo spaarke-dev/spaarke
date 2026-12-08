@@ -1,0 +1,151 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-APPEAL-NOTICE",
+  "description": "Draft - not counsel-verified. Notice of appeal after a final rejection (legacy 108). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "final-mailed-new-years-eve",
+      "title": "Final rejection of 31 Dec 2026: month ends and Memorial Day",
+      "source": "37 CFR 41.31(a); 37 CFR 1.134; 35 U.S.C. 133; rule US-PAT-APPEAL-NOTICE",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-12-31"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-03-31",
+            "due": "2027-03-31",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Recommended",
+            "computed": "2027-04-30",
+            "due": "2027-04-30",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Recommended",
+            "computed": "2027-05-31",
+            "due": "2027-06-01",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-06-30",
+            "due": "2027-06-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-application",
+      "title": "A design applicant may appeal too",
+      "source": "35 U.S.C. 134(a); rule US-PAT-APPEAL-NOTICE",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-12-31"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-03-31",
+            "due": "2027-03-31",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Recommended",
+            "computed": "2027-04-30",
+            "due": "2027-04-30",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Recommended",
+            "computed": "2027-05-31",
+            "due": "2027-06-01",
+            "finalDue": "2027-06-30"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.APPEAL.NOTICE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-06-30",
+            "due": "2027-06-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "appeal-filed-closes",
+      "title": "The notice of appeal filed completes the block",
+      "source": "rule US-PAT-APPEAL-NOTICE closing Action",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-03-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-appeal-1",
+          "ruleKey": "US-PAT-APPEAL-NOTICE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.APPEAL.NOTICE.FILE"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "after-final-reply-keeps-block",
+      "title": "Negative: an after-final reply no longer closes the appeal block (legacy did; G205-10)",
+      "source": "MPEP 706.07(f); gap G205-10",
+      "action": {
+        "typeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+        "baseDate": "2027-02-15"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-appeal-1",
+          "ruleKey": "US-PAT-APPEAL-NOTICE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}
