@@ -4,7 +4,7 @@
     <title>D7-2: intake's engine image takes engines only from src/accelerators</title>
     <phase>2b D7</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Tags testing, unit-test; adds one test-only .cs file in tests/Spaarke.ArchTests, no production code.</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -1,5 +1,6 @@
 # Notices received, not yet in coordination/coordination-map.md (fold into the next register-only PR)
 
+- 2026-12-08, uac-r2 BEFORE notice: the dev BFF candidate 67 `875882bc14` (live `5e9f2c610c` + master `20dc923205`) is deploying with the owner's go. It carries #3907, #3942, #3874, #3906 and #3857, so it puts intake's NDA v1.3 on dev, which is the condition for acclerator's v1.2 delete. About a 2-minute restart; rollback `5e9f2c610c`. **LIVE 18:16Z, GATE PASS 18:20Z** (0 5xx, only known failures). NDA v1.3 is now live on dev, which meets intake's condition for acclerator's v1.2 delete.
 - 2026-12-08 ~02:48Z, uac-r2: dev BFF candidate 66 = `5e9f2c610c` (live `b841ac0897` + master `84a331bb24`) deploying with the owner's go; LIVE + GATE PASS ~03:01:40Z. Rollback `b841ac0897`.
 - 2026-12-08, intake-pipeline-r1: PR #3857 (NDA v1.3 step 3) has the owner's merge go, auto-merge on, rebased after #3855; under src/accelerators only the accelerator.yaml standard line changes; ArchTests incl. D7-1 pass (3093). After merge, separate owner gos: re-seed dev edit-plan/replan Action rows; BFF dev deploy via uac-r2; acclerator step 4 (delete v1.2). Unblocks the #3857 gate on tasks 026 and 063.
 - 2026-12-08, sent to mcp-r2: notice for 030 (run rows, `sprk_triggeredby` required level, trigger source), 031 (read rule incl. `GetOwnedRunLinkAsync`/`GetOwnedCodedRunAsync`), 061 (typed run arguments), 062 ("on behalf of" column, name requested). **Reply 2026-12-08: agreed in principle**, names `sprk_triggersource` and `sprk_onbehalfofuser`; conditions on staleness (#3178 60-min rule), volume (switch OFF until A11/#3179 retention), read decision in the store reads with MCP parity, 30 s budget, backward-compatible tool schema, isError `playbook.arguments.invalid`, idempotency on normalised arguments, server-set column test. Written into 030, 031, 034, 061, 062. Wants PR numbers for 030, 031, 061.
@@ -16,4 +17,45 @@
   - renderer option C(i) (a CLI under core/engines), so 025 needs no `build/` line;
   - nothing under Services/Intake before intake Phase 1 closes;
   - we review B's interfaces before code.
+- 2026-12-08, contracts-r2: the task 014 B interface draft ("B, revised" in their notice) is reviewed. It covers:
+  - `IEngineCompletionHandler` (Operations + HandleAsync) in intake's Engine folder, with a startup-checked map; intake's handler claims segment and redline, theirs claims review-segment, markup, library-grid and export-playbook;
+  - reuse of IntakeEngineDispatcher through two seams that are intake's call: an optional `TimeoutJobType` and an optional `OpenSource`;
+  - trigger source Person for every Phase 1 contract run;
+  - renderer option (i).
+  **Replied: meets our conditions.** Open points:
+  - confirm `ContractEngineTimeout` is a job-queue type string and not a new `sprk_processingjob` JobType value (ADR-036 path);
+  - add review-segment to their operations table;
+  - keep handlers on the envelope fields so 063 only renames.
+  **All three closed 2026-12-08:** ContractEngineTimeout is a job-queue type string, not a `sprk_processingjob` JobType value (ADR-036 path untouched); review-segment added to the table, and intake-r1 agreed it; handlers read the envelope fields only. They will send the commit when B becomes code.
+  - Later 2026-12-08: contracts-r2 proposes a node-run row per engine dispatch (`engine:{operation}@{attempt}`, Sequence = attempt, Running at dispatch), a new complete method in PlaybookRunRecordStore, and `PlaybookNodeRunOutcome.Running`. 014 is split: A (map, seams, Python) now; B (handlers) after storage; C (export-playbook) after the renderer move. **Replied: no objection, with conditions:**
+    1. FR-14: write the Running row before dispatch; if it fails, don't dispatch and fail the run with an existing category.
+    2. The complete method is conditional (Running → terminal on key and attempt, If-Match or re-read and retry), and duplicate or late completions are no-ops, each tested.
+    3. Every reader of the enum maps Running explicitly, and mcp-r2 confirms its tools.
+    4. Trigger source Person on the parent; "on behalf of" only on the parent row.
+  - Later 2026-12-08: reviewed 014-A `9e4de5afe2` (map, startup validation, no-handler dead letter, closed TimeoutJobType pairing, OpenSource optional only for library-grid). **No objection.** Suggestions, which are intake's call:
+    1. Build the map once at startup from keyed or claims-descriptor registrations and resolve only the claiming handler per message. Today every handler is constructed per completion, so a 014-B constructor fault could fail intake's completions. Otherwise add a test showing an intake completion still settles when a contract handler's constructor throws.
+    2. Drop the silent fallback that adds IntakeEngineCompletionJobHandler in `EngineCompletionRouting.Resolve`; require the registration.
+    **Both fixed in `b3353071a6`** (not pushed, because GitHub reports the repository as disabled). Intake chose a static `EngineCompletionClaim` descriptor over keyed services, since keyed services can't detect a duplicate claim. The map is built once without constructing any handler, and only the claiming type is resolved per message. A constructor-fault test shows intake still settles. Startup fails when segment or redline is unclaimed.
+- 2026-12-08, acclerator-r1: PR #3945 (notice 2 B) is open. It widens `edit-plan.schema.json` `review_basis.side` to the 10 sides in the accelerator copy and the BFF embedded copy, plus a test keeping it equal to `legal-playbook.schema.json` meta.side. Intake is reviewing; it needs the owner's merge go. Coming next, each with its own notice: `render_word_playbook.py` moves from `build/` to `core/engines/` with a CLI (renderer option (i), so 025 needs no copy-list change), and Mutual v1.2 is deleted once v1.3 is live on dev.
 - 2026-12-08, acclerator-r1: D7-1 step 2 done, content PR #3855 merged 2026-12-07 (`60a29206`): Mutual v1.3, Receiving v1.0, Disclosing v1.0; `standard:` still Mutual v1.2 until #3857. Step 4 (delete v1.2) after #3857 with a notice. New shared-file fact for the D7 map: `practices/nda/evals/expected/nda-01-golden-plan.json` is read as-is by intake's EngineJob tests (`fakes.py:40`) and `tests/fixtures/intake/nda-harness/generate_fixtures.py:31`; kept literal and enforced by `LiteralGoldenPlanContractTests`; the accelerator's templated plan is `nda-01-golden-plan.template.json`.
+
+## 2026-12-08 contracts-r2 014-B run-store review (local commit e35472f6e3)
+- Reviewed at the peer's request. No blocker. PlaybookRunRecordStore.cs auto-merges with #3944 (013 cancel block at ~:442 untouched); only projects/INDEX.md conflicts.
+- 030/031 must keep `EngineNodeRunName.IsEngineRow` as the ONE exclusion of engine-dispatch rows in stored-run reads (new `PlaybookNodeRunOutcome.Running`).
+- 063 caller list gains ContractEngineDispatchService, ContractEngineCompletionHandler and ContractEngineTimeoutJobHandler (they use IntakeEngineDispatcher + EngineCompletionClaims).
+- 063 design input: the 60-min StoredRunStaleness rule vs durable-runner waits of any length. An engine dispatch writes no run row, so a long waiting run reads Failed. The runner must define liveness for a waiting run. Asked contracts-r2 to confirm the 60-min ceiling is meant per whole review run.
+- contracts-r2 reply (2026-12-08): the 60-min limit means "since the last step". Their task 020 will touch the run row conditionally, through the store, on each dispatch and completion. If 063's durable runner owns waiting runs, StoredRunStaleness stays the one rule to change (keep in 063 design inputs). Point 4 confirmed: a dispatch-row write failure logs RowWriteFailed, fails the run and sends nothing (ContractEngineDispatchService.cs ~:183-193).
+
+## 2026-12-08 task 020 node-engine ratchet notice (FR-07, local 5a89e6001a)
+- Sent by the main session to mcp-r2 and intake-r1: the guard file, the 8-entry baseline, and that a new ExecuteAsync/ExecuteAppOnlyAsync caller fails ArchTests. Asked them to name any branch that adds a caller. Replies: pending.
+- mcp-r2 reply (2026-12-08): no branch adds a caller. D2 (#3946) is merged and is titles/descriptions only. MCP run starts go through DetachedPlaybookRunner (baselined). No objection to the ratchet landing after #3944.
+- intake-r1 reply (2026-12-08): no objection to the 020 ratchet. Services/Intake has no IPlaybookOrchestrationService call; intake uses the PublicContracts facades only. intake-r1 also OK'd 014-B from its side.
+- 014-B addendum: the ExternalDocumentNarrowingGuardTests allow-list entry for PlaybookRunRecordStore::UpdateIfUnchangedAsync was reviewed and is OK. Asked contracts-r2 to update its reason when their task 020 adds the run-row touch.
+
+## 2026-12-08 task 025 D7-2 engine-image guard (local 694deb33dd)
+- Guard text and summary sent to intake-r1 and acclerator-r1 for agreement (POML escalation trigger 2; acceptance criterion 5). Replies: pending. Merge needs both.
+
+## 2026-12-08 task 022 no-third-durable-host guard (local d147324b08)
+- Notice sent to intake-r1 (allowed list: IntakeRunJobHandler, IntakeEngineCompletionJobHandler, IntakeEngineTimeoutJobHandler; baseline empty). Reply: pending.
+- Heads-up sent to contracts-r2: run the guard after their 014-B rebase. Their task 020's chaining of engine operations would be a durable workflow under the amendment (BFF runner/063 or Durable Task); raise it before building.
+- 025: acclerator-r1 asked for the copy rule to skip gitignored build output (src/accelerators/build/out/ holds engines by design). Fixed in the main session: the real tree is scanned via git ls-files --cached --others --exclude-standard, with a fallback disk walk and a git-scope control. acclerator-r1: OK once that change is in; renderer move will be a git mv.

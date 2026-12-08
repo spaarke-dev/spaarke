@@ -14,10 +14,10 @@
 | 013 | Cancel a run as the caller from any instance | 1 Defects | ✅ [done] | none | Group A |
 | 015 | Deployment, wiring and architecture docs match the code | 1 Defects | 🔲 [open] | 001 | — |
 | 016 | Deploy Phase 1 to dev and verify | 1 Defects | 🔲 [open] | 010, 011, 012, 013 | — (deploy, uac-r2) |
-| 020 | Ratchet: no new node-engine caller | 2 Ratchets | 🔲 [open] | none | Group A |
-| 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | 🔲 [open] | none | Group A |
-| 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | 🔲 [open] | none | Group B |
-| 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | 🔲 [open] | none | Group B |
+| 020 | Ratchet: no new node-engine caller | 2 Ratchets | ✅ [done] | none | Group A |
+| 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | 🔄 [wip] | none | Group A |
+| 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | ✅ [done] | none | Group B |
+| 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | 🔄 [wip] | none | Group B |
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
@@ -34,7 +34,7 @@
 | 051 | Converge record lookup on one component | 5 Pairs | 🔲 [open] | 021, 050 | Group D (serial) |
 | 052 | Converge briefing on one component | 5 Pairs | 🔲 [open] | 021, 051 | Group D (serial) |
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | 🔲 [open] | 050, 051, 052 | — (deploy, uac-r2) |
-| 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | 🔲 [open] | none | — (main session) |
+| 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
 | 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | 🔲 [open] | 013; tell mcp-r2 first | — |
 | 062 | "On behalf of" column on the run row | 6 Durable | 🔲 [open] | 031, 061; mcp-r2 agrees name | — |
 | 063 | Extract intake's runner core behind the contract | 6 Durable | 🔲 [open] | 001, 060, 061, 062; gate: intake-r1 Phase 1 closed, #3857 merged, intake-r1 agrees | — |

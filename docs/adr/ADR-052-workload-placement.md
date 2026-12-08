@@ -440,6 +440,7 @@ does not go stale as the inventory changes.
 | `WorkloadPlacementGuardTests` — timer ratchet | No new hand-rolled timer `BackgroundService`; the allow-listed existing set may only shrink |
 | `WorkloadPlacementGuardTests` — host-neutrality | `IScheduledJob` implementations do not depend on `ScheduledJobHost`, `IBackgroundJobStore` or `ScheduledJobRegistry` |
 | `WorkloadPlacementGuardTests` — Functions projects | A project referencing the Functions worker SDK lives under `src/server/functions/`, does not reference `Sprk.Bff.Api`, uses no confidential-client, client-assertion, certificate-credential or OBO types, and impersonates only through the shared `Spaarke.Dataverse` helper |
+| `NoThirdDurableHostGuardTests` (2026-12-08 amendment) | No third durable runtime in the BFF: only intake's runner (`IntakeRunJobHandler` and its engine completion and timeout handlers) continues a run across job deliveries; the named baseline is empty and only shrinks. The BFF durable runner extraction (consolidation-r1 task 063) updates the allowed list in the same change |
 | Credential guards and I2/I3 tenant-isolation ArchTests | Cover Functions projects automatically, because they scan `src/server/**`. As of 2026-09-13, I4–I6 scan BFF and shared paths and are widened by the first Function's setup (§10) |
 | Placement Justification + `code-review` / `adr-check` | Host recorded with signals and costs; routing to ADR-052 / ADR-036 / ADR-004 |
 
