@@ -83,6 +83,45 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
         }
     }
 
+    [Fact]
+    public async Task Listing_ShowsAContractEngineRequestAsNotRedrivable_AndAnIntakeSegmentOrRedlineRequestStaysRedrivable()
+    {
+        _fixture.Arrange();
+        var intakeRunId = Guid.NewGuid();
+        var segment = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(intakeRunId, IntakeEngineOperations.Segment), "MaxDeliveryCountExceeded");
+        var redline = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(intakeRunId, IntakeEngineOperations.Redline), "MaxDeliveryCountExceeded");
+        var contractMessages = new[] { ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid }
+            .Select(o => _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(Guid.NewGuid(), o), "MaxDeliveryCountExceeded"))
+            .ToList();
+        using var client = _fixture.CreateAdminClient();
+
+        var response = await client.GetAsync($"{Base}/dlq");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        var requests = body["queues"]!.AsArray().Single(q => q!["queue"]!.GetValue<string>() == "engine-requests")!["messages"]!.AsArray()
+            .ToDictionary(m => m!["sequenceNumber"]!.GetValue<long>(), m => m!);
+        requests[segment.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeTrue();
+        requests[redline.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeTrue();
+        foreach (var m in contractMessages)
+        {
+            requests[m.SequenceNumber]["redrivable"]!.GetValue<bool>().Should().BeFalse("a contract engine request is listed but never re-driven by intake");
+            requests[m.SequenceNumber]["jobType"]!.GetValue<string>().Should().Be(IntakeEngineJobTypes.Request, "the rest of the projection is unchanged");
+        }
+    }
+
+    /// <summary>A dead-lettered engine request as the dispatcher sends it: the dispatch key as the idempotency key.</summary>
+    private static JobContract Request(Guid runId, string operation) => new()
+    {
+        JobType = IntakeEngineJobTypes.Request,
+        SubjectId = runId.ToString("D"),
+        CorrelationId = IntakeRunTestBed.CorrelationId,
+        IdempotencyKey = new IntakeEngineDispatchId(runId, operation, 1).Key,
+        Attempt = 1,
+        MaxAttempts = 1,
+        Payload = JsonDocument.Parse($"{{\"operation\":\"{operation}\",\"runId\":\"{runId:D}\",\"dispatchAttempt\":1}}"),
+    };
+
     /// <summary>A dead-lettered completion as the engine writes it: the request's idempotency key echoed, the operation in the payload.</summary>
     private static JobContract Completion(Guid runId, string operation) => new()
     {

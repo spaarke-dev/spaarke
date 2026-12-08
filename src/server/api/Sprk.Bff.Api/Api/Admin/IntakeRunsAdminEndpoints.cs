@@ -534,18 +534,18 @@ public static class IntakeRunsAdminEndpoints
             runId,
             isIntakeType ? job!.Attempt : null,
             isIntakeType ? job!.MaxAttempts : null,
-            Redrivable: isIntakeType && !wrongQueue && runId is not null && !IsOtherKindOfEngineCompletion(logicalQueue, job));
+            Redrivable: isIntakeType && !wrongQueue && runId is not null && !IsOtherKindOfEngineMessage(logicalQueue, job));
     }
 
     /// <summary>
-    /// True for a dead-lettered engine completion whose operation is not one of intake's (<see cref="IntakeEngineOperations.IsKnown"/>): a
-    /// contract agents' completion shares the queue and the job type but its run is not an intake run, so intake's re-drive never offers it.
-    /// The listing carries no payload, so the operation is read from the idempotency key the engine echoes from the request
-    /// (<c>IntakeEngine:{runId}:{operation}:{attempt}</c>, equal to the payload's operation by construction); a key that does not parse
-    /// changes nothing here.
+    /// True for a dead-lettered engine request or completion whose operation is not one of intake's (<see cref="IntakeEngineOperations.IsKnown"/>):
+    /// a contract agents' message shares the queue and the job type but its run is not an intake run, so intake's re-drive never offers it.
+    /// The listing carries no payload, so the operation is read from the idempotency key (<c>IntakeEngine:{runId}:{operation}:{attempt}</c>,
+    /// the request's own key, which the engine echoes on its completion; equal to the payload's operation by construction); a key that does
+    /// not parse changes nothing here.
     /// </summary>
-    private static bool IsOtherKindOfEngineCompletion(string logicalQueue, DlqJobInfo? job) =>
-        logicalQueue == IntakeDlqQueues.EngineCompletions
+    private static bool IsOtherKindOfEngineMessage(string logicalQueue, DlqJobInfo? job) =>
+        logicalQueue is IntakeDlqQueues.EngineRequests or IntakeDlqQueues.EngineCompletions
         && IntakeEngineDispatchId.TryParseKey(job?.IdempotencyKey, out var dispatch)
         && !IntakeEngineOperations.IsKnown(dispatch.Operation);
 
