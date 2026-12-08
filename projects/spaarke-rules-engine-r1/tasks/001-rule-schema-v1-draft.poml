@@ -95,6 +95,7 @@
 
   <notes>Gate: schema v1 is accepted by the owner after task 005 (spec Phase 0). Section 11 justification is n/a: content schema, no code surface.
 Completed 2026-12-08: five schemas + 36 examples (13 valid, 23 invalid, all as expected under Ajv 8 draft 2020-12 strict compile); README folder map; notes/schema-v1.md with gaps SV-01..SV-25. SV-22: task 002 fixture calendars do not conform to calendar.schema.json (decision needed). SV-10: authored-draft assurance needs owner confirmation.
+Scope deviation (Wave 1 review F4, 2026-12-08): the main session's commit 8faccafa8d also edited spec.md FR-02, design.md (two lines, roll backward per SV-01 and design 12.1 R6) and task 104's POML (calendar-format hand-off, SV-22) — consistency fixes made outside this task's allowed file set, recorded here rather than reverted.
 rework: none task 001</notes>
 
   <execution>

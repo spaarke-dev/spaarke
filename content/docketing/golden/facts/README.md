@@ -7,7 +7,7 @@ Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator 
 ## What these files are, and are not
 
 - **Facts only.** Each file is one right read as of `2026-12-08T09:00:00Z`. There are no expected rule results. Expected plans belong to the rule golden cases, and Helios output is never an expected result (project CLAUDE.md section 6).
-- **Synthetic.** All ids, numbers, dates and codes are invented (ADR-015). Ids are bare lowercase GUIDs built from a fixed pattern (`5b1c2d3e-0000-4000-8000-000000000NNN` for rights). No title, mark text, name, address, goods text, claim text or inventor fact appears, because the contract excludes them (section 6). Dates are not legal calculations.
+- **Synthetic.** All ids, numbers, dates and codes are invented (ADR-015). The office numbers (for example US registration 5200101, international registration 1700001, WO2025000100) sit in real sequential ranges, so they may coincide with real rights: never look them up at an office, and never use them in a live office call or demo outside fixtures. Ids are bare lowercase GUIDs built from a fixed pattern (`5b1c2d3e-0000-4000-8000-000000000NNN` for rights). No title, mark text, name, address, goods text, claim text or inventor fact appears, because the contract excludes them (section 6). Dates are not legal calculations.
 - **Not an oracle for code lists.** Codes follow the contract's examples and the IP fixtures. The authoritative lists are the reference rows of the IP `referenceRelease`, which is not published yet (see "Codes used").
 
 ## The `_fixture` block

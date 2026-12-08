@@ -101,7 +101,7 @@
     <criterion testable="true">`dotnet test tests/Spaarke.ArchTests --filter RulesPurity` exits 0.</criterion>
     <criterion testable="true">Negative: the must-fire control proves the guard detects a `DateTime.Now` reference (the guard fails on the control fixture).</criterion>
     <criterion testable="true">Both projects are in `Spaarke.sln`.</criterion>
-    <criterion testable="true">NodaTime is referenced through central package management (no version in the csproj).</criterion>
+    <criterion testable="true">NodaTime 3.3.7 is pinned inline in `Spaarke.Rules.csproj` (amended 2026-12-08 after review: the repo has no `Directory.Packages.props` and the task-007 constraint forbids introducing central package management in this task; the original criterion contradicted that constraint).</criterion>
     <criterion testable="true">The task notes contain the KEEP-path Path A request.</criterion>
     <criterion testable="true">Negative: no package other than NodaTime was added.</criterion>
   </acceptance-criteria>
