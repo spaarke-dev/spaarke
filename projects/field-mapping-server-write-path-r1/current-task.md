@@ -1,35 +1,30 @@
 # Current Task — field-mapping-server-write-path-r1
 
-> **Last updated**: 2026-12-07 ~late (checkpoint at 86% context). Desktop session `field-mapping-r1`. The owner uses Remote Control: end each turn with the question and its choices in plain text; no AskUserQuestion.
-> Completion plan: [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md). Track A results: [notes/track-a-results.md](notes/track-a-results.md). Latency fix: [notes/create-latency-design-2026-12-07.md](notes/create-latency-design-2026-12-07.md).
+> **Last updated**: 2026-12-08 ~04:30Z (checkpoint at 85% context). Desktop session `field-mapping-r1`. The owner uses Remote Control: end each turn with the question and its choices in plain text; no AskUserQuestion.
 > State only here; decisions in `notes/decisions.md`, standing rules in the project `CLAUDE.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Session / worktree** | `field-mapping-r1`, `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, branch `work/field-mapping-server-write-path-r1` (pushed through 73974fac8d; nothing uncommitted at checkpoint). |
-| **Active work** | **Project close-out**, owner go 2026-12-07 (verbatim): "1. yes run through the 'left on this project' to clean these up 2. if 'waiting on others' has an impact on you completing any substantive tasks then check with those project to get what you need 3. … don't worry about deleting those [021 test matters MAT-000117–120 stay; no delete] · yes add coordination rule · yes go through the open issues as part of 090. Ensure you go through all /code-review and /test-diet and whatever hygiene including if there are local wt that you can remove". |
-| **Close-out plan (in order)** | (1) Bookkeeping: set POML `<status>completed</status>` + TASK-INDEX ✅ for **021, 036, 053, 076** from track-a-results (all PASS: 076c 1a–1d; 036 2a, 2c–2g, 2b not runnable, 2h/2i not run by plan; 053 3a–3f; 021 4a–4d; NFR-02 verdict moved to UAT by owner 2026-11-08; the post-fix re-time is a follow-up after candidate 66). **In progress — nothing edited yet.** (2) Add the command-bar coordination rule (decisions.md 2026-12-06: theme r3 owns layout + walk-throughs; this project is the only writer of `sprk.NativeCreate.*` and Push Updates; NativeCreate imports need the owner's go in this session) to project `CLAUDE.md` §4 — owner said yes. (3) Ask peers what blocks substantive work: word-add-in-r1 #3907 merge (DI-062 / #3879 needs its `EmailDocumentFilingMirror.CreateFiling` helper) and uac-r2 candidate 66 (owner holds it until #3907 merges; carries 8489a2081b + 3c611e76a2 + e2be1b02a9) for the re-time and browser check. (4) Task 061 via task-execute (re-run census after 036). (5) Task 062 via task-execute (docs rewrite, root CLAUDE.md, `.claude/CHANGELOG.md` — main session only). (6) Task 090 via task-execute: `/code-review`, `/test-diet`, go through the 8 open defer-issues entries, lessons, portfolio sync. (7) Hygiene: remove merged local worktrees via `scripts/worktree/Remove-WorktreeSafe.ps1` (PowerShell tool); locked ones (agent pid 49912: agent-a00b02e6f694b44f2, agent-a3848847699d81d73, agent-acd0483119c4708c2) need `git worktree unlock` only if the pid is gone. agent-abb5b8d40ba06b9cb (#3912, merged) removable. |
-| **Merged today** | #3869 (8ffab01acc, DI-061); #3900 wizard email files + banner + index-by-file (e2be1b02a9; DI-063/064 fixed, browser check waits on next Console deploy); #3905 ServiceBusSenderCache (3c611e76a2); #3912 create-latency access half (8489a2081b; uac-r2 PASS at dbbb62e647; rulings: creator share satisfies secure-root condition; 4e option a). |
-| **Dev state** | Dev BFF = uac-r2 candidate 65 (b841ac0897). Candidate 66 carries today's merges; the owner holds it until #3907 merges; deploy needs the owner's go in uac-r2's session. Repair pass go-live `2026-12-07T06:13:58.7743309+00:00`. |
-| **021 test rows** | MAT-000117–120 stay on dev (owner: don't delete). |
+| **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (master 84a331bb24 merged in 703d08d462). |
+| **Owner go (2026-12-07, verbatim)** | "1. yes run through the 'left on this project' to clean these up 2. if 'waiting on others' has an impact on you completing any substantive tasks then check with those project to get what you need 3. … don't worry about deleting those · yes add coordination rule · yes go through the open issues as part of 090. Ensure you go through all /code-review and /test-diet and whatever hygiene including if there are local wt that you can remove" |
+| **Done this run** | 021/036/053/076 ✅ (b52e71e65f); coordination rule (1391678907); **061 ✅** (census 83/83, client guards 20/20; e142a854f6); **062 ✅** docs → **PR #3917** (green, MERGEABLE; also DI-023 I-18 row af8577afd3 and DI-028 guide fix d7019fa5a4; "Fixes #2636, #2771"); needs owner go to merge. |
+| **Task 090 in progress** | Test diet: `notes/test-diet-report.md` written (0 DELETE, 5 PATH-MOVE, 5 AMBIGUOUS kept; reviewer decisions appended). Lessons: `notes/lessons-learned.md` written. Defer issues: close-out table added at the top of `notes/defer-issues.md`; issues #3258, #2919, #2874, #2480 closed with evidence. **Remaining 090 steps:** (a) implementer agent on branch `fix/fm-090-defer-fixes` (DI-039 eventService `sprk_assignedto`, DI-044 drop `_cascadeDefaults`/resolveUserBuDefaults wiring, DI-052 "source column not found" reason; plus move `PushSourceValueShapeTests.cs` to `tests/unit/domain/Dataverse/FieldMapping/`): wait for its report, then `/code-review` its diff, publish delta + CVE (BFF touched), open the PR (replace FIXPR in the defer table). (b) `/code-review` over the project's close-out diffs. (c) README status Complete + `projects/INDEX.md` row. (d) devops-project-sync. (e) POML 090 + TASK-INDEX ✅ + drift check. |
+| **Worktree hygiene** | First batch removing 15 merged fm worktrees (bg task; check output). Next batch to remove (merged, clean): agent-ab1c53b963bae9d85, ac00cd6b8c9aca0fa, ae21fe6ad321588d5, aea779c226fe6f78f, af6d80355dee81c31, af987c2fe2c636f08, af9da5e52877af1a4, a65b951d89a0d328c (#3869 merged at its head). Locked by pid 49912 (this app's process; agents done): a00b02e6f694b44f2, a3848847699d81d73, acd0483119c4708c2, abb5b8d40ba06b9cb → `git worktree unlock` then Remove-WorktreeSafe. Leave fm-062-docs until #3917 merges. Never touch other projects' worktrees. |
+| **Dev state** | Candidate 66 (5e9f2c610c) LIVE + GATE PASS since ~03:01:40Z 2026-12-08 (uac-r2). Rollback b841ac0897. |
 
-## Open owner questions
+## Open owner questions (ask at end of turn)
 
-None (all three answered 2026-12-07).
+1. Merge PR #3917 (docs, green)?
+2. Go for one matter create on dev to re-time (expect PostCreate < ~1.5 s, `MakerGrantSkipped` log)?
+3. Go for the Console `sprk_spaarkeai` deploy (code-page-deploy, Deploy-SpaarkeAi.ps1; carries #3900), then browser check DI-063/064?
+4. DI-013: delete the two `scripts/backfill-multi-container-multi-index/` scripts (contradict FR-40) or keep with a warning?
 
-## Linked sessions / peers
+## Peers
 
-- bff-performance-assessment session `local_61b9bf0f-9fe9-4f2b-86ef-7130b0b33a23`: PR #3914 (assessment, docs) and #3916; waits on owner rulings. Not ours to merge.
-- spaarke-data-onboarding-r1 (`local_84944a6a-…`): will extract row invariants into a Spaarke.Dataverse registry after us; I sent the constraints (fill-only, source order, copy gate, owner, stamp, repair-pass interaction, uac-r2 ownership); review its contract draft when sent.
-- uac-r2 `local_54acf7b0-…` (pipe `…568d3fb43b5602972c48a1a466d88509`); word-add-in-r1 `local_62e28201-…` (pipe `…de400617ab606ecb11fecd3b70159a7a`); theme r3 `local_26cca126-…`.
-
-## Next action
-
-Step (1): edit the four POMLs' `<status>` to `completed` and their TASK-INDEX rows to ✅ with a one-line evidence pointer to track-a-results; commit; then step (2).
+- uac-r2 `local_54acf7b0-…` pipe `…568d3fb43b5602972c48a1a466d88509`. word-add-in-r1 by name `word-add-in-r1`. theme r3 pipe `…8fd73ffee6160bf90797e5aaf7aa6cca` (PR #3920 ribbon re-export; will send merge commit). data-onboarding-r1 pipe `…3f373ecca1cdbd755ea19b872ebdc6d7`: Q-F1–F7 answered and recorded in its contract §9; nothing pending from us.
 
 ## Known limits carried
 
-- 022: K2, K3, K4. 022b: K1–K6 (`notes/task-022b-notes.md`). 054: 054a L3, L6–L10; 054b K1–K5; 054c L11–L16; #2728; #2722.
-- 045e K8: push never writes a pair, against the `PushMayWrite` / FR-23 comments — wording only; fix when next touched.
+- 022: K2–K4. 022b: K1–K6. 054: see task notes. 045e K8 wording.
