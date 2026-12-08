@@ -525,6 +525,182 @@
           }
         ]
       }
+    },
+    {
+      "key": "p2-month-end-31-december",
+      "title": "Grant 31 December, imported mid-life (D-206-1): 7.5-year fee due 2027-06-30 (31 June does not exist); the grace end is the 8th anniversary of grant, 2027-12-31 (New Year's Day observed), rolled to Monday 2028-01-03, not 30 December; the window opens on the 7th anniversary, 2026-12-31",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2019-12-31"
+      },
+      "asOf": "2026-12-09",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2019-12-31",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-06-30",
+            "due": "2027-06-30",
+            "finalDue": "2028-01-03"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2019-12-31",
+            "basisDateKind": "GRANT",
+            "due": "2027-06-30",
+            "graceEnd": "2028-01-03",
+            "windowOpen": "2026-12-31",
+            "nextRenewal": "2027-06-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p2-month-end-31-august",
+      "title": "Grant 31 August, imported mid-life (D-206-1): 7.5-year fee due 2027-02-28 (a Sunday) rolls to Monday 2027-03-01; the grace end is the 8th anniversary, Tuesday 2027-08-31, not 28 August; the window opens 2026-08-31",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2019-08-31"
+      },
+      "asOf": "2026-12-09",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2019-08-31",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-02-28",
+            "due": "2027-03-01",
+            "finalDue": "2027-08-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2019-08-31",
+            "basisDateKind": "GRANT",
+            "due": "2027-03-01",
+            "graceEnd": "2027-08-31",
+            "windowOpen": "2026-08-31",
+            "nextRenewal": "2027-03-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p2-month-end-due-29-february",
+      "title": "Grant 31 August 2020, imported mid-life (D-206-1): 7.5-year fee due 29 February 2028 (leap year; 31 February does not exist), a Tuesday; the grace end is the 8th anniversary, Thursday 2028-08-31, not 29 August; the window opens 2027-08-31",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2020-08-31"
+      },
+      "asOf": "2026-12-09",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2020-08-31",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2028-02-29",
+            "due": "2028-02-29",
+            "finalDue": "2028-08-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2020-08-31",
+            "basisDateKind": "GRANT",
+            "due": "2028-02-29",
+            "graceEnd": "2028-08-31",
+            "windowOpen": "2027-08-31",
+            "nextRenewal": "2028-02-29"
+          }
+        ]
+      }
+    },
+    {
+      "key": "p2-grant-29-february",
+      "title": "Grant 29 February 2020 (leap day), imported mid-life: 7.5-year fee due Sunday 2027-08-29, rolled to Monday 2027-08-30; the grace end is the 8th anniversary, Tuesday 2028-02-29 (a leap year); the window opens on the 7th anniversary, which clamps to 2027-02-28 in a common year",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2020-02-29"
+      },
+      "asOf": "2026-12-09",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2020-02-29",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-08-29",
+            "due": "2027-08-30",
+            "finalDue": "2028-02-29"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2020-02-29",
+            "basisDateKind": "GRANT",
+            "due": "2027-08-30",
+            "graceEnd": "2028-02-29",
+            "windowOpen": "2027-02-28",
+            "nextRenewal": "2027-08-30"
+          }
+        ]
+      }
     }
   ]
 }

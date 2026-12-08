@@ -488,6 +488,91 @@ public sealed class CycleScheduleTests
         Assert.Equal("2026-08-31", TraceFact(Raise(plan), "cycle.windowOpen"));
     }
 
+    // ── month-end anchors: every period date counts from the base in one step (D-206-1) ────────────────────────────
+
+    public static TheoryData<string, string, string, string, string, string> MonthEndFees() => new()
+    {
+        // grant, due computed (clamped), due rolled, grace computed (base + 8 years), grace rolled, window open (base + 7 years); period 2
+        // 2027-12-31 is New Year's Day observed (2028-01-01 is a Saturday): the grace end rolls to Monday 2028-01-03.
+        { "2019-12-31", "2027-06-30", "2027-06-30", "2027-12-31", "2028-01-03", "2026-12-31" },
+        { "2019-08-31", "2027-02-28", "2027-03-01", "2027-08-31", "2027-08-31", "2026-08-31" },
+
+        // The due date clamps to 29 February of a leap year; the grace end and window still keep the 31st.
+        { "2020-08-31", "2028-02-29", "2028-02-29", "2028-08-31", "2028-08-31", "2027-08-31" },
+
+        // A 29 February grant: the due date keeps the 29th (August), the window clamps to 28 February in a common year.
+        { "2020-02-29", "2027-08-29", "2027-08-30", "2028-02-29", "2028-02-29", "2027-02-28" },
+    };
+
+    [Theory(DisplayName = "D-206-1: a month-end grant dates the due date, the grace end and the window opening from the grant, not from the clamped due date")]
+    [MemberData(nameof(MonthEndFees))]
+    public void MonthEndAnchor_DatesCountFromTheBase(string grant, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var plan = Run(Maintenance(), Patent(Date(grant), 1, 1), baseDate: Date(grant));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(2, raise.PeriodNumber);
+        Assert.Equal(Date(dueRolled), raise.DueDate);
+        Assert.Equal(Date(graceRolled), raise.GraceEnd);
+        Assert.Equal(Date(dueComputed), Tasks(plan)["period:2/due"].ComputedDate);
+        Assert.Equal(Date(graceComputed), Tasks(plan)["period:2/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), Tasks(plan)["period:2/grace"].DueDate);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    [Fact(DisplayName = "D-206-1: a 29 February base with a yearly term clamped to 28 February keeps the 29th for the grace end and the window")]
+    public void LeapDayAnchor_ClampedTerm_DatesCountFromTheBase()
+    {
+        var rule = Annuity(c =>
+        {
+            c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = true };
+            c["windowOpenBefore"] = "P3M";
+            c["roll"] = new JsonObject { ["mode"] = "none" };
+        });
+        var facts = Patent(Date("2024-09-18"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2020-02-29")))]);
+
+        // Term 1: 2020-02-29 + 1 year = 2021-02-28; grace end 2020-02-29 + 1 year 6 months = 2021-08-29 (the clamped date + 6 months
+        // would be 2021-08-28); window 2020-02-29 + 9 months = 2020-11-29 (not 2020-11-28).
+        var plan = Run(rule, facts, baseDate: Date("2024-09-18"), asOf: Date("2021-01-01"));
+        var raise = Raise(plan);
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(Date("2021-02-28"), raise.DueDate);
+        Assert.Equal(Date("2021-08-29"), raise.GraceEnd);
+        Assert.Equal("2020-11-29", TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    [Fact(DisplayName = "D-206-1: with no renewal history the current period is judged on the grace end counted from the base")]
+    public void MonthEndAnchor_CurrentPeriod_GraceFromTheBase()
+    {
+        // Grant 2019-12-31, period 1: grace end 2019-12-31 + 4 years = 2023-12-31, so on that day period 1 is still payable. Counted from
+        // the clamped due date (2023-06-30 + 6 months = 2023-12-30) it would already be past and period 2 would be planned.
+        var rule = Maintenance(c => c["roll"] = new JsonObject { ["mode"] = "none" });
+        var raise = Raise(Run(rule, Patent(Date("2019-12-31")), baseDate: Date("2019-12-31"), asOf: Date("2023-12-31")));
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(Date("2023-12-31"), raise.GraceEnd);
+    }
+
+    [Fact(DisplayName = "D-206-1: the instruction deadline is a lead before the clamped due date, not counted from the base (never less than the lead)")]
+    public void MonthEndAnchor_InstructionDeadline_FromTheClampedDue()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            c["instructionLead"] = "P1M";
+            c["instructionCloseMode"] = "quick";
+        });
+        var facts = Patent(Date("2019-08-31"), 1, 1, extra: [("asset.renewalInstruction.code", FactValue.OfText("ASK")), ("asset.renewalInstruction.fromPeriod", FactValue.Null)]);
+
+        // Period 2: due 2019-08-31 + 7 years 6 months = 2027-02-28 (clamped). The instruction lead is firm practice, a month before the
+        // due date itself: 2027-02-28 - 1 month = 2027-01-28 (a Thursday). Counted from the base (2027-01-31, rolled to 2027-02-01) it
+        // would be later and less than a month before the due date, the unsafe direction. The grace end and window still count from the base.
+        var plan = Run(rule, facts, baseDate: Date("2019-08-31"));
+        Assert.Equal(Date("2027-01-28"), Raise(plan).InstructionDeadline);
+        Assert.Equal(Date("2027-01-28"), Tasks(plan)["period:2/instruction"].ComputedDate);
+        Assert.Equal(Date("2027-08-31"), Raise(plan).GraceEnd);
+    }
+
     [Fact(DisplayName = "P9: roll forward, backward and none; the plan names the roll")]
     public void P9_Roll()
     {

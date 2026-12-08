@@ -14,8 +14,8 @@ namespace Spaarke.Rules.Cli.Golden;
 /// <c>golden/{JUR}/{AREA}/</c> (other than the date corpus and the fact fixtures) holds the cases of one rule, named
 /// <c>{ruleKey}.json</c> beside the rule's own folder (<c>rules/{JUR}/{AREA}/{ruleKey}.json</c>). Each case is one Action evaluated
 /// against the whole release (all rules, calendars, parameters and the catalog, as a host evaluates it) and states exactly what the
-/// rule must plan: its Task intents (member, Task type, class, computed, due and final due dates), its closes, and the facts it
-/// reports missing. Intents of other rules are not this rule's cases and are ignored.
+/// rule must plan: its Task intents (member, Task type, class, computed, due and final due dates), its closes, its renewals, and the
+/// facts it reports missing. Intents of other rules are not this rule's cases and are ignored.
 /// </summary>
 /// <remarks>
 /// <para>Format <c>rule-golden-v1</c>: <c>ruleKey</c>; optional file-level <c>asOf</c> (date), <c>calendarKnownAt</c> (instant)
@@ -23,8 +23,9 @@ namespace Spaarke.Rules.Cli.Golden;
 /// <c>action</c> (<c>typeCode</c>, <c>baseDate</c>), optional <c>facts</c> (merged over the file's), <c>omitFacts</c> (names made
 /// missing), <c>links</c> (<c>linkTypeCode</c>, <c>date</c>), <c>openBlocks</c> (<c>blockId</c>, <c>ruleKey</c>,
 /// <c>ruleVersion</c>, optional <c>baseDate</c>), <c>asOf</c>, <c>calendarKnownAt</c>, and <c>expect</c> (<c>tasks</c>,
-/// optional <c>closes</c> and <c>missingFacts</c>). A fact value that is an ISO date is a date; other strings are text; a list of
-/// strings is a code list; null is a read null fact.</para>
+/// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none). A RaiseRenewal (CycleSchedule rules)
+/// passes only when <c>renewals</c> lists it with the same fields (task 206, D-206-2). A fact value that is an ISO date is a date; other
+/// strings are text; a list of strings is a code list; null is a read null fact.</para>
 /// <para>Fails closed: a rule of the release with no case, a case file for a rule the release does not have or in another folder,
 /// a case without a source, an unexpected or missing intent, a diagnostic of the rule other than the expected missing facts, an
 /// invalid or non-deterministic plan, and an explanation (of the rule, or of a plan with this rule's intents) that does not carry
@@ -235,7 +236,19 @@ internal static class RuleGoldenSuite
             .ToList();
         Compare("closes", expectedCloses, actualCloses, problems);
 
-        var others = plan.Intents.Where(i => i is not CreateTaskIntent and not CloseTaskIntent && string.Equals(i.Rule.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+        // A RaiseRenewal passes only when the case lists it, field for field (D-206-2); no renewals listed means none expected.
+        var expectedRenewals = (expect["renewals"] as JsonArray ?? [])
+            .Select(r => ExpectedRenewal(r as JsonObject ?? throw new InvalidDataException("an expected renewal is not an object")))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var actualRenewals = plan.Intents.OfType<RaiseRenewalIntent>()
+            .Where(i => string.Equals(i.Rule.RuleKey, ruleKey, StringComparison.Ordinal))
+            .Select(ActualRenewal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Compare("renewals", expectedRenewals, actualRenewals, problems);
+
+        var others = plan.Intents.Where(i => i is not CreateTaskIntent and not CloseTaskIntent and not RaiseRenewalIntent && string.Equals(i.Rule.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
         if (others.Count > 0)
         {
             problems.Add("unexpected intents of kind " + string.Join(", ", others.Select(i => i.Kind.ToString()).Distinct(StringComparer.Ordinal)));
@@ -250,7 +263,7 @@ internal static class RuleGoldenSuite
             problems.Add("unexpected " + diagnostic.Kind + " diagnostic: " + diagnostic.Message);
         }
 
-        if (actualTasks.Count + actualCloses.Count > 0)
+        if (actualTasks.Count + actualCloses.Count + actualRenewals.Count > 0)
         {
             var text = RuleExplainer.ExplainPlan(plan, reference => compiled.FirstOrDefault(c =>
                 string.Equals(c.Document.RuleKey, reference.RuleKey, StringComparison.Ordinal) && c.Document.Version == reference.Version)?.Document.Assurance);
@@ -279,6 +292,60 @@ internal static class RuleGoldenSuite
 
     private static string Task(string member, string taskType, string taskClass, string computed, string due, string finalDue) =>
         member + " " + taskType + " " + taskClass + " computed " + computed + " due " + due + " final " + finalDue;
+
+    /// <summary>
+    /// An expected RaiseRenewal: required <c>member</c>, <c>period</c> (integer), <c>basisDate</c> and <c>due</c> (the rolled due date);
+    /// optional <c>throughPeriod</c> (integer), <c>periodKind</c>, <c>basisDateKind</c>, <c>designItem</c>, <c>graceEnd</c>,
+    /// <c>windowOpen</c> (the earliest payable date, read from the trace fact <c>cycle.windowOpen</c> until the intent carries it,
+    /// O-114-3), <c>instructionDeadline</c>, <c>nextRenewal</c> and <c>paidOtherChannel</c> (boolean). An absent optional field means
+    /// the plan must not carry it.
+    /// </summary>
+    private static string ExpectedRenewal(JsonObject renewal) =>
+        Renewal(
+            Text(renewal, "member"),
+            Integer(renewal, "period"),
+            renewal["throughPeriod"] is null ? "-" : Integer(renewal, "throughPeriod"),
+            Optional(renewal, "periodKind"),
+            Optional(renewal, "designItem"),
+            Text(renewal, "basisDate"),
+            Optional(renewal, "basisDateKind"),
+            Text(renewal, "due"),
+            Optional(renewal, "graceEnd"),
+            Optional(renewal, "windowOpen"),
+            Optional(renewal, "instructionDeadline"),
+            Optional(renewal, "nextRenewal"),
+            renewal["paidOtherChannel"] switch
+            {
+                null => "-",
+                JsonValue paid when paid.GetValueKind() == JsonValueKind.True => "paid-other-channel",
+                JsonValue paid when paid.GetValueKind() == JsonValueKind.False => "-",
+                _ => throw new InvalidDataException("'paidOtherChannel' is not a boolean"),
+            });
+
+    private static string ActualRenewal(RaiseRenewalIntent intent) =>
+        Renewal(
+            intent.MemberKey,
+            intent.PeriodNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            intent.ThroughPeriodNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-",
+            intent.PeriodKind is { } kind ? ContentEnumNames.ToSchemaName(kind) : "-",
+            intent.DesignItem ?? "-",
+            Format(intent.BasisDate),
+            intent.BasisDateKind ?? "-",
+            Format(intent.DueDate),
+            Format(intent.GraceEnd),
+            intent.Trace.Facts.FirstOrDefault(f => string.Equals(f.Name, "cycle.windowOpen", StringComparison.Ordinal))?.Value ?? "-",
+            Format(intent.InstructionDeadline),
+            Format(intent.NextRenewalDate),
+            intent.PaidOtherChannel == true ? "paid-other-channel" : "-");
+
+    private static string Renewal(string member, string period, string through, string kind, string designItem, string basis, string basisKind, string due, string graceEnd, string windowOpen, string instruction, string nextRenewal, string paidOther) =>
+        "renewal " + member + " period " + period + " through " + through + " " + kind + " design " + designItem + " basis " + basis + " " + basisKind
+        + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther;
+
+    private static string Integer(JsonObject node, string name) =>
+        node[name] is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<int>(out var number)
+            ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : throw new InvalidDataException("'" + name + "' is missing or not an integer");
 
     private static string ExpectedClose(JsonObject close)
     {

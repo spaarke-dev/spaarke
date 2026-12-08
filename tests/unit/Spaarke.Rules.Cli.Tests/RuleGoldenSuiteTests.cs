@@ -261,6 +261,144 @@ public sealed class RuleGoldenSuiteTests
         return period[..start] + (value + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + unit;
     }
 
+    // ── renewals (CycleSchedule rules, D-206-2) ──────────────────────────────────────────────────────────────────────
+
+    private const string RenewalCaseFile = "golden/US/PAT-MAINT/US-PAT-MAINT-FEE.json";
+
+    /// <summary>
+    /// One case of the task 206 US maintenance-fee rule, dates worked by hand on the USPTO calendar: grant Tuesday 13 Jun 2023; the
+    /// 3.5-year fee falls on Sunday 13 Dec 2026 (rolls to Monday); the grace end, Sunday 13 Jun 2027, rolls to Monday; the window opens
+    /// Saturday 13 Jun 2026, not rolled.
+    /// </summary>
+    private const string RenewalCases = """
+        {
+          "schemaVersion": "rule-golden-v1",
+          "ruleKey": "US-PAT-MAINT-FEE",
+          "calendarKnownAt": "2026-12-09T00:00:00Z",
+          "cases": [
+            {
+              "key": "p1",
+              "title": "3.5-year fee from the grant",
+              "source": "37 CFR 1.362(d), (e), (f)",
+              "action": { "typeCode": "US.PAT.GRANTED", "baseDate": "2023-06-13" },
+              "asOf": "2023-06-20",
+              "facts": {
+                "asset.ipType": "PATENT", "asset.office.st3Code": "US", "asset.filingType.code": "US-PAT-UTIL", "asset.status.stageCode": "GRANTED",
+                "asset.entitySize": "LARGE", "asset.dates.grant": "2023-06-13", "asset.renewal": null
+              },
+              "expect": {
+                "tasks": [ { "member": "period:1/due", "taskType": "PAT.MAINT.FEE", "class": "Mandatory", "computed": "2026-12-13", "due": "2026-12-14", "finalDue": "2027-06-14" } ],
+                "renewals": [
+                  {
+                    "member": "period:1", "period": 1, "periodKind": "MAINTENANCE", "basisDate": "2023-06-13", "basisDateKind": "GRANT",
+                    "due": "2026-12-14", "graceEnd": "2027-06-14", "windowOpen": "2026-06-13", "nextRenewal": "2026-12-14"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """;
+
+    /// <summary>A seed plus the task 206 US maintenance-fee catalog and rule, with <see cref="RenewalCases"/> as its golden file.</summary>
+    private static TempContent WithCycleRule()
+    {
+        var content = TempContent.Seed();
+        content.Copy(Path.Combine(RepoContent.Root, "catalog", "US-PAT-MAINT.json"), "catalog/US-PAT-MAINT.json");
+        content.Copy(Path.Combine(RepoContent.Root, "rules", "US", "PAT-MAINT", "US-PAT-MAINT-FEE.json"), "rules/US/PAT-MAINT/US-PAT-MAINT-FEE.json");
+        content.Write(RenewalCaseFile, RenewalCases);
+        return content;
+    }
+
+    private static JsonObject ExpectedRenewal(JsonObject root) => root["cases"]![0]!["expect"]!["renewals"]![0]!.AsObject();
+
+    [Fact(DisplayName = "rule golden: a renewal the case lists with the same fields passes (must not fire)")]
+    public void MatchingRenewal_ExitZero()
+    {
+        using var content = WithCycleRule();
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        run.Out.Should().Contain("Rule golden: 1 file(s), 1 case(s) for 1 of 1 rule(s); 0 failed.");
+    }
+
+    [Fact(DisplayName = "rule golden (negative): a renewal the rule raises but the case does not list exits 1")]
+    public void UnexpectedRenewal_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["expect"]!.AsObject().Remove("renewals"));
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: renewals [renewal period:1 period 1 through - MAINTENANCE design - basis 2023-06-13 GRANT due 2026-12-14 grace 2027-06-14 window 2026-06-13 instruction - next 2026-12-14 -], expected []");
+    }
+
+    [Fact(DisplayName = "rule golden (negative): a renewal the case lists but the rule does not raise exits 1")]
+    public void MissingRenewal_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var second = ExpectedRenewal(root).DeepClone().AsObject();
+            second["member"] = "period:2";
+            second["period"] = 2;
+            root["cases"]![0]!["expect"]!["renewals"]!.AsArray().Add(second);
+        });
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: renewals [").And.Contain("expected [renewal period:1").And.Contain("| renewal period:2 period 2");
+    }
+
+    [Theory(DisplayName = "rule golden (negative): a renewal field that differs from the plan, or that the case leaves out while the plan carries it, exits 1")]
+    [InlineData("due", "2026-12-13")]
+    [InlineData("graceEnd", "2027-06-13")]
+    [InlineData("windowOpen", "2026-06-15")]
+    [InlineData("basisDateKind", "FILING")]
+    [InlineData("period", null)]
+    [InlineData("graceEnd", null)]
+    [InlineData("nextRenewal", null)]
+    public void WrongRenewalField_ExitsOne(string field, string? value)
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var renewal = ExpectedRenewal(root);
+            if (field == "period")
+            {
+                renewal[field] = 2;
+            }
+            else if (value is null)
+            {
+                renewal.Remove(field);
+            }
+            else
+            {
+                renewal[field] = value;
+            }
+        });
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: renewals [renewal period:1 period 1");
+    }
+
+    [Fact(DisplayName = "rule golden (negative): an expected renewal whose period is not an integer does not read")]
+    public void RenewalPeriodNotInteger_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => ExpectedRenewal(root)["period"] = "1");
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("does not read").And.Contain("'period' is missing or not an integer");
+    }
+
     [Fact(DisplayName = "rule golden (negative): a case file that is not JSON exits 1")]
     public void BrokenCaseFile_ExitsOne()
     {

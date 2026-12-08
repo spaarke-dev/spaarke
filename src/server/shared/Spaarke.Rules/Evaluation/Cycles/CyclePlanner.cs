@@ -99,8 +99,11 @@ internal sealed class CyclePlan
 /// </list>
 /// <para><b>Dates.</b> Every date goes through the date library: the due date and the grace end are rolled with the cycle's roll
 /// (parameter 9) at the run's calendar as-of instant; the instruction deadline too. The window opening is computed and not rolled.
-/// The grace end and the window opening count from the UNROLLED due date; with parameter 8 they move to the month end like the
-/// due date (Helios). A roll outside the calendar's coverage plans nothing (no guessed date).</para>
+/// The grace end and the window opening (statutory periods) count from the period's anchor (the base) in one step, with the due
+/// offset plus or minus their own period: where no short month clamps, that is the UNROLLED due date plus or minus the period;
+/// where one does, the clamp of the due date does not carry over (D-206-1). The instruction deadline (a firm-practice lead time)
+/// counts back from the clamped, unrolled due date, so it is never less than the lead before it. With parameter 8 the grace end and
+/// the window opening move to the month end like the due date (Helios). A roll outside the calendar's coverage plans nothing (no guessed date).</para>
 /// </remarks>
 internal static class CyclePlanner
 {
@@ -266,10 +269,8 @@ internal static class CyclePlanner
         CycleDate? graceEnd = null;
         if (cycle.Grace is { } grace)
         {
-            var trace = new List<DateTraceStep>(selected.Trace);
-            var period = DatePeriod.Parse(grace.Period.Text);
-            var end = DateOperators.GraceAfter(selected.Due, period);
-            trace.Add(new DateTraceStep("graceAfter", period.ToString(), null, end));
+            var trace = new List<DateTraceStep>(selected.AnchorTrace);
+            var end = FromAnchor(selected, DatePeriod.Parse(grace.Period.Text), after: true, trace);
             end = EndOfMonth(cycle, end, trace);
             graceEnd = Roll(view, end, trace, selected);
         }
@@ -277,7 +278,7 @@ internal static class CyclePlanner
         LocalDate? windowOpen = null;
         if (cycle.WindowOpenBefore is { } before)
         {
-            windowOpen = DateOperators.Minus(selected.Due, DatePeriod.Parse(before.Text));
+            windowOpen = FromAnchor(selected, DatePeriod.Parse(before.Text), after: false, null);
             windowOpen = cycle.EndOfMonth ? DateOperators.EndOfMonth(windowOpen.Value) : windowOpen;
         }
 
@@ -286,6 +287,9 @@ internal static class CyclePlanner
         CycleDate? instruction = null;
         if (cycle.InstructionLead is { } lead && !paidOtherChannel)
         {
+            // Unlike the grace end and the window opening (statutory periods counted from the base anniversary), the instruction
+            // lead is firm practice: a lead time before the due date itself. It counts from the clamped, unrolled due date, so it is
+            // never later than the lead before it (31 August 2019 grant, period 2: due 2027-02-28, 1 month lead: 2027-01-28, not 01-31).
             var trace = new List<DateTraceStep>(selected.Trace);
             var period = DatePeriod.Parse(lead.Text);
             var deadline = DateOperators.Minus(selected.Due, period);
@@ -319,7 +323,7 @@ internal static class CyclePlanner
         var reach = DateOperators.Minus(ctx.AsOf, DatePeriod.FromDays(RollReachDays));
         foreach (var period in periods)
         {
-            var final = grace is null ? period.Due : DateOperators.GraceAfter(period.Due, grace);
+            var final = grace is null ? period.Due : FromAnchor(period, grace, after: true, null);
             final = cycle.EndOfMonth && grace is not null ? DateOperators.EndOfMonth(final) : final;
             if (final >= ctx.AsOf)
             {
@@ -412,6 +416,44 @@ internal static class CyclePlanner
         }
 
         return new CycleDate(computed, rolled, result.Reason, steps);
+    }
+
+    /// <summary>
+    /// A date of the period at <paramref name="shift"/> after (grace end) or before (window opening) its due
+    /// offset, counted from the period's anchor in one step: anchor + (due offset ± shift), months then days, like
+    /// <see cref="DateOperators.Plus"/>. Chaining from the due date would carry its month-end clamp into this date (D-206-1:
+    /// 31 December + 7 years 6 months = 30 June, + 6 months = 30 December instead of 31 December). Where no month clamps, it is the
+    /// unrolled due date ± <paramref name="shift"/>.
+    /// </summary>
+    private static LocalDate FromAnchor(CyclePeriod period, DatePeriod shift, bool after, List<DateTraceStep>? trace)
+    {
+        var sign = after ? 1 : -1;
+        var months = checked(period.OffsetMonths + (sign * shift.TotalMonths));
+        var days = checked(period.OffsetDays + (sign * shift.TotalDays));
+
+        // One plus or minus step when both parts go the same way; otherwise the months, then the days.
+        if (Math.Sign(months) * Math.Sign(days) >= 0)
+        {
+            return Step(period.Anchor, months, days, trace);
+        }
+
+        return Step(Step(period.Anchor, months, 0, trace), 0, days, trace);
+    }
+
+    /// <summary>The date moved by <paramref name="months"/> and <paramref name="days"/>, both of one sign (or zero), as one traced step.</summary>
+    private static LocalDate Step(LocalDate date, int months, int days, List<DateTraceStep>? trace)
+    {
+        if (months == 0 && days == 0)
+        {
+            return date;
+        }
+
+        var forward = months > 0 || days > 0;
+        var text = CycleSeries.Text(Math.Abs(months), Math.Abs(days));
+        var period = DatePeriod.Parse(text);
+        var result = forward ? DateOperators.Plus(date, period) : DateOperators.Minus(date, period);
+        trace?.Add(new DateTraceStep(forward ? "plus" : "minus", text, null, result));
+        return result;
     }
 
     private static LocalDate EndOfMonth(ParametersCycleSchedule cycle, LocalDate date, List<DateTraceStep> trace)

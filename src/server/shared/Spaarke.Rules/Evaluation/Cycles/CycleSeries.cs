@@ -13,13 +13,26 @@ namespace Spaarke.Rules.Evaluation.Cycles;
 /// <remarks>A class, not a record: a record's PrintMembers would format the date with the thread culture (RulesPurityTests).</remarks>
 internal sealed class CyclePeriod
 {
-    internal CyclePeriod(int firstTerm, int lastTerm, LocalDate due, bool accumulated, IReadOnlyList<DateTraceStep> trace)
+    internal CyclePeriod(
+        int firstTerm,
+        int lastTerm,
+        LocalDate due,
+        bool accumulated,
+        IReadOnlyList<DateTraceStep> trace,
+        LocalDate anchor,
+        IReadOnlyList<DateTraceStep> anchorTrace,
+        int offsetMonths,
+        int offsetDays)
     {
         FirstTerm = firstTerm;
         LastTerm = lastTerm;
         Due = due;
         Accumulated = accumulated;
         Trace = trace;
+        Anchor = anchor;
+        AnchorTrace = anchorTrace;
+        OffsetMonths = offsetMonths;
+        OffsetDays = offsetDays;
     }
 
     /// <summary>The number of the first term the period pays.</summary>
@@ -28,7 +41,11 @@ internal sealed class CyclePeriod
     /// <summary>The number of the last term the period pays (equal to <see cref="FirstTerm"/> for one term).</summary>
     internal int LastTerm { get; }
 
-    /// <summary>The computed (unrolled) due date: the date the next cycle and the grace, window and instruction dates count from.</summary>
+    /// <summary>
+    /// The computed (unrolled) due date: the instruction deadline counts back from it. The grace end and the window opening do not
+    /// count from it but from <see cref="Anchor"/> with their own offset in one step, so a clamped due date (31 December + 7 years
+    /// 6 months = 30 June) never moves them (D-206-1).
+    /// </summary>
     internal LocalDate Due { get; }
 
     /// <summary>True for the terms accumulated at grant (parameter 11).</summary>
@@ -36,6 +53,18 @@ internal sealed class CyclePeriod
 
     /// <summary>How <see cref="Due"/> was derived: the anchor, the offset from the base and the end-of-month move.</summary>
     internal IReadOnlyList<DateTraceStep> Trace { get; }
+
+    /// <summary>The date the due offset counts from: the base date (after any shift), or the grant date for the accumulated period.</summary>
+    internal LocalDate Anchor { get; }
+
+    /// <summary>How <see cref="Anchor"/> was read (anchor and shift steps).</summary>
+    internal IReadOnlyList<DateTraceStep> AnchorTrace { get; }
+
+    /// <summary>The months of the due offset from <see cref="Anchor"/> (before any end-of-month move).</summary>
+    internal int OffsetMonths { get; }
+
+    /// <summary>The days of the due offset from <see cref="Anchor"/>.</summary>
+    internal int OffsetDays { get; }
 
     internal bool Contains(int term) => FirstTerm <= term && term <= LastTerm;
 }
@@ -95,12 +124,17 @@ internal static class CycleSeries
                 }
 
                 var due = DateOperators.Plus(grantDate, offset!);
+                var grantTrace = new DateTraceStep(DateTraceStep.AnchorOperator, "asset.dates.grant", null, grantDate);
                 periods.Add(new CyclePeriod(
                     before[0].Number,
                     before[^1].Number,
                     due,
                     accumulated: true,
-                    [new DateTraceStep(DateTraceStep.AnchorOperator, "asset.dates.grant", null, grantDate), new DateTraceStep("plus", offset!.ToString(), null, due)]));
+                    [grantTrace, new DateTraceStep("plus", offset!.ToString(), null, due)],
+                    grantDate,
+                    [grantTrace],
+                    offset.TotalMonths,
+                    offset.TotalDays));
                 next = before.Count;
             }
         }
@@ -110,7 +144,7 @@ internal static class CycleSeries
         {
             var first = terms[i];
             var last = terms[Math.Min(i + perBlock, terms.Count) - 1];
-            periods.Add(new CyclePeriod(first.Number, last.Number, first.Due, accumulated: false, [.. baseTrace, .. first.Trace]));
+            periods.Add(new CyclePeriod(first.Number, last.Number, first.Due, accumulated: false, [.. baseTrace, .. first.Trace], baseDate, baseTrace, first.Months, first.Days));
         }
 
         return periods;
@@ -201,7 +235,7 @@ internal static class CycleSeries
                 return [];
             }
 
-            terms.Add(new Term(number, due, trace));
+            terms.Add(new Term(number, due, trace, months, days));
         }
 
         return terms;
@@ -213,8 +247,8 @@ internal static class CycleSeries
         return period;
     }
 
-    /// <summary>The period text of an offset from the base, years and months folded (90 months is <c>P7Y6M</c>).</summary>
-    private static string Text(int months, int days)
+    /// <summary>The period text of an offset from the base, years and months folded (90 months is <c>P7Y6M</c>); both parts non-negative.</summary>
+    internal static string Text(int months, int days)
     {
         var text = new StringBuilder("P");
         if (months / 12 != 0)
@@ -237,12 +271,16 @@ internal static class CycleSeries
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    private sealed class Term(int number, LocalDate due, IReadOnlyList<DateTraceStep> trace)
+    private sealed class Term(int number, LocalDate due, IReadOnlyList<DateTraceStep> trace, int months, int days)
     {
         internal int Number { get; } = number;
 
         internal LocalDate Due { get; } = due;
 
         internal IReadOnlyList<DateTraceStep> Trace { get; } = trace;
+
+        internal int Months { get; } = months;
+
+        internal int Days { get; } = days;
     }
 }
