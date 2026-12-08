@@ -1,11 +1,9 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
-import { getXrm } from "@spaarke/ui-components/utils/xrmContext";
 import { launchAssociationFromParams } from "@spaarke/ui-components/utils/launchAssociation";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
 import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
 import { CreateMatterWizard, mapMatterHandoffSeed } from "@spaarke/ui-components/components/CreateMatterWizard";
-import { EntityCreationService, type IUserBuCascadeDefaults } from "@spaarke/ui-components/services/EntityCreationService";
 
 function App() {
   const b = useWizardPageBootstrap("CreateMatterWizard");
@@ -30,19 +28,6 @@ function App() {
     [b.params]
   );
 
-  // FR-WIZ-01 (spaarke-multi-container-multi-index-r1): resolve BU cascade defaults
-  // (the BU id and sprk_containerid) from the current user's owning BU. Since task 021 the wizard passes
-  // them to MatterService but nothing reads them (the matter's index and container columns are the server's,
-  // FR-38/FR-40); the callback stays as the host's contract.
-  const resolveUserBuDefaults = React.useCallback(async (): Promise<IUserBuCascadeDefaults> => {
-    // Shared cross-frame walker (task 081 / C-8).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const xrm: any = getXrm(['webApi', 'utility']);
-    if (!xrm?.WebApi?.retrieveRecord) throw new Error("Xrm.WebApi not available");
-    const userId = xrm.Utility.getGlobalContext().userSettings.userId.replace(/[{}]/g, "");
-    return await EntityCreationService.resolveUserBuDefaults(xrm.WebApi, userId);
-  }, []);
-
   if (!b.isAuthReady) return <WizardPageInitializing theme={b.theme} />;
 
   return (
@@ -59,7 +44,6 @@ function App() {
         authenticatedFetch={b.authenticatedFetch}
         bffBaseUrl={b.bffBaseUrl}
         resolveSpeContainerId={b.resolveSpeContainerId}
-        resolveUserBuDefaults={resolveUserBuDefaults}
         tenantId={b.tenantId}
         initialFormValues={initialFormValues}
         initialFileRefs={initialFileRefs}
