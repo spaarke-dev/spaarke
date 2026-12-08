@@ -38,6 +38,7 @@ public class ReviewIdentityTests
     private static readonly Guid OtherUser = Guid.Parse("21000000-0000-4000-8000-0000000000b2");
     private static readonly Guid OtherOid = Guid.Parse("11000000-0000-4000-8000-0000000000b2");
     private static readonly Guid ProfileVersion = Guid.Parse("51000000-0000-4000-8000-000000000001");
+    private static readonly string ProfileHash = "sha256:" + new string('a', 64);
     private static readonly byte[] Key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
 
     // =========================================================================================
@@ -143,6 +144,7 @@ public class ReviewIdentityTests
         var row = rig.Data.Runs.Should().ContainSingle().Subject;
         row.Id.Should().Be(issue.Identity!.RunId);
         row.GetAttributeValue<EntityReference>("sprk_profileversion").Should().Be(new EntityReference("sprk_agentprofileversion", ProfileVersion));
+        row.GetAttributeValue<string>("sprk_profilehash").Should().Be(ProfileHash);
         row.GetAttributeValue<string>("sprk_routecode").Should().Be(issue.Identity.RouteCode).And.MatchRegex("^SPK-C-[0-9A-HJKMNP-TV-Z]{4}$");
         row.GetAttributeValue<string>("sprk_reviewref").Should().Be(issue.Identity.ReviewRef).And.Be("spk-rv-" + issue.Identity.RunId.ToString("N"));
         row.GetAttributeValue<string>("sprk_conversationhash").Should().Be(rig.Hasher.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw).Value);
@@ -410,6 +412,7 @@ public class ReviewIdentityTests
     [InlineData(nameof(PlaybookRunRecord.ReviewRef), 101)]
     [InlineData(nameof(PlaybookRunRecord.ConversationHash), 129)]
     [InlineData(nameof(PlaybookRunRecord.AgentHash), 129)]
+    [InlineData(nameof(PlaybookRunRecord.ProfileHash), 129)]
     public async Task Store_OverLengthIdentityValue_IsRefusedNotTruncated(string member, int length)
     {
         var rig = new Rig();
@@ -425,6 +428,7 @@ public class ReviewIdentityTests
             ReviewRef = member == nameof(PlaybookRunRecord.ReviewRef) ? value : null,
             ConversationHash = member == nameof(PlaybookRunRecord.ConversationHash) ? value : null,
             AgentHash = member == nameof(PlaybookRunRecord.AgentHash) ? value : null,
+            ProfileHash = member == nameof(PlaybookRunRecord.ProfileHash) ? value : null,
         };
 
         var write = () => rig.Store.WriteRunAsync(run, CancellationToken.None);
@@ -666,6 +670,7 @@ public class ReviewIdentityTests
             TriggeredBy = CallerUser,
             ActionId = Guid.Parse("61000000-0000-4000-8000-000000000001"),
             ProfileVersionId = ProfileVersion,
+            ProfileHash = ProfileHash,
             Headers = Hasher.HashRequest(Headers(ConversationRaw, agent)),
         };
 

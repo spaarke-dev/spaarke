@@ -3,7 +3,7 @@
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: PlaybookRunRecordStore (the one writer of sprk_playbookrun, reuse-scan plan check) and TrackingTokenSigner (a signed
 //     token). Nothing issues an id a reply can be checked against, and nothing ties a gated side effect to a written run row.
-//   Extension: the row is written and read only through PlaybookRunRecordStore (two read methods and six optional columns were added
+//   Extension: the row is written and read only through PlaybookRunRecordStore (three read methods and seven optional columns were added
 //     there); this type only derives the ids from the run id, checks presented ids by lookup, and orders "write the row, then run the
 //     side effect". No signer: the spec asks for a lookup check, and a lookup is possible (spec section 11 table).
 //   Cost of doing nothing: a reply could not be proven to be a Spaarke review (FR-06, FR-13), and a gated side effect could run with
@@ -15,6 +15,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
@@ -39,11 +40,33 @@ public sealed record ReviewRunStart
 
     public IReadOnlyList<Guid> DocumentIds { get; init; } = [];
 
-    /// <summary>The <c>sprk_agentprofileversion</c> the review used.</summary>
+    /// <summary>The most specific <c>sprk_agentprofileversion</c> the review compiled (set by <see cref="WithProfile"/>).</summary>
     public Guid? ProfileVersionId { get; init; }
+
+    /// <summary>The compiled profile's version hash, naming every layer version used (FR-15; set by <see cref="WithProfile"/>).</summary>
+    public string? ProfileHash { get; init; }
 
     /// <summary>The request's hashed Microsoft AI headers (<see cref="HeaderHasher.HashRequest"/>).</summary>
     public AiRunHeaderHashes Headers { get; init; } = AiRunHeaderHashes.None;
+
+    /// <summary>
+    /// This start with the resolved profile recorded (FR-15): the compiled profile's version hash, and the most specific layer
+    /// version compiled (the last in compile order firm, role, person, matter). A refused resolution records nothing.
+    /// </summary>
+    public ReviewRunStart WithProfile(AgentProfileResolution resolution)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        if (!resolution.IsResolved)
+        {
+            return this with { ProfileVersionId = null, ProfileHash = null };
+        }
+
+        return this with
+        {
+            ProfileVersionId = resolution.Versions.Count > 0 ? resolution.Versions[^1].VersionId : null,
+            ProfileHash = resolution.Profile.VersionHash,
+        };
+    }
 }
 
 /// <summary>
@@ -196,6 +219,7 @@ public sealed partial class ReviewIdentityService
             Regarding = start.Regarding,
             DocumentIds = start.DocumentIds,
             ProfileVersionId = start.ProfileVersionId,
+            ProfileHash = start.ProfileHash,
             ReviewRef = ToReviewRef(runId),
             RouteCode = DeriveRouteCode(runId),
             ConversationHash = start.Headers.Conversation.RecordedValue,

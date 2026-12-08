@@ -66,6 +66,7 @@ public sealed class PlaybookRunRecordStore
 
     // specialist-legal-agents-contracts-r2 task 012 (FR-05, FR-06, FR-10, FR-13; columns confirmed by mcp-r2 2026-12-07).
     internal const string ProfileVersionColumn = "sprk_profileversion";
+    internal const string ProfileHashColumn = "sprk_profilehash"; // owner decision 2026-12-08 (FR-15); pending mcp-r2 confirmation
     internal const string GateDecisionColumn = "sprk_gatedecision";
     internal const string RouteCodeColumn = "sprk_routecode";
     internal const string ReviewRefColumn = "sprk_reviewref";
@@ -654,7 +655,13 @@ public sealed class PlaybookRunRecordStore
             yield return (GateDecisionColumn, Truncate(run.GateDecision, ShortTextMaxLength));
         }
 
-        // Identity values are compared for equality on read, so a shortened value would never match again: refuse, never truncate.
+        // Identity values are compared for equality (on read, or against a recomputed profile hash), so a shortened value would never
+        // match again: refuse, never truncate.
+        if (!string.IsNullOrEmpty(run.ProfileHash))
+        {
+            yield return (ProfileHashColumn, Whole(run.ProfileHash, ProfileHashColumn, HashMaxLength));
+        }
+
         if (!string.IsNullOrEmpty(run.RouteCode))
         {
             yield return (RouteCodeColumn, Whole(run.RouteCode, RouteCodeColumn, RouteCodeMaxLength));
@@ -837,8 +844,14 @@ public sealed record PlaybookRunRecord
 
     // ---- specialist-legal-agents-contracts-r2 task 012: review runs (ReviewIdentityService sets these; other writers leave them null). ----
 
-    /// <summary>The <c>sprk_agentprofileversion</c> the run used (FR-15).</summary>
+    /// <summary>The most specific <c>sprk_agentprofileversion</c> the run compiled (FR-15); <see cref="ProfileHash"/> names the whole set.</summary>
     public Guid? ProfileVersionId { get; init; }
+
+    /// <summary>
+    /// The compiled profile's version hash (<c>sha256:</c> + 64 hex over every compiled layer and the compiler version, FR-15): the one
+    /// value that identifies exactly which firm, role, person and matter versions the run used.
+    /// </summary>
+    public string? ProfileHash { get; init; }
 
     /// <summary>The <c>GateOutcome</c> name the one confirmation gate decided (FR-04).</summary>
     public string? GateDecision { get; init; }
