@@ -9,7 +9,7 @@ namespace Spaarke.Rules.Tests.Evaluation;
 
 /// <summary>
 /// The evaluator's contract (FR-03): a missing fact is reported and never guessed (acceptance criterion 5), identical inputs give
-/// byte-identical plans (criterion 6), and the rule types owned by tasks 108 and 109 are stubs that say so (criterion 7).
+/// byte-identical plans (criterion 6), and every rule type has its evaluator (criterion 7; the stubs were replaced by tasks 108 and 109).
 /// </summary>
 public sealed class EvaluatorContractTests
 {
@@ -104,31 +104,9 @@ public sealed class EvaluatorContractTests
         Assert.Equal(PlanJson.Canonical(Evaluator.Evaluate(a)), PlanJson.Canonical(Evaluator.Evaluate(b)));
     }
 
-    // Task 108 replaced the Watch, FieldDerivation and Notice stubs (their tests: Evaluation/RuleTypes/).
-    public static TheoryData<string, string, string> Stubs() => new()
-    {
-        { "rule.valid.cycle-schedule.json", "CycleScheduleEvaluator", "owned by task 109" },
-    };
-
-    [Theory(DisplayName = "AC-7: each of the four stubs exists and names its owning task when a rule of its type is triggered")]
-    [MemberData(nameof(Stubs))]
-    public void Stub_NamesItsOwningTask(string example, string stubType, string message)
-    {
-        var rule = ExampleRule(example);
-        rule["scope"] = JsonNode.Parse("""{ "offices": ["ANY"], "ipTypes": ["PATENT"] }""");
-        rule["match"]!["tests"] = new JsonArray();
-        rule["effective"] = JsonNode.Parse("""{ "from": "1900-01-01" }""");
-        rule["governingDate"] = JsonNode.Parse("""{ "kind": "actionBaseDate" }""");
-        var trigger = rule["match"]!["trigger"]!.GetValue<string>();
-        var ctx = Context(Action(trigger, Mailed), UsPatent(), [Compile(rule)]);
-
-        var thrown = Assert.Throws<NotImplementedException>(() => Evaluator.Evaluate(ctx));
-
-        Assert.Equal(message, thrown.Message);
-        Assert.NotNull(typeof(Evaluator).Assembly.GetType("Spaarke.Rules.Evaluation.RuleTypes." + stubType, throwOnError: false));
-    }
-
-    [Fact(DisplayName = "AC-7: the stubs are the only rule-type evaluators that are not written yet")]
+    // Task 108 replaced the Watch, FieldDerivation and Notice stubs (their tests: Evaluation/RuleTypes/), task 109 the CycleSchedule
+    // stub (its tests: Evaluation/Cycles/, including that no CycleSchedule example or draft throws).
+    [Fact(DisplayName = "AC-7: each rule type has its evaluator")]
     public void Stubs_AreTheFourNamed()
     {
         var types = typeof(Evaluator).Assembly.GetTypes()

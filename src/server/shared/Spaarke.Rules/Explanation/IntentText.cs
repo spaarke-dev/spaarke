@@ -168,8 +168,17 @@ internal static class IntentText
     private static void RaiseRenewal(RaiseRenewalIntent renewal, ExplanationLines lines)
     {
         lines.Add("Raise renewal period " + ExplanationFormat.Number(renewal.PeriodNumber)
+            + (renewal.ThroughPeriodNumber is { } through ? " to " + ExplanationFormat.Number(through) + ", payable together" : string.Empty)
+            + (renewal.PeriodKind is { } periodKind ? " (" + CycleText.PeriodKind(periodKind) + ")" : string.Empty)
             + (renewal.DesignItem is null ? string.Empty : " of design item " + renewal.DesignItem));
-        lines.Add("Counted from " + ExplanationFormat.Date(renewal.BasisDate) + ", due " + ExplanationFormat.Date(renewal.DueDate), 1);
+        lines.Add("Counted from " + ExplanationFormat.Date(renewal.BasisDate)
+            + (renewal.BasisDateKind is null ? string.Empty : " (" + renewal.BasisDateKind + ")")
+            + ", due " + ExplanationFormat.Date(renewal.DueDate), 1);
+        if (renewal.PaidOtherChannel == true)
+        {
+            lines.Add("Recorded as paid by another channel: due before the renewal service start date", 1);
+        }
+
         if (renewal.GraceEnd is { } graceEnd)
         {
             lines.Add("Grace ends " + ExplanationFormat.Date(graceEnd), 1);

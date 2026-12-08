@@ -145,10 +145,10 @@ internal static class CycleText
 
     private static string Roll(ParametersCycleRoll roll) => roll.Mode switch
     {
-        ParametersCycleRollMode.Forward => "Due date, grace end and payment opening roll forward to the next open day of the " + Stated(roll.Calendar)
-            + " calendar; the unrolled date drives the next cycle",
-        ParametersCycleRollMode.Backward => "Due date, grace end and payment opening roll back to the previous open day of the " + Stated(roll.Calendar)
-            + " calendar; the unrolled date drives the next cycle",
+        ParametersCycleRollMode.Forward => "Due date, grace end and instruction deadline roll forward to the next open day of the " + Stated(roll.Calendar)
+            + " calendar (the payment opening is not rolled); the unrolled date drives the next cycle",
+        ParametersCycleRollMode.Backward => "Due date, grace end and instruction deadline roll back to the previous open day of the " + Stated(roll.Calendar)
+            + " calendar (the payment opening is not rolled); the unrolled date drives the next cycle",
         ParametersCycleRollMode.None => "No roll: the dates stay as computed",
         _ => throw new ExplanationException("The cycle roll mode is not one of forward, none or backward."),
     };

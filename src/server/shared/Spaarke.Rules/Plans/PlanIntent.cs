@@ -252,8 +252,17 @@ public sealed record RaiseRenewalIntent : PlanIntent
 {
     internal override IntentKind KindCore => IntentKind.RaiseRenewal;
 
-    /// <summary>The period number being raised (N+1 of the last recorded period).</summary>
+    /// <summary>The period number being raised (N+1 of the last recorded period). For a block of terms, its first term.</summary>
     public required int PeriodNumber { get; init; }
+
+    /// <summary>
+    /// The last term the period pays, when it pays several together (a block, Helios parameter 12, or the terms accumulated at grant,
+    /// parameter 11); absent for one term. W3 has no field for it yet (task 109 owner question Q-109-4).
+    /// </summary>
+    public int? ThroughPeriodNumber { get; init; }
+
+    /// <summary>The W3 <c>periodKind</c> (ANNUITY, RENEWAL_TERM, MAINTENANCE). Set by the CycleSchedule evaluator (task 109).</summary>
+    public ParametersCyclePeriodKind? PeriodKind { get; init; }
 
     /// <summary>The design item of a multi-design right, when the renewal is per design.</summary>
     public string? DesignItem { get; init; }
@@ -261,23 +270,36 @@ public sealed record RaiseRenewalIntent : PlanIntent
     /// <summary>The date the period is counted from.</summary>
     public required LocalDate BasisDate { get; init; }
 
-    /// <summary>The date the renewal falls due.</summary>
+    /// <summary>The W3 <c>basisDateKind</c> of <see cref="BasisDate"/> (FILING, GRANT, REGISTRATION, IR_DATE, EXPIRY); absent when the base is no such asset date.</summary>
+    public string? BasisDateKind { get; init; }
+
+    /// <summary>The date the renewal falls due: the rolled date, never the unrolled one.</summary>
     public required LocalDate DueDate { get; init; }
 
-    /// <summary>The last day of the grace period, when there is one.</summary>
+    /// <summary>The last day of the grace period (rolled), when there is one.</summary>
     public LocalDate? GraceEnd { get; init; }
 
-    /// <summary>The date by which the client must instruct, when the rule sets one.</summary>
+    /// <summary>The date by which the client must instruct (rolled), when the rule sets one.</summary>
     public LocalDate? InstructionDeadline { get; init; }
 
-    /// <summary>The right's next renewal date after this period.</summary>
+    /// <summary>
+    /// The right's next renewal date (W3 <c>rightNextRenewalDate</c>): the due date of the period being raised, which is the earliest
+    /// open renewal (Helios review 5.1; golden fact fixture <c>renewal-due-trademark-us</c>). Task 109 owner question Q-109-5.
+    /// </summary>
     public LocalDate? NextRenewalDate { get; init; }
+
+    /// <summary>True when the period is due before the renewal service start date and W3 records it as paid by another channel (contract 1.2.0); absent otherwise.</summary>
+    public bool? PaidOtherChannel { get; init; }
 
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
         base.PrintMembers(builder);
         builder.Append(", PeriodNumber = ").Append(PeriodNumber)
+            .Append(", ThroughPeriodNumber = ").Append(ThroughPeriodNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(", PeriodKind = ").Append(PeriodKind)
+            .Append(", BasisDateKind = ").Append(BasisDateKind)
+            .Append(", PaidOtherChannel = ").Append(PaidOtherChannel)
             .Append(", DesignItem = ").Append(DesignItem)
             .Append(", BasisDate = ").Append(RuleDateText.Iso(BasisDate))
             .Append(", DueDate = ").Append(RuleDateText.Iso(DueDate))

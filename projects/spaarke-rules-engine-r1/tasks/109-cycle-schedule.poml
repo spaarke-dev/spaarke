@@ -4,7 +4,7 @@
     <title>`CycleSchedule` evaluator over the 14 Helios parameters</title>
     <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
     <gate>startable after 107</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -106,7 +106,9 @@
     <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Parameter semantics come from review-helios 10-12; the 004 drafts are fixtures. Fee amounts are reference data only; fee calculation is out of scope.</notes>
+  <notes>Parameter semantics come from review-helios 10-12; the 004 drafts are fixtures. Fee amounts are reference data only; fee calculation is out of scope.
+Completed 2026-12-08 (opus high): Evaluation/Cycles/{CycleSeries,CyclePlanner,CycleGoverning}.cs, CycleScheduleEvaluator replaces the stub, cycleDate governing in RuleMatcher; narrow edits to Plans/ (RaiseRenewal ThroughPeriodNumber, PeriodKind, BasisDateKind, PaidOtherChannel) and Explanation/ (CycleText roll sentence, IntentText). G10 evidence for task 005: schema example rule.valid.cycle-schedule-instalments.json and golden case-052. Tests: Evaluation/Cycles/CycleScheduleTests.cs (50), 2 CycleSchedule drafts in the golden facts runner, AC-7 stub row removed. Rules tests 1974/0, RulesPurity 13/13, core build 0 warnings. Red: the 107 stub fails 44 of 65. Decisions, golden results, owner questions Q-109-1..11, hand-offs (405, 114/420, 011, 005, 112, 413): notes/task-109-cycle-schedule.md.
+rework: none task 109</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -26,7 +26,7 @@ Recurring obligation: annuities, one series for the right
   Grace: 6 months after the unrolled due date, shown as the grace end date only
   Payment opens 3 months before the unrolled due date
   Each due date moves to the last day of its month
-  Due date, grace end and payment opening roll forward to the next open day of the IMPI calendar; the unrolled date drives the next cycle
+  Due date, grace end and instruction deadline roll forward to the next open day of the IMPI calendar (the payment opening is not rolled); the unrolled date drives the next cycle
   The series starts only once the right is at one of the stages GRANTED
   Terms that fell due before grant are payable together after grant: all earlier terms up to the grant date (due date offset 2 months)
   Terms are payable together in blocks of 5

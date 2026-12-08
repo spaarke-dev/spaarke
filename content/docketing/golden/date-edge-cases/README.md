@@ -6,7 +6,8 @@ Owner: task 002 of `spaarke-rules-engine-r1` (FR-02, FR-40). The cases are the c
 - **task 103**, the date library (`computed`): cases whose chain has no forward/backward roll;
 - **task 104**, calendars, roll and notification fictions (`rolled`): every non-skipped case;
 - **task 113**, the property, metamorphic and content-mutation suites;
-- **task 005**, the 2020-10-02 migration regression (case-051).
+- **task 005**, the 2020-10-02 migration regression (case-051);
+- **task 109**, the CycleSchedule evaluator: the instalment table of legacy G10 (case-052).
 
 Sources: `projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md` §3.3 (cases 1-38), spec FR-02 (extensions), `notes/review-legacy-rules-2026-12.md` §3 R5/R6 and §4 step 10.
 
@@ -15,7 +16,7 @@ Sources: `projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-1
 | Path | What |
 |---|---|
 | `../golden-case-v1.schema.json` | JSON Schema (draft 2020-12) for a case |
-| `case-NNN.json` | One case per file, 51 files |
+| `case-NNN.json` | One case per file, 52 files |
 | `calendars/FIX-*.json` | Minimal fixture calendars, in task 001's `../../schema/calendar.schema.json` format (converted by task 104) |
 | `validate_corpus.py` | Schema validation plus the cross-file acceptance checks |
 
@@ -42,7 +43,7 @@ Sources: `projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-1
 
 ## Runner rules
 
-Skip, and print the count of, every case or variant whose effective status is `reserved` or `unconfirmed`, and every case with `phase: 3` (task 103 brief). Current counts: 51 cases (88 variants); 40 active, 6 reserved, 5 unconfirmed; 4 in phase 3. One variant of an active case is unconfirmed (case-032 `us-designated`).
+Skip, and print the count of, every case or variant whose effective status is `reserved` or `unconfirmed`, and every case with `phase: 3` (task 103 brief). Current counts: 52 cases (90 variants); 41 active, 6 reserved, 5 unconfirmed; 4 in phase 3. One variant of an active case is unconfirmed (case-032 `us-designated`).
 
 ## Fixture calendars
 
@@ -85,6 +86,8 @@ Result on 2026-12-08:
 - An independent reference evaluator, kept outside the repo, recomputed all 136 date scenarios plus the sweep, submission and recalculation expectations: 0 mismatches.
 
 Result after the task 104 calendar conversion (2026-12-08): the same counts, `errors=0`. Must-fire controls on a scratch copy each failed with one error: missing `timeZone`, dangling closed-day `sourceRef`, dangling fiction `sourceRef`, duplicate closed day, missing union member, a union member that is a union, an office code that is not ST.3, and an old-format property. The C# runner (`tests/unit/Spaarke.Rules.Tests/Dates/EdgeCaseCorpusTests.cs`) now checks every active scenario on both `computed` and `rolled`.
+
+Result after task 109 added case-052 (2026-12-08): `cases=52 variants=90 active=41 reserved=6 unconfirmed=5 phase3=4 calendars=7 errors=0`, exit code 0. The CycleSchedule evaluator test `InstalmentTable_GoldenCase052` plans the same three dates from an instalment rule.
 
 ## Case index
 
@@ -141,6 +144,7 @@ Result after the task 104 calendar conversion (2026-12-08): the same counts, `er
 | case-049 | R6(e) | Reserved: statedPeriod Action fact | US | reserved | 1 | 0 |
 | case-050 | R6(f) | Reserved: actionFactDate anchor | GENERIC | reserved | 1 | 0 |
 | case-051 | step 10; R15 | 2020-10-02 regression: legacy rule 176 final due 6 → 4 months | US | active (`migrated-draft`) | 1 | 2 |
+| case-052 | FR-02; G10 | Instalment table: term offsets from the base, not the previous term | GENERIC | active | 1 | 2 |
 
 ## Open questions for the owner (unconfirmed cases)
 

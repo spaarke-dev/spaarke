@@ -281,6 +281,18 @@ public sealed record OutcomePlan
                     throw new PlanModelException(pointer + "/periodNumber", "The period number is 1 or more.");
                 }
 
+                if (renewal.ThroughPeriodNumber is { } through && through <= renewal.PeriodNumber)
+                {
+                    throw new PlanModelException(pointer + "/throughPeriodNumber", "A period that pays several terms ends after its first term; one term has no throughPeriodNumber.");
+                }
+
+                if (renewal.PaidOtherChannel == false)
+                {
+                    throw new PlanModelException(pointer + "/paidOtherChannel", "paidOtherChannel is true or absent.");
+                }
+
+                RequireOptionalText(renewal.BasisDateKind, pointer + "/basisDateKind");
+
                 break;
 
             case HoldChangeIntent hold:
@@ -298,6 +310,14 @@ public sealed record OutcomePlan
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new PlanModelException(pointer, "A value is required.");
+        }
+    }
+
+    private static void RequireOptionalText(string? value, string pointer)
+    {
+        if (value is not null)
+        {
+            RequireText(value, pointer);
         }
     }
 

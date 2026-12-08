@@ -1,0 +1,33 @@
+Rule US-PAT-MAINTENANCE-TABLE version 1
+Title: US utility patent maintenance fees as an instalment table
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 2 authorities cited
+  1. 35 U.S.C. 41(b) (35USC41), supports the offset
+  2. 37 CFR 1.362(d), (e) (37CFR1.362), supports an extension
+
+Rule type: CycleSchedule (a recurring obligation from an asset date: renewals, annuities, maintenance fees)
+Domain: Docketing
+Applies to: offices US; IP types PATENT
+Effective: from 19 Mar 2013, with no end date
+This version is chosen by the cycle date of the period
+
+When this rule applies:
+  It applies when the Action US.PAT.GRANTED is recorded and all of these hold:
+    - asset.filingType.subtypeCode is one of UTILITY
+
+Hit policy: Unique in the slot US-PAT-MAINTENANCE-TABLE: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Recurring obligation: maintenance fees, one series for the right
+  Base date: the asset date asset.dates.grant
+  First due date: 3 years and 6 months after the base date; the first term is number 1
+  Later due dates follow an irregular table, each term counted from the base date:
+    - term 2: 7 years and 6 months after the base date
+    - term 3: 11 years and 6 months after the base date
+  The series stops: after 3 terms
+  Grace: 6 months after the unrolled due date, as its own Task (a second tier)
+  Payment opens 6 months before the unrolled due date
+  Due date, grace end and instruction deadline roll forward to the next open day of the USPTO calendar (the payment opening is not rolled); the unrolled date drives the next cycle
+  The series starts only once the right is at one of the stages GRANTED
+  The fee depends on the entity size (a label on the Task; fees are not computed)
+  Due-date Task: type PAT.MAINT.FEE, Mandatory; gate Auto (applied without a person); close mode quick (one-click close)

@@ -1,4 +1,5 @@
 using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -81,13 +82,21 @@ internal static class RuleMatcher
         }
 
         LocalDate date;
+        IReadOnlyDictionary<CompiledRule, LocalDate>? cycleDates = null;
         switch (governing[0].Kind)
         {
             case RuleGoverningDateKind.ActionBaseDate:
-            case RuleGoverningDateKind.CycleDate:
-                // cycleDate: the cycle's own date is task 109's; until then the Action's base date selects the version.
                 facts.TryRead(FactReader.ActionBaseDate, out _);
                 date = ctx.Action.BaseDate;
+                break;
+
+            case RuleGoverningDateKind.CycleDate:
+                // The version in force on the date of the cycle it plans (task 109). When a version's cycle cannot be computed here
+                // (a missing fact, a defect) or none plans a period, the Action's base date selects the version and the evaluator
+                // reports what it finds, after scope and tests have decided whether the rule applies at all.
+                facts.TryRead(FactReader.ActionBaseDate, out _);
+                date = ctx.Action.BaseDate;
+                cycleDates = CycleGoverning.Dates(ctx, versions);
                 break;
 
             case RuleGoverningDateKind.AssetDate when governing[0].Fact is { } fact:
@@ -108,7 +117,14 @@ internal static class RuleMatcher
                 return Undecided(latest, Diagnostics.Defect("The governing date names no fact it can read.", key, null));
         }
 
-        var inForce = versions.Where(rule => InForce(rule.Document.Effective, date)).ToList();
+        var inForce = cycleDates is null
+            ? versions.Where(rule => InForce(rule.Document.Effective, date)).ToList()
+            : versions.Where(rule => cycleDates.TryGetValue(rule, out var cycleDate) && InForce(rule.Document.Effective, cycleDate)).ToList();
+        if (cycleDates is not null && inForce.Count > 0)
+        {
+            date = cycleDates[inForce[0]];
+        }
+
         if (inForce.Count == 0)
         {
             return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
