@@ -73,7 +73,7 @@
   </steps>
 
   <escalation>
-    <trigger>No server code emits `playbook_options` (Grep src/server, 2026-12-07), so the click is unreachable live. Unless notes/decisions.md records the owner's answer, STOP and ask: wire the click as specified, or delete the dormant leg (#3650's alternative).</trigger>
+    <trigger>Owner decided 2026-12-08 (notes/decisions.md#task-010): wire the click as specified; keep the leg. No server code emits `playbook_options` (Grep src/server, 2026-12-07), so live verification records "no emitter". If adding an emitter seems needed to finish, STOP and escalate: it is outside this task.</trigger>
     <trigger>If the playbook can run only by Binding id (POST /dispatch), STOP and escalate; do not switch routes or extend ChatSendMessageRequest.</trigger>
   </escalation>
 

@@ -20,6 +20,9 @@
 **2026-12-06, owner**: #3650 routes via chat dispatch; run rows readable by admins plus anyone who can open the document or matter a System run worked on; spec defaults 1–8 accepted.
 - *Withdrawn 2026-12-07*: default 1 (failure categories `invalid-configuration`/`transient`/`internal`). #3615 had already shipped `configuration`/`transient`/`access`/`input`/`unknown`; renaming would change mcp-r2's tool contract for no gain. Found in pipeline discovery.
 
+## task-010
+**2026-12-08, owner**: "Wire it via chat". Task 010 wires the Console picker click as a chat turn through `ConversationPane`'s `pendingOutboundMessage` seam (posted to `/messages`); the dormant leg is kept, not deleted. Context: no server code emits `playbook_options` today (found 2026-12-07), so the picker has no live trigger until something emits candidates; adding an emitter is not in 010's scope.
+
 ## reuse
 - **2026-12-07, owner**: run arguments extend the run-start parameters and `sprk_inputcontextjson` (declared per workflow, versioned, references only); "on behalf of" is a separate server-set column; intake maps its request into it ("Yes, adopt it").
 - **2026-12-07, owner**: index retry through `RagIndexingJobHandler` plus an `IScheduledJob` sweep like `DeletedDocumentIndexSweepJob`; `ScheduledRagIndexingService` not extended.

@@ -37,6 +37,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-04 — D7: this project builds checks 1–4; content stays with its owners — `notes/decisions.md#d7`.
 - 2026-12-06 — Durable host: two hosts, one contract; routing by shape; waits of any length on the BFF runner; runner extraction in r1, scheduled runs first — `notes/decisions.md#durable-host`.
 - 2026-12-06 — #3650 via chat dispatch; run rows readable by admins + document access; spec defaults accepted — `notes/decisions.md#spec-interview`.
+- 2026-12-08 — Task 010: wire the Console picker click via chat; keep the leg (no emitter exists today) — `notes/decisions.md#task-010`.
 - 2026-12-07 — Run arguments on the run-start API and `sprk_inputcontextjson`; "on behalf of" a server-set column; index retry via `RagIndexingJobHandler` + `IScheduledJob` sweep — `notes/decisions.md#reuse`.
 - Never enable auto-merge. Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
