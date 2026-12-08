@@ -39,8 +39,9 @@ namespace Spaarke.ArchTests;
 /// role file carrying its name. The agreed list names no external role, so a role file is covered by the rule above; the JSON file is
 /// checked by <see cref="ExternalRoleGrants"/>.</item>
 /// </list>
-/// Enforced by: this guard. Maintenance: a new grant on these tables is added to <see cref="AgreedGrants"/> only with uac-r2's written
-/// agreement, cited beside the entry; a grant on the Stored File needs a separate uac-r2 agreement that also retires
+/// Enforced by: this guard. Maintenance: a new grant on these tables is added to <c>config/billing-admin-role-grants.json</c>
+/// <c>procedureGrants</c> (which <see cref="AgreedGrants"/> reads) only with uac-r2's written agreement, cited in the row's <c>reason</c>;
+/// a grant on the Stored File needs a separate uac-r2 agreement that also retires
 /// <see cref="AnyOnStoredFile"/>.
 /// </summary>
 /// <remarks>
@@ -57,18 +58,12 @@ public class ProcedureRolePrivilegeGuardTests
 
     /// <summary>
     /// Every privilege a source role may hold on the three Procedure tables: (role name, privilege, depth), all exact (the privilege name
-    /// case-insensitive, as the scan). See the class summary.
+    /// case-insensitive, as the scan). Read from <c>config/billing-admin-role-grants.json</c> <c>procedureGrants</c>, the list
+    /// <c>scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1</c> applies; each row cites its agreement in its <c>reason</c> (task 121,
+    /// D-76: uac-r2 e876f5b6ff; task 084f, EB-D-220, kept by uac-r2 condition 3 as clarified in ca894866e3). See the class summary.
     /// </summary>
     private static readonly (string Role, string Privilege, string Level)[] AgreedGrants =
-    {
-        // Task 121, D-76: uac-r2 e876f5b6ff
-        (BillingAdministrator, "prvCreatesprk_procedure", "Global"),
-        (BillingAdministrator, "prvReadsprk_procedure", "Global"),
-        (BillingAdministrator, "prvWritesprk_procedure", "Global"),
-        (BillingAdministrator, "prvReadsprk_procedureversion", "Global"),
-        // Task 084f, EB-D-220 (uac-r2 agreed 2026-11-12); kept by uac-r2 condition 3 as clarified in ca894866e3
-        (BillingAdministrator, "prvReadsprk_procedureassignment", "Deep"),
-    };
+        BillingAdminRoleGrants.Live.ProcedureGrants.Select(g => (BillingAdminRoleGrants.Live.RoleName, g.Privilege, g.Depth)).ToArray();
 
     /// <summary>The tables an external role never reaches (uac-r2 condition 2).</summary>
     private static readonly string[] ExternalNeverTables = { "sprk_procedure", "sprk_procedureversion", "sprk_procedureassignment", "sprk_storedfile" };
@@ -152,8 +147,11 @@ public class ProcedureRolePrivilegeGuardTests
             Assert.Empty(Violations(Role(roleName, (privilege, level))));
         }
 
-        // must-fire (uac-r2 condition 6, option A): Core User's O-6 Reads are applied by script only, never shipped in a role file
-        Assert.Equal(2, Violations(Role(CoreUser, ("prvReadsprk_procedure", "Global"), ("prvReadsprk_procedureversion", "Global"))).Count);
+        // must-fire (uac-r2 condition 6, option A): Core User's O-6 Reads (the grants file's coreUser.grants) are applied by script
+        // only, never shipped in a role file
+        var o6 = BillingAdminRoleGrants.Live.CoreUserGrants.Select(g => (g.Privilege, g.Depth)).ToArray();
+        Assert.NotEmpty(o6);
+        Assert.Equal(o6.Length, Violations(Role(BillingAdminRoleGrants.Live.CoreUserRoleName, o6)).Count);
         Assert.Empty(Violations(Role(BillingAdministrator, AgreedGrants.Where(a => a.Role == BillingAdministrator).Select(a => (a.Privilege, a.Level)).ToArray())));
 
         // must-not-fire: an agreed grant spelled in another case (role files and exports vary the table part's casing)
