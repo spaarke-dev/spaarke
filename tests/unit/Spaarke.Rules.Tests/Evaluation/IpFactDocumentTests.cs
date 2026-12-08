@@ -115,6 +115,68 @@ public sealed class IpFactDocumentTests
         Assert.False(read.Facts.TryGet("asset.parent.lastPaidPeriod", out _));
     }
 
+    [Fact(DisplayName = "Reader: parentChain with a filingDate on every ancestor derives the earliest ancestor filing date (R4b-1)")]
+    public void ParentChain_AllDated_DerivesTheEarliest()
+    {
+        // CON2 of CON1 of an original: the grandparent (not the immediate parent) is the earliest; the order of the chain does not matter.
+        var read = Read("""
+            "parent": { "officeSt3Code": "US", "dates": { "filing": "2025-09-01" } },
+            "parentChain": [
+              { "rightId": "r1", "filingTypeCode": "US-PAT-CON", "officeSt3Code": "US", "filingDate": "2025-09-01" },
+              { "rightId": "r0", "filingTypeCode": "US-PAT-UTIL", "officeSt3Code": "US", "filingDate": "2025-03-01" },
+              { "rightId": "rx", "filingTypeCode": "WO-PAT-PCT", "officeSt3Code": "WO", "filingDate": "2025-06-30" }
+            ]
+            """);
+
+        var earliest = Fact(read, IpFactDocument.EarliestAncestorFilingDateFact);
+        Assert.Equal("asset.parentChain.earliestFilingDate", IpFactDocument.EarliestAncestorFilingDateFact);
+        Assert.Equal(FactKind.Date, earliest.Kind);
+        Assert.Equal(new LocalDate(2025, 3, 1), earliest.Date);
+    }
+
+    [Theory(DisplayName = "Reader: no parent (parent null) makes the earliest ancestor filing date null (R4b-1)")]
+    [InlineData("\"parent\": null, \"parentChain\": []")]
+    [InlineData("\"parent\": null")]
+    [InlineData("\"parent\": null, \"parentChain\": null")]
+    public void ParentChain_NoParent_IsNull(string members)
+    {
+        var read = Read(members);
+
+        Assert.Equal(FactKind.Null, Fact(read, IpFactDocument.EarliestAncestorFilingDateFact).Kind);
+    }
+
+    [Theory(DisplayName = "Reader (negative): a parent with no chain, an empty chain or an ancestor without a filingDate is null, never a partial chain (R4b-1)")]
+    [InlineData("")]
+    [InlineData(", \"parentChain\": null")]
+    [InlineData(", \"parentChain\": []")]
+    [InlineData(", \"parentChain\": { \"filingDate\": \"2025-03-01\" }")]
+    [InlineData(", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, { \"rightId\": \"r0\" } ]")]
+    [InlineData(", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, { \"filingDate\": null } ]")]
+    [InlineData(", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, { \"filingDate\": \"March 2025\" } ]")]
+    [InlineData(", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, \"r0\" ]")]
+    public void ParentChain_IncompleteUnderAParent_IsNull(string chain)
+    {
+        var read = Read("\"parent\": { \"officeSt3Code\": \"US\", \"dates\": { \"filing\": \"2025-09-01\" } }" + chain);
+
+        Assert.Equal(FactKind.Null, Fact(read, IpFactDocument.EarliestAncestorFilingDateFact).Kind);
+    }
+
+    [Fact(DisplayName = "Reader: a document with neither parent nor parentChain leaves the earliest ancestor filing date missing")]
+    public void ParentChain_DocumentHoldsNeither_IsMissing()
+    {
+        var read = Read("\"ipType\": \"PATENT\"");
+
+        Assert.False(read.Facts.TryGet(IpFactDocument.EarliestAncestorFilingDateFact, out _));
+    }
+
+    [Fact(DisplayName = "Reader (negative): a document key that collides with the derived ancestor fact throws naming the path")]
+    public void ParentChain_DerivedFactCollision_Throws()
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() => Read("\"parent\": null, \"parentChain.earliestFilingDate\": \"2020-01-01\""));
+
+        Assert.Contains("'asset.parentChain.earliestFilingDate'", thrown.Message, StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "Reader: minor versions of MAJOR 1 read; any other MAJOR or none throws FactContractVersionException")]
     [InlineData("1.2.0", true)]
     [InlineData("1.4.0", true)]

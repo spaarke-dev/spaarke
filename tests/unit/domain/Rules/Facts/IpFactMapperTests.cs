@@ -207,6 +207,46 @@ public sealed class IpFactMapperTests
     }
 
     [Fact]
+    public void Map_NoParent_EarliestAncestorFilingDateIsNullAndNotApplicable()
+    {
+        // R4b-1: the earliest ancestor filing date is derived from parentChain; with no parent it does not apply, like every parent.* path.
+        var snapshot = Map("\"ipType\": \"PATENT\", \"parent\": null, \"parentChain\": []");
+
+        snapshot.Facts.TryGet("asset.parentChain.earliestFilingDate", out var earliest).Should().BeTrue();
+        earliest.Kind.Should().Be(FactKind.Null);
+        snapshot.NullFacts.Single(f => f.Name == "asset.parentChain.earliestFilingDate").Meaning.Should().Be(NullFactMeaning.NotApplicable);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(", \"parentChain\": []")]
+    [InlineData(", \"parentChain\": [ { \"officeSt3Code\": \"US\", \"filingDate\": \"2025-09-01\" }, { \"officeSt3Code\": \"US\", \"filingDate\": null } ]")]
+    public void Map_ParentWithAMissingOrIncompleteChain_EarliestAncestorFilingDateIsUnknown(string chain)
+    {
+        // R4b-1: never a partial chain; the rule must report the fact missing, not fall back to the immediate parent.
+        var snapshot = Map("\"ipType\": \"PATENT\", \"parent\": { \"officeSt3Code\": \"US\", \"dates\": { \"filing\": \"2025-09-01\" } }" + chain);
+
+        snapshot.NullFacts.Single(f => f.Name == "asset.parentChain.earliestFilingDate").Meaning.Should().Be(NullFactMeaning.Unknown);
+        snapshot.UnknownFacts.Should().Contain("asset.parentChain.earliestFilingDate");
+    }
+
+    [Fact]
+    public void Map_CompleteChain_EarliestAncestorFilingDateIsTheEarliest()
+    {
+        var snapshot = Map("""
+            "ipType": "PATENT", "parent": { "officeSt3Code": "US", "dates": { "filing": "2026-01-15" } },
+            "parentChain": [
+              { "officeSt3Code": "US", "filingDate": "2025-09-01" },
+              { "officeSt3Code": "US", "filingDate": "2025-03-01" }
+            ]
+            """);
+
+        snapshot.Facts.TryGet("asset.parentChain.earliestFilingDate", out var earliest).Should().BeTrue();
+        earliest.Date.Should().Be(new LocalDate(2025, 3, 1));
+        snapshot.NullFacts.Should().NotContain(f => f.Name == "asset.parentChain.earliestFilingDate");
+    }
+
+    [Fact]
     public void Map_NullRenewal_ChildrenAreHeldNull()
     {
         var snapshot = Map("\"ipType\": \"PATENT\", \"renewal\": null");

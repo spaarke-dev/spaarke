@@ -48,13 +48,15 @@ Task 011 step 1 maps contract paths to engine fact names. The rule is mechanical
 | `entitySize`, `markForm`, `kindOfMark`, `language`, `claimsCount` | `asset.entitySize` and so on |
 | `classes[]`, `designItems[]`, `designations[]`, `links[]`, `parties.currentOwnership[]` | `asset.classes`, `asset.designItems`, `asset.designations`, `asset.links`, `asset.parties.currentOwnership` (collection facts) |
 | `parent.*` (including `parent.dates.*`, `parent.lastPaidPeriod`, `parent.lastPaidOn`) | `asset.parent.*` |
-| `parentChain[]` (1.3.0: `rightId`, `filingTypeCode`, `officeSt3Code`, `filingDate`, from the immediate parent to the root; empty when there is no parent) | `asset.parentChain` (collection fact) |
+| `parentChain[]` (1.3.0: `rightId`, `filingTypeCode`, `officeSt3Code`, `filingDate`, from the immediate parent to the root; empty when there is no parent) | `asset.parentChain` (collection fact; the reader exposes no scalar from it except the derived `asset.parentChain.earliestFilingDate` below) |
 | `renewal.lastRecordedPeriod`, `.lastPaidPeriod`, `.lastPaidOn`, `.openPeriodNumber` (1.3.0; `renewal` is null when the right has no renewal row, which means no renewal history, not a missing fact) | `asset.renewal.*` |
 | `parties.annuityProviderId`; `family.*`; `numbers.*`; `planning.*` | `asset.parties.annuityProviderId`; `asset.family.*`; `asset.numbers.*`; `asset.planning.*` |
 | `renewalInstruction.code`, `.source`, `.fromPeriod`, `.serviceStartDate` | `asset.renewalInstruction.*` |
 | `contractVersion`, `asOf`, `referenceRelease`, `rightId` | not rule facts; snapshot metadata (`asOf` is the evaluation as-of input) |
 
 Two things are **engine-side, not contract facts**: `priorityElseFiling` (= `asset.dates.earliestPriority`, or `asset.dates.filing` when that is null; the contract forbids the fallback, so the engine owns it and rules must name it), and the Action facts (`action.typeCode`, `action.baseDate`), which come from the triggering Action. Tasks 107 and 400 confirm or change this naming; if they change it, change this table and the alignment note in the same PR.
+
+One fact is a **reader derivation, not a contract field** (review wave 4b, R4b-1): `asset.parentChain.earliestFilingDate`, derived by `IpFactDocument` from `parentChain`. It is the earliest `filingDate` of every ancestor in the chain (no office filter; order not relied on). `parent: null` makes it null (the BFF classifies it NotApplicable, like `asset.parent.*`). Under a present parent it is null (Unknown) when the chain is missing, empty, not a list, or any ancestor lacks an ISO `filingDate`: a date is never taken from part of the chain. A document with neither `parent` nor `parentChain` leaves it missing. Rules that anchor on an ancestor (US-PAT-BENEFIT-CLAIM-PARENT) read it, and an anchor on a null fact reports it missing.
 
 ## Null semantics
 

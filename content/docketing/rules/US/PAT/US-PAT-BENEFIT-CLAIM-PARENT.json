@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-BENEFIT-CLAIM-PARENT",
   "version": 1,
   "title": "US continuing application: present the benefit claim",
-  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule). Built from the legacy priority-claim rule (45). A continuation, continuation-in-part, divisional or bypass continuation claims the parent's benefit by the later of 4 months from its filing date and 16 months from the earliest of the parent's filing date and any claimed priority date (37 CFR 1.78(d)(3)). The earliest is taken so one task covers every claim (G205-03).",
+  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule); anchor corrected by review R4b-1. Built from the legacy priority-claim rule (45). A continuation, continuation-in-part, divisional or bypass continuation must present its benefit claim to each prior-filed application within the later of 4 months from its own filing date and 16 months from that application's filing date (37 CFR 1.78(d)(3)), so the binding date is the later of 4 months from its filing date and 16 months from its earliest procedural ancestor (asset.parentChain.earliestFilingDate, the earliest filing date in parentChain, derived by the fact reader), not only the immediate parent; an earlier claimed priority or provisional date (asset.dates.earliestPriority) moves the 16-month leg earlier. No office filter: a US right's procedural ancestors are US applications or the PCT application it entered from (designating the US), foreign priority is a link, not an ancestor, and an extra earlier ancestor could only make the date earlier. When the chain is missing or an ancestor has no filing date the ancestor date is null and the rule reports it missing; it never falls back to the immediate parent. A benefit claim to an application outside the procedural chain is not seen.",
   "ruleType": "DeadlineFamily",
   "assurance": "authored-draft",
   "gaps": ["G205-03", "G205-04", "G205-13"],
@@ -46,7 +46,7 @@
         {
           "op": "anchor",
           "kind": "assetDate",
-          "fact": "asset.parent.dates.filing"
+          "fact": "asset.parentChain.earliestFilingDate"
         },
         {
           "op": "plus",

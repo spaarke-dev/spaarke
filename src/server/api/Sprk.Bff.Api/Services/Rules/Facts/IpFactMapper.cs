@@ -77,8 +77,11 @@ internal static class IpFactMapper
             actual is not null && !applicable.Contains(actual, StringComparer.Ordinal) ? NullFactMeaning.NotApplicable : NullFactMeaning.Unknown;
 
         // Contract 1.9: parent is null when the right has no procedural parent (parentChain empty), so the parent and every one of its facts
-        // do not apply (R4a-2). A null child of a parent that is present stays Unknown (asset.parent is then not a fact).
-        if (name == "asset.parent" || name.StartsWith("asset.parent.", StringComparison.Ordinal))
+        // do not apply (R4a-2). A null child of a parent that is present stays Unknown (asset.parent is then not a fact). The reader's
+        // earliest ancestor filing date (from parentChain, R4b-1) follows the same rule: null under a present parent means the chain is
+        // missing or incomplete, so it is Unknown.
+        if (name == "asset.parent" || name.StartsWith("asset.parent.", StringComparison.Ordinal)
+            || name == IpFactDocument.EarliestAncestorFilingDateFact)
         {
             return facts.TryGet("asset.parent", out var parent) && parent.Kind == FactKind.Null ? NullFactMeaning.NotApplicable : NullFactMeaning.Unknown;
         }

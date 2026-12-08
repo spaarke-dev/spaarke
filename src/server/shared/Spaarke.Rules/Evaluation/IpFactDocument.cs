@@ -34,6 +34,15 @@ public sealed class FactContractVersionException(string? version)
 /// added: a name the contract does not have stays missing, so a misspelt fact is still reported.
 /// </para>
 /// <para>
+/// <b>Ancestors (review wave 4b, R4b-1).</b> <c>parentChain</c> is a list of objects, so it is no scalar fact. The reader derives one fact
+/// from it, <see cref="EarliestAncestorFilingDateFact"/> (<c>asset.parentChain.earliestFilingDate</c>): a reader derivation, not a contract
+/// field. It is the earliest <c>filingDate</c> of every ancestor in the chain (immediate parent up to the root; the order is not relied on).
+/// <c>parent: null</c> (no procedural parent) makes it null. Otherwise it is null unless the chain is a non-empty list in which every ancestor
+/// has an ISO <c>filingDate</c>: a missing or empty chain, or one ancestor without a date, never yields a date from part of the chain. A
+/// document with neither <c>parent</c> nor <c>parentChain</c> leaves it missing. The fact is office-neutral (every ancestor counts): which
+/// ancestors a rule may anchor on is rule logic, and an extra earlier ancestor can only make a deadline earlier, never later.
+/// </para>
+/// <para>
 /// <b>Links.</b> <see cref="LinkFact"/> feeds <c>linkDate</c> anchors: priority and benefit claims of this right. Only OUTGOING links with a
 /// link type are read. A <c>PRIORITY</c> or <c>US_PROVISIONAL_BENEFIT</c> link also needs <c>claimed: true</c> (a missing member is
 /// unclaimed); for every other link type <c>claimed</c> is ignored (contract 1.10, ip-module-r1 Q-400-1 answer). A link date that is not an
@@ -49,6 +58,12 @@ public sealed class IpFactDocument
 {
     /// <summary>The contract MAJOR version the engine reads.</summary>
     public const int SupportedMajorVersion = 1;
+
+    /// <summary>
+    /// The earliest filing date of the right's procedural ancestors, derived from <c>parentChain</c> by this reader (not a contract field;
+    /// review wave 4b, R4b-1). See the class remarks, "Ancestors".
+    /// </summary>
+    public const string EarliestAncestorFilingDateFact = "asset.parentChain.earliestFilingDate";
 
     private const string Prefix = "asset.";
 
@@ -130,6 +145,8 @@ public sealed class IpFactDocument
                 Flatten(Prefix + member.Name, member.Value, facts, names);
             }
         }
+
+        DeriveEarliestAncestorFilingDate(document, facts, names);
 
         var asOfText = ReadString(document, "asOf");
         var asOf = asOfText is not null && InstantPattern.ExtendedIso.Parse(asOfText) is { Success: true } parsed ? parsed.Value : (Instant?)null;
@@ -234,6 +251,48 @@ public sealed class IpFactDocument
                 Add(name, FactValue.OfBoolean(false), facts, names);
                 break;
         }
+    }
+
+    // R4b-1: the earliest ancestor filing date (class remarks, "Ancestors"). Fail safe: never a date from a partial chain.
+    private static void DeriveEarliestAncestorFilingDate(JsonElement document, List<KeyValuePair<string, FactValue>> facts, HashSet<string> names)
+    {
+        var hasParent = document.TryGetProperty("parent", out var parent);
+        var hasChain = document.TryGetProperty("parentChain", out var chain);
+        if (!hasParent && !hasChain)
+        {
+            return; // the document holds neither: the fact stays missing
+        }
+
+        if (hasParent && parent.ValueKind == JsonValueKind.Null)
+        {
+            Add(EarliestAncestorFilingDateFact, FactValue.Null, facts, names); // no procedural parent: the fact does not apply
+            return;
+        }
+
+        var earliest = hasChain ? EarliestFilingDate(chain) : null;
+        Add(EarliestAncestorFilingDateFact, earliest is { } date ? FactValue.OfDate(date) : FactValue.Null, facts, names);
+    }
+
+    // The earliest filingDate of the chain, or null when the chain is not a non-empty list or any ancestor has no ISO filingDate.
+    private static LocalDate? EarliestFilingDate(JsonElement chain)
+    {
+        if (chain.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        LocalDate? earliest = null;
+        foreach (var ancestor in chain.EnumerateArray())
+        {
+            if (ancestor.ValueKind != JsonValueKind.Object || ReadString(ancestor, "filingDate") is not { } text || ParseDate(text) is not { } date)
+            {
+                return null;
+            }
+
+            earliest = earliest is { } known && known <= date ? known : date;
+        }
+
+        return earliest;
     }
 
     private static LocalDate? ParseDate(string text) =>
