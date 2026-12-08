@@ -1,0 +1,32 @@
+{
+  "calendarId": "FIX-EPO",
+  "fixture": true,
+  "assurance": "authored-draft",
+  "office": "EPO",
+  "timeZone": "Europe/Berlin",
+  "weeklyClosedDays": [
+    "Saturday",
+    "Sunday"
+  ],
+  "unionOf": [
+    "FIX-EPO-MUNICH",
+    "FIX-EPO-THEHAGUE",
+    "FIX-EPO-BERLIN"
+  ],
+  "description": "Fixture: the effective EPO calendar, the union of the three filing offices (EPC Rule 134(1)). A day is closed if any member calendar is closed. No entries of its own.",
+  "completeFor": [
+    {
+      "from": "2027-01-01",
+      "to": "2027-12-31",
+      "scope": "EPO closing days 2027 (via members)"
+    }
+  ],
+  "sources": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1)",
+      "evidence": "V"
+    }
+  ],
+  "entries": []
+}

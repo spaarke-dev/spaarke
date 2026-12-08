@@ -1,0 +1,21 @@
+{
+  "calendarId": "FIX-WIPO",
+  "fixture": true,
+  "assurance": "authored-draft",
+  "office": "WIPO-IB",
+  "timeZone": "Europe/Zurich",
+  "weeklyClosedDays": [
+    "Saturday",
+    "Sunday"
+  ],
+  "description": "Fixture: weekends only. WIPO International Bureau closing days are not modelled (case-031 is unconfirmed for this reason).",
+  "completeFor": [],
+  "sources": [
+    {
+      "kind": "treaty",
+      "citation": "Hague Common Regulations Rule 4(4)",
+      "evidence": "U"
+    }
+  ],
+  "entries": []
+}

@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-019",
+  "title": "EPO communication dated before 1 Nov 2023 (10-day rule) vs on or after (date of document)",
+  "category": "notification",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "19"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "The regime follows the document date, not the receipt date: a document dated 27 Oct 2023 keeps the 10-day rule even though it is deemed delivered in November.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "documentDate"
+    },
+    {
+      "op": "notificationFiction",
+      "kind": "EPO-10-DAY",
+      "documentDate": "documentDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "documentDate": "2023-10-27"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2024-03-06",
+    "rolled": "2024-03-06",
+    "trace": [
+      "anchor 2023-10-27",
+      "10-day fiction -> deemed 2023-11-06",
+      "plus P4M -> 2024-03-06"
+    ]
+  },
+  "variants": [
+    {
+      "key": "dated-2023-11-01",
+      "title": "Dated 1 Nov 2023: deemed notified on the document date",
+      "inputs": {
+        "dates": {
+          "documentDate": "2023-11-01",
+          "receivedDate": "2023-11-03"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "documentDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "notificationFiction",
+          "kind": "EPO-7-DAY-EXCESS",
+          "documentDate": "documentDate",
+          "receivedDate": "receivedDate"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2024-03-01",
+        "rolled": "2024-03-01"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rules 126(2) and 127(2) as amended with effect from 1 November 2023 (document date; excess over 7 days extends the period); 10-day rule for documents dated before 1 November 2023",
+      "evidence": "S",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html",
+      "note": "Research section 3.1 [S]."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    }
+  ]
+}

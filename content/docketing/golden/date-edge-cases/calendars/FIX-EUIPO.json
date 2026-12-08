@@ -1,0 +1,84 @@
+{
+  "calendarId": "FIX-EUIPO",
+  "fixture": true,
+  "assurance": "authored-draft",
+  "office": "EUIPO",
+  "timeZone": "Europe/Madrid",
+  "weeklyClosedDays": [
+    "Saturday",
+    "Sunday"
+  ],
+  "description": "Fixture: weekends, two synthetic IT outages (case-017) and the EX-26-17 regional extension (case-018, reserved construct). EUIPO closing days are not modelled. Outage dates and durations are synthetic.",
+  "completeFor": [],
+  "sources": [
+    {
+      "kind": "official-notice",
+      "citation": "EUIPO Executive Director decisions on time limits (research section 3.1 [S])",
+      "evidence": "S"
+    }
+  ],
+  "entries": [
+    {
+      "date": "2026-11-07",
+      "closed": true,
+      "kind": "regionalExtension",
+      "reason": "EX-26-17 regional extension (parties in Poland)",
+      "source": "EUIPO decision EX-26-17 (research section 3.1 [S])",
+      "evidence": "S",
+      "recordedAt": "2026-11-09T00:00:00Z",
+      "appliesWhen": {
+        "party.residenceCountry": [
+          "PL"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-08",
+      "closed": true,
+      "kind": "regionalExtension",
+      "reason": "EX-26-17 regional extension (parties in Poland)",
+      "source": "EUIPO decision EX-26-17 (research section 3.1 [S])",
+      "evidence": "S",
+      "recordedAt": "2026-11-09T00:00:00Z",
+      "appliesWhen": {
+        "party.residenceCountry": [
+          "PL"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-09",
+      "closed": true,
+      "kind": "regionalExtension",
+      "reason": "EX-26-17 regional extension (parties in Poland)",
+      "source": "EUIPO decision EX-26-17 (research section 3.1 [S])",
+      "evidence": "S",
+      "recordedAt": "2026-11-09T00:00:00Z",
+      "appliesWhen": {
+        "party.residenceCountry": [
+          "PL"
+        ]
+      }
+    },
+    {
+      "date": "2027-03-10",
+      "closed": false,
+      "kind": "outage",
+      "durationHours": 5,
+      "reason": "Synthetic 5-hour outage: below the 6-hour threshold, no extension decision",
+      "source": "synthetic fixture",
+      "evidence": "U",
+      "recordedAt": "2027-03-11T00:00:00Z"
+    },
+    {
+      "date": "2027-03-17",
+      "closed": true,
+      "kind": "outage",
+      "durationHours": 7,
+      "reason": "Synthetic 7-hour outage with an Executive Director extension decision",
+      "source": "synthetic fixture",
+      "evidence": "U",
+      "recordedAt": "2027-03-18T00:00:00Z"
+    }
+  ]
+}

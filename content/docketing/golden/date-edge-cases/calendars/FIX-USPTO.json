@@ -1,0 +1,2215 @@
+{
+  "calendarId": "FIX-USPTO",
+  "fixture": true,
+  "assurance": "authored-draft",
+  "office": "USPTO",
+  "timeZone": "America/New_York",
+  "weeklyClosedDays": [
+    "Saturday",
+    "Sunday"
+  ],
+  "description": "Fixture: regular Federal holidays 2016-2037 generated from 5 U.S.C. 6103 (observed Friday/Monday days included), Inauguration Days on weekdays, and the 24/26 Dec 2025 ad hoc closures recorded late (case-013). Other ad hoc closures (national days of mourning, other Christmas Eve orders) are NOT modelled; no corpus date lands on one. Not the production calendar (task 201).",
+  "completeFor": [
+    {
+      "from": "2016-01-01",
+      "to": "2037-12-31",
+      "scope": "regular Federal holidays only"
+    }
+  ],
+  "sources": [
+    {
+      "kind": "statute",
+      "citation": "5 U.S.C. 6103; 35 U.S.C. 21(b)",
+      "evidence": "K"
+    }
+  ],
+  "entries": [
+    {
+      "date": "2016-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-01-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-02-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-05-30",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-09-05",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-10-10",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-11-24",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-12-26",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2016-12-25 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-01-02",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2017-01-01 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-01-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Inauguration Day (District of Columbia area)",
+      "source": "5 U.S.C. 6103(c)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-02-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-05-29",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-09-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-10-09",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-11-10",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2017-11-11 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-11-23",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-01-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-02-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-05-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-09-03",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-10-08",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-11-12",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2018-11-11 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-11-22",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-01-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-02-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-05-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-09-02",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-10-14",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-11-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-02-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-05-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-07-03",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2020-07-04 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-09-07",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-10-12",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-11-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-01-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Inauguration Day (District of Columbia area)",
+      "source": "5 U.S.C. 6103(c)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-02-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-05-31",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-06-18",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Juneteenth National Independence Day observed (2021-06-19 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-07-05",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2021-07-04 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-09-06",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-10-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-11-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-12-24",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2021-12-25 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-12-31",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2022-01-01 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-01-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-02-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-05-30",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-06-20",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Juneteenth National Independence Day observed (2022-06-19 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-09-05",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-10-10",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-11-24",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-12-26",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2022-12-25 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-01-02",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2023-01-01 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-01-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-02-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-05-29",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-09-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-10-09",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-11-10",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2023-11-11 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-11-23",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-01-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-02-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-05-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-09-02",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-10-14",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-11-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.; Inauguration Day (District of Columbia area)",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-02-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-05-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-09-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-10-13",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-11-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-12-24",
+      "closed": true,
+      "kind": "adHocClosure",
+      "reason": "Ad hoc closure by executive order (Christmas Eve)",
+      "source": "Executive order closing executive departments on 24 and 26 December 2025; USPTO Official Gazette notice dated 29 December 2025 (research section 3.2 [S])",
+      "evidence": "S",
+      "recordedAt": "2025-12-29T00:00:00Z"
+    },
+    {
+      "date": "2025-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-12-26",
+      "closed": true,
+      "kind": "adHocClosure",
+      "reason": "Ad hoc closure by executive order (day after Christmas)",
+      "source": "Executive order closing executive departments on 24 and 26 December 2025; USPTO Official Gazette notice dated 29 December 2025 (research section 3.2 [S])",
+      "evidence": "S",
+      "recordedAt": "2025-12-29T00:00:00Z"
+    },
+    {
+      "date": "2026-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-01-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-02-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-05-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-07-03",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2026-07-04 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-09-07",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-10-12",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-11-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-01-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-02-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-05-31",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-06-18",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Juneteenth National Independence Day observed (2027-06-19 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-07-05",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2027-07-04 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-09-06",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-10-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-11-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-12-24",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2027-12-25 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-12-31",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2028-01-01 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-01-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-02-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-05-29",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-09-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-10-09",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-11-10",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2028-11-11 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-11-23",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-01-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-02-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-05-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-09-03",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-10-08",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-11-12",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2029-11-11 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-11-22",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-01-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-02-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-05-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-09-02",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-10-14",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-11-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-02-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-05-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-09-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-10-13",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-11-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2031-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-01-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-02-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-05-31",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-06-18",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Juneteenth National Independence Day observed (2032-06-19 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-07-05",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2032-07-04 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-09-06",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-10-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-11-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-12-24",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2032-12-25 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2032-12-31",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2033-01-01 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-01-17",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Inauguration Day (District of Columbia area)",
+      "source": "5 U.S.C. 6103(c)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-02-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-05-30",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-06-20",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Juneteenth National Independence Day observed (2033-06-19 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-09-05",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-10-10",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-11-24",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2033-12-26",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Christmas Day observed (2033-12-25 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-01-02",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "New Year's Day observed (2034-01-01 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-01-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-02-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-05-29",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-09-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-10-09",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-11-10",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2034-11-11 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-11-23",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2034-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-01-15",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-02-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-05-28",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-09-03",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-10-08",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-11-12",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Veterans Day observed (2035-11-11 is a Sunday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-11-22",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2035-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-01-21",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-02-18",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-05-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-07-04",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-09-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-10-13",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-11-27",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2036-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-01-01",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "New Year's Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-01-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Birthday of Martin Luther King, Jr.",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-01-20",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Inauguration Day (District of Columbia area)",
+      "source": "5 U.S.C. 6103(c)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-02-16",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Washington's Birthday",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-05-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Memorial Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-06-19",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Juneteenth National Independence Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-07-03",
+      "closed": true,
+      "kind": "observedHoliday",
+      "reason": "Independence Day observed (2037-07-04 is a Saturday)",
+      "source": "5 U.S.C. 6103(b); Executive Order 11582",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-09-07",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Labor Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-10-12",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Columbus Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-11-11",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Veterans Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-11-26",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Thanksgiving Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2037-12-25",
+      "closed": true,
+      "kind": "holiday",
+      "reason": "Christmas Day",
+      "source": "5 U.S.C. 6103(a)",
+      "evidence": "K",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    }
+  ]
+}

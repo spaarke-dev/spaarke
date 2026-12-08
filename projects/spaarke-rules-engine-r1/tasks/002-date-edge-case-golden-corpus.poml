@@ -4,7 +4,7 @@
     <title>Date edge-case golden corpus (38 + extensions)</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates many new fixture files (check outputs) and carries explicit acceptance; test content, no product code.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -92,7 +92,21 @@
     <criterion testable="true">No file outside `content/docketing/golden/` is changed by this task.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11 justification is n/a (fixture content).</notes>
+  <notes>Section 11 justification is n/a (fixture content).
+
+Completion (2026-12-08):
+- Outputs: golden-case-v1.schema.json; 51 cases, case-001..case-051 (38 research, 12 extensions: FR-02 list, R5, R6; 1 regression), 88 variants; 7 fixture calendars; README; validate_corpus.py.
+- Status counts: 40 active, 6 reserved (018, 038, 047-050), 5 unconfirmed (011, 012, 017, 030, 031). Variant 032/us-designated is unconfirmed. Phase 3: 017, 018, 030, 038.
+- Validation: `python content/docketing/golden/date-edge-cases/validate_corpus.py` exits 0 (errors=0). All 14 must-fire controls fire. An independent reference evaluator (scratchpad, not committed) recomputed all 136 date scenarios: 0 mismatches.
+- Legal check this session: EPO Guidelines A-X 5.2.4 confirms the month-end surcharge period and Rule 134 (case 027, evidence V). MPEP 505 does not settle the observed Friday/Monday rule, so case 012 is unconfirmed and no other case lands on an observed day.
+- Deviations:
+  - (1) validate_corpus.py added inside the output folder, so the README command is reproducible.
+  - (2) The golden chain is a test notation (flat steps with `as`/`refs`). It is not task 001's rule grammar; 103 maps it.
+  - (3) The fixture calendar format is this schema's $defs/fixtureCalendar, not 001's calendar.schema.json. Task 104 must adapt or convert. Field differences: weeklyClosedDays/weekendDays, unionOf/members, entries/closedDays, completeFor/coverage; 001 keeps notificationFictions in the calendar.
+  - (4) Step 6 (TASK-INDEX) and the drift check were left to the main session (parallel-run rule).
+  - (5) Step 7 deviations are recorded here and in the README, not in notes/ (parallel-run file boundary).
+- Out-of-scope defects filed: none.
+rework: fix-round-1 task 002</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

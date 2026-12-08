@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-006",
+  "title": "Year periods across a leap day: 12-month priority period from 29 February",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "6"
+  },
+  "jurisdiction": "WO",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Receiving Office: USPTO (calendar FIX-USPTO, PCT Rule 80.5).",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "priorityDate"
+    },
+    {
+      "op": "plus",
+      "period": "P12M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "priorityDate": "2028-02-29"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2029-02-28",
+    "rolled": "2029-02-28"
+  },
+  "variants": [
+    {
+      "key": "p1y",
+      "title": "Same period written as P1Y",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2029-02-28",
+        "rolled": "2029-02-28"
+      }
+    },
+    {
+      "key": "feb28-into-leap",
+      "title": "28 Feb 2027 + 12 months = 28 Feb 2028, not 29 Feb",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2027-02-28"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2028-02-28",
+        "rolled": "2028-02-28"
+      }
+    },
+    {
+      "key": "mar1-across-leap",
+      "title": "1 Mar 2027 + 12 months = 1 Mar 2028",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2027-03-01"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2028-03-01",
+        "rolled": "2028-03-01"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "PCT Rules 80.2, 80.3 and 80.5",
+      "evidence": "K",
+      "url": "https://www.wipo.int/pct/en/texts/rules/r80.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "Paris Convention Art. 4C(1)-(3); PCT Art. 8 and Rule 2.4 (priority period)",
+      "evidence": "K"
+    }
+  ]
+}
