@@ -104,7 +104,7 @@ R1 delivers a deterministic, versioned, explainable legal rules engine and appli
 
 **C. Data model**
 
-14. **FR-14**: `sprk_event` columns — provenance (rule key, rule version, release, content hash, engine / calendar version, block id, member key, closure group, family status, source Action, run), intake (source, source document, confirmation state, confidence) and completion outcome. Rule-created Tasks may write `sprk_finalduedate` (statutory bar); the user due-date route keeps refusing it (ADR tension, Path A). Migrated Tasks carry origin = legacy and no rule stamp and are never shown as rule-derived. - Acceptance: every engine-created event carries all stamps, and an engine write without rule key, rule version, release and content hash fails; the user route still rejects a `sprk_finalduedate` write (existing test kept green).
+14. **FR-14**: `sprk_event` columns — provenance (rule key, rule version, release, content hash, engine / calendar version, block id, member key, closure group, family status, source Action, run), intake (source, source document, confirmation state, confidence) and completion outcome. An `sprk_intentkey` alternate key holds the executor's atomic claim (source Action, rule key, version, intent id; completion Actions keyed right + completion Action type code + period). Intake candidates and held field changes are `sprk_event` rows of their own catalog types, not new tables. Rule-created Tasks may write `sprk_finalduedate` (statutory bar); the user due-date route keeps refusing it (ADR tension, Path A). Migrated Tasks carry origin = legacy and no rule stamp and are never shown as rule-derived. - Acceptance: every engine-created event carries all stamps, and an engine write without rule key, rule version, release and content hash fails; the user route still rejects a `sprk_finalduedate` write (existing test kept green).
 15. **FR-15**: Policy-store and reference extensions — `Docketing` in both `RuleDomains` lists; scope Official and release columns on `sprk_ruleset`; docketing rule-type options; `sprk_rulesimulation` (summary + stored JSON diff); docketing settings rows (profile, toggles, record scope, field write control) on the procedure-assignment pattern; Action / Task type codes and completion outcomes on `sprk_eventtype_ref`. - Acceptance: schema deployed to dev through the solution; ontology owner sign-off recorded; Provisioning seeders include Docketing.
 
 **D. Execution**
@@ -187,6 +187,12 @@ R1 delivers a deterministic, versioned, explainable legal rules engine and appli
 - **ADR-047**: Notification outbox before ping.
 - **ADR-050**: Canonical modal shell for dialogs.
 - **ADR-052**: Workload placement; host decision recorded with signals.
+- **ADR-003**: Authorization seams (review queue, MCP tools, administrator routes). *(added at pipeline discovery, 2026-12-08)*
+- **ADR-012**: Shared components (SpaarkeAi UI; the new `Spaarke.Rules` shared project). *(added)*
+- **ADR-017**: Job status (evaluation, build and recalculation runs). *(added)*
+- **ADR-040**: Append-only session ledger (Decision Record entries). *(added)*
+- **ADR-044**: Dataverse GUID canonicalization (ids in claims, stamps and keys). *(added)*
+- **ADR-048**: Communication participant index (email asset match). *(added)*
 
 ### MUST Rules (from ADRs)
 - ✅ MUST keep `Spaarke.Rules` free of Dataverse, HTTP, clock and `Sprk.Bff.Api` references.
@@ -343,7 +349,7 @@ Accepted by the owner on 2026-12-07 ("this repo + assumptions"):
 - **A2 Signing deferred**: R1 verifies the bundle's content hash only; cryptographic signing with a Key Vault key lands before the first customer release - affects FR-13.
 - **A3 Top-10 jurisdictions not an R1 criterion**: the engine and calendars support them; their packs and signal-map coverage follow as draft content - affects FR-12, FR-29.
 - **A4 USPTO public APIs**: ODP and TSDR in R1 with one-click review; the firm-authenticated feed is R2 - affects FR-30.
-- **A5 R1 surfaces**: Console docket review queue with the review card, right / family timeline with projected items, quick / bulk / confirm closing, the PCT national phase and pay-or-abandon decision wizards; administrator controls and the rules browser as code pages - affects FR-19, FR-36, FR-37, FR-39.
+- **A5 R1 surfaces**: Console docket review queue with the review card (built in Phase 1, not Phase 2, because USPTO feed candidates need it; tasks 501 and 600), right / family timeline with projected items, quick / bulk / confirm closing, the PCT national phase and pay-or-abandon decision wizards; administrator controls and the rules browser as code pages - affects FR-19, FR-36, FR-37, FR-39.
 - **A6 Labelled corpus**: synthetic office notices plus any Helios samples; no customer data in dev or CI - affects FR-32, FR-33.
 - **A7 Performance environment**: the owner provides a dev Dataverse environment for the Phase 0 volume test - affects FR-40, NFR-03.
 - **A8 IP module sequencing**: core and content run on fact fixtures until the IP module's tables exist; integration tasks depend on its tasks - affects FR-18, FR-20, FR-25, FR-37.
@@ -377,6 +383,10 @@ Design defaults carried in (not re-asked):
 - [ ] **U-13 Historical dockets for differential testing** — the legacy snapshots hold rule definitions, not outcomes (legacy review R15). Can the owner or a design partner supply historical US dockets? - Blocks: the FR-12 differential test only; until then the bar is official worked examples.
 - [ ] **U-15 IP fact contract v1.1 asks** — milestone Action types for late-arriving asset dates, the legacy-review facts (national-phase entry date, allowance date, maximum term, SPC / PTE and regulatory approval, applicant residency, `priorityElseFiling`), and the "does not apply" vs "unknown" null distinction. Sent to `spaarke-ip-module-r1` on 2026-12-07; that session holds them for the owner's later review (it adopted only R-01 to R-04 so far). - Blocks: the FR-04 milestone and anchor-recalculation acceptance and the FR-03 null semantics; until settled, core work runs on fact fixtures (A8).
 - [x] **U-16 IP renewal instruction (R-07)** — **Resolved 2026-12-08:** adopted by the IP owner; fact contract 1.2.0 (§1.12 instruction facts, §2.4 `IpRenewalCompletion` raise). Agreed by rules-engine-r1 2026-12-08. See design §12.2 and FR-07.
+- [ ] **U-17 Test KEEP path for `tests/unit/Spaarke.Rules.Tests`** — not on the ADR-038 KEEP list; a project exception (Path A, precedent `Spaarke.Scheduling.Tests`) is needed for the golden, property and mutation suites. - Blocks: task 100's test project placement (raised there).
+- [ ] **U-18 Ownership split with `spaarke-ip-module-r1`** — FR-18 / FR-19 decision flows (PCT national phase entry, pay-or-abandon) and `CreateFamilyMembers` overlap IP tasks 036, 037, 043 and 064: who owns the wizard UI and the commit. FR-31 asset match should reuse IP task 033's office-mail rung. - Blocks: tasks 410 and 603 (asked of the IP session 2026-12-08).
+- [ ] **U-19 IP fact-contract open questions OQ-1..OQ-9** (IP `notes/ip-fact-contract-v1.md`) — notably OQ-2, the engine's caller identity for IP writes (security, owner decision), and OQ-9, extending FR-08 static analysis to IP stage and renewal outcome codes. - Blocks: task 405 and the FR-08 reference-code checks for IP codes.
+- [ ] **U-20 Content CI as a required check** — ships advisory under the current "PR + advisory CI" policy; making it required needs the owner's OK. - Blocks: nothing in R1 (task 202 ships advisory).
 - [ ] **U-14 Scope of contentious proceedings (55 legacy rules) and domain names (59 legacy rules)** — in or out of the R1 US pack? - Blocks: FR-11 coverage targets and FR-12 scope.
 
 ---
