@@ -9,8 +9,10 @@
 | **Worktree / branch** | `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3` (not pushed; master merged in at 9599d6887d). |
 | **Task** | 051 — One theme rule statement; align patterns, ADR-021 table and docs (`tasks/051-theme-rules-and-docs.poml`) |
 | **Rigor** | STANDARD (docs in `.claude/` and `docs/`; no code). Main session only (`.claude/`). |
-| **Status** | in-progress, started 2026-12-08 |
-| **Next action** | Step 1: read the six documents and the code; list conflicts in `notes/task-051-notes.md`. |
+| **Status** | in-progress, started 2026-12-08. Steps 1–6 DONE, committed 07c55a1b71 (all 7 files). Criteria met except #6 for `docs/adr/ADR-021-fluent-ui-design-system.md`. |
+| **Blocked on owner** | Escalation trigger 3 fired: two ADR-021 (full) samples outside the theme table read `prefers-color-scheme` / build brand themes (packaging `index.tsx` sample; "Spaarke Theme Definitions"). Fix = ADR amendment, Path B (proposal in `notes/task-051-notes.md` "Escalation"). Also asked: fix the 8 out-of-scope docs listed there? Unused `spaarkeLight`/`spaarkeDark` in `UIC/theme/brand.ts`: remove? |
+| **Next action** | On the owner's answer: apply the Path B edit (or record their path), then close 051 (POML `completed` + notes rework line, TASK-INDEX ✅, drift check, board Tasks Completed 27). Then next open task: 046 needs 045's held items; Phase 6 060 (Opus) is free to start. |
+| **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
 | **Board** | Project #3375, Tasks Completed 26 / Task Count 36 (064 cancelled). |
 
 ## Done recently
