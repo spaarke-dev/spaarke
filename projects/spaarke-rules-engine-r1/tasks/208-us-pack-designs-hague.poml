@@ -4,7 +4,7 @@
     <title>US pack: designs and Hague into the US</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Authors legal content with more than 6 steps; a wrong deadline reading ships a wrong date (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -103,7 +103,7 @@
     <criterion testable="true">Negative: no rule is labelled `verified`.</criterion>
   </acceptance-criteria>
 
-  <notes>This task is group W05c; it does not depend on 108/109.</notes>
+  <notes>This task is group W05c; it does not depend on 108/109. 2026-12-08 completed: 5 draft rules in rules/US/DES (CPA, TERM 15y/14y, Hague IDS, Hague refusal watch), catalog and parameters US-DES, 28 golden cases plus 2 design negatives in PAT-MAINT, shared ASSET milestones moved to GENERIC per dispatch; validate/analyze/golden clean (208/208); details notes/task-208-us-des-hague.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

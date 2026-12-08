@@ -365,6 +365,29 @@
       }
     },
     {
+      "key": "neg-design-patent",
+      "title": "Negative (task 208): a US design patent owes no maintenance fee, even if its grant arrives as US.PAT.GRANTED (designs record their grant as US.DES.GRANTED, which no maintenance-fee rule triggers on)",
+      "source": "37 CFR 1.362(b): maintenance fees are not required for plant or design patents; 35 U.S.C. 41(b)(3)",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-DES-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
       "key": "neg-reissue-other-rule",
       "title": "Reissue: not planned by this rule; its periods count from the original patent's grant (1.362(h)) and US-PAT-MAINT-FEE-REISSUE plans them",
       "source": "37 CFR 1.362(h)",

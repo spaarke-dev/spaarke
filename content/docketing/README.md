@@ -37,7 +37,7 @@ The folders on disk, and which of them the content CLI (`src/server/tools/Spaark
 | `drafts/` | not read: drafts are not release content | — |
 | `migration/` | not read: migration reports | — |
 
-Each area has its own catalog and signal-map file (`catalog/US-PAT.json`, `signal-map/US-PAT.json`), so content tasks never edit the same file. Only `catalog/GENERIC.json` is shared: it holds the system Actions the engine emits (today `SYS.TASK.MISSED`). An area catalog must not define a code that `GENERIC.json` defines (`CATALOG-DUPLICATE-CODE`). The seed folders are empty and kept by a `.gitkeep`.
+Each area has its own catalog and signal-map file (`catalog/US-PAT.json`, `signal-map/US-PAT.json`), so content tasks never edit the same file. Only `catalog/GENERIC.json` is shared: it holds the system Actions the engine emits (today `SYS.TASK.MISSED`) and the asset-date milestones every area uses (`ASSET.FILING.RECORDED`, `ASSET.NATIONAL_PHASE_ENTRY.RECORDED`, `ASSET.REGISTRATION.RECORDED`). An area catalog must not define a code that `GENERIC.json` defines (`CATALOG-DUPLICATE-CODE`). The seed folders are empty and kept by a `.gitkeep`.
 
 ### Commands
 

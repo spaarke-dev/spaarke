@@ -1,25 +1,10 @@
 {
   "schemaVersion": "1.0",
   "catalogId": "US-PAT",
-  "description": "Draft - not counsel-verified. US patent prosecution Action and Task types used by the rules of rules/US/PAT (task 205): office actions, restriction, Quayle, final rejection options (response, RCE, appeal), appeal briefs, missing parts, allowance and issue fee, oath, IDS windows, priority and benefit claims, provisional conversion and the PCT route into the US. Codes are proposals; labels are display text only. The two ASSET.* milestones are generic and belong in catalog/GENERIC.json (hand-off to the main session).",
+  "description": "Draft - not counsel-verified. US patent prosecution Action and Task types used by the rules of rules/US/PAT (task 205): office actions, restriction, Quayle, final rejection options (response, RCE, appeal), appeal briefs, missing parts, allowance and issue fee, oath, IDS windows, priority and benefit claims, provisional conversion and the PCT route into the US. Codes are proposals; labels are display text only. The milestones ASSET.FILING.RECORDED and ASSET.NATIONAL_PHASE_ENTRY.RECORDED that these rules trigger on are in catalog/GENERIC.json.",
   "assurance": "migrated-draft",
   "gaps": ["MG-08"],
   "actionTypes": [
-    {
-      "code": "ASSET.FILING.RECORDED",
-      "label": "Filing date recorded",
-      "kind": "milestone",
-      "scope": { "offices": ["US", "WO"], "ipTypes": ["PATENT", "DESIGN"] },
-      "recordsFact": "asset.dates.filing"
-    },
-    {
-      "code": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
-      "label": "National stage entry date recorded",
-      "kind": "milestone",
-      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
-      "recordsFact": "asset.dates.nationalPhaseEntry",
-      "migratedFrom": [3307]
-    },
     {
       "code": "US.PAT.OA.NONFINAL.MAILED",
       "label": "Non-final Office action mailed",

@@ -183,6 +183,29 @@
       }
     },
     {
+      "key": "neg-design-patent-small-entity",
+      "title": "Negative (task 208): a small-entity Hague designation of the US, granted as a US design patent, owes no maintenance fee, even if its grant arrives as US.PAT.GRANTED",
+      "source": "37 CFR 1.362(b): maintenance fees are not required for plant or design patents; 35 U.S.C. 41(b)(3)",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-08-15"
+      },
+      "asOf": "2023-08-20",
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2023-08-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
       "key": "p1-small-stage-grant-fee-due",
       "title": "Small entity, the stage still at GRANT_FEE_DUE when the grant is recorded: the fee is planned",
       "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",

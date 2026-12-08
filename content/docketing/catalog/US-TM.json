@@ -1,18 +1,10 @@
 {
   "schemaVersion": "1.0",
   "catalogId": "US-TM",
-  "description": "Draft - not counsel-verified. US trademark Action and Task types used by the rules of rules/US/TM (task 207): Office actions (applications under Sections 1 and 44, and Madrid Section 66(a) extensions), publication and the opposition period, the notice of allowance and the Statement of Use with its extensions, abandonment and revival, the Section 8 and Section 71 declarations, the Section 15 affidavit, the Section 8 and 9 renewal, and transformation of a cancelled Madrid extension. Codes are proposals; labels are display text only. ASSET.REGISTRATION.RECORDED is a generic milestone and belongs in catalog/GENERIC.json (hand-off to the main session).",
+  "description": "Draft - not counsel-verified. US trademark Action and Task types used by the rules of rules/US/TM (task 207): Office actions (applications under Sections 1 and 44, and Madrid Section 66(a) extensions), publication and the opposition period, the notice of allowance and the Statement of Use with its extensions, abandonment and revival, the Section 8 and Section 71 declarations, the Section 15 affidavit, the Section 8 and 9 renewal, and transformation of a cancelled Madrid extension. Codes are proposals; labels are display text only. The milestone ASSET.REGISTRATION.RECORDED that the renewal and declaration rules trigger on is in catalog/GENERIC.json.",
   "assurance": "migrated-draft",
   "gaps": ["MG-08"],
   "actionTypes": [
-    {
-      "code": "ASSET.REGISTRATION.RECORDED",
-      "label": "Registration date recorded",
-      "kind": "milestone",
-      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
-      "recordsFact": "asset.dates.registration",
-      "migratedFrom": [1187, 4005]
-    },
     {
       "code": "US.TM.OA.ISSUED",
       "label": "Trademark Office action issued",
