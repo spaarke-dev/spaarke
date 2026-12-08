@@ -17,8 +17,9 @@ namespace Spaarke.Rules.Analysis;
 /// <para><b>Exactness.</b> Overlap and gaps are decided on the rules' normal form (<see cref="RuleCondition"/>): the trigger and, per fact,
 /// the conjunction of the rule's unary tests with its scope and effective window folded in as tests. The tests of a set of rules cut each
 /// fact's values into finitely many classes on which every test is constant, so one value per class decides the question exactly
-/// (<see cref="ConditionSpace"/>); the values are judged by the evaluator's own test semantics. Nothing is sampled. Facts are scalar
-/// (schema v1, notes/schema-v1.md SV-12: a list fact cannot be tested).</para>
+/// (<see cref="ConditionSpace"/>); the values are judged by the evaluator's own test semantics. Nothing is sampled. A code-list fact
+/// (<see cref="RuleCondition.ListFacts"/>) takes sets of codes, as the matcher's any-element <c>in</c> reads it; past a bound of named
+/// codes its question is reported undecided (SA209, SA219), never answered as disjoint.</para>
 /// <para><b>Determinism.</b> Pure function of the input and the settings: rules are visited in (rule key, version, source) order, all
 /// comparisons are ordinal, numbers and dates print invariant, and the report orders its own findings.</para>
 /// </remarks>
@@ -40,6 +41,12 @@ public static partial class DeepChecks
 
     /// <summary>The versions of one rule key declare different governing dates, so no version can ever be chosen.</summary>
     public const string VersionGoverningDateMismatch = "SA205";
+
+    /// <summary>
+    /// Two rules test one code-list fact with more distinct codes than the overlap analysis enumerates, so whether one Action can match
+    /// both was not decided (it is never reported as disjoint).
+    /// </summary>
+    public const string OverlapAnalysisIncomplete = "SA209";
 
     // ── SA21x: gaps ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -81,6 +88,7 @@ public static partial class DeepChecks
         Check(SlotPolicyMismatch, nameof(SlotPolicyMismatch), ContentSeverity.Error, "The rules of one slot declare one hit policy."),
         Check(VersionWindowsOverlap, nameof(VersionWindowsOverlap), ContentSeverity.Error, "Two versions of one rule key are in force on the same day."),
         Check(VersionGoverningDateMismatch, nameof(VersionGoverningDateMismatch), ContentSeverity.Error, "The versions of one rule key declare one governing date."),
+        Check(OverlapAnalysisIncomplete, nameof(OverlapAnalysisIncomplete), ContentSeverity.Warning, "The overlap of two rules on a code-list fact was decided within the analysis bound."),
         Check(CoverageGap, nameof(CoverageGap), ContentSeverity.Warning, "A combination the rules of a Unique or Priority slot handle in part matches none of them."),
         Check(VersionWindowGap, nameof(VersionWindowGap), ContentSeverity.Warning, "The versions of one rule key leave days on which no version is in force."),
         Check(GapAnalysisIncomplete, nameof(GapAnalysisIncomplete), ContentSeverity.Warning, "The gap analysis of a slot reached its bound and did not finish."),
@@ -128,7 +136,7 @@ public static partial class DeepChecks
             // that "the first rule of a group" never depends on the order the files were handed over in.
             Rules = input.Rules
                 .Where(r => r.Document.Domain.IsKnown)
-                .Select(r => new DeepRule(r.Source, r.Document, RuleCondition.Of(r.Document)))
+                .Select(r => new DeepRule(r.Source, r.Document, RuleCondition.Of(r.Document, input.Catalog)))
                 .OrderBy(r => r.Rule.RuleKey, StringComparer.Ordinal)
                 .ThenBy(r => r.Rule.Version)
                 .ThenBy(r => r.Source, StringComparer.Ordinal)

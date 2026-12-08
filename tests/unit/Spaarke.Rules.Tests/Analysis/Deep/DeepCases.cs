@@ -109,6 +109,20 @@ internal static class DeepCases
     private static Action<ReleaseFixture> Version2(params (string Pointer, string Json)[] edits) =>
         AddCopy(Dl, Version2File, [("/version", "2"), .. edits]);
 
+    internal const string CycleKey = "US-PAT-MAINTENANCE";
+    internal const string CycleVersion2File = "US-PAT-MAINTENANCE.v2.json";
+
+    private static Place InCycleVersion2(string pointer) => new(CycleVersion2File, CycleKey, pointer);
+
+    /// <summary>A second version of the CycleSchedule rule.</summary>
+    private static Action<ReleaseFixture> CycleVersion2(params (string Pointer, string Json)[] edits) =>
+        AddCopy(Cy, CycleVersion2File, [("/version", "2"), .. edits]);
+
+    /// <summary>An UpdateField outcome writing the expiry as the filing date plus <paramref name="term"/> (the derivation's second outcome uses P20Y).</summary>
+    private static string ExpiryWrite(string term) =>
+        """{ "type": "UpdateField", "gate": "Confirm", "field": "asset.dates.expiry", "valueKind": "date", "formula": [ { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.filing" }, { "op": "plus", "period": """
+        + "\"" + term + "\"" + """ }, { "op": "roll", "mode": "none" } ] }""";
+
     /// <summary>The trigger Action type of the deadline applies to the EP office too, so a rule scoped to EP can fire on it.</summary>
     private static Action<ReleaseFixture> TriggerAlsoInEp => Set(Ct, "/actionTypes/0/scope/offices", "[\"US\",\"EP\"]");
 
@@ -158,6 +172,30 @@ internal static class DeepCases
         Quiet(DeepChecks.UniqueOverlap, "a test on the Action type code that names another code", Rival(("/match/tests/1", """{ "attr": "action.typeCode", "test": "in", "values": ["US.PAT.OA.FINAL.MAILED"] }"""))),
         Quiet(DeepChecks.UniqueOverlap, "the same tests in another slot", Rival(("/slot", "\"US-PAT-OA-RESPONSE-B\""))),
 
+        // R3b-8: a code-list fact (contract code[]) passes 'in' when ANY element is listed, so a right with ["PCT","MADRID"] hits both.
+        Fire(DeepChecks.UniqueOverlap, "in-tests naming different codes of a code-list fact both pass on a list holding both", InDeadline("/match"), CopyKey, Many(
+            f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["PCT"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "in", "values": ["MADRID"] }""")))),
+        Fire(DeepChecks.UniqueOverlap, "an in and a notIn on a code-list fact meet on a list holding the in-code and another", InDeadline("/match"), CopyKey, Many(
+            f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["PCT"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "notIn", "values": ["MADRID"], "matchesNull": false }""")))),
+        Quiet(DeepChecks.UniqueOverlap, "an in and a notIn of the same code on a code-list fact are disjoint (a list holds the code or not)", Many(
+            f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["PCT"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "notIn", "values": ["PCT"], "matchesNull": false }""")))),
+        Quiet(DeepChecks.UniqueOverlap, "in-tests naming different codes of a scalar code fact stay disjoint", Many(
+            f => f.AddTests("""{ "attr": "asset.markForm", "test": "in", "values": ["WORD"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.markForm", "test": "in", "values": ["FIGURATIVE"] }""")))),
+
+        // ── SA209 OverlapAnalysisIncomplete ──────────────────────────────────────────────────────────────────────────────
+        Fire(DeepChecks.OverlapAnalysisIncomplete, "two rules name more codes of one code-list fact than the analysis enumerates", InDeadline("/match"), CopyKey, Many(
+            f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["C00", "C01", "C02", "C03", "C04", "C05"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "in", "values": ["C06", "C07", "C08", "C09", "C10", "C11"] }"""))),
+            DeepChecks.GapAnalysisIncomplete),
+        Quiet(DeepChecks.OverlapAnalysisIncomplete, "a few codes of a code-list fact are decided exactly (here: an overlap)", Many(
+            f => f.AddTests("""{ "attr": "asset.office.treaties", "test": "in", "values": ["C00", "C01", "C02", "C03", "C04"] }"""),
+            Rival(("/match/tests/2", """{ "attr": "asset.office.treaties", "test": "in", "values": ["C05", "C06", "C07", "C08", "C09"] }"""))),
+            DeepChecks.UniqueOverlap),
+
         // ── SA202 PriorityTie ────────────────────────────────────────────────────────────────────────────────────────────
         Fire(DeepChecks.PriorityTie, "two Priority rules of one slot at the same priority", InDeadline("/priority"), CopyKey, Many(
             Set(Dl, "/hitPolicy", "\"Priority\""), Set(Dl, "/priority", "5"),
@@ -180,6 +218,25 @@ internal static class DeepCases
         Quiet(DeepChecks.VersionWindowsOverlap, "version 2 starts the day after version 1 ends", Many(
             Set(Dl, "/effective", """{ "from": "2020-01-01", "to": "2024-12-31" }"""),
             Version2(("/effective", """{ "from": "2025-01-01" }""")))),
+
+        // R3b-3: each version of a cycleDate rule is chosen on its OWN cycle date, so versions whose dates are computed differently can
+        // leave a day on which neither is in force on its own date (v1 to 2025-12-31 with no grace, v2 from 2026-01-01 with grace P6M).
+        Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but a different grace", InCycleVersion2("/cycle/grace"), "1", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            f => JsonEdit.Remove(f.Cycle, "/cycle/grace"),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/grace", """{ "period": "P6M", "asTier": true }""")))),
+        Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but a different recurrence", InCycleVersion2("/cycle/period"), "1", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/period", "\"P5Y\"")))),
+        Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but a different base date", InCycleVersion2("/cycle/base"), "1", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/base", """{ "kind": "assetDate", "fact": "asset.dates.filing" }""")))),
+        Quiet(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows and the same cycle-date parameters", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }""")))),
+        Quiet(DeepChecks.VersionWindowsOverlap, "cycle versions that differ only in what does not move the cycle date (grace as a tier, the gate)", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/grace/asTier", "false"), ("/cycle/gate", "\"Confirm\"")))),
 
         // ── SA205 VersionGoverningDateMismatch ───────────────────────────────────────────────────────────────────────────
         Fire(DeepChecks.VersionGoverningDateMismatch, "version 2 is selected by the filing date, version 1 by the Action's base date", InVersion2("/governingDate"), "assetDate:asset.dates.filing", Many(
@@ -263,6 +320,17 @@ internal static class DeepCases
         Quiet(DeepChecks.FieldWriteConflict, "two writers whose conditions are disjoint",
             AddCopy(Dv, "US-PAT-GRANT-FIELDS-ALT.json", ("/ruleKey", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/slot", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/outcomes/0/value", "\"PENDING\""),
                 ("/match/tests/0", """{ "attr": "asset.filingType.subtypeCode", "test": "in", "values": ["PROVISIONAL"] }"""))),
+
+        // R3b-5: two outcomes of ONE rule version writing one field with different values both apply.
+        Fire(DeepChecks.FieldWriteConflict, "one version writes the expiry twice with different formulas", InDerivation("/outcomes/1/field"), "asset.dates.expiry",
+            f => JsonEdit.Append(f.Derivation, "/outcomes", J(ExpiryWrite("P19Y")))),
+        Fire(DeepChecks.FieldWriteConflict, "the second write of the same version is reported too", InDerivation("/outcomes/2/field"), "asset.dates.expiry",
+            f => JsonEdit.Append(f.Derivation, "/outcomes", J(ExpiryWrite("P19Y")))),
+        Quiet(DeepChecks.FieldWriteConflict, "one version writes the expiry twice with the same formula",
+            f => JsonEdit.Append(f.Derivation, "/outcomes", J(ExpiryWrite("P20Y")))),
+        Quiet(DeepChecks.FieldWriteConflict, "two versions of one rule key write different expiries (one version is in force on a date)", Many(
+            Set(Dv, "/effective", """{ "from": "1995-06-08", "to": "2029-12-31" }"""),
+            AddCopy(Dv, "US-PAT-GRANT-FIELDS.v2.json", ("/version", "2"), ("/effective", """{ "from": "2030-01-01" }"""), ("/outcomes/1", ExpiryWrite("P19Y"))))),
         Quiet(DeepChecks.FieldWriteConflict, "two writers in one Unique slot (the hit policy lets one apply; SA201 reports the overlap)", Many(
             Set(Dv, "/hitPolicy", "\"Unique\""),
             AddCopy(Dv, "US-PAT-GRANT-FIELDS-ALT.json", ("/ruleKey", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/outcomes/0/value", "\"PENDING\""))),

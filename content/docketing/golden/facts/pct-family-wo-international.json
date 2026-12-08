@@ -1,24 +1,19 @@
 {
   "_fixture": {
     "id": "pct-family-wo-international",
-    "covers": [
-      "pct-family",
-      "patent",
-      "international-application",
-      "unclaimed-priority-link",
-      "incoming-links"
-    ],
+    "covers": ["pct-family", "patent", "international-application", "unclaimed-priority-link", "incoming-links"],
     "synthetic": true,
     "description": "PCT international application that claims a US provisional. A second priority link (an outside GB application dated earlier) is recorded but not claimed, so it must not set dates.earliestPriority.",
     "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-wo-pct, pat-us-prov, lnk-pct-prio-*)",
     "nullCases": [
       "dates.earliestPriority = 2024-01-15 although an unclaimed link carries 2023-12-20: contract 1.5 counts claimed links only.",
       "filingType.subtypeCode is null: the PCT route has no subtype.",
-      "parent is null: an international application has no procedural parent.",
+      "parent is null and parentChain is empty: an international application has no procedural parent.",
+      "renewal is null: the right has no renewal row (contract 1.3.0 section 1.12), which the engine reads as no renewal history; it is not missing.",
       "entitySize is null: US-only fact."
     ]
   },
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000111",
@@ -34,11 +29,7 @@
     "id": "0ff1ce00-0000-4000-8000-000000000003",
     "st3Code": "WO",
     "kind": "INTERNATIONAL",
-    "treaties": [
-      "PCT",
-      "MADRID",
-      "HAGUE"
-    ],
+    "treaties": ["PCT", "MADRID", "HAGUE"],
     "oneClassPerApplication": false,
     "maxClassesPerApplication": null,
     "oneDesignPerApplication": false
@@ -68,6 +59,7 @@
   "classes": [],
   "designItems": [],
   "parent": null,
+  "parentChain": [],
   "designations": [],
   "links": [
     {
@@ -148,5 +140,6 @@
     "source": "DEFAULT",
     "fromPeriod": null,
     "serviceStartDate": null
-  }
+  },
+  "renewal": null
 }

@@ -1,21 +1,19 @@
 {
   "_fixture": {
     "id": "trademark-us-application",
-    "covers": [
-      "trademark",
-      "per-class-filing-basis",
-      "use-dates"
-    ],
+    "covers": ["trademark", "per-class-filing-basis", "use-dates"],
     "synthetic": true,
     "description": "US trademark application with two classes: class 9 on a use basis (1(a)) with use dates, class 42 on an intent-to-use basis (1(b)) with no use dates yet. Word mark, individual.",
     "derivedFrom": "tests/fixtures/ip-module/trademark-madrid.json (tm-us-app)",
     "nullCases": [
       "classes[1].firstUseDate and firstUseInCommerceDate are null: a 1(b) class has no use yet (contract 1.7: null when the country does not need them or there is no use).",
-      "dates.* other than filing are null: pending application.",
+      "dates.* other than filing are null: pending application. dates.registration stays null because the mark is not registered; a rule that needs it reports it missing.",
+      "renewal is null: the right has no renewal row (contract 1.3.0 section 1.12), which the engine reads as no renewal history; it is not missing.",
+      "parentChain is empty: no procedural parent (the Madrid IR is its child through a MADRID_BASIC link, not a parent).",
       "entitySize and claimsCount are null: not applicable to trademarks."
     ]
   },
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000140",
@@ -31,12 +29,7 @@
     "id": "0ff1ce00-0000-4000-8000-000000000001",
     "st3Code": "US",
     "kind": "NATIONAL",
-    "treaties": [
-      "PCT",
-      "PARIS",
-      "MADRID",
-      "HAGUE"
-    ],
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
     "oneClassPerApplication": false,
     "maxClassesPerApplication": null,
     "oneDesignPerApplication": false
@@ -85,6 +78,7 @@
   ],
   "designItems": [],
   "parent": null,
+  "parentChain": [],
   "designations": [],
   "links": [],
   "parties": {
@@ -105,7 +99,7 @@
   "family": {
     "id": "fa3c2d3e-0000-4000-8000-000000000203",
     "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000140",
-    "earliestPriorityDate": null,
+    "earliestPriorityDate": "2025-03-01",
     "clientId": "c11e2d3e-0000-4000-8000-000000000001"
   },
   "numbers": {
@@ -128,5 +122,6 @@
     "source": "DEFAULT",
     "fromPeriod": null,
     "serviceStartDate": null
-  }
+  },
+  "renewal": null
 }

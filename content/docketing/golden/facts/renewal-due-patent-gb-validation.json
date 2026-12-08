@@ -18,10 +18,11 @@
       "dates.expiry is null: the contract defines it as the current-term expiry, written on a renewal-filed completion (OQ-3); an annuity patent has no current term to write (gap G-5).",
       "dates.publication and dates.registration are null: not applicable to this filing type.",
       "entitySize and claimsCount are null: not recorded for this right.",
-      "The right's OWN last paid period is not in contract 1.2.0 (gap G-2); only parent.lastPaidPeriod is."
+      "renewal (contract 1.3.0): annuities 5 (due 2025-05-20) and 6 (due 2026-05-20) were paid under PAY_AUTO, the last on 2026-04-29; annuity 7 is the open period whose due date the engine wrote as dates.nextRenewal (2027-05-20). Period N is due N years after filing, as the engine's annuity series counts it (task 109).",
+      "parentChain holds only the EP right: its PCT is not recorded in this system (filed by another firm), so the EP right is the root."
     ]
   },
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000122",
@@ -37,13 +38,7 @@
     "id": "0ff1ce00-0000-4000-8000-000000000005",
     "st3Code": "GB",
     "kind": "NATIONAL",
-    "treaties": [
-      "PCT",
-      "EPC",
-      "PARIS",
-      "MADRID",
-      "HAGUE"
-    ],
+    "treaties": ["PCT", "EPC", "PARIS", "MADRID", "HAGUE"],
     "oneClassPerApplication": false,
     "maxClassesPerApplication": null,
     "oneDesignPerApplication": false
@@ -89,6 +84,14 @@
     "lastPaidPeriod": 4,
     "lastPaidOn": "2024-05-02"
   },
+  "parentChain": [
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000121",
+      "filingTypeCode": "EP-PAT-EPCT",
+      "officeSt3Code": "EP",
+      "filingDate": "2020-05-20"
+    }
+  ],
   "designations": [],
   "links": [
     {
@@ -153,5 +156,11 @@
     "source": "FAMILY",
     "fromPeriod": 5,
     "serviceStartDate": "2025-01-01"
+  },
+  "renewal": {
+    "lastRecordedPeriod": 6,
+    "lastPaidPeriod": 6,
+    "lastPaidOn": "2026-04-29",
+    "openPeriodNumber": 7
   }
 }

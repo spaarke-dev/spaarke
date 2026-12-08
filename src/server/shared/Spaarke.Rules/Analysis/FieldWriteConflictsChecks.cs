@@ -6,8 +6,8 @@ namespace Spaarke.Rules.Analysis;
 // SA231: two rules that both apply to one Action and write the same asset field with different values (design 13.3 "two rules writing
 // the same field under overlapping conditions"). Both apply when their triggers are equal, their conditions overlap (exact, on the normal
 // form) and the hit policy does not pick one of them: rules of one Unique or Priority slot never both apply (one wins, or the slot plans
-// nothing and SA201/SA202 say so), rules of one Collect slot or of different slots do. Two writes of the same literal, or of the same
-// date formula, agree and are not a conflict.
+// nothing and SA201/SA202 say so), rules of one Collect slot or of different slots do. Two outcomes of one rule version always apply
+// together. Two writes of the same literal, or of the same date formula, agree and are not a conflict.
 public static partial class DeepChecks
 {
     private readonly record struct FieldWrite(DeepRule Rule, int Index, UpdateFieldOutcome Outcome)
@@ -37,10 +37,25 @@ public static partial class DeepChecks
                 for (var j = i + 1; j < list.Count; j++)
                 {
                     var (a, b) = (list[i], list[j]);
-                    if (string.Equals(a.Rule.Rule.RuleKey, b.Rule.Rule.RuleKey, StringComparison.Ordinal)
-                        || OnePolicyPicks(a.Rule, b.Rule)
-                        || SameValue(a.Outcome, b.Outcome)
-                        || !Overlaps(a.Rule, b.Rule, out var witness))
+
+                    // Two outcomes of one version both apply whenever the version does (R3b-5). Two versions of one key never both
+                    // apply (one is in force on a date; SA204 says when that fails), and two documents of one version are SA105's.
+                    var sameVersion = ReferenceEquals(a.Rule, b.Rule);
+                    if ((!sameVersion && string.Equals(a.Rule.Rule.RuleKey, b.Rule.Rule.RuleKey, StringComparison.Ordinal))
+                        || (!sameVersion && OnePolicyPicks(a.Rule, b.Rule))
+                        || SameValue(a.Outcome, b.Outcome))
+                    {
+                        continue;
+                    }
+
+                    var overlap = Overlaps(a.Rule, b.Rule, out var witness);
+                    if (overlap is null)
+                    {
+                        AddOverlapIncomplete(context, a.Rule, b.Rule, witness);
+                        continue;
+                    }
+
+                    if (overlap == false)
                     {
                         continue;
                     }

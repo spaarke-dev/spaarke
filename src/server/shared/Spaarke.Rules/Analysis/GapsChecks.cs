@@ -47,6 +47,18 @@ public static partial class DeepChecks
     private static void CheckSlotGap(DeepContext context, string slot, string trigger, IReadOnlyList<DeepRule> rules)
     {
         var space = new ConditionSpace(rules.Select(r => r.Condition));
+        if (space.IncompleteFacts.Count > 0)
+        {
+            context.Add(
+                rules[0],
+                GapAnalysisIncomplete,
+                "/slot",
+                "the gap analysis of slot '" + slot + "' (trigger " + trigger + ") did not enumerate the code-list fact " + string.Join(", ", space.IncompleteFacts)
+                + ": its tests name more than " + Number(ConditionSpace.MaxListCodes) + " codes; the slot is not proved free of gaps",
+                slot);
+            return;
+        }
+
         // A rule whose box is empty on some fact matches no Action of this trigger (its tests contradict each other or the trigger): it
         // handles nothing, so its other tests must not widen the hull.
         var boxes = rules.Select(r => space.Accepts(r.Condition)).Where(box => !box.Any(b => b.IsEmpty)).ToList();

@@ -1,21 +1,18 @@
 {
   "_fixture": {
     "id": "pct-family-ep-regional-phase",
-    "covers": [
-      "pct-family",
-      "patent",
-      "regional-phase",
-      "euro-pct"
-    ],
+    "covers": ["pct-family", "patent", "regional-phase", "euro-pct"],
     "synthetic": true,
     "description": "Euro-PCT: regional phase at the EPO. Parent is the PCT right; priority claimed to the US provisional.",
     "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-ep-epct; stage changed from Granted to Examination: the IP fixture grants a right 'filed' four months earlier)",
     "nullCases": [
       "entitySize is null: US-only fact.",
-      "annuityProviderId is null: no provider assigned."
+      "annuityProviderId is null: no provider assigned.",
+      "renewal is null: the right has no renewal row (contract 1.3.0 section 1.12), which the engine reads as no renewal history; it is not missing.",
+      "parentChain holds the PCT, the root."
     ]
   },
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000114",
@@ -31,12 +28,7 @@
     "id": "0ff1ce00-0000-4000-8000-000000000002",
     "st3Code": "EP",
     "kind": "REGIONAL",
-    "treaties": [
-      "PCT",
-      "EPC",
-      "UP",
-      "PARIS"
-    ],
+    "treaties": ["PCT", "EPC", "UP", "PARIS"],
     "oneClassPerApplication": false,
     "maxClassesPerApplication": null,
     "oneDesignPerApplication": false
@@ -82,6 +74,14 @@
     "lastPaidPeriod": null,
     "lastPaidOn": null
   },
+  "parentChain": [
+    {
+      "rightId": "5b1c2d3e-0000-4000-8000-000000000111",
+      "filingTypeCode": "WO-PAT-PCT",
+      "officeSt3Code": "WO",
+      "filingDate": "2025-01-10"
+    }
+  ],
   "designations": [],
   "links": [
     {
@@ -142,5 +142,6 @@
     "source": "DEFAULT",
     "fromPeriod": null,
     "serviceStartDate": null
-  }
+  },
+  "renewal": null
 }

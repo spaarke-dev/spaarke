@@ -20,9 +20,18 @@ namespace Spaarke.Rules.Analysis;
 /// A null fact fails <c>in</c> (and the matcher leaves a rule whose office, IP type or governing date is null undecided, never hit), so
 /// the two agree on every value. Tests on different facts are independent: a conjunction of two normal forms is satisfiable exactly when
 /// both triggers are equal and, fact by fact, some value passes the tests of both (<see cref="ConditionSpace"/>).
+/// <para>A code-list fact (<see cref="ListFacts"/>) holds a set of codes, not one value: the matcher's <c>in</c> passes when ANY element
+/// is listed and its <c>notIn</c> when none is (<c>RuleMatcher.In</c>), so its values are sets.</para>
 /// </summary>
 internal sealed class RuleCondition
 {
+    /// <summary>
+    /// The asset facts that are code lists: the IP fact contract's <c>code[]</c> paths (contract 1.3.0 section 1.3:
+    /// <c>office.treaties</c>; the other arrays of the contract hold objects, which the fact reader does not turn into a value). The
+    /// fact reader gives every array of strings the list kind, so a contract change that adds a <c>code[]</c> path is added here.
+    /// </summary>
+    internal static IReadOnlyList<string> ContractCodeListFacts { get; } = ["asset.office.treaties"];
+
     /// <summary>The fact the matcher reads for the office (task 107).</summary>
     internal const string OfficeFact = "asset.office.st3Code";
 
@@ -34,12 +43,16 @@ internal sealed class RuleCondition
 
     private const string AnyOffice = "ANY";
 
-    private RuleCondition(string? trigger, bool neverApplies, IReadOnlyList<FactTests> facts)
+    private RuleCondition(string? trigger, bool neverApplies, IReadOnlyList<FactTests> facts, IReadOnlyList<string> listFacts)
     {
         Trigger = trigger;
         NeverApplies = neverApplies;
         Facts = facts;
+        ListFacts = listFacts;
     }
+
+    /// <summary>The facts the rule tests that are code lists (ordinal): <see cref="ContractCodeListFacts"/> and the trigger's declared <c>codeList</c> facts.</summary>
+    internal IReadOnlyList<string> ListFacts { get; }
 
     /// <summary>The trigger Action type code; null when the trigger is of a shape this build does not know (then the rule never applies).</summary>
     internal string? Trigger { get; }
@@ -64,8 +77,8 @@ internal sealed class RuleCondition
         return null;
     }
 
-    /// <summary>The normal form of <paramref name="rule"/>.</summary>
-    internal static RuleCondition Of(RuleDocument rule)
+    /// <summary>The normal form of <paramref name="rule"/>; <paramref name="catalog"/> names the trigger's declared <c>codeList</c> facts.</summary>
+    internal static RuleCondition Of(RuleDocument rule, CatalogSet? catalog = null)
     {
         var tests = new List<RuleTest>();
         string? trigger = null;
@@ -110,7 +123,12 @@ internal sealed class RuleCondition
             .OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new FactTests(g.Key, g.ToList()))
             .ToList();
-        return new RuleCondition(trigger, neverApplies, facts);
+
+        // An Action fact is read as action.{name} (RuleChecker.Match); the catalog types it.
+        var declaredLists = catalog?.FindActionType(trigger)?.Facts.Where(f => f.Type == CatalogFactType.CodeList).Select(f => "action." + f.Name) ?? [];
+        var lists = new HashSet<string>(ContractCodeListFacts.Concat(declaredLists), StringComparer.Ordinal);
+        var listFacts = facts.Select(f => f.Fact).Where(lists.Contains).ToList();
+        return new RuleCondition(trigger, neverApplies, facts, listFacts);
     }
 
     /// <summary>The fact the governing date is read from; null when it names none (the matcher then leaves the rule undecided).</summary>
@@ -142,11 +160,18 @@ internal sealed record FactTests(string Fact, IReadOnlyList<RuleTest> Tests);
 /// (<c>RuleMatcher.Evaluate</c>), so the space agrees with evaluation by construction; a test that cannot compare a value (a range on a
 /// code) does not pass it, as in the matcher (undecided, never hit). Values are ordered: null, codes (ordinal), the other code,
 /// integers, dates, false, true.
+/// <para>A code-list fact (<see cref="RuleCondition.ListFacts"/>) takes sets of codes. Its tests only ask which named codes a set holds
+/// and whether it holds another, so its classes are null (also the empty list) and every non-empty subset of the named codes and
+/// <see cref="OtherCode"/>. That is 2^(n+1) - 1 sets for n named codes; past <see cref="MaxListCodes"/> named codes the dimension is not
+/// enumerated and is listed in <see cref="IncompleteFacts"/>, and a caller reports the question undecided instead of answering it.</para>
 /// </summary>
 internal sealed class ConditionSpace
 {
     /// <summary>The value that stands for "a code no test names". It cannot be a real code: codes have no control characters.</summary>
     internal const string OtherCode = "\u0001other";
+
+    /// <summary>The most distinct codes the tests on one code-list fact may name for the fact to be enumerated (4095 sets).</summary>
+    internal const int MaxListCodes = 11;
 
     private readonly Dictionary<string, int> _index;
 
@@ -154,15 +179,32 @@ internal sealed class ConditionSpace
     {
         var list = conditions.ToList();
         Facts = list.SelectMany(c => c.Facts.Select(f => f.Fact)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var listFacts = new HashSet<string>(list.SelectMany(c => c.ListFacts), StringComparer.Ordinal);
         _index = new Dictionary<string, int>(StringComparer.Ordinal);
         var values = new List<IReadOnlyList<SpaceValue>>();
+        var incomplete = new List<string>();
         for (var d = 0; d < Facts.Count; d++)
         {
             _index.Add(Facts[d], d);
-            values.Add(Representatives(list.SelectMany(c => c.TestsOn(Facts[d]) ?? [])));
+            var tests = list.SelectMany(c => c.TestsOn(Facts[d]) ?? []).ToList();
+            if (!listFacts.Contains(Facts[d]))
+            {
+                values.Add(Representatives(tests));
+            }
+            else if (ListRepresentatives(tests) is { } sets)
+            {
+                values.Add(sets);
+            }
+            else
+            {
+                // Not enumerated: one null value keeps the dimension's shape; callers read IncompleteFacts before any answer.
+                values.Add([new SpaceValue(SpaceKind.Null, FactValue.Null)]);
+                incomplete.Add(Facts[d]);
+            }
         }
 
         Values = values;
+        IncompleteFacts = incomplete;
     }
 
     /// <summary>The dimensions: every fact some condition tests, ordinal.</summary>
@@ -170,6 +212,12 @@ internal sealed class ConditionSpace
 
     /// <summary>The values of each dimension, in the space's value order.</summary>
     internal IReadOnlyList<IReadOnlyList<SpaceValue>> Values { get; }
+
+    /// <summary>The code-list facts whose tests name more than <see cref="MaxListCodes"/> codes: not enumerated, so no answer about them is exact.</summary>
+    internal IReadOnlyList<string> IncompleteFacts { get; }
+
+    /// <summary>True when dimension <paramref name="d"/> is a code-list fact that was not enumerated.</summary>
+    internal bool IsIncomplete(int d) => IncompleteFacts.Contains(Facts[d], StringComparer.Ordinal);
 
     /// <summary>The values of each dimension that <paramref name="condition"/> accepts. A dimension it does not test accepts everything.</summary>
     internal Bits[] Accepts(RuleCondition condition)
@@ -204,8 +252,58 @@ internal sealed class ConditionSpace
     {
         FactKind.Null => "(null)",
         FactKind.Text when string.Equals(value.Value.Text, OtherCode, StringComparison.Ordinal) => "(another code)",
+        FactKind.Codes => "[" + string.Join(", ", value.Value.Codes!.Select(c => string.Equals(c, OtherCode, StringComparison.Ordinal) ? "(another code)" : c)) + "]",
         _ => value.Value.ToTraceText() ?? "(null)",
     };
+
+    /// <summary>
+    /// The classes of a code-list fact: null, then every non-empty subset of the named codes and <see cref="OtherCode"/> (in mask order of
+    /// the ordinal code list); null when more than <see cref="MaxListCodes"/> codes are named. Integer values never match a list (the
+    /// matcher compares its elements with codes only), so only codes are read.
+    /// </summary>
+    private static List<SpaceValue>? ListRepresentatives(IEnumerable<RuleTest> tests)
+    {
+        var codes = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var test in tests)
+        {
+            var listed = test switch
+            {
+                InTest inTest => inTest.Values,
+                NotInTest notIn => notIn.Values,
+                _ => [],
+            };
+            foreach (var value in listed)
+            {
+                if (value.Text is { } text)
+                {
+                    codes.Add(text);
+                }
+            }
+        }
+
+        if (codes.Count > MaxListCodes)
+        {
+            return null;
+        }
+
+        var elements = codes.Append(OtherCode).ToList();
+        var values = new List<SpaceValue> { new(SpaceKind.Null, FactValue.Null) };
+        for (var mask = 1; mask < 1 << elements.Count; mask++)
+        {
+            var set = new List<string>();
+            for (var e = 0; e < elements.Count; e++)
+            {
+                if ((mask & (1 << e)) != 0)
+                {
+                    set.Add(elements[e]);
+                }
+            }
+
+            values.Add(new SpaceValue(SpaceKind.CodeSet, FactValue.OfCodes(set)));
+        }
+
+        return values;
+    }
 
     private static List<SpaceValue> Representatives(IEnumerable<RuleTest> tests)
     {
@@ -334,6 +432,9 @@ internal enum SpaceKind
     Integer,
     Date,
     Boolean,
+
+    /// <summary>A non-empty set of codes: the value of a code-list fact (unordered: a gap between two sets is not a range).</summary>
+    CodeSet,
 }
 
 /// <summary>One value of a dimension of the space, standing for its class.</summary>

@@ -9,7 +9,7 @@ namespace Spaarke.Rules.Cli.Commands;
 /// <c>analyze [content-folder] [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...</c>:
 /// static analysis over the release (tasks 110 and 111). It calls both <see cref="StructuralChecks.Run"/> (SA1xx) and
 /// <see cref="DeepChecks.Run"/> (SA2xx; there is no combined runner) and prints their findings together in check-id order, each
-/// with its check id. Gap findings (SA211, SA212, SA219) are warnings, as the core registers them, so they do not fail the run.
+/// with its check id. Gap findings (SA211, SA212, SA219) and incomplete overlap analysis (SA209) are warnings, as the core registers them, so they do not fail the run.
 /// The signal maps are passed in (otherwise SA113 flags an Action that only a signal map uses) with the catalog file names.
 /// </summary>
 /// <remarks>

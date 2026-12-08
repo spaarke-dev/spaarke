@@ -1,8 +1,8 @@
-# Golden fact fixtures (IP fact contract 1.2.0)
+# Golden fact fixtures (IP fact contract 1.3.0)
 
-Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator (107-109), the fact resolver's fixture reader (400) and the executor be tested before the IP module ships its fact read model (IP task 061). Task 011 wrote them. Every file carries `contractVersion: "1.2.0"`.
+Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator (107-109), the fact resolver's fixture reader (400) and the executor be tested before the IP module ships its fact read model (IP task 061). Task 011 wrote them at contract 1.2.0; they were moved to 1.3.0 after the review of wave 3b (hand-offs from tasks 109 and 400). Every file carries `contractVersion: "1.3.0"`.
 
-**Source of truth**: the IP fact contract, `C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md` (1.2.0; sections 1.1-1.12 give the shape, section 0.1 the conventions). The alignment note is `projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md`. Contract 1.3.0 (write W5 `RecordIpRenewalDecision`) is **pending** and not modelled here.
+**Source of truth**: the IP fact contract, `C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md` (1.3.0; sections 1.1-1.12 give the shape, section 0.1 the conventions). The alignment note is `projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md` (section 10 for 1.3.0). 1.3.0 adds to the read model the right's own renewal state (`renewal.*`, G-2) and the procedural ancestors (`parentChain`, G-3), and says rules read the right's own `dates.earliestPriority` while `family.earliestPriorityDate` is only a list summary (G-6). Its write W5 (`RecordIpRenewalDecision`) is not a fact and is not modelled here.
 
 ## What these files are, and are not
 
@@ -24,8 +24,8 @@ Each file has one extra top-level key, `_fixture` (`id`, `covers`, `synthetic`, 
 | `pct-family-wo-international.json` | `WO-PAT-PCT`, pending | **PCT family**; international application; a claimed and an unclaimed priority link |
 | `pct-family-us-national-phase.json` | `US-PAT-NS`, pending | **PCT family**; national stage; parent = the PCT right; outgoing benefit link; incoming terminal disclaimer |
 | `pct-family-ep-regional-phase.json` | `EP-PAT-EPCT`, pending | **PCT family**; Euro-PCT regional phase |
-| `renewal-due-trademark-us.json` | `US-TM-APP`, in force | **Renewal due**; current-term expiry and next renewal date 2027-02-14; default instruction `ASK`; no parent |
-| `renewal-due-patent-gb-validation.json` | `XX-PAT-VAL`, in force | **Renewal due**; annuity; standing instruction `PAY_AUTO` from the family with `fromPeriod` and `serviceStartDate`; parent `lastPaidPeriod`; annuity provider set; outside priority claim |
+| `renewal-due-trademark-us.json` | `US-TM-APP`, in force | **Renewal due**; current-term expiry and next renewal date 2027-02-14; renewal state: period 1 open, none recorded; default instruction `ASK`; no parent |
+| `renewal-due-patent-gb-validation.json` | `XX-PAT-VAL`, in force | **Renewal due**; annuity; standing instruction `PAY_AUTO` from the family with `fromPeriod` and `serviceStartDate`; parent `lastPaidPeriod`; renewal state: periods 5-6 paid, period 7 open; `parentChain` = the EP right; annuity provider set; outside priority claim |
 | `trademark-madrid-ir.json` | `WO-TM-IR`, in force | Madrid IR with four `designations`, one subsequent (later designation date); class with null filing basis |
 | `trademark-madrid-designation-gb.json` | `XX-TM-MD`, pending | Subsequent designation: `dates.designation` set; parent is the IR |
 | `patent-planned-null-facts.json` | `US-PAT-PROV`, Planned | **Null semantics**: no filing date, no numbers, no identity number; approver is a contact; `identityDiscriminator` still `BASE` |
@@ -48,6 +48,8 @@ Task 011 step 1 maps contract paths to engine fact names. The rule is mechanical
 | `entitySize`, `markForm`, `kindOfMark`, `language`, `claimsCount` | `asset.entitySize` and so on |
 | `classes[]`, `designItems[]`, `designations[]`, `links[]`, `parties.currentOwnership[]` | `asset.classes`, `asset.designItems`, `asset.designations`, `asset.links`, `asset.parties.currentOwnership` (collection facts) |
 | `parent.*` (including `parent.dates.*`, `parent.lastPaidPeriod`, `parent.lastPaidOn`) | `asset.parent.*` |
+| `parentChain[]` (1.3.0: `rightId`, `filingTypeCode`, `officeSt3Code`, `filingDate`, from the immediate parent to the root; empty when there is no parent) | `asset.parentChain` (collection fact) |
+| `renewal.lastRecordedPeriod`, `.lastPaidPeriod`, `.lastPaidOn`, `.openPeriodNumber` (1.3.0; `renewal` is null when the right has no renewal row, which means no renewal history, not a missing fact) | `asset.renewal.*` |
 | `parties.annuityProviderId`; `family.*`; `numbers.*`; `planning.*` | `asset.parties.annuityProviderId`; `asset.family.*`; `asset.numbers.*`; `asset.planning.*` |
 | `renewalInstruction.code`, `.source`, `.fromPeriod`, `.serviceStartDate` | `asset.renewalInstruction.*` |
 | `contractVersion`, `asOf`, `referenceRelease`, `rightId` | not rule facts; snapshot metadata (`asOf` is the evaluation as-of input) |
@@ -80,6 +82,6 @@ Codes follow the contract's examples and the IP module fixtures (`tests/fixtures
 ## Using the fixtures
 
 - A golden runner loads every `*.json` here, ignores `_fixture`, and builds the fact snapshot (task 107's runner, task 400's fixture reader).
-- A new fixture follows the shape above: all contract keys present (null or empty when absent), `contractVersion: "1.2.0"`, bare lowercase GUIDs, `yyyy-MM-dd` dates, and a `_fixture` block that names what it covers and why each null is null.
-- When IP publishes contract 1.3.0 (W5), re-check these files; 1.3.0 is expected to add a write, not to change the facts read model, but that is not confirmed.
+- A new fixture follows the shape above: all contract keys present (null or empty when absent), `contractVersion: "1.3.0"`, bare lowercase GUIDs, `yyyy-MM-dd` dates, and a `_fixture` block that names what it covers and why each null is null.
+- A right with a renewal row carries a `renewal` object consistent with its story (`dates.nextRenewal` set means a period is open); every other right carries `renewal: null`. `family.earliestPriorityDate` equals the earliest `dates.earliestPriority` of the family's rights in these files (contract 1.3.0, G-6).
 - Do not edit `tests/fixtures/ip-module/` or any file in the IP worktree to match these.

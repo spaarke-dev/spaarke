@@ -1,22 +1,17 @@
 {
   "_fixture": {
     "id": "renewal-due-trademark-us",
-    "covers": [
-      "renewal-due",
-      "trademark",
-      "current-term-expiry",
-      "default-instruction",
-      "no-parent"
-    ],
+    "covers": ["renewal-due", "trademark", "current-term-expiry", "default-instruction", "no-parent"],
     "synthetic": true,
     "description": "Registered US trademark whose ten-year term ends 2027-02-14, one year after asOf. dates.expiry is the current-term expiry (the asset date the next renewal anchors on) and dates.nextRenewal is the date the engine wrote for the open renewal period. No standing instruction, so the instruction resolves to the default ASK.",
     "nullCases": [
       "parent is null, so parent.lastPaidPeriod and parent.lastPaidOn are unreadable (null by absence).",
       "classes[1].niceEdition is null: an older registration with an unrecorded edition.",
-      "The right's OWN last paid period and the open period number are NOT in contract 1.2.0 (gap G-2): the engine must derive them from dates.expiry and dates.registration or cannot tell period 2 from period 3."
+      "renewal (contract 1.3.0): period 1 of the ten-year renewal series is open (the row the engine wrote with dates.nextRenewal 2027-02-14) and no period is recorded yet, so lastRecordedPeriod, lastPaidPeriod and lastPaidOn are null. The declaration of use between years 5 and 6 is not a renewal row in this story.",
+      "parentChain is empty: no procedural parent."
     ]
   },
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000150",
@@ -32,12 +27,7 @@
     "id": "0ff1ce00-0000-4000-8000-000000000001",
     "st3Code": "US",
     "kind": "NATIONAL",
-    "treaties": [
-      "PCT",
-      "PARIS",
-      "MADRID",
-      "HAGUE"
-    ],
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
     "oneClassPerApplication": false,
     "maxClassesPerApplication": null,
     "oneDesignPerApplication": false
@@ -86,6 +76,7 @@
   ],
   "designItems": [],
   "parent": null,
+  "parentChain": [],
   "designations": [],
   "links": [],
   "parties": {
@@ -129,5 +120,11 @@
     "source": "DEFAULT",
     "fromPeriod": null,
     "serviceStartDate": null
+  },
+  "renewal": {
+    "lastRecordedPeriod": null,
+    "lastPaidPeriod": null,
+    "lastPaidOn": null,
+    "openPeriodNumber": 1
   }
 }
