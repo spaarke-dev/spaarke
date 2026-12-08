@@ -12,7 +12,11 @@
 ## Now — read first
 
 - **ACTIVE: TASK 202 (EB-D-278, ISS-068 #3935; FULL, sonnet/high, directional).** It fixes To Do Generation Rule 4. The owner chose "Keep and fix" on 2026-12-08. uac-r2 agreed the same day, with conditions, recorded in `notes/202-todo-rule4.md`; we build it and uac-r2's gate reviews the PR.
-  - **PR #3942 is OPEN** (https://github.com/spaarke-dev/spaarke/pull/3942). Branch `fix/ebilling-todo-rule4`, head bd43ddd1e9 (uac-r2's requested move of the approver read into EligibleApproverResolver is done; its full verdict comes after its 191j close-out), base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
+  - **PR #3942 is APPROVED by uac-r2's gate at head bd43ddd1e9** (https://github.com/spaarke-dev/spaarke/pull/3942).
+    - Conditions: Router and Client lint green on that head. A new head means uac-r2 re-checks only that diff.
+    - Nit: a double blank line after ProcessPendingInvoicesAsync; fix it only if Format flags it.
+    - The merge waits on the owner's go, asked 2026-12-08.
+    - Branch `fix/ebilling-todo-rule4`, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
   - **Done:**
     - Code and tests: 127/127 filtered; ArchTests 124/124.
     - Publish delta: +3,210 bytes, file counts the same.
