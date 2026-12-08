@@ -21,12 +21,9 @@
  * mode without intent). Removing this test would lose the regression
  * detection net for FR-18's closure invariant.
  *
- * Runtime status (mirrors FeedTodoSyncContext.test.tsx in this same
- * solution): LegalWorkspace does not yet have a test runner configured.
- * This file is authored against the standard @testing-library/react +
- * Vitest API so it can be picked up when the package adds a runner.
- * Until then the file documents the contract and serves as a vetted
- * reference for the wiring shape consumers must respect.
+ * RUNNER — LegalWorkspace has no Jest config of its own; it is bundled into the
+ * Console (this solution), so its tests live here and import across (GitHub
+ * #3868 — this file previously sat in LegalWorkspace and was never run).
  *
  * NFR-03: pure unit test — no Dataverse, no MSAL, no /narrate.
  */
@@ -37,8 +34,8 @@ import type {
   SectionFactoryContext,
   ActionCardSectionConfig,
 } from '@spaarke/ui-components';
-import { ACTION_CARD_CONFIGS } from '../getStartedConfig';
-import { getStartedRegistration } from '../../../sections/getStarted.registration';
+import { ACTION_CARD_CONFIGS } from '../../../../../LegalWorkspace/src/components/GetStarted/getStartedConfig';
+import { getStartedRegistration } from '../../../../../LegalWorkspace/src/sections/getStarted.registration';
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -70,8 +67,9 @@ describe('Get Started — Browse Playbooks card (R7 Wave 9 task 096 / FR-18 surf
     const card = ACTION_CARD_CONFIGS.find((c) => c.id === 'browse-playbooks');
     expect(card).toBeDefined();
     expect(card?.label).toBe('Browse Playbooks');
-    // Icon is a React component — assert it is a function (FluentIcon).
-    expect(typeof card?.icon).toBe('function');
+    // Icon is a FluentIcon (a forwardRef component object in current
+    // @fluentui/react-icons, not a bare function) — assert it is present.
+    expect(card?.icon).toBeTruthy();
     // Aria-label is explicit + descriptive per LegalWorkspace section conventions.
     expect(card?.ariaLabel).toMatch(/Playbook Library/i);
   });

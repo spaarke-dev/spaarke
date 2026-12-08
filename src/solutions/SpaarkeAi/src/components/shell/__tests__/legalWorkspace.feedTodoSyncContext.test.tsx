@@ -6,16 +6,9 @@
  *   2. Cross-block update propagates within one render cycle.
  *   3. No stale state regression across blocks.
  *
- * Runtime status (2026-06-08):
- *   LegalWorkspace does not yet have a test runner configured. These tests
- *   are authored against the standard @testing-library/react + Vitest API so
- *   they can be picked up when the package adds a runner. Until then the
- *   file documents the contract and serves as a vetted reference for the
- *   shape consumers must respect.
- *
- * To execute today, copy the FeedTodoSyncProvider + useFeedTodoSync exports
- * into the @spaarke/ui-components workspace (which has Jest) — the bus is
- * stateless and has no LegalWorkspace-specific dependencies.
+ * RUNNER — LegalWorkspace has no Jest config of its own; it is bundled into the
+ *   Console (this solution), so its tests live here and import across (GitHub
+ *   #3868 — this file previously sat in LegalWorkspace and was never run).
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -26,8 +19,8 @@ import {
   FeedTodoSyncProvider,
   type FeedTodoSyncListener,
   type IFeedTodoSyncContextValue,
-} from '../FeedTodoSyncContext';
-import { useFeedTodoSync } from '../../hooks/useFeedTodoSync';
+} from '../../../../../LegalWorkspace/src/contexts/FeedTodoSyncContext';
+import { useFeedTodoSync } from '../../../../../LegalWorkspace/src/hooks/useFeedTodoSync';
 
 // ---------------------------------------------------------------------------
 // Test helpers
