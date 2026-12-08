@@ -893,3 +893,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Write: state only, with no ownerid, regarding or person; a PersonLess census entry.
   - Behaviour: the `Ebilling:Enabled` gate, bounded batches, fail closed.
   - Completed vs Cancelled is their owner's choice. One review pass at my gate.
+- **DEV deploy precondition (data-onboarding F1 / ontology D-242, 2026-12-08):** "edge present ⇒ column live". `RecordFamilyReader.SelectFor` selects every edge, so a missing column returns 400 on every family read of that table.
+  - Before each candidate, diff the `RecordFamilyEdges` / `SecureChildLineage` / `TodoRegardingBuilder` columns against the live build. Every new column must answer a metadata query on spaarkedev1, or the candidate does not deploy.
+  - Data-onboarding BFF builds also wait for their "DEV schema live" message.
+  - Candidate 67 (875882bc14) has none of these edges.
