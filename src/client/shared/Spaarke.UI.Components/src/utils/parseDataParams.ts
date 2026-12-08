@@ -83,11 +83,13 @@ export function parseDataParams(search?: string): Record<string, string> {
       }
     });
 
-    // Parse the Xrm `data` envelope if present
+    // Parse the Xrm `data` envelope if present. `URLSearchParams.get` has already undone the URL-level encoding the
+    // platform applied to the whole `data` string, so `dataValue` IS the `key=value&...` string the launcher built, with
+    // each value still encoded once by it. `parseKeyValueString` decodes those values once; decoding `dataValue` again
+    // here would turn an encoded `&` or `=` inside a value (a record name) into a separator, and throw on a `%`.
     const dataValue = urlParams.get('data');
     if (dataValue) {
-      const decoded = decodeURIComponent(dataValue);
-      const dataPairs = parseKeyValueString(decoded);
+      const dataPairs = parseKeyValueString(dataValue);
       // Data envelope values override top-level params on conflict
       Object.assign(result, dataPairs);
     }
