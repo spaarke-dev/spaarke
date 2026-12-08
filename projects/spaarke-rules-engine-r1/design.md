@@ -501,7 +501,7 @@ If every imported record fired through the live trigger path, the engine would r
    Tiers already resolved in the old system are not recreated as live tasks.
 3. **Outbound effects are suppressed.** No email, no notifications, no calendar entries. Reminders start from cutover forward.
 4. **Past-due items at cutover** (due before cutover, with no completion evidence) go on a **"past due at cutover — verify"** list for the customer's team. Never a `TaskMissed` Action, never a red alert storm.
-5. **Reconciliation against the old docket before go-live.** The customer's existing deadlines come in as migrated tasks. The build produces a diff:
+5. **Reconciliation against the old docket before go-live.** The customer's existing deadlines are **loaded by `spaarke-data-onboarding-r1`** (owner decision 2026-12-07) as migrated `sprk_event` rows (`sprk_source = Migration`, legacy label kept in `sprk_legacytypelabel`), with a customer-signed **legacy docket crosswalk** from legacy code + label + context to an event type (later a Task type code, rule key and member key), Custom, or History only. The build only reads them and produces a diff (Custom and History-only rows count as old-system-only):
    - **match**;
    - **engine-only** (the old system missed it, or the engine is wrong);
    - **old-system-only** (a custom or manual deadline, or a missing rule);

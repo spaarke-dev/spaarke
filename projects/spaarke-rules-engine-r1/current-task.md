@@ -53,6 +53,11 @@ Owner raised:
 - Owner answers: Phases 0–2; rule content in this repo (`content/docketing/`); no counsel gate (dev + demo ASAP); USPTO public APIs (ODP + TSDR) first, yellow. Assumptions A1–A8 accepted (signing deferred, top-10 not an R1 criterion, synthetic corpus, owner provides perf env, fixtures until IP tables exist).
 - design.md §16.2 hot-path declaration uses non-template tags (`bff-api`, `spaarke-ai`); spec has the normalized copy.
 
+## Coordination (2026-12-07)
+
+- Onboarding R1 now loads the OLD DOCKET (migrated sprk_event, sprk_source=Migration, sprk_legacytypelabel) plus a signed legacy docket crosswalk; design §8.4 step 5 and FR-25 updated. Answers sent: crosswalk targets event types now, Task type codes + ruleKey/memberKey once the first US release bundle exists; build identity = same bulk-work profile, decided by Phase 0 M5 / D-DK-19; WP-7 amendment + invariant-registry contract to review when drafted.
+- IP session task 001 waits on the OWNER's OK to create spike tables in dev and delete them after.
+
 ## Next action
 
-Owner reviews spec.md and answers U-01 (executor seams); then `/project-pipeline spaarke-rules-engine-r1`.
+Owner (2026-12-07): keep ALL Phase 0 spikes (spec unchanged on that), and approved Fable reviews to fully vet both projects. Three Fable agents running (2026-12-07), output in notes/: review-legacy-rules-2026-12.md (legacy rule DB vs schema/triggers/facts/signal map/US pack sizing), review-helios-docketing-2026-12.md (Helios DocketEngine/IDE/annuity/holiday/intake/volume), review-helios-records-for-ip-module-2026-12.md (for the IP module; relay to its session). Legacy DB decoded to JSON in session scratchpad legacy-json/ (skip tblAppToken/tblUserInfo/Sessions). Then: fold findings into design.md + spec.md, answer U-01, run /project-pipeline.
