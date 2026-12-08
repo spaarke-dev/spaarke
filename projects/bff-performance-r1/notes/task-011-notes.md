@@ -56,6 +56,29 @@ unchanged.
 
 - K4: a handler invoked with no request (none today — the client fails closed without one) gets a memo per call, not shared.
 
+- Test placement: the new tests sit in `tests/unit/...` as the POML names, and use the `RealCallerClientRig` wire (the pattern of
+  `tests/integration/data-mutation/Signals/CallerMetadataReadMemoRequestScopeTests.cs`) rather than a mocked
+  `IDataverseUserClient`, because the share is gated on the concrete type and the caller's token is visible only on the wire.
+
 ## Results
 
-(filled at completion)
+- Commit `32234a0f1e` (implementation, tests, ArchTest allow-list, notes).
+- Build: `dotnet build src/server/api/Sprk.Bff.Api/` — succeeded, 0 warnings, 0 errors.
+- Tests: scoped run (new tests, create/update/delete/describe/read_query/email-draft/grid handler suites, memo request-scope tests)
+  555 passed / 0 failed; ArchTest `RequestMetadataScopeCallerGuardTests` 3/3 passed.
+- Must-fire control: reverting the delete handler's read to the raw client fails the sharing test (1 failed / 2 passed); restored.
+- Publish size (Release, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, fresh worktrees at short paths):
+  master `d2b48b089e` 44,258,987 bytes (42.209 MB, 186 files); master + this commit (cherry-picked cleanly) 44,259,341 bytes
+  (42.209 MB, 186 files). Delta **+354 bytes**.
+- CVE: no package added or changed (N/A).
+- Quality gates: code review and ADR check run in-session (ADR-009 request scope only, no access answer or failure kept; ADR-010 no
+  new registration or interface; ADR-028 reads stay OBO on the caller's client; ADR-038 tests + ArchTest controls kept). The
+  independent adversarial review could not be launched (concurrent subagent limit) — **pending for the coordinator**.
+
+## Same-pattern sites outside this task's folder (listed, not changed — operator's call)
+
+Caller-token-looking `EntityDefinitions(` reads in `Services/Ai` outside `Handlers/` (not verified whether each is caller or app-only):
+`Services/Ai/ConstrainedFieldResolver.cs:237`, `Services/Ai/ScopeResolverService.cs:788`, `:852`,
+`Services/Ai/Insights/RecordTopicReader.cs:266`, `Services/Ai/WorkProductRecordPersister.cs:424`. Helpers the handlers call with
+their raw client also read metadata (`OwnedChildWrite`, `ParentLineage`, `CallerWriteAuthorization`) — left on the raw client so their
+own type gates still see the `DataverseUserClient`.

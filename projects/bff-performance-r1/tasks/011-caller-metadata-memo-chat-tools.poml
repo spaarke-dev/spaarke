@@ -4,7 +4,7 @@
     <title>Route chat tool metadata reads through CallerMetadataReadMemo</title>
     <phase>1 Shared reads</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code across several handlers (tag bff-api)</rigor-reason>
     <model-tier>opus</model-tier>
@@ -91,6 +91,16 @@
     <criterion testable="true">BFF builds; affected tests pass; publish-size delta reported.</criterion>
     <criterion testable="true">Test scope: the stated contract plus the two negatives; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08 (parallel run, agent worktree branch; commit 32234a0f1e). Seven chat tool handlers read EntityDefinitions
+    metadata through CallerMetadataReadMemo over the request scope, opened in one seam (Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs);
+    ArchTest RequestMetadataScopeCallerGuardTests allow-list widened to that file. Tests: 3 new (real DataverseUserClient, mutation-checked);
+    555/555 scoped handler + memo tests and 3/3 ArchTest guard tests pass. Publish-size delta vs fresh master d2b48b089e: +354 bytes
+    (42.209 MB both, 186 files both, Compress-Archive Optimal). Independent adversarial review pending (coordinator: subagent limit reached).
+    Detail: notes/task-011-notes.md.
+    rework: none task 011
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
