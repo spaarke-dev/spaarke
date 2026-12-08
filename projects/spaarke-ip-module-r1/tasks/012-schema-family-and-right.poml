@@ -103,6 +103,7 @@
     <criterion testable="true">sprk_regardingipfamily, sprk_issecure, sprk_accesspermission and sprk_securitybu exist on the tables as background states.</criterion>
     <criterion testable="true">Re-running the script changes nothing and reports no error.</criterion>
     <criterion testable="true">Negative: no plugin, no renewal or annuity rule column, no key on a printed number column, no solution ZIP in git.</criterion>
+    <criterion testable="true">Onboarding landing contract (ontology ISS-007 / #1381; agreed with spaarke-data-onboarding-r1, 2026-12-07; owner may veto before this task runs): sprk_ipfamily and sprk_ipright each carry sprk_sourcesystem (text 50), sprk_sourceid (text 100, URL-safe), sprk_sourceetag (text 100) and sprk_sourceasof (date-time), and an alternate key on sprk_sourcesystem + sprk_sourceid, all created while the table is empty. The sprk_importbatch lookup is added in this task only if onboarding's sprk_importbatch table already exists in dev; otherwise record it in notes/defer-issues.md for a later, cheap column-only change. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them.</criterion>
   </acceptance-criteria>
 
   <notes>Forms and views are task 040; regarding lookups on child tables are task 015.</notes>

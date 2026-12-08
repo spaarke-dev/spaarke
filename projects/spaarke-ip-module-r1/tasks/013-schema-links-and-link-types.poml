@@ -85,6 +85,7 @@
     <criterion testable="true">A link row can be saved in dev with a to-right, and another with no to-right and an outside office, number and date.</criterion>
     <criterion testable="true">Re-running the script changes nothing.</criterion>
     <criterion testable="true">Negative: no second hierarchical relationship on sprk_ipright; no plugin; no solution ZIP.</criterion>
+    <criterion testable="true">Onboarding landing contract (ontology ISS-007 / #1381; agreed with spaarke-data-onboarding-r1, 2026-12-07; owner may veto before this task runs): sprk_iprightlink (not the link-type reference table) each carry sprk_sourcesystem (text 50), sprk_sourceid (text 100, URL-safe), sprk_sourceetag (text 100) and sprk_sourceasof (date-time), and an alternate key on sprk_sourcesystem + sprk_sourceid, all created while the table is empty. The sprk_importbatch lookup is added in this task only if onboarding's sprk_importbatch table already exists in dev; otherwise record it in notes/defer-issues.md for a later, cheap column-only change. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them.</criterion>
   </acceptance-criteria>
 
   <execution>
