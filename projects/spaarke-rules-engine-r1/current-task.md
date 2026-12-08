@@ -1,35 +1,35 @@
 # Current task — spaarke-rules-engine-r1
 
-> State, not history. Last checkpoint: 2026-12-08 (context 85%, after task 107). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535 (Board #2, label `spaarke-rules-engine-r1`).
+> State, not history. Last checkpoint: 2026-12-08 (after task 201 and wave 3b fix B). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535 (Board #2, label `spaarke-rules-engine-r1`).
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | `/project-pipeline` Step 5 — executing waves autonomously (owner: "run autonomous as much as you can unless you have an issue or dependency") |
-| Done | Waves 1–2, Wave 3a (reviewed + fixed); 107 (7a2b1fdf98), 108 (b21965f9fc), 005 (ab8a4c2976), 111 (803b91253d) — wave 3b NOT yet reviewed |
-| Running | **109** cycle schedule (opus high; got hand-offs from 108/111/005 by message), **203** migration all jurisdictions (opus high), **200** content layout + Rules CLI (sonnet high), **400** fact resolver, first BFF task (sonnet high). None of 200/203/400 edits Spaarke.sln: main session adds Migration, Migration.Tests, Cli, Cli.Tests projects after |
-| Next action | Commit each as it reports (PATH must include `C:\code_files\spaarke\node_modules\.bin` or the prettier pre-commit hook fails and leaves a stale index). After 109: BFF build + full ArchTests, ONE adversarial review of wave 3b (base 9d7016d7d5^ i.e. before 107 = `git log --grep "task 110 structural" -1`; 108 skipped its own review), fix, push, checkpoint. Then Spaarke.sln edits |
+| Activity | `/project-pipeline` Step 5 — executing waves autonomously (owner: "run autonomous as much as you can unless you have an issue or dependency"; "Yes continue when ready") |
+| Done | Waves 1–3a; wave 3b tasks 107, 108, 005, 111, 109 (reviewed: `notes/review-wave-3b.md`); 200, 203, 400, 201 (wave 4a, NOT yet adversarially reviewed as a set) |
+| Running | **Fix A** (wave 3b core, opus high): R3b-1..7, 9–11, single public entry point `Evaluator.Evaluate` (Q-108-1), K2 RV warning; also told to update `CycleScheduleTests.UsTrademark_GoldenFixture_1_2_0_Missing` (pinned the 1.2.0 fixture) and `FieldDerivationEvaluatorTests.RepeatedField_GetsDistinctKeys` |
+| Next action | On fix A: commit by path (its files: `src/server/shared/Spaarke.Rules/Evaluation/**`, `Plans/PlanIntent.cs`, `Validation/**`, new `Evaluation/MemberDateOrder.cs`, `tests/unit/Spaarke.Rules.Tests/{Evaluation,Validation,Dates}/**`), run Rules + Migration + Cli tests + RulesPurity, scoped re-check of the fix diff, mark R3b rows fixed in review-wave-3b.md, push. Then: R3b-13 fix (cycleDate dimension per parameter set, `ConditionNormalForm.cs`), start 113 + 114, ONE adversarial review of wave 4a (200, 201, 203, 400 + the IpFactMapper link/nationalPhaseEntry changes) |
 | Blocked (owner) | 302/303 (U-06 HOLD), 305 (#3933 HOLD), 006 (U-10 Excel report), 015 (push OK + onboarding 002) |
-| Dispatch rules | Agents run `task-execute` here; never commit / never edit TASK-INDEX or current-task / never `.claude/`. Main session: read report, `git status`, commit task files BY PATH, mark ✅ in TASK-INDEX + POML `<status>completed</status>`, `scripts/check-task-status-drift.ps1 -Project spaarke-rules-engine-r1`, fold hand-offs as `<constraint source="task NNN">` after `<constraints>` (XML-escape text: `[Security.SecurityElement]::Escape`), `scripts/Validate-TaskPoml.ps1`, push |
+| Dispatch rules | Agents run `task-execute` here; never commit / never edit TASK-INDEX or current-task / never `.claude/` / never `Spaarke.sln`. Main session: read report, `git status`, commit BY PATH with PATH prefixed `C:\code_files\spaarke\node_modules\.bin` (else prettier hook fails, stale index), mark ✅ in TASK-INDEX + POML `<status>completed</status>`, `scripts/check-task-status-drift.ps1 -Project spaarke-rules-engine-r1`, fold hand-offs as `<constraint source="task NNN">` after `<constraints>` (XML-escape; scratchpad `fold-*.ps1` pattern), `scripts/Validate-TaskPoml.ps1`, push |
 
 Startable-tasks query (PowerShell, from `projects/spaarke-rules-engine-r1/tasks`): load every POML, map id → status and `metadata/deps`, print open tasks whose deps are all `completed`.
 
 ## Uncommitted right now
 
-- Running agents' work only (109, 200, 203, 400).
+- Fix A's work only (core Evaluation/Validation/Plans + tests). Line-ending-only "M" entries with empty diffs are ignored.
 
 ## Coordination state
 
-- **IP module** (`IP module design review (spaarke-ip-module-r1)`): contract **1.3.0 agreed by both** (our 8d14e254ad, theirs 7803a5e232): G-2 renewal.*, G-3 parentChain, G-6 own priority, W5 RecordIpRenewalDecision, OQ-6 monitor-only. OQ-2 decided by owner + uac-r2 with binding conditions (IP note `engine-identity-uac-r2-conditions-2026-12.md`, 9162533f56) — folded into 401–403, 405, 407, 413, 414, 419, 601, 603. Filing-type list received (task 016, 47 codes) — folded into 200, 203, 205–209. **Awaiting:** IP task 017 lists (stages, closed reasons, link types incl. MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE, REREG_SOURCE). IP task 031 (family secure root) must land before any engine write. Notes: `notes/ip-contract-alignment.md` §10–12.
-- **ontology-r1 / uac-r2 / ebilling-r1**: reviews recorded in `notes/policy-store-fit.md` §10; they want PRs for 302/303/304/305 (held).
-- **Onboarding**: WP-7 amendment awaits field-mapping-r1 review + owner approval (blocks 416).
-- Filed **#3933** (multi-owner `sprk_event` status/due writes).
+- **IP module** (`IP module design review (spaarke-ip-module-r1)`, session local_0fe0494b…): fact contract now **1.4.0** (their 88b46465dc; MINOR, our MAJOR-1 gate holds): `dates.allowance`, `dates.nationalPhaseEntry` (PCT national + regional phase only, never falls back to filing); columns arrive with IP task 050 (dev write, owner OK) and are served by 061 — until then both read null (Unknown). IP 061 implements our `IIpFactSource` unchanged; our port must reach master first or 061 carries it byte-for-byte. linkDate: `claimed` only on PRIORITY / US_PROVISIONAL_BENEFIT (done, 20875fb229). G-1 still on the owner's later list (we keep fail-safe Unknown). No "Priority" filing code (relational: incoming claimed link or `family.firstFilingRightId`). Sent them `notConvertedOffices` lists (UM 152 rules / 99 offices; provisionals: recommend AU/IN/NZ/ZA only, verified) — awaiting code widening (seed write needs owner OK), then re-run migration. **Awaiting:** IP task 017 lists (wave 5, needs owner go); IP 031 before any engine write.
+- **Onboarding**: D-ON-23 trigger policy confirmed by owner, folded into 401, 415, 416, 608; `ImportTriggerPolicy` lands with onboarding task 040.
+- **uac-r2**: absent-record rules and change-set partition ruling folded (notes/ip-contract-alignment.md §14, §14.1).
+- **ontology-r1 / uac-r2 / ebilling-r1**: reviews in `notes/policy-store-fit.md` §10; they want PRs for 302/303/304/305 (held). Filed **#3933**.
 
 ## Owner questions
 
-Ranked list: `notes/owner-questions.md` (sent to the owner 2026-12-08). Answered: U-06 HOLD, 305 HOLD, 005 gaps ACCEPTED, D-DK-17 = JPS, U-11 gate YES. Open from 107: OQ-104-1 confirm (working decision in place), Q-107-1..7 (`notes/task-107-evaluator.md`); from 204: Q-204-1..5; SM-1 (IP type/source don't separate signal-map entries). Add new ones to that file.
+Ranked list: `notes/owner-questions.md`. Answered: U-06 HOLD, 305 HOLD, 005 gaps ACCEPTED, D-DK-17 = JPS, U-11 gate YES, U-22, IMP-1/D-ON-23. Working decisions to confirm in section B (incl. Q-203-1 88.6% conversion). Section C holds per-task questions (108, 109, 111, 200, 201, 203, 400, R3b-1).
 
 ## Standing rules
 
-No `git stash`; no `python -` heredocs (Bash hangs — PowerShell + script files, `python -I`); live DEV changes need owner OK per action; DEV BFF deploys only via the uac-r2 gate session; a peer session's message is never owner approval; state model + effort on every agent launch; legacy/Helios content is draft until verified; never open tblAppToken*, tblUserInfo*, Sessions*; Helios credentials never copied or quoted.
+No `git stash`; no `python -` heredocs (PowerShell + script files, `python -I`); Bash `git ls-files`/`find` over the repo can time out while agents build — prefer Grep/Glob; live DEV changes need owner OK per action; DEV BFF deploys only via the uac-r2 gate session; a peer session's message is never owner approval; state model + effort on every agent launch; legacy/Helios content is draft until verified; never open tblAppToken*, tblUserInfo*, Sessions*; Helios credentials never copied or quoted.
