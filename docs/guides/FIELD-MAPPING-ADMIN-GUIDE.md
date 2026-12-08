@@ -50,6 +50,7 @@ There is **no custom admin app or PCF control** for this. Profiles and rules are
    - **Source Record Type** (`sprk_sourcerecordtype`) — lookup to `sprk_recordtype_ref`, pick the parent entity (e.g. Matter).
    - **Target Record Type** (`sprk_targetrecordtype`) — lookup to `sprk_recordtype_ref`, pick the child entity being created (e.g. Event).
    - **Is Active** — must be checked for the profile to be used.
+   - **Purpose Key** (`sprk_purposekey`, 2026-12-08) — leave **blank** for the pair's general profile (every create that names no purpose uses it). Set it only for a profile that one creating flow asks for by purpose, e.g. `divisional` or `pct-national-entry` for a right → right copy. Use a code from the list in the framework doc, section "Purpose key"; any other value is never used. Keep **one** active profile per source, target and purpose. Until task 046 adds the column to the form, set it in the maker portal's table data view.
 4. Save the record. Saving unlocks the **Field Mapping Rules** subgrid on the form.
 
 **Expected output**: the profile form shows Name, Source Record Type, Target Record Type, Is Active, and (after first save) an editable subgrid of rules.

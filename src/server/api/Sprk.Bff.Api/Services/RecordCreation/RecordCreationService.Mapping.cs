@@ -1072,6 +1072,25 @@ internal sealed partial class RecordCreationService
         $"This {noun} can't be created with values copied from a secure record, because it would not be secure. " +
         $"Create it as secure, or file it under a different record.");
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (rules engine requirement 2026-12-08): the refusal for a create whose mapping names a purpose
+    /// not on <see cref="CreateTimeFieldMapping.KnownPurposes"/> (400, <see cref="RecordCreationRefusal.MappingPurposeUnknownCode"/>),
+    /// asked before anything is read or written. <see langword="null"/> when the create names no purpose or a known one. The
+    /// same typed refusal for the REST route and an in-process caller, never an exception. The detail names the codes, never the
+    /// value given.
+    /// </summary>
+    internal static RecordCreationRefusal? MappingPurposeRefusal(RecordCreationRequest request) =>
+        request.Mapping is { Purpose: { } named } && !CreateTimeFieldMapping.TryNormalizePurpose(named, out _)
+            ? MappingPurposeUnknown
+            : null;
+
+    /// <summary>Task 034: the one refusal for an unknown mapping purpose (also the child-record route's for a purpose with no
+    /// mapping to apply it to, in its own words there).</summary>
+    internal static readonly RecordCreationRefusal MappingPurposeUnknown = new(
+        RecordCreationRefusalKind.Invalid, RecordCreationRefusal.MappingPurposeUnknownCode,
+        "The field-mapping purpose is not one this service knows, so nothing was created. Known purposes: " +
+        string.Join(", ", CreateTimeFieldMapping.KnownPurposes.Order(StringComparer.Ordinal)) + ".");
+
     private static RecordCreationRefusal MappingSourceCheckFailed(string noun) => new(
         RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
         $"A check before the {noun} was created could not be completed, so it was not created. Try again later.");
@@ -1114,12 +1133,27 @@ internal sealed partial class RecordCreationService
         var warnings = new List<RecordCreationWarning>();
 
         // The profile is keyed by the two TABLES, so whether it exists says nothing about the source record.
+        // spaarke-ip-module-r1 task 034: and by the purpose the flow named, when it named one (CreateTimeFieldMapping.SelectProfile:
+        // that purpose's profile, else the pair's blank one). With no purpose named, the read is the pair read it always was. An
+        // unknown purpose was refused before step 1 (MappingPurposeRefusal); reaching here with one is a fault, never the pair read.
         FieldMappingProfileEntity? profile;
         try
         {
-            profile = await _appOnly
-                .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
-                .ConfigureAwait(false);
+            if (mapping.Purpose is null)
+            {
+                profile = await _appOnly
+                    .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                if (!CreateTimeFieldMapping.TryNormalizePurpose(mapping.Purpose, out var purpose))
+                    throw new InvalidOperationException("An unknown mapping purpose reached the profile read.");
+                var candidates = await _appOnly
+                    .GetFieldMappingProfilesForPurposeWithRulesAsync(source.EntityLogicalName, table, purpose, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+                profile = CreateTimeFieldMapping.SelectProfile(candidates, purpose);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

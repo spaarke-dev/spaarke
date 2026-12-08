@@ -1746,6 +1746,13 @@ public class FieldMappingProfileEntity
     /// <summary>Description (sprk_description)</summary>
     public string? Description { get; set; }
 
+    /// <summary>
+    /// Purpose key (sprk_purposekey; spaarke-ip-module-r1 task 034). Blank: the general profile for the pair. A value: a profile
+    /// used only when the creating flow names that purpose. Read only by
+    /// <see cref="IFieldMappingDataverseService.GetFieldMappingProfilesForPurposeWithRulesAsync"/>; null on every other read.
+    /// </summary>
+    public string? PurposeKey { get; set; }
+
     /// <summary>Child mapping rules (populated via expand or separate query)</summary>
     public List<FieldMappingRuleEntity>? Rules { get; set; }
 }

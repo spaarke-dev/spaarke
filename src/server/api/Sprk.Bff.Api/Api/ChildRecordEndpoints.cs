@@ -228,6 +228,9 @@ public static class ChildRecordEndpoints
                 "parameters mappingSourceEntity and mappingSourceId name the record to copy mapped fields from (fill-only; " +
                 "read as the caller: one the caller cannot read gives no mapped values and a warning, never an error). " +
                 "Without them a matter or project infers the source from what it is filed under; other tables map nothing. " +
+                "The optional query parameter mappingPurpose (a field-mapping purpose code such as divisional) chooses the " +
+                "source-to-target profile for that purpose, else the pair's general profile; an unknown purpose, or a purpose " +
+                "on a create that copies no fields, is 400 record_creation.mapping_purpose_unknown. " +
                 "The optional query parameter secure=true (sprk_project and sprk_workassignment only) creates the record " +
                 "secure from creation: the caller first needs Write and the table's Share privilege on the record as an " +
                 "ordinary create would make it (the provision-project delegation rule, refused in its 403 shape), and the " +
@@ -289,7 +292,8 @@ public static class ChildRecordEndpoints
         CancellationToken ct,
         [FromQuery] string? mappingSourceEntity = null,
         [FromQuery] string? mappingSourceId = null,
-        [FromQuery] string? secure = null)
+        [FromQuery] string? secure = null,
+        [FromQuery] string? mappingPurpose = null)
     {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         if (!CreateTables.Contains(entity))
@@ -300,7 +304,18 @@ public static class ChildRecordEndpoints
             return secureProblem;
 
         RecordCreationMapping? mapping = null;
-        if (MappingSourceOf(entity, mappingSourceEntity, mappingSourceId) is { } source)
+        var mappingSource = MappingSourceOf(entity, mappingSourceEntity, mappingSourceId);
+
+        // spaarke-ip-module-r1 task 034: a purpose applies to the mapping this create asks for; with none, it is refused, never
+        // ignored. An unknown purpose is refused by the service (the same 400 and code).
+        if (mappingPurpose is not null && mappingSource is null)
+        {
+            return Problem(StatusCodes.Status400BadRequest, RecordCreationRefusal.MappingPurposeUnknownCode,
+                "A field-mapping purpose was named, but this create copies no fields: name the record to copy from " +
+                "(mappingSourceEntity and mappingSourceId). Nothing was saved.");
+        }
+
+        if (mappingSource is { } source)
         {
             // Resolved here, only when a mapping is built (task 020 review #7): a create that maps nothing never asks for it.
             var callerAccess = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
@@ -313,7 +328,7 @@ public static class ChildRecordEndpoints
             }
 
             mapping = RecordCreationMapping.ForCaller(
-                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id);
+                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id, purpose: mappingPurpose);
         }
 
         var outcome = await recordCreation.CreateAsync(

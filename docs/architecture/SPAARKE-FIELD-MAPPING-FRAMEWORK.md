@@ -1,6 +1,6 @@
 # Spaarke Field Mapping Framework Architecture
 
-> **Last Updated**: 2026-11-25 (field-mapping-server-write-path-r1 task 035: the client mapping engine is deleted; client-engine passages rewritten or removed)
+> **Last Updated**: 2026-12-08 (spaarke-ip-module-r1 task 034: the purpose key on profiles); 2026-11-25 (field-mapping-server-write-path-r1 task 035: the client mapping engine is deleted; client-engine passages rewritten or removed)
 > **Last Reviewed**: 2026-11-25 (the client-engine passages, against the code; not a full-document review)
 > **Purpose**: Describes the shipped mechanism that auto-populates fields on a wizard-created child record (Event, Invoice, Report Card, Matter, Project, To Do, Work Assignment) from its host record (Matter/Project/etc.) at creation time, driven entirely by admin-authored Dataverse configuration.
 
@@ -22,7 +22,7 @@ This is the complete build surface. Every row is a distinct, live component; pat
 
 | Component | Path / location | Responsibility |
 |-----------|------|-----------------|
-| `sprk_fieldmappingprofile` (table) | Dataverse (`spaarkedev1`) · `infrastructure/dataverse/solutions/FieldMappingAdminSolution/Entities/sprk_FieldMappingProfile/` | One row per (source entity, target entity) pair: `sprk_sourcerecordtype`/`sprk_targetrecordtype` (**lookups to `sprk_recordtype_ref`**, not name strings), `sprk_capabilitymode` (selected, never read; see "Columns read but unused"), `sprk_description`, `sprk_name`, `statecode` (0=Active / 1=Inactive → `IsActive`) |
+| `sprk_fieldmappingprofile` (table) | Dataverse (`spaarkedev1`) · `infrastructure/dataverse/solutions/FieldMappingAdminSolution/Entities/sprk_FieldMappingProfile/` | One row per (source entity, target entity, purpose) — one blank-purpose row per pair, plus at most one row per purpose: `sprk_sourcerecordtype`/`sprk_targetrecordtype` (**lookups to `sprk_recordtype_ref`**, not name strings), **`sprk_purposekey`** (Text 100, optional; see "Purpose key"), `sprk_capabilitymode` (selected, never read; see "Columns read but unused"), `sprk_description`, `sprk_name`, `statecode` (0=Active / 1=Inactive → `IsActive`) |
 | `sprk_fieldmappingrule` (table) | Dataverse (`spaarkedev1`) · `.../Entities/sprk_FieldMappingRule/` | Child rows of a profile (relationship `sprk_fieldmappingrule_FieldMappingProfile_n1`, referencing attribute `sprk_FieldMappingProfile`): `sprk_sourcefield`/`sprk_targetfield` + their `sprk_sourcefieldtype`/`sprk_targetfieldtype`, `sprk_mapping_type` (Copy0/Default1/Concat2/Template3), `sprk_defaultvalue` (`NVARCHAR(100)`), **`sprk_expression`** (`Memo`, max 2000 — added this project), `sprk_compatibilitymode` (Strict0/Resolve1), `sprk_isrequired`, `sprk_syncmode` (One-time0/Manual Refresh1), `sprk_executionorder`, `sprk_isactive` |
 | `sprk_recordtype_ref` (table) | Dataverse (`spaarkedev1`) | The authoritative entity-catalog both profile lookups resolve through; `sprk_recordlogicalname` is the logical-name string the BFF maps ↔ GUID. A target entity **must** have a row here before a profile can reference it. Shared with the ADR-024 resolver ecosystem |
 
@@ -39,8 +39,8 @@ This is the complete build surface. Every row is a distinct, live component; pat
 | `EmailDocumentMappingTargets.cs` | `src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/` | The document columns a field-mapping rule never writes (task 080): `sprk_parentdocument` and `sprk_relatedcommunication` on every document, and every `DocumentLinkFields` lookup on an email document (`sprk_isemailarchive` true, or either link set). `Refuses`, `IsEmailDocument` and the push's batched app-only marker read `EmailDocumentsAmongAsync`; asked by the create, the push (preview and apply) and Repair, never by the non-mapping writers |
 | `FieldMappingRuleDto.cs` / `FieldMappingProfileWithRulesDto.cs` / `FieldMappingProfileDto.cs` | `src/server/api/Sprk.Bff.Api/Models/FieldMapping/` | The additive rule/profile contract the server engine and the push consume (`MappingType`, `DefaultValue`, `Expression`, `IsRequired`, `CompatibilityMode` surfaced this project) |
 | `PushFieldMappingsRequest.cs` / `PushFieldMappingsResponse.cs` | `.../Models/FieldMapping/Dtos/` | Request/response for the update-time `POST /push` path (unchanged logic; consumes the same additive DTO) |
-| `IFieldMappingDataverseService.cs` | `src/server/shared/Spaarke.Dataverse/` | Service contract: `GetFieldMappingProfileWithRulesAsync`, `QueryFieldMappingProfilesAsync`, `GetFieldMappingRulesAsync`, `RetrieveRecordFieldsAsync`, `QueryChildRecordIdsAsync`, `UpdateRecordFieldsAsync` |
-| `DataverseWebApiService.cs` | `src/server/shared/Spaarke.Dataverse/` | Implements the read: `LookupRecordTypeIdsAsync` (logical name → `sprk_recordtype_ref` GUID) then one profile query with `$expand` of active rules ordered by `sprk_executionorder`; `MapToFieldMappingProfileEntity`/`MapToFieldMappingRuleEntity` project the OData rows. `FieldMappingProfileEntity`/`FieldMappingRuleEntity` in `Models.cs` are the read-side shapes |
+| `IFieldMappingDataverseService.cs` | `src/server/shared/Spaarke.Dataverse/` | Service contract: `GetFieldMappingProfileWithRulesAsync` (the pair's **blank-purpose** profile), `GetFieldMappingProfilesForPurposeWithRulesAsync` (the pair's profiles for one purpose and blank; a default member, so test doubles compile unchanged), `QueryFieldMappingProfilesAsync`, `GetFieldMappingRulesAsync`, `RetrieveRecordFieldsAsync`, `QueryChildRecordIdsAsync`, `UpdateRecordFieldsAsync` |
+| `DataverseWebApiService.cs` | `src/server/shared/Spaarke.Dataverse/` | Implements the read: `LookupRecordTypeIdsAsync` (logical name → `sprk_recordtype_ref` GUID) then one profile query with `$expand` of active rules ordered by `sprk_executionorder`; the pair reads filter `sprk_purposekey eq null`, the purpose read filters `(sprk_purposekey eq '<code>' or sprk_purposekey eq null)` and selects the key. `MapToFieldMappingProfileEntity`/`MapToFieldMappingRuleEntity` project the OData rows. `FieldMappingProfileEntity` (with `PurposeKey`)/`FieldMappingRuleEntity` in `Models.cs` are the read-side shapes |
 
 ### Client call-sites (browser)
 
@@ -69,6 +69,27 @@ The field-mapping engine has **no PCF of its own** — it runs on the server (`C
 | **AssociationResolver** — **RETIRED (SRFR-045, 2026-07-05)** | — | — | — | The Feb-2026 framework originally lived inside this PCF. It was retired: its picker duty was 100% redundant with RegardingResolver, and its subgrid auto-detect + CREATE-mode helpers were folded into `RegardingResolverApp.tsx`. Its retirement is *why* the apply engine had to be rebuilt from scratch this project. **There is now one resolver control, not two.** Any doc or table still listing AssociationResolver is stale |
 
 **How they interlock at runtime:** RegardingResolver (on the child form, or via the wizard's association block) establishes the *regarding parent* → the `Create*Wizard` service sends that parent as the explicit mapping source with the create → the server's `CreateTimeFieldMapping` reads the `{parent → child}` profile and fills the new record's fields → the child is born with inherited fields. VisualHost is just the shell that launches the wizard; RegardingResolver is the linkage; the engine is the copy.
+
+## Purpose key (spaarke-ip-module-r1 task 034)
+
+A profile was chosen by (source table, target table) alone. Some creates copy different fields for the same pair: a national entry, a divisional and a Madrid designation are all `sprk_ipright → sprk_ipright`. The purpose key lets one pair have one profile per purpose. Agreed 2026-12-08 by the owner (for the framework) and the rules engine (D-DK-23); proposal and settlements: `projects/spaarke-ip-module-r1/notes/purpose-key-proposal.md`.
+
+| | |
+|---|---|
+| Column | `sprk_fieldmappingprofile.sprk_purposekey`, Text 100, optional. Blank = the pair's general profile (every profile before task 034). Created in dev by `scripts/Set-FieldMappingPurposeSchema.ps1` |
+| Values | A closed list in code, `CreateTimeFieldMapping.KnownPurposes`: `paris-filing`, `pct-national-entry`, `pct-regional-entry`, `ep-validation`, `unitary-effect`, `madrid-designation`, `hague-designation`, `divisional`, `continuation`, `continuation-in-part`. The IP fact contract's `purpose` and the rules engine's `CreateFamilyMembers` use the same codes. Adding a purpose is a code change |
+| Who names it | The creating flow: `RecordCreationMapping.ForCaller(…, purpose:)` in process (the IP family wizard, the rules engine's `CreateFamilyMembers`), or `mappingPurpose` on `POST /api/v1/child-records/{table}` |
+
+**Selection.**
+
+| The create names | Profile applied |
+|---|---|
+| No purpose | The pair's active profile with a blank purpose (`GetFieldMappingProfileWithRulesAsync`). A purpose-keyed profile is never applied. Unchanged for every existing consumer: create, Repair, `/push`, send-time mapping, `GET /profiles/{source}/{target}` |
+| A known purpose | `CreateTimeFieldMapping.SelectProfile` over the purpose read: that purpose's profile, else the blank one, else none (nothing is mapped, no warning). Another purpose's profile is never applied |
+| An unknown purpose (anything not on the list, an empty value included) | Refused before anything is read or written: `RecordCreationRefusalKind.Invalid`, code `record_creation.mapping_purpose_unknown`, 400 through `RecordCreationProblemMap`. An in-process caller gets the same typed refusal on the outcome, never an exception |
+| A purpose on a route create that copies no fields (no `mappingSourceEntity`/`mappingSourceId`, and the table infers no source) | 400 with the same code from the route; never ignored |
+
+Two active profiles with the same pair and purpose: the first row Dataverse returns, as before for two profiles of one pair. Keep one. **Deployment order:** the BFF's profile reads name the column, so it must exist in an environment before or with the BFF build that reads it (owner decision 2026-12-08, no fallback). Without it every profile read fails and every create maps nothing, with the "configuration could not be read" warning. `/push` (update-time) reads the blank profile only; purpose-aware propagation is task 035.
 
 ## Configuration Enum Reference
 

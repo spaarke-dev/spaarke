@@ -112,9 +112,32 @@ public interface IFieldMappingDataverseService
         long expectedVersion,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// The active profile for the (source, target) pair whose purpose key is BLANK, with its rules (spaarke-ip-module-r1 task
+    /// 034: a profile with a purpose is never returned here; before task 034 every profile was blank).
+    /// </summary>
     Task<FieldMappingProfileEntity?> GetFieldMappingProfileWithRulesAsync(
         string sourceEntity,
         string targetEntity,
         bool activeRulesOnly = true,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23): the active profiles for the (source, target) pair whose
+    /// purpose key is <paramref name="purposeKey"/> or blank, each with its rules and <see cref="FieldMappingProfileEntity.PurposeKey"/>
+    /// set, in the order Dataverse returns them. The caller chooses (the BFF's <c>CreateTimeFieldMapping.SelectProfile</c>: the
+    /// purpose's profile, else the blank one). Empty when the pair has neither.
+    /// </summary>
+    /// <param name="purposeKey">A purpose code from the BFF's closed list: lower-case letters, digits and hyphens only; any other
+    /// value is refused with an <see cref="ArgumentException"/> before anything is sent.</param>
+    /// <remarks>A default member so a test double of this interface compiles unchanged; the BFF's implementation is
+    /// <c>DataverseWebApiService</c>.</remarks>
+    Task<FieldMappingProfileEntity[]> GetFieldMappingProfilesForPurposeWithRulesAsync(
+        string sourceEntity,
+        string targetEntity,
+        string purposeKey,
+        bool activeRulesOnly = true,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} does not read purpose-keyed field mapping profiles; inject DataverseWebApiService.");
 }

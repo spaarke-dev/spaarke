@@ -1,6 +1,13 @@
 # Proposal: Field Mapping purpose key (task 034, FR-20, rules engine D-DK-23)
 
-> Status: **draft, for agreement**. Needed from: the Field Mapping Framework owners and the rules engine session (`spaarke-rules-engine-r1`, U-08 / task 406). Task 034 stops here until the agreement is recorded in `notes/decisions.md`.
+> Status: **agreed 2026-12-08** (recorded in `notes/decisions.md`). The owner, signing off for the Field Mapping Framework, settled three points:
+> - `continuation-in-part` is added to the R1 list;
+> - deployment uses §6 option (a): the column ships to each environment before or with the BFF build that reads it, with no fallback code;
+> - the small edits to `RecordCreationService.cs` and `ChildRecordEndpoints.cs` and the `Spaarke.Dataverse` read are accepted.
+>
+> The rules engine agreed with no change and added one requirement: on the in-process path (`CreateFamilyMembers`), an unknown purpose returns the same typed refusal the REST path maps to 400 (`record_creation.mapping_purpose_unknown`), never an exception. Implemented in task 034.
+>
+> Built differences from the draft: the schema lives in SpaarkeMaster (the column was created there), not `FieldMappingAdminSolution`. The `Spaarke.Dataverse` addition is a sibling read (`GetFieldMappingProfilesForPurposeWithRulesAsync`), not an overload.
 
 ## 1. Problem
 
@@ -10,7 +17,7 @@ A mapping profile is chosen by (source table, target table) only: `DataverseWebA
 
 | | Proposal |
 |---|---|
-| Table | `sprk_fieldmappingprofile` (schema in `FieldMappingAdminSolution`) |
+| Table | `sprk_fieldmappingprofile` (SpaarkeMaster) |
 | Column | `sprk_purposekey`, single line of text, 100 characters, optional, no default |
 | Meaning | Blank = the general profile for the pair (every profile today). A value = a profile used only when the creating flow names that purpose |
 | Values | Lowercase kebab codes from one closed list in BFF code (§3). The same spelling as the fact contract's `purpose` field |
@@ -20,10 +27,9 @@ Text rather than a choice column: the codes are the shared contract (the fact co
 
 ## 3. Values for R1
 
-`paris-filing`, `pct-national-entry`, `pct-regional-entry`, `ep-validation`, `unitary-effect`, `madrid-designation`, `hague-designation`, `divisional`, `continuation`.
+`paris-filing`, `pct-national-entry`, `pct-regional-entry`, `ep-validation`, `unitary-effect`, `madrid-designation`, `hague-designation`, `divisional`, `continuation`, `continuation-in-part` (added at agreement: a CIP adds new matter, so it may copy fewer fields than a continuation).
 
-Questions:
-- Add `continuation-in-part`? The filing type `US-PAT-CIP` exists (design §5.5.4), and a CIP adds new matter, so it may copy fewer fields than a continuation.
+Notes:
 - `disclosure-to-family` and `tm-request-to-family` (design §5.8) belong to r2 requests: add them in r2.
 - The fact contract's `direct` and `confirm` are creating-Action values, not mapping purposes. They are not in this list.
 
