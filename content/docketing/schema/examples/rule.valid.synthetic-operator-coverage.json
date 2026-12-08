@@ -4,10 +4,10 @@
   "ruleKey": "XX-SYNTHETIC-OPERATOR-COVERAGE",
   "version": 1,
   "title": "Synthetic: every operator and anchor kind",
-  "description": "Schema example only. SYNTHETIC - not a real rule and not legal content. It exists so every v1 operator and every anchor kind appears in at least one valid example.",
+  "description": "Schema example only. SYNTHETIC - not a real rule and not legal content. It exists so every v1 operator and every anchor kind appears in at least one valid example. Its window ends before 2023-11-01, so EPO.R126 is the deemed (10-day) fiction there and stays directly after the anchor (RV033).",
   "ruleType": "DeadlineFamily",
   "assurance": "authored-draft",
-  "effective": { "from": "2024-01-01" },
+  "effective": { "from": "2020-01-01", "to": "2023-10-31" },
   "governingDate": { "kind": "actionBaseDate" },
   "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
   "match": {
@@ -46,7 +46,15 @@
       "formula": [
         { "op": "anchor", "kind": "firstNonEmpty", "fact": "asset.dates.priority", "orElse": "asset.dates.filing" },
         { "op": "plus", "param": "PCT.NATIONAL_PHASE_PERIOD" },
-        { "op": "latestOf", "kind": "linkDate", "linkTypeCode": "PCT_PARENT", "select": "earliest", "sign": "plus", "period": "P6M", "whenNull": "cannotEvaluate" },
+        {
+          "op": "latestOf",
+          "kind": "linkDate",
+          "linkTypeCode": "PCT_PARENT",
+          "select": "earliest",
+          "sign": "plus",
+          "period": "P6M",
+          "whenNull": "cannotEvaluate"
+        },
         { "op": "roll", "mode": "forward", "calendar": "EPO" }
       ]
     },
@@ -89,7 +97,13 @@
       "activation": { "on": "trigger" },
       "gate": "Draft",
       "formula": [
-        { "op": "anchor", "kind": "ruleOutput", "ruleKey": "XX-ORG-INTERNAL-TARGET", "member": "target", "basis": "rolled" },
+        {
+          "op": "anchor",
+          "kind": "ruleOutput",
+          "ruleKey": "XX-ORG-INTERNAL-TARGET",
+          "member": "target",
+          "basis": "rolled"
+        },
         { "op": "shiftDays", "days": -1 },
         { "op": "earliestOf", "kind": "assetDate", "fact": "asset.dates.expiry", "whenNull": "ignore" },
         { "op": "roll", "mode": "backward", "calendar": "EPO" }
@@ -111,10 +125,6 @@
       ]
     }
   ],
-  "closureGroups": [
-    { "code": "ALL", "policy": "each", "closeGate": "Auto" }
-  ],
-  "sources": [
-    { "authorityCode": "SYNTHETIC", "part": "general", "locator": "Synthetic schema example; no authority" }
-  ]
+  "closureGroups": [{ "code": "ALL", "policy": "each", "closeGate": "Auto" }],
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Synthetic schema example; no authority" }]
 }

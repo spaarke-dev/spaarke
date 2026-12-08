@@ -4,7 +4,7 @@
     <title>`Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions</title>
     <phase>1 Core and US content</phase>
     <gate>startable after 107; U-15 facts on fixtures</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements three evaluators and completion Actions in C# (modifies code files, more than 5 steps).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -101,7 +101,7 @@
     <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Edits only its own stub files so that 109 runs in parallel.</notes>
+  <notes>Edits only its own stub files so that 109 runs in parallel. Done 2026-12-08 (uncommitted, for the coordinator): decisions, deviation D (CompletionActions.Reenter), hand-offs and owner questions Q-108-1..4 in notes/task-108-evaluators.md. Adversarial review owed (launch refused by the sub-agent limit).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

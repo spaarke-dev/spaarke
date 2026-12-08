@@ -104,11 +104,9 @@ public sealed class EvaluatorContractTests
         Assert.Equal(PlanJson.Canonical(Evaluator.Evaluate(a)), PlanJson.Canonical(Evaluator.Evaluate(b)));
     }
 
+    // Task 108 replaced the Watch, FieldDerivation and Notice stubs (their tests: Evaluation/RuleTypes/).
     public static TheoryData<string, string, string> Stubs() => new()
     {
-        { "rule.valid.watch.json", "WatchEvaluator", "owned by task 108" },
-        { "rule.valid.field-derivation.json", "FieldDerivationEvaluator", "owned by task 108" },
-        { "rule.valid.notice.json", "NoticeEvaluator", "owned by task 108" },
         { "rule.valid.cycle-schedule.json", "CycleScheduleEvaluator", "owned by task 109" },
     };
 

@@ -8,7 +8,7 @@ Sources: 1 authority cited
 Rule type: DeadlineFamily (a block of related Tasks created from one trigger)
 Domain: Docketing
 Applies to: offices EP; IP types PATENT
-Effective: from 1 Jan 2024, with no end date
+Effective: from 1 Jan 2020 to 31 Oct 2023 inclusive
 This version is chosen by the base date of the triggering Action
 
 When this rule applies:

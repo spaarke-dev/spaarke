@@ -14,14 +14,14 @@ namespace Spaarke.Rules.Evaluation;
 /// there, then the outcomes of the rules it triggers: slot order (ordinal), the hit policy's order inside a slot, each rule's members
 /// in declared order and then its outcomes in declared order.</para>
 /// <para><b>Nothing is guessed.</b> A missing fact, a hit-policy conflict, content that cannot be evaluated and a roll outside the
-/// calendar's coverage are <see cref="PlanDiagnostic"/>s with no intent (FR-03). The only exception thrown on purpose is the
-/// <see cref="NotImplementedException"/> of a rule type whose evaluator is not written yet (Watch, FieldDerivation and Notice: task 108;
-/// CycleSchedule: task 109).</para>
+/// calendar's coverage are <see cref="PlanDiagnostic"/>s with no intent (FR-03).</para>
+/// <para><b>One pass.</b> This is a single evaluation of the rules the Action triggers. Hosts evaluate an Action through
+/// <see cref="CompletionActions.Reenter"/>, which runs this pass with the Action's milestone date and field derivations visible to its
+/// rules and resolves open watch items (task 108). Do not pass a watch's block here: it is reported as a content defect.</para>
 /// </remarks>
 public static class Evaluator
 {
     /// <summary>Evaluates one Action and returns its plan.</summary>
-    /// <exception cref="NotImplementedException">The Action triggers a rule of a type owned by task 108 or 109.</exception>
     public static OutcomePlan Evaluate(EvaluationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
