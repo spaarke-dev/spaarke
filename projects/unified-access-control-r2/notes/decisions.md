@@ -854,3 +854,20 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **#3939 MERGED 2026-12-08 (owner: "Yes, merge on green")** as 616e73475f (squash, head eddf986713; Router and Client lint green, the pending checks were advisory). Task 191 (191, 191b–191j) is closed. Open follow-ups: #3836, #3861, #3943, #3940 (provisioning L2 port of the marker field security).
 - **#3942 APPROVED 2026-12-08 at bd43ddd1e9** (ebilling task 202, Rule 4). The resolver move is done (`EligibleApproverResolver.ReadStoredForPendingPortionsAsync`, which throws on a fault or a cut-off result). Access check: `sprk_todo.sprk_assignedto` grants nothing (the assigned-access grant job covers only project, matter and work-assignment `sprk_assigned*`), and ownership goes through ForChild over the invoice. Conditions: Router and Client lint green; a new head gets a scoped re-check; the merge go is the owner's, in ebilling-r1.
 - **Identity check, 2026-12-08:** the send to provisioning-r1 was refused. A session on this machine (`[9a11f3]`) claims that name, but provisioning-r1 was confirmed earlier as NOT on this machine. Nothing was sent; asked the owner.
+- **data-onboarding D-ON-23 tasks 040–048 (2026-12-08): my answers.** My gates are on 042, 043, 044, 046 and 048; 042, 046 and 048 get two adversarial passes.
+  1. **Stage runs: yes.**
+     - Owner from the resolver over the batch lookup, never passed in by the caller.
+     - The job adopts the run by a conditional Queued → Running update, matching both the correlation id and the batch id; no match fails closed.
+     - BFF create = PersonBearing; job = PersonLess.
+  2. **Rollback: the same migration app user is OK, with a separate window-only rollback role.**
+     - An operator assigns it on the owner's go; its removal is verified.
+     - The writer's send guard bans Delete outside the rollback class.
+     - No stage or import while the role is held.
+     - Delete reaches only the app user's own unit, never the Secure Record unit.
+  3. **Rollback four-eyes: agreed.**
+     - Membership read at confirm time; an unknown `sprk_rolledbackby` refuses.
+     - The D-ON-18 switch applies.
+     - NEW: a row with any child not created by this batch is reported, never deleted (cascade); children are deleted first.
+  4. **`sprk_stagedby` = last stager only: not accepted** unless a re-stage replaces the entire staged set.
+     - Recommended: four-eyes checks the approver against `sprk_createdbyperson` on every stage run of the batch.
+     - A stage run with no person refuses the approval.
