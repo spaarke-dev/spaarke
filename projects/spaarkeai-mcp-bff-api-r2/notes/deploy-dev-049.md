@@ -259,3 +259,21 @@ Next: after uac-r2's GATE PASS and its GoLive restart, remove the dev `OTEL_TRAC
 - After the restart: the sampler startup line `mode=RequestFirst requestRatio=1 backgroundRatio=0.01` at 14:16:27Z; `/healthz` 200 at 14:17:02Z.
 - First job ticks: record-repair-pass `success=True` at 14:20:06Z. Assigned-access-reconciliation shows the same counts as before the restart (#3391 fail-closed, known).
 - BEFORE/AFTER notices went to uac-r2 and specialist-legal-agents-r1.
+
+## #3801 closed, 2026-12-08 (owner "Yes, close it")
+Billable `Usage`, 6-hour bins: 1,200 MB (12-07 00–06, before the fix) → 350 → 230 → 226 MB. Steady state is about 0.9 GB/day, down from 2.94 GB on 12-06 and below the 1.7–1.95 GB/day baseline of 12-03 to 12-05.
+
+## Browser checks after the owner's sign-in, candidate 66 (5e9f2c610c), 2026-12-08 ~03:10–03:25Z
+Run in the browser pane on the owner's account. uac-r2 reported candidate 66 live at ~03:01:40Z (GATE PASS, 30 tools).
+
+| # | Surface | Check | Result |
+|---|---|---|---|
+| 1 | Copilot **Chat** | "Show my Spaarke daily briefing" | **PASS.** Briefing widget (MCP App iframe): 151 notifications across 6 categories. |
+| 2 | Chat | "Search Spaarke for Brightwater" | **PASS.** Search-results widget with "Open in browser" on each hit; 2 Brightwater matters. One `.eml` hit reads "in matter Unknown Matter": the index parent name. Known as #1516; not filed again. |
+| 3 | Chat | "What decisions are waiting for me in Spaarke?" | **PASS.** Decide widget: 32 items (10 invoice decisions, 22 approve or rebudget). |
+| 4 | Console (`sprk_spaarkeai`, spaarkedev1) | Worklist | **PASS.** 85 work items: 32 to decide, 53 to do. |
+| 5 | Console | Event list | **PASS.** The worklist's Do list shows overdue tasks and to-dos (53). |
+| 6 | Console | Daily Briefing workspace | **PASS.** 151 updates, 48 overdue, 50 documents, 52 matters and projects; the AI summary was generated on load. Opened as a tab from Manage Workspaces; nothing saved. |
+| 7 | Console | A playbook run | **Not run here.** The Console's playbook entry points (Summarize a document, Quick Start → NDA Analysis) need a file upload, which the browser pane cannot do. The wizard was cancelled before any record was created. A free-text "summarize" request in the Assistant answered from search, without starting a run. Playbook runs on this build path were proven over MCP and REST (candidate 64 checks above). |
+
+019, 029 and 039 browser-pane parts are done, apart from #7. 029's Decisions widget, and 039's briefing and search widgets, were also seen in Chat on 2026-12-03.
