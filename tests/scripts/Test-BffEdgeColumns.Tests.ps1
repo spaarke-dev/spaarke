@@ -163,6 +163,14 @@ Describe 'Invoke-BffEdgeColumnProbe (the whole step)' {
         finally { Remove-Item function:global:az -ErrorAction SilentlyContinue; Remove-Variable EdgeProbeAzArgs -Scope Global -ErrorAction SilentlyContinue }
     }
 
+    It 'Deploy-Release passes each environment''s registry Dataverse URL to the BFF deploy (no App Service setting read)' {
+        # uac-r2 gate: a release target whose URL setting is a Key Vault reference would otherwise stop with no way around it.
+        $release = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts/Deploy-Release.ps1') -Raw
+        $block = [regex]::Match($release, '(?s)\$bffParams\s*=\s*@\{(.*?)\n\s*\}').Groups[1].Value
+        $block | Should Not BeNullOrEmpty
+        $block | Should Match 'DataverseUrl\s*=\s*\$env\.DataverseUrl'
+    }
+
     It 'FAILS CLOSED when the URL is a Key Vault reference' {
         $settings = { param($Rg, $App, $Slot) @([pscustomobject]@{ name = 'Dataverse__ServiceUrl'; value = '@Microsoft.KeyVault(SecretUri=https://kv.vault.azure.net/secrets/x)' }) }
         { Resolve-BffDataverseUrls -ResourceGroupName 'rg' -AppServiceName 'app' -ReadAppSettings $settings } | Should Throw 'Key Vault reference'

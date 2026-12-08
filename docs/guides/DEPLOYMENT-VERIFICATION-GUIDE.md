@@ -47,6 +47,9 @@
 - A column or table missing on the target prints `MISSING: <table>.<column>` and the deploy exits non-zero before it uploads. Create the column on the target (the schema scripts), then deploy again.
 - A probe that cannot answer (no token, no URL, HTTP error other than 404) also stops the deploy. There is no skip switch.
 - Check without deploying (read-only, builds and uploads nothing): `.\scripts\Deploy-BffApi.ps1 -ProbeOnly -DataverseUrl https://<org>.crm.dynamics.com -PublishPath <publish folder>`; exit 0 = every column present, 1 = missing or no answer.
+- `Deploy-Release.ps1` passes each environment's registry `dataverseUrl` (`config/environments.json`) as `-DataverseUrl`, so a release never reads the App Service setting.
+- The rollback path (`-SkipBuild -PublishPath deploy/rollback/wwwroot-<timestamp>`) runs the probe too. That is expected: an older build's edges are already live, so it passes.
+- **Scope:** only deploys through `Deploy-BffApi.ps1` are probed. The provisioning control plane's BFF deploy (`H9BffDeployHandler`, used for customer stamps such as ACME) and the `deploy-bff-api.yml` workflow do not run it. A build that adds an edge must not reach those targets before the column is live there.
 
 ### Step 1: Package Size Check
 
