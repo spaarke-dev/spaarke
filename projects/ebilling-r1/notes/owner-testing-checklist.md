@@ -367,13 +367,21 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Alerts: the answer says "Spend and budget alerts: not available here." It never says "no alerts". The real alerts come with task 201.
 - Known, not part of this PR: the stored finance fields do not refresh on approve (task 199). Use Recalculate or a subgrid change until then.
 
-## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): MERGED to master 2026-12-08 (3b22ef8c0d). Not yet in a dev BFF; test after a uac-r2 candidate carrying 3b22ef8c0d is live (your go in uac-r2's session)
+## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): LIVE on dev since 2026-12-08 18:16Z (uac-r2 candidate 67, 875882bc14, gate passed). Ready to test
 
 - [ ] Approve an invoice on a matter. Reopen the matter (no Recalculate, no subgrid change): "Total Spend to Date", "Invoice Count" and "Remaining Budget" already include it.
 - [ ] Same for an invoice filed under a project: the project's fields update.
 - [ ] On a matter with spend and no budget row: "Remaining Budget" shows 0, not a negative amount, after an approve or a Recalculate.
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
+
+## AN. "Invoice Pending" to-dos go to the invoice's approvers (task 202, PR #3942): LIVE on dev since 2026-12-08 18:16Z (candidate 67). The to-dos appear after the next to-do generation pass
+
+- [ ] Put an invoice In Review on a matter whose approver role names two people. After the next pass, each of them has an "Invoice Pending: {invoice name}" to-do on their to-do list, linked to the invoice. The matter's responsible person does not get one unless they are an approver.
+- [ ] Two invoices with the same name, both In Review: each gets its own to-dos.
+- [ ] Dismiss one of those to-dos: it does not come back on the next pass.
+- [ ] An invoice with no stored approvers: one to-do goes to the matter's default person, as before.
+- Not yet on dev: closing these to-dos automatically once the invoice leaves In Review (task 202b, in build). Until then they stay open after approval.
 
 ## AM. Financials section control (task 200, PR #3915, tip 2cd0c4f4a9 with the lint and chart dark-mode fixes): set to merge when CI is green (your renewed go 2026-12-08); not deployed. Test after the dev deploy and form placement (both need your go)
 
