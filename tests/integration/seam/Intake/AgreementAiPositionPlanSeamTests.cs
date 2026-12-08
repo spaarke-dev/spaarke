@@ -96,7 +96,14 @@ public sealed class AgreementAiPositionPlanSeamTests
         }
 
         File.Exists(path).Should().BeTrue($"the snapshot {path} is committed");
-        actual.Should().Be(File.ReadAllText(path).ReplaceLineEndings("\n"));
+
+        // The byte-exact operand and plan are JSON string values (the repo's commit hook reformats .json files but never a string's
+        // contents); the readable objects and the summary fields are compared as JSON.
+        var expected = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var current = JsonNode.Parse(actual)!.AsObject();
+        current["operandJson"]!.GetValue<string>().Should().Be(expected["operandJson"]!.GetValue<string>(), "the operand intake's model sees is unchanged");
+        current["planJson"]!.GetValue<string>().Should().Be(expected["planJson"]!.GetValue<string>(), "the plan intake's engine receives is unchanged");
+        JsonNode.DeepEquals(current, expected).Should().BeTrue("the standard, topics, counts and refusals are unchanged");
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
@@ -105,6 +112,7 @@ public sealed class AgreementAiPositionPlanSeamTests
     {
         var node = new JsonObject
         {
+            ["operandJson"] = operand.GetRawText(),
             ["operand"] = JsonNode.Parse(operand.GetRawText()),
             ["plan"] = JsonNode.Parse(plan.PlanJson),
             ["planJson"] = plan.PlanJson,
