@@ -15,7 +15,7 @@
   - **PR #3942 is APPROVED by uac-r2's gate at head bd43ddd1e9** (https://github.com/spaarke-dev/spaarke/pull/3942).
     - Conditions: Router and Client lint green on that head. A new head means uac-r2 re-checks only that diff.
     - Nit: a double blank line after ProcessPendingInvoicesAsync; fix it only if Format flags it.
-    - The merge waits on the owner's go, asked 2026-12-08.
+    - The owner said "Yes, merge when green" on 2026-12-08, and auto-merge (`--merge --auto`) is set at bd43ddd1e9. Do NOT push to the branch.
     - Branch `fix/ebilling-todo-rule4`, base b7d4725341. Worktrees C:\wt202 (branch) and C:\wt202m (detached master, used for the publish delta) are still present.
   - **Done:**
     - Code and tests: 127/127 filtered; ArchTests 124/124.
