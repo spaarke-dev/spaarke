@@ -526,28 +526,56 @@ public sealed class EmailDocumentFilingCreatePathTests
     }
 
     [Fact]
-    public async Task Round6_Item1_AnUndoOfARestrictedC_DuringTheCreate_UnfilesTheDocument_ButItKeepsItsRestrictedAccessPermission()
+    public async Task Round6_Item1And3_AnUndoOfCOnARestrictedMatter_DuringTheCreate_HoldsTheDocumentOnTheMatter_ForAPerson()
     {
-        // Undo condition 2: un-filing never loosens — the document keeps its stored Access Permission.
+        // Round 6 item 3 (uac-r2 ruling): an un-file with no person off an effectively Restricted record waits for a person, as a
+        // secure exit does. One Dataverse: the matter is Restricted for the create's decision AND for the item 3 check.
         var world = World(project: Guid.Empty);
         world.Stamps.Set("sprk_matter", OldMatter, "sprk_accesspermission", new OptionSetValue(Restricted));
+        world.Directory.Update("sprk_matter", OldMatter, new Dictionary<string, object> { ["sprk_accesspermission"] = new OptionSetValue(Restricted) });
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        OnTheReadAfterTheCreate(world, () => Undo(world));
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, "C was Resolved for the plan");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "held: un-filing it off a Restricted matter needs a person");
+        Held(world.Row(NewAttachment), "ownerid").Should().Be(Held(creates.Single(), "ownerid"), "owner unchanged");
+        world.DocumentWrites.Should().NotContain(w => w.Id == NewAttachment, "nothing written after the create");
+        world.MarkerWrites.Should().BeEmpty("no pending entry: an un-confirmed C is never retried");
+        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("stays on its Restricted record")
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()));
+        var coded = world.MirrorLog.Entries
+            .Where(e => e.Level == LogLevel.Warning && e.Message.Contains(EmailDocumentFilingMirror.RestrictedExitNeedsPersonReasonCode))
+            .ToList();
+        coded.Should().Contain(e => e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()),
+            "the reason code, found by the ids");
+        world.MirrorLog.Entries.Should().NotContain(e => e.Message.Contains("exhibit.pdf"), "ids only");
+    }
+
+    [Fact]
+    public async Task Round6_Item1_AnUndoOfCOnAStandardMatter_UnfilesTheDocument_ButItKeepsItsOwnRestrictedAccessPermission()
+    {
+        // Undo condition 2: un-filing never loosens. The matter is Standard (no hold); the document's own stored value is Restricted
+        // (raised on it after the create), and the un-file keeps it.
+        var world = World(project: Guid.Empty);
         var creates = new List<Entity>();
         CreateIn(world, NewAttachment, creates);
         OnTheReadAfterTheCreate(world, () =>
         {
-            // One Dataverse: the restamper's reader sees the Access Permission the create stored.
-            world.Stamps.Set("sprk_document", NewAttachment, "sprk_accesspermission",
-                creates.Single().GetAttributeValue<OptionSetValue>("sprk_accesspermission"));
+            world.Stamps.Set("sprk_document", NewAttachment, "sprk_accesspermission", new OptionSetValue(Restricted));
             Undo(world);
         });
 
         await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
 
-        creates.Single().GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value.Should().Be(Restricted, "the setup");
-        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull("un-filed");
+        creates.Single().GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value.Should().NotBe(Restricted, "the setup: a Standard matter");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull("un-filed: the matter is not Restricted, so no hold");
         world.StampedAccess("sprk_document", NewAttachment).Should().Be(Restricted, "its stored Access Permission is kept");
         world.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Id == NewAttachment && w.Value != Restricted, "never lowered");
         world.MarkerWrites.Should().BeEmpty();
+        world.MirrorLog.Entries.Should().NotContain(e => e.Message.Contains(EmailDocumentFilingMirror.RestrictedExitNeedsPersonReasonCode));
     }
 
     [Fact]
