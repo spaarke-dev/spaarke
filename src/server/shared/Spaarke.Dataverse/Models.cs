@@ -996,6 +996,18 @@ public class UpdateDocumentRequest
     /// During dual-write transition, set alongside the legacy <see cref="SearchIndexed"/> = true.
     /// </summary>
     public DateTime? SearchIndexCompletedOn { get; set; }
+
+    /// <summary>
+    /// The PERSON whose change this update records, written as <see cref="DocumentModifierPersonColumn.LogicalName"/>
+    /// (<c>sprk_modifiedbyperson</c>): the BFF writes documents app-only, so <c>modifiedby</c> is usually its application user.
+    /// Set only by a caller that writes a change a person made (the document PUT route, an Office version save, check-in);
+    /// <c>null</c> — the default, and what every system write (indexing stamps, AI profile writes, finalization) leaves —
+    /// writes nothing, so the column keeps the last PERSON's stamp. 🔒 Never bound from a request body
+    /// (<see cref="JsonIgnoreAttribute"/>): <c>PUT /api/v1/documents/{id}</c> binds this class directly, and a client must not
+    /// name who modified a document.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? ModifiedByPersonId { get; set; }
 }
 
 /// <summary>
@@ -1017,10 +1029,20 @@ public class DocumentEntity
     public DateTime CreatedOn { get; set; }
     public DateTime ModifiedOn { get; set; }
 
-    /// <summary>Created by user display name. Maps to _createdby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who created the document, from <c>sprk_createdbyperson</c> (GitHub #3677). Not
+    /// <c>createdby</c>: the BFF creates documents app-only, so that column holds its application user. Null when the column is
+    /// empty or was not read.
+    /// </summary>
     public string? CreatedBy { get; set; }
 
-    /// <summary>Last-modified by user display name. Maps to _modifiedby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who last changed the document (GitHub #3677): the <c>modifiedby</c> user when that user is a
+    /// person (a form edit or a client write is then the latest change), otherwise the person in
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> (<c>sprk_modifiedbyperson</c>, stamped by the BFF on changes a person
+    /// made). Never the application user; null when neither names a person or the columns were not read. Known limit: a person's
+    /// form edit followed by a system write shows the earlier BFF-stamped person (or none) — no plugin runs on form edits (ADR-002).
+    /// </summary>
     public string? ModifiedBy { get; set; }
 
     // Document Profile fields (populated by AI)
