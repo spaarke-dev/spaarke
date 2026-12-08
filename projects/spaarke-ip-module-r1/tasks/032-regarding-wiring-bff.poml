@@ -93,6 +93,7 @@
     <criterion testable="true">Existing regarding tests for matter, project and service request pass unchanged.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Owner 2026-12-08 (notes/decisions.md, DEF-2): DocumentLinkFields gains sprk_relatedipfamily and sprk_relatedipright (with DocumentLinkFieldMap, RecordContainerResolver and the intake store reading them), and the regarding wiring covers sprk_todo, sprk_memo and sprk_analysis wherever those tables appear in RegardingLookupMap or the resolver; test that a document, a To Do, a memo and an analysis each appear in the right's lists.</criterion>
   </acceptance-criteria>
 
   <execution>

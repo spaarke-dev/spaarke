@@ -4,7 +4,7 @@
     <title>Schema: sprk_iprightlink and sprk_iplinktype_ref (FR-05, FR-11)</title>
     <phase>1 Patents end to end (schema)</phase>
     <gate>012 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New Dataverse tables via script plus docs; ADR constraints; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -88,6 +88,11 @@
     <criterion testable="true">Onboarding landing contract (ontology ISS-007 / #1381; agreed with spaarke-data-onboarding-r1, 2026-12-07; owner may veto before this task runs): sprk_iprightlink (not the link-type reference table) each carry sprk_sourcesystem (text 50), sprk_sourceid (text 100, URL-safe), sprk_sourceetag (text 100) and sprk_sourceasof (date-time), and an alternate key on sprk_sourcesystem + sprk_sourceid, all created while the table is empty. The sprk_importbatch lookup is added in this task only if onboarding's sprk_importbatch table already exists in dev; otherwise record it in notes/defer-issues.md for a later, cheap column-only change. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them.</criterion>
     <criterion testable="true">Global choices from task 010 (2026-12-08): IP type columns bind to the global choice sprk_iptype, and lifecycle / ST.27 columns to sprk_iplifecycle, sprk_ipst27state and sprk_ipst27stage; this task defines no local copy of those value sets.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08 (wave 4, owner OK "Yes, run wave 4"). Dev only. scripts/Set-IpLinkSchema.ps1 created sprk_iplinktype_ref (8 columns, key sprk_iplinktype_code) and sprk_iprightlink (13 columns, key sprk_iprightlink_source) in SpaarkeMaster; -Apply PASS, -Probe PASS, second -Apply created 0 / changed 0 / skipped 32. Details, deviations and open items: notes/task-013-notes.md. Docs: docs/data-model/sprk_iprightlink.md, sprk_iplinktype_ref.md.
+    rework: none task 013
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

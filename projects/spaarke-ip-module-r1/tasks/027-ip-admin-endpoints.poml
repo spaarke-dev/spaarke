@@ -101,6 +101,7 @@
     <criterion testable="true">Negative: an authenticated user without the IP Administrator role gets 403 on every route; an unauthenticated call gets 401.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Role names (owner 2026-12-08): the IP roles are 'Spaarke IP User' and 'Spaarke IP Administrator'; any filter on IP roles reads the names from configuration, never a hard-coded 'IP User'.</criterion>
   </acceptance-criteria>
 
   <execution>
