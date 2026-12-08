@@ -163,5 +163,7 @@ uac-r2 points out that defaults changing what every customer stamp gets remain t
    - Implementation note: the Worker cannot run git, so CI computes the ancestry at publish time and writes it into the
      artifact manifest (the commit SHA plus a `requiredAncestors` map). L2 reads that.
 
-**Owner decision pending:** create the External Collaborators unit, team and role on every stamp. Approved so far:
-automatic guest flagging and switches on for fresh stamps ("Yes, build all three").
+**Owner decision 2026-12-08:** L2 creates the External Collaborators unit, team and role on **every** stamp, not only on
+eBilling stamps (the owner answered "Yes follow recommendation" to the every-stamp recommendation). With "Yes, build all
+three", this approves automatic guest flagging and switches on for proven-fresh stamps. P2 and P3 are cleared to build;
+the Worker's `CrossTenantInformation.ReadBasic.All` grant and every live run are still separate owner OKs.
