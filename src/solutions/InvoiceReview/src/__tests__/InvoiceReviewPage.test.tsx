@@ -1415,10 +1415,10 @@ describe('source guards', () => {
     }
   });
 
-  it('registers the Navigator side pane on mount (through the e-billing shared bootstrap, issue 2965)', () => {
+  it('registers the Navigator side pane on mount (through the shared bootstrap in ui-components, issues 2965 and 3052)', () => {
     const main = fs.readFileSync(path.join(srcDir, 'main.tsx'), 'utf8');
     expect(main).toMatch(/useCodePageBootstrap\(\{[^}]*registerNavigator: true/);
-    const shared = fs.readFileSync(path.resolve(srcDir, '../../_ebilling-shared/codePageBootstrap.ts'), 'utf8');
+    const shared = fs.readFileSync(path.resolve(srcDir, '../../../client/shared/Spaarke.UI.Components/src/utils/codePageBootstrap.ts'), 'utf8');
     expect(shared).toMatch(/React\.useEffect\(\(\) => \{\s*if \(registerNavigator\) ensureNavigatorSidePane\(\);\s*\}, \[registerNavigator\]\);/);
   });
 

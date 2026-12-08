@@ -112,7 +112,10 @@ public static class DataverseDocumentsEndpoints
             [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
             [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
             ILogger<Program> logger,
-            HttpContext context) =>
+            HttpContext context,
+            // Explicit and optional (#3677): an un-attributed interface parameter is inferred as a second body when a host does not
+            // register it, and the route then fails to map. Absent -> the change records no modifier person.
+            [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null) =>
         {
             var traceId = context.TraceIdentifier;
 
@@ -175,6 +178,12 @@ public static class DataverseDocumentsEndpoints
                         traceId
                     });
                 }
+
+                // GitHub #3677: this update is a change the signed-in caller made, written app-only (modifiedby is the application
+                // user), so the caller is recorded as the modifier person. [JsonIgnore] on the property means the body cannot name
+                // one; a caller that does not resolve to a systemuser records nobody.
+                request.ModifiedByPersonId = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                    callerResolver, context.User, logger, context.RequestAborted);
 
                 // Task 146 / task 159 (word-add-in-r1; uac-r2 review M2): the update runs through THE document re-file core.
                 // An update that sets or clears a parent lookup (a matter, project, parent document, …) is a reparent —
@@ -1018,7 +1027,9 @@ public static class DataverseDocumentsEndpoints
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
         ILogger<Program> logger,
         HttpContext context,
-        CancellationToken ct)
+        CancellationToken ct,
+        // Explicit and optional (#3677): see the PUT route. Absent -> the attach records no modifier person.
+        [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null)
     {
         var traceId = context.TraceIdentifier;
         if (!Guid.TryParse(id, out var documentId) || documentId == Guid.Empty)
@@ -1033,9 +1044,15 @@ public static class DataverseDocumentsEndpoints
 
         try
         {
+            // GitHub #3677: attaching the file is the signed-in caller's change, written app-only; the caller is recorded as the
+            // modifier person (unresolvable -> nobody; never the request body).
+            var modifier = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                callerResolver, context.User, logger, ct);
+
             var result = await relocator.AttachFileAsync(
                 documentId, CallerResolution.ResolveObjectId(context.User), request.DriveId, request.ItemId, ct,
-                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User));
+                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User),
+                callerSystemUserId: modifier);
 
             if (result.Outcome == Sprk.Bff.Api.Services.Documents.PointerAttachOutcome.Attached)
             {

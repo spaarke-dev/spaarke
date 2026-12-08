@@ -59,6 +59,12 @@ export interface ICreateTodoResult {
    * Empty/undefined when nothing warned.
    */
   warnings?: string[];
+  /**
+   * The `sprk_document` created for each attached file, by `IUploadedFile.id` (#3897): the Finish email attaches the files
+   * the user kept in the Send Email step through it. A file that did not upload or whose document was not created has no
+   * entry. Empty when there were no files.
+   */
+  documentIdByFileId?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +302,7 @@ export class TodoService {
     //    MatterService.createMatter's upload → discover nav-prop → createDocumentRecords
     //    sequence (matterService.ts:356-408), which places this step outside its own create
     //    try/catch for the same reason.
+    let documentIdByFileId: Record<string, string> = {};
     if (uploadedFiles.length > 0) {
       const entityService = this._getEntityCreationService();
       if (!entityService) {
@@ -328,6 +335,7 @@ export class TodoService {
           if (linkResult.warnings.length > 0) {
             warnings.push(...linkResult.warnings);
           }
+          documentIdByFileId = linkResult.documentIdByClientFileId ?? {};
         }
 
         if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
@@ -344,6 +352,7 @@ export class TodoService {
       todoName: formValues.title.trim(),
       success: true,
       warnings,
+      documentIdByFileId,
     };
   }
 }

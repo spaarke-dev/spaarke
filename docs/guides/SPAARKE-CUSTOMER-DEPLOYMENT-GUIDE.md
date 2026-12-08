@@ -1088,6 +1088,18 @@ skips the ontology writer unit's default team and fails if that team is on the r
 ArchTest `CreatorPersonColumnSecuredGuardTests` fails a build where a stamped table's `Entity.xml` does not declare
 the column `<IsSecured>1</IsSecured>`; it cannot see the environment, so the `-Verify` run is the deploy gate.
 
+**Dataverse prerequisite for the document "Modified by" change (#3677): run
+`scripts/Set-DocumentModifiedByPersonSchema.ps1 -Verify` before and after deploying a BFF that carries it; it must exit 0.**
+That BFF selects `sprk_modifiedbyperson` (a lookup to `systemuser` on `sprk_document` only) in the document search details
+read, the record documents list and Find Similar, and stamps it with the calling person on a document create, a document
+PUT, a file attach, an Office save, a Compose save and a check-in. Dataverse refuses a query or write naming a column it
+does not have; the BFF recognises that refusal, repeats the read or write once without the column, and leaves the column
+out for about ten minutes (one Warning, event `DocumentModifiedByPersonColumnMissing`, per latch). So deploy order is no
+longer an outage, but the column is still needed for the feature: until it exists no person shows as "Modified by". Run it with `-EnvironmentUrl` only —
+dry run, then `-Apply`, then `-Verify`. Unlike `sprk_createdbyperson` this column is **not** field-secured, on purpose: it is
+informational (nothing decides access from it) and `-Verify` FAILs if it is secured. Details:
+`docs/data-model/sprk_document-modified-by-person.md`.
+
 **Dataverse prerequisite — contact access-level and identity bookkeeping columns are field-secured.** Only the BFF and
 Standing Grant Administrators write them; every user keeps reading the ones a person needs to see.
 `scripts/Set-ExternalAccessContactSecuritySchema.ps1` secures `sprk_accesspermissiongrant`, `sprk_identityplane` and the
@@ -1258,7 +1270,7 @@ none — registration approval, the first resolution of a licensed user, and the
 existing contact never re-owns it.
 The rule is plane-independent: every **identity** contact the BFF creates in its own environment gets this team.
 
-> **A fifth contact create is outside this rule.** The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"). That create is app-only, runs after an as-the-caller check, and is owned by the **caller's own business-unit default team, record-first**, through the general record-ownership resolver (`OwnedChildWrite`); it does **not** read `ExternalAccess__CustomerBusinessUnitId`. It creates no sign-in identity (no `oid`, no plane) and is not refused when this setting is unset.
+> **The chat create and the repair pass use the same team** (field-mapping-server-write-path-r1 task 052b, owner 2026-11-08; `RecordOwnershipResolver` `CustomerContactOwnerAsync`). The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"); it is owned by this settings default Owner team, never the callers team. A contact created outside the product (a native form, an import) is re-owned to that team by the repair pass. When the setting is unset, names the Secure Record unit, or the unit has no single default Owner team, the chat create is refused (`record_owner_customer_contact_team_unresolved`, HTTP 409) and the repair pass leaves contacts alone. These creates make no sign-in identity (no `oid`, no plane).
 
 | | |
 |---|---|

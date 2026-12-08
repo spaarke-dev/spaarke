@@ -63,7 +63,7 @@ import type { AuthenticatedFetchFn } from '../../services/EntityCreationService'
 import { cleanGuid } from '../../utils/guid';
 import { getXrm } from '../../utils/xrmContext';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
-import { EMPTY_COMPOSED_EMAIL, isComposedEmailReady } from '../EmailComposer/composeOnlySend';
+import { EMPTY_COMPOSED_EMAIL, attachWizardFilesToEmail, isComposedEmailReady } from '../EmailComposer/composeOnlySend';
 import type { IComposedEmail, IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 
 // ---------------------------------------------------------------------------
@@ -440,6 +440,8 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
             onChange={setEmail}
             composeHandlers={emailComposeHandlers}
             onSearchRecipients={handleSearchUsers}
+            // #3897: the files added in the files step are offered as attachments (attached at Finish).
+            wizardFiles={uploadedFilesRef.current.map(f => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes }))}
           />
         ),
       },
@@ -630,10 +632,13 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
 
     // 2. Execute follow-on: Send Email
     if (actions.includes('send-email')) {
+      // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+      const withFiles = attachWizardFilesToEmail(emailRef.current, files, result.documentIdByFileId);
+      if (withFiles.warning) warnings.push(withFiles.warning);
       const emailResult = await service.sendEmail(
         waId,
         form.name,
-        emailRef.current,
+        withFiles.email,
         emailComposeHandlers?.onResolveShareLink
       );
       if (!emailResult.success && emailResult.warning) {

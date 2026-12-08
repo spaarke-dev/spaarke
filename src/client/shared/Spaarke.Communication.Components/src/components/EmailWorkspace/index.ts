@@ -5,6 +5,7 @@
  */
 export { EmailWorkspace } from './EmailWorkspace';
 export type { EmailWorkspaceProps, EmailWorkspaceWebApi } from './EmailWorkspace.types';
+export { createXrmWebApi } from './createXrmWebApi';
 export { CollapsibleSection } from './CollapsibleSection';
 export type { CollapsibleSectionProps, SectionStatusTone } from './CollapsibleSection';
 export { EmailRelatedToPills } from './EmailRelatedToPills';

@@ -167,7 +167,7 @@ public sealed record IntakeHarnessPersistResult
     public IntakeHarnessReturnPayload ReturnPayload { get; init; } = new();
 
     /// <summary>
-    /// The standard the outputs were produced against, name and version (task 015, NFR-09: e.g. "Spaarke NDA – Mutual v1.2"),
+    /// The standard the outputs were produced against, name and version (task 015, NFR-09: e.g. "Spaarke NDA – Mutual v1.3"),
     /// stamped on the run. Null when the harness works against no standard.
     /// </summary>
     public string? SourceStandard { get; init; }

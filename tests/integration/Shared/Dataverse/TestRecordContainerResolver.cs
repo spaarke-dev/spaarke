@@ -299,6 +299,9 @@ internal static class TestRecordContainerResolver
         /// <summary>Every app-only UPDATE faults (the relocator's re-point fails).</summary>
         public Exception? UpdateFault { get; set; }
 
+        /// <summary>A fault for the updates whose written fields it names (null = no fault for that update).</summary>
+        public Func<Dictionary<string, object>, Exception?>? UpdateFaultFor { get; set; }
+
         /// <summary>#2159 slice 2: a single-row read that faults when this answers an exception for (table, columns).</summary>
         public Func<string, string[], Exception?>? RetrieveFault { get; set; }
 
@@ -396,6 +399,12 @@ internal static class TestRecordContainerResolver
                     if (UpdateFault is not null)
                     {
                         return Task.FromException(UpdateFault);
+                    }
+
+                    // A fault that depends on what is written (e.g. a column the environment does not have).
+                    if (UpdateFaultFor?.Invoke(fields) is { } faultForThese)
+                    {
+                        return Task.FromException(faultForThese);
                     }
 
                     Updates.Add((entity, id, fields));

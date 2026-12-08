@@ -49,6 +49,88 @@ export interface IComposedEmail {
   /** The From choice: the user's mailbox or the Spaarke shared mailbox. */
   sendMode: CommunicationSendMode;
   fromMailbox?: string;
+  /**
+   * Ids (`IWizardEmailFile.id`) of the wizard's own files the user took OUT of the email. Unset or empty: every wizard
+   * file is attached (the default). The composer never sees this field; the step carries it through its lifts.
+   */
+  excludedWizardFileIds?: string[];
+}
+
+/**
+ * A file the user added in the create wizard's files step. It is uploaded and filed only at Finish, so the Send Email step
+ * lists it from the wizard's pending files and the Finish send attaches the chosen ones as the documents created from them
+ * ({@link attachWizardFilesToEmail}).
+ */
+export interface IWizardEmailFile {
+  /** `IUploadedFile.id`: the key that ties the file to its document at Finish. */
+  id: string;
+  name: string;
+  sizeBytes?: number;
+}
+
+/** True when the wizard file is attached to the email (the default; only an explicit exclusion removes it). */
+export function isWizardFileIncluded(email: IComposedEmail, fileId: string): boolean {
+  return !(email.excludedWizardFileIds ?? []).includes(fileId);
+}
+
+/** The email with one wizard file included in or excluded from the attachments. */
+export function setWizardFileIncluded(email: IComposedEmail, fileId: string, included: boolean): IComposedEmail {
+  const others = (email.excludedWizardFileIds ?? []).filter(id => id !== fileId);
+  return { ...email, excludedWizardFileIds: included ? others : [...others, fileId] };
+}
+
+/** What {@link attachWizardFilesToEmail} produced. */
+export interface IAttachWizardFilesResult {
+  /** The email to send: the composed email plus the chosen wizard files' documents. */
+  email: IComposedEmail;
+  /** Set when a chosen file could not be attached (its upload or document create failed): name them for the user. */
+  warning?: string;
+}
+
+/**
+ * The email with the wizard's chosen files attached as the `sprk_document` rows created from them, for the Finish send.
+ *
+ * `documentIdByFileId` is keyed by `IUploadedFile.id` (`IDocumentLinkResult.documentIdByClientFileId`), never by position:
+ * a failed upload or document create drops its file from the result lists, so an index lines up with the wrong file. A
+ * chosen file with no entry is left out of the email and named in `warning`. An excluded file is never attached. The
+ * attachments go through the composer's own path (`attachmentDocumentIds`, `POST /api/communications/send`), so the server
+ * keeps its read check on each document. Wizard documents carry no `discard`: closing the step never deletes them.
+ */
+export function attachWizardFilesToEmail(
+  email: IComposedEmail,
+  files: readonly IWizardEmailFile[],
+  documentIdByFileId: Readonly<Record<string, string>> | undefined
+): IAttachWizardFilesResult {
+  // No To: nothing is sent (`sendComposedEmail`), so nothing is attached and nothing is reported.
+  if (email.to.length === 0) return { email };
+  const chosen = files.filter(f => isWizardFileIncluded(email, f.id));
+  const attached: IAttachmentItem[] = [];
+  const left: string[] = [];
+  const have = new Set(email.attachments.map(a => a.documentId).filter(Boolean));
+  for (const f of chosen) {
+    const documentId = documentIdByFileId?.[f.id];
+    if (!documentId) {
+      left.push(f.name);
+    } else if (!have.has(documentId)) {
+      have.add(documentId);
+      attached.push({
+        id: `wizard-file:${f.id}`,
+        source: 'wizard',
+        fileName: f.name,
+        sizeBytes: f.sizeBytes ?? 0,
+        documentId,
+        selected: true,
+        linkSelected: false,
+      });
+    }
+  }
+  return {
+    email: attached.length > 0 ? { ...email, attachments: [...email.attachments, ...attached] } : email,
+    warning:
+      left.length > 0
+        ? `Not attached to the email: ${left.join(', ')}. ${left.length === 1 ? 'The file was' : 'The files were'} not uploaded or filed as ${left.length === 1 ? 'a document' : 'documents'}.`
+        : undefined,
+  };
 }
 
 /**
