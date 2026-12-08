@@ -60,7 +60,7 @@ Owner raised:
 
 ## IP module alignment (2026-12-07)
 
-- Owner adopted IP review R-01 to R-04 (identity discriminator, wizard-run idempotency + duplicate check, route-completed closed reasons + National phase stage, Planned-right approval facts). Design §8.6 idempotency key updated. IP session will send the exact identity key and stage / closed-reason codes after its v0.4.2 / fact contract v1.1.0 commit; align FR-25 and §8.6 then.
+- Owner adopted IP review R-01 to R-04 (identity discriminator, wizard-run idempotency + duplicate check, route-completed closed reasons + National phase stage, Planned-right approval facts). Design §8.6 idempotency key updated. IP v0.4.2 / fact contract v1.1.0 pushed (7c78ecd0ee): identity key office + IP type + number + discriminator (BASE/UP/C09/D3/R2); wizard key run id + parent + purpose + office (+class/design) (+ordinal). Adopted engine-side R-24 to R-27 (design §5.3, §8.4, §8.6, §12, §14.2; FR-25).
 - Fact-contract asks (milestone Actions, R17 facts, null distinction) wait for the IP owner's later review: spec U-15.
 
 ## Next action
