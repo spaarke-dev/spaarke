@@ -165,3 +165,22 @@ What this needs:
   - `EligibleApproverRefreshJob` (every 15 min): Pending approval portions on In Review invoices show in "Invoices to review".
   - Import rule until then: invoice history lands inactive or Approved / Sent to AP, with no Pending approval portions.
 - **Wider point for task 016.** `TodoGenerationService` is a daily rule-based To Do generator over record state. Every one of its rules is a live trigger that the trigger policy must gate, not only "To Do sync". Inventory its rules in 016.
+
+### Owner answers to the four ontology gaps (typed in the ontology-r1 session, relayed 2026-12-08; to confirm here)
+1. **Mixed-row hits:** "Yes". A hit is live only if the subject and at least one dated witness are live. The pass also covers subjects outside the batch.
+2. **A policy enabled after release:** OPEN. The owner wants a way to keep historical records out of monitoring. The two options under discussion:
+   - a "Don't Monitor" flag on the record, which can be turned on (ontology-r1 recommends this);
+   - a filter query, more flexible but harder to manage.
+3. **Rollback:** "There needs to be a delete role somewhere - we can assign as needed". So rollback deletes the Baselined Signals through a role the owner assigns. We propose the role and its exact privileges; the owner approves.
+4. **Confirm the counts:** "Yes". The pass reports "N baselined, M will raise" and waits for a person to confirm.
+
+### Gap 2 decided by the owner in the ontology session: a "Don't Monitor" flag (ontology D-241, "Simple flag"; relayed; to confirm here)
+- **The column:** one Yes/No column, default No, on every table a Signal rule checks or reads as supporting evidence. The exact list comes from the live rules: matter, project, event, To Do, invoice, work assignment, service request and communications. Each table is an owner-approved schema change, and some belong to other projects. The column name and the final table list are still to propose.
+- **The guard:** one more `PredicateCompiler` term, "not flagged", on the record a Signal is about AND on the supporting rows an Existence rule reads.
+- **Split:**
+  - the trigger policy SETS the flag on inactive historical rows, which are never monitored;
+  - active rows dated before the cutoff are baselined, and monitored from release on;
+  - the flag also covers rules switched on after release.
+- **Turning the flag off later:** the record is baselined at that moment, so its old conditions do not all raise at once.
+- **Who may set it:** audited, and editable only by an admin role. To agree with uac-r2; the role or field-security change is the owner's.
+- **Build:** `Services/Signals/**`, in the same PR as the baseline mode. We build it; ontology-r1 reviews.

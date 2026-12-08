@@ -389,3 +389,12 @@ Two live jobs act on directly written invoices:
 - `EligibleApproverRefreshJob`.
 
 Recorded in the trigger-policy note §6. Every `TodoGenerationService` rule goes into task 016's consumer inventory.
+
+## 2026-12-08 — ontology-r1 relays the owner's answers on the four trigger-policy gaps
+
+- Gap 1: yes.
+- Gap 2: open ("Don't Monitor" flag or filter query).
+- Gap 3: rollback deletes, through a role we propose and the owner assigns.
+- Gap 4: yes.
+
+The answers were typed in the ontology session, so they are to be confirmed here. Recorded in the trigger-policy note.
