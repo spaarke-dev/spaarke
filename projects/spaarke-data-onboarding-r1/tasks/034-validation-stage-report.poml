@@ -12,7 +12,7 @@
     <effort>xhigh</effort>
     <parallel-group>F</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>015, 019, 033</deps>
+    <deps>015, 019, 033, 040, 048</deps>
     <tags>backend, worker, unit-test, testing</tags>
     <estimated-effort>6-8 hours</estimated-effort>
   </metadata>
@@ -56,6 +56,7 @@
     <constraint source="ADR-015">Scope: logs and telemetry. Ids, counts, check names and reason codes only; row values appear only in the report files in staging (NFR-07).</constraint>
     <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; no BFF service is called.</constraint>
     <constraint source="ADR-038">Scope: tests added by this task. Synthetic rows only; fakes for staging and the entity service.</constraint>
+    <constraint source="owner D-ON-21, D-ON-23 §1; tasks 040, 048 (amendment 2026-12-08)">Scope: the trigger policy at validate. The validate stage reads `sprk_triggerpolicyrequest` (task 048); a missing request blocks Validated with `ONBOARDING_TRIGGER_POLICY_MISSING` (the operator chooses a preset explicitly). It expands a preset with task 040's `TriggerPolicyPresets` over task 030's `TriggerPolicyColumnCatalog`, or validates a custom document with `TriggerPolicyValidator` against the same catalog; any validator error blocks Validated and is listed in the report. On success it writes the canonical policy to `sprk_triggerpolicy` through `ImportBatchStore` and puts the policy hash and a per-table count of rows the policy makes live, baselined and Don't Monitor (evaluated with `IsLive` and `DecideDontMonitorStamp` over the mapped rows) into `summary.json`, so the report hash covers the policy.</constraint>
   </constraints>
 
   <knowledge>
@@ -122,6 +123,7 @@
     <criterion testable="true">Running the stage twice on the same staged rows and mapping version produces byte-identical `summary.json` and the same report hash; changing one mapped value changes the hash.</criterion>
     <criterion testable="true">Negative: a blocking result marks the run "cannot reach Validated" and names the blocking checks; a run with only warnings does not.</criterion>
     <criterion testable="true">No log or telemetry line in the tests contains a row value (NFR-07).</criterion>
+    <criterion testable="true">Amendment: with an "initial-import" request the stage writes the expanded canonical policy to `sprk_triggerpolicy`, and `summary.json` holds its hash and the live / baselined / Don't Monitor counts per table; changing the record cutoff changes the report hash. Negative: no request, or a custom document naming an unknown column, blocks Validated with the stable code and writes no `sprk_triggerpolicy`.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 

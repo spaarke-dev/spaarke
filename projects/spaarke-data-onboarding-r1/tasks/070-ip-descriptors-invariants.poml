@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>K</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>015, 030</deps>
+    <deps>015, 030, 040</deps>
     <tags>dataverse, backend, testing, unit-test</tags>
     <estimated-effort>1-2 days</estimated-effort>
   </metadata>
@@ -44,6 +44,7 @@
     <constraint source="ADR-002">Scope: invariants. The load runs the same checks as the write path, by registry name; no copy of the IP module's classification or normalisation logic in this project.</constraint>
     <constraint source="design §7.1">Scope: keys. `sprk_sourceid` on IP rows is the source system's record id; official numbers stay in the IP module's normalised columns and identity checks.</constraint>
     <constraint source="ADR-038">Scope: tests. Unit tests over the registry with the committed metadata (`Entity.xml`); parity tests extended, not duplicated; no live Dataverse call in tests.</constraint>
+    <constraint source="D-ON-23">Scope: the `sprk_ipright` descriptor's `triggerPolicy` block (format from tasks 030 and 040; the `RowFacts` shape agreed with rules-engine-r1). It declares the IP facts a policy may name. Codes: IP type, office, filing-type code (`sprk_ipfilingtype_ref`), lifecycle status. Dates: filing date, earliest priority date, registration or grant date, expiry date, and next renewal due date when the source imports it. Use the exact column names the IP module's schema gives; record any fact with no column as a gap in the notes, not as a new column. Engine-only facts (`renewal.*`, `parentChain`) are never declared in the policy block.</constraint>
   </constraints>
 
   <knowledge>
@@ -103,10 +104,11 @@
     <criterion testable="true">Each IP invariant named in a descriptor resolves from the registry; an unknown name fails registry start-up.</criterion>
     <criterion testable="true">Negative: a synthetic right with an invalid classification combination, or with a duplicate office + normalised application number + IP type, is rejected in validation with the invariant's own message and is not loaded.</criterion>
     <criterion testable="true">Negative: no `.cs` file under `src/server/services/Sprk.Onboarding.Job/` other than tests changed; the no-table-name ArchTest passes.</criterion>
+    <criterion testable="true">D-ON-23: the `sprk_ipright` descriptor's `triggerPolicy` block lists the IP codes and dates above that exist as columns; `ITriggerPolicyColumnCatalog` (040) accepts a policy naming each of them; negative: a policy naming `renewal.nextDue` or `parentChain` is refused as an unknown key.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof: the metadata test and the no-table-name ArchTest were seeding-proven in 030. The rules engine's IP docket vocabulary is task 071's concern.</notes>
+  <notes>D-ON-23 amendment (2026-12-08): IP-right trigger-policy facts per rules-engine-r1's `RowFacts` agreement; the descriptor declares them, the engine-only facts stay in the rules engine. Depends on 040 for the policy contract. No seeding proof: the metadata test and the no-table-name ArchTest were seeding-proven in 030. The rules engine's IP docket vocabulary is task 071's concern.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

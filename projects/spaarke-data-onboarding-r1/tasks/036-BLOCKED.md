@@ -142,6 +142,26 @@ Nothing was changed except this section. Context was read: the POML, the rulings
 
 | Part | Scope | Model | Depends | Reviewers |
 |---|---|---|---|---|
-| 036a platform | DR-only map in `TodoRegardingBuilder` (+ doc comment, the four map tests, the `sprk_signal` still-shared-map test); `OntologyWriterAppendToGuardTests` reads DR map keys; `prvAppendTosprk_ImportBatch` in `Spaarke Ontology Service.xml`; `SecureChildLineage` registration (+ test); resolver no-core rule keyed on `sprk_importbatch`, both paths, new `RecordOwnerRefusal` code, the five resolver tests; the approver-team resolution helper the filter will reuse (id, or name + business unit; exactly one Owner team); schema section `-IncludeDecisionRecordLookup` in `Setup-OnboardingBatchSchema.ps1` with Pester 3.4.0 tests | opus / high | none | uac-r2 (resolver, lineage, role), ontology-r1 (map, column) |
+| 036a platform **DONE 2026-12-08, pending one uac-r2 ruling** (evidence: `notes/task-036a-platform.md`; the import batch is a non-secure core like the service request; open: the stored-file Q2 conflict, UAC 099b F4 now passes) | DR-only map in `TodoRegardingBuilder` (+ doc comment, the four map tests, the `sprk_signal` still-shared-map test); `OntologyWriterAppendToGuardTests` reads DR map keys; `prvAppendTosprk_ImportBatch` in `Spaarke Ontology Service.xml`; `SecureChildLineage` registration (+ test); resolver no-core rule keyed on `sprk_importbatch`, both paths, new `RecordOwnerRefusal` code, the five resolver tests; the approver-team resolution helper the filter will reuse (id, or name + business unit; exactly one Owner team); schema section `-IncludeDecisionRecordLookup` in `Setup-OnboardingBatchSchema.ps1` with Pester 3.4.0 tests | opus / high | none | uac-r2 (resolver, lineage, role), ontology-r1 (map, column) |
 | 036b state model **DONE 2026-12-08** (evidence: `notes/task-036b-state-model.md`; census entry for the stage-run create awaits uac-r2) | `Spaarke.Dataverse/Onboarding/` (status, state machine, store with row-version conditional update, stage runs keyed batch + stage + attempt), `ProcessingJobType` 8, `tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs` | sonnet / high | none (parallel with 036a) | none beyond gates |
 | 036c approve | `WriteImportBatchDecisionAsync` + key + catalog code; staged-report reader (`StagingPaths` rule, size cap, hash before copy); `OnboardingAdminOptions` (team, staging, four-eyes switch default ON); filter; `OnboardingApprovalService` (order above, DR last); endpoints, DI, mapping; contract and auth tests incl. four-eyes must-fire/must-not-fire; deployment-guide section (schema first, then BFF); notes, Placement Justification, §11; delete this file | opus / high | 036a, 036b, Q-O7 ruling | uac-r2 (filter, four-eyes), ebilling-r1 (stored file) |
+
+## D-ON-23 scope changes (2026-12-08, owner confirmed)
+
+Detail: the three D-ON-23 constraints and criteria in the 036 POML, and `notes/d-on-23-task-changes.md`.
+
+**Q-O7 answered** (D-ON-18, D-ON-23): the stager is `sprk_stagedby` on the batch, written by the BFF stage-start route (task 042) from the calling person before the job starts. The job never writes a person. Four-eyes is the per-environment switch `OnboardingAdminOptions.RequireFourEyes` (default true), not a batch column. With the switch ON, an unknown stager refuses. The "Stage run `sprk_initiatedby` written by the job" recommendation above is superseded.
+
+**036a:** unchanged.
+
+**036b round 2** (one agent, sonnet / high; reviewer uac-r2):
+- `ImportBatchStatus.Baselining = 100000010`. Transitions `Verified -> Baselining -> Released`; `Verified -> Released` is removed. Baselining may also go to Failed or Rolled back; a repeat with equal inputs is a NoOp. Baselining -> Released only after the baseline pass completed (task 045) and when the confirmed N and M equal the stored counts. Matrix test 11 x 11.
+- `ApprovedFieldsMatch` includes the trigger-policy hash; `Approved -> Staged` clears `sprk_triggerpolicyhash`.
+- Stage-run create is Routed (uac-r2 ruling), replacing the proposed census waiver: `StartAsync` takes the owner resolved by the BFF caller (`RecordOwnershipResolver.ForChild` over the batch); an empty owner is refused. An optional person sets `sprk_createdbyperson` and `sprk_initiatedby` together or neither.
+- Runs are created Queued. New `FindQueuedAsync`, `MarkRunningAsync`, `CompleteAsync` for the job. Only the BFF creates runs; the job adopts the Queued run matching its correlation id (task 017).
+
+**036c** (unchanged parts stand; added):
+- The approve request carries `triggerPolicyHash`. It must equal the stored `sprk_triggerpolicy` hash and the staged report's hash. Approved sets `sprk_triggerpolicyhash`. The Decision Record records the policy hash, the stager and the four-eyes state.
+- Four-eyes switch: ON and `sprk_stagedby` empty -> 409 `ONBOARDING_STAGER_UNKNOWN`; ON and approver equals stager -> 403 `ONBOARDING_FOUR_EYES_REQUIRED`; OFF -> both people recorded and the Decision Record says the switch was off.
+- New dependencies: task 040 (policy hash) and the task 011 amendment (columns).
+- Batch create and the policy request are task 048; stage start is task 042. Neither is part of 036c.

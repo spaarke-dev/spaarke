@@ -459,3 +459,30 @@ The owner typed "Confirm all" here, covering the trigger policy, D-ON-22, and ua
   - Dates: filing, earliest priority, registration or grant, expiry, and next renewal due.
   - Engine-only facts (renewal.*, parentChain) stay out of the policy.
 - Its idempotency key is (asset, release, cutover, `sprk_triggerpolicyhash`). It wants the 040 commit when the code lands.
+
+## 2026-12-08 — ontology-r1 on the Signals task (041) and the Don't Monitor tables
+
+**Build site.** Our branch. ontology-r1 reviews `Services/Signals/**`. uac-r2 reviews the set/clear route (route census #1312, the team check) and the writer's Create-only stamp.
+
+**Schema.** The `Baselined` value goes on `sprk_signal.sprk_resolutiontype` in the same PR as its reader, with a test against the real schema. It is 100000005 unless DEV already has it; check live first. The column goes in the 011/012 amendment. Each live apply needs the owner's OK, table by table.
+
+**Tables.** The 11 in `PredicateCompiler.EvaluatorGlobalReadableEntities`: matter, communication, budget, budgetrevision, invoice, project, event, memo, todo, workassignment, servicerequest. `VerifiedJoins` witnesses are already in the list. `sprk_billingevent`: we asked ebilling-r1, which decides. Owning projects are told before the column lands.
+
+**Review conditions:**
+- a guard test that each table in the list and each `VerifiedJoins` table has the column;
+- the FetchXML term is "ne true OR null", and inside the witness link;
+- Signals golden baselines updated in the same PR;
+- set/clear Decision Records go through `DecisionRecordWriter`, with a Decision-Record-only regarding entry for memo, budget and budgetrevision (Option B) or the generic fallback;
+- a clear baselines through the same planner path, under an `IScheduledJobLease` lease, with the baseline Signal written before the clear;
+- `SystemResolutions` gets Baselined, and the read filter excludes it from worklists and lanes.
+
+All of it is folded into the 041/043/044 drafts.
+
+## 2026-12-08 — ebilling-r1 on Don't Monitor
+
+1. **No flag on `sprk_billingevent`, and no filter in `BillingFactLoader`.** Billing rules judge only the new submission. The Duplicate rule's priors must see history whatever the flag says.
+2. **No objection to the column on sprk_invoice, sprk_budget and sprk_budgetrevision, on conditions:**
+   - no eBilling path reads it (lifecycle, review/approval, counted spend D-103, Duplicate priors);
+   - it stays out of the external SPA invoice projection and allow-list;
+   - our PR names the column so ebilling can check the census seam for #3934.
+3. **Gap for the owner (new question Q-O8).** An imported invoice without a `sprk_invoicesubmission` row is not a Duplicate prior today, so a resubmitted historical invoice is not caught. Catching it is a separate change and needs the owner's decision. D-ON-23 does not block on it.

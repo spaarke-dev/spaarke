@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="048" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>BFF batch create and trigger-policy request routes</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>after 036 (036a owner rule, 036c admin group) and 040</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth: two new authorized admin routes; the batch create is a new owned-record create counted by the census.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive (who creates batches, owner placement under the no-core rule) and it fixes the input of the trigger policy that three consumers hash.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>O</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits `OnboardingAdminEndpoints.cs` and `OnboardingAdminModule.cs`, which 042 also edits; run 048 first.</parallel-reason>
+    <deps>036, 040</deps>
+    <tags>bff-api, auth, endpoints, unit-test, integration-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add `POST /api/admin/onboarding/batches` (create a Draft batch owned by the approver team, recording the caller in `sprk_createdbyperson`) and `PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy` (store the operator's policy request: a preset name and a record cutoff, or a custom document). The job's validate stage (034 amendment) expands and validates the request against the descriptors into `sprk_triggerpolicy`; this task never writes `sprk_triggerpolicy` itself.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Minimal API admin routes, endpoint filters and the record ownership resolver.</role>
+  <goal>Both routes, `OnboardingBatchCreateService`, request validation, census and route-ledger entries, and contract and auth tests exist and pass.</goal>
+
+  <context>
+    <background>uac-r2 (2026-12-08): "The batch row is created by the admin route, owned by the approver team (no-core rule), carries the person in `sprk_createdbyperson`, and is counted in the census"; "Open: who creates `sprk_importbatch` itself? no task names one" (this task answers it). The trigger policy (040) is set before approval and fixed by it; its columns are validated against the job's descriptors, which the BFF cannot load (ADR-052: the job's registry is not referenced by the BFF). So the BFF stores the REQUEST in `sprk_triggerpolicyrequest` and the job writes the expanded, validated `sprk_triggerpolicy` at validate; the report hash covers it; approval (036c) fixes `sprk_triggerpolicyhash`.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs (036c: two routes)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBatchCreateService.cs (create and policy-request update)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs (036b: `CreateAsync` with deterministic id from customer id + name, owner stamped from the resolver answer)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs (Routed entry for the batch create; `PersonBearingWriters`) and RouteAuthorizationGuardTests.cs (ledger)</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingBatchCreateContractTests.cs, tests/integration/auth/Admin/OnboardingBatchCreateAuthTests.cs</file>
+      <file role="canonical-reference">036c's approve route and `ImportBatchAuthorizationFilter`; src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs (Routed create, stable refusal)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">036a no-core rule for `sprk_importbatch` (owner = configured approver team); 036b store; 036c admin group and filter.</dependency>
+      <dependency task="040" status="pending">`ImportTriggerPolicy.Parse` (structure only) and the preset names.</dependency>
+      <dependency task="011" status="pending">Amendment: `sprk_createdbyperson`, `sprk_triggerpolicyrequest`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08; ADR-008">Scope: both routes. `.RequireAuthorization()`; create requires capability `OperateBatch` on the configured approver team (no batch exists yet); the policy route requires `OperateBatch` on the batch's owner team, with an unknown and an unauthorized batch giving the same 404 body. Internal systemuser only. Ledger entries.</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: create. Body: name (1–200), customer id (8, the customerId standard), source system (1–50, the landing rule's characters), kind (Pre-load, Main, Delta; Correction is refused with 400 `ONBOARDING_BATCH_KIND_INVALID` because only 038's builder creates Correction batches, task 060), cutover date, policy request. The kind is stored as `sprk_batchkind` at create and is immutable; the job reads it from the batch, never from an argument. The row is Draft, owner from `RecordOwnershipResolver` (no-core rule; a refusal returns 409 `ONBOARDING_OWNER_UNRESOLVED`, nothing written), `sprk_createdbyperson` = the resolved caller. A repeat with the same customer id and name returns the existing batch (200) when its fields match, 409 otherwise.</constraint>
+    <constraint source="D-ON-23 §1; rules-engine §3.1">Scope: the policy request. `{ "preset": "initial-import" | "delta" | "custom", "recordCutoff": "yyyy-MM-dd" (required for initial-import), "document": object (required for custom only) }`. The BFF checks structure only: preset in the closed set, absolute ISO date, a custom document passes 040's strict parse; column names are NOT checked here. Allowed while Draft, Staged or Validated; a Validated batch moves to Staged in the same conditional update (re-validation needed); Approved or later → 409 `ONBOARDING_BATCH_WRONG_STATE`.</constraint>
+    <constraint source="project">Scope: writer split. This task writes `sprk_triggerpolicyrequest` only; `sprk_triggerpolicy` is the job's (validate) and `sprk_triggerpolicyhash` is the approve route's.</constraint>
+    <constraint source="ADR-019">Scope: non-2xx. ProblemDetails with `errorCode` and `correlationId`; 400 `ONBOARDING_INVALID_REQUEST` naming the field, never echoing values.</constraint>
+    <constraint source="ADR-015">Scope: the batch row and logs. Ids, codes and the request JSON (no customer row data); the name is an operator label, not a customer record value.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification, publish-size delta, no new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. Module-boundary route tests with fakes; no live Dataverse.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 036a/036b/036c's types and the census rules for a Routed create.</step>
+    <step order="2">Add `ImportBatchStore.CreateAsync`; write the service, the routes, census and ledger entries.</step>
+    <step order="3">Write the contract and auth tests. Seeding proof: skip the owner resolution on create; confirm the census or owner test fails; restore.</step>
+    <step order="4">Build the BFF; run the tests and ArchTests; measure the publish-size delta.</step>
+    <step order="5">Two adversarial-reviewer passes (auth); send the diff to uac-r2 through the main session; fix every F-class finding.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="7">Record the request shape, codes and reviews in `projects/spaarke-data-onboarding-r1/notes/048-batch-create.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If uac-r2 or the owner wants the BFF to validate policy columns at save time, STOP and escalate: it needs the descriptors in a shared library (a change to task 030's placement).</trigger>
+    <trigger>If the no-core rule cannot own a batch that has no Decision Record yet, STOP and escalate to uac-r2.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>036c's admin group and filter; `IntakeRunStore` (Routed create pattern); 036b's `ImportBatchStore` (extended with a create). Grep `sprk_importbatch` create over `src/`: none (uac-r2 open item).</existing>
+    <extension>Extended: the admin group, filter, store and resolver. New: one service for the create and the request update, because no code creates a batch and uac-r2 requires the route to.</extension>
+    <cost-of-doing-nothing>No batch can be created with an owner and a recorded person (uac-r2 open item), and the customer cannot choose a trigger policy (D-ON-21), so validate has nothing to expand and approval has no hash to fix.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBatchCreateService.cs; OnboardingAdminEndpoints.cs; ImportBatchStore.cs</output>
+    <output type="test">tests/integration/contract/Api/Admin/OnboardingBatchCreateContractTests.cs; tests/integration/auth/Admin/OnboardingBatchCreateAuthTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/048-batch-create.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Create with valid fields returns 201: one Draft batch owned by the approver team, `sprk_createdbyperson` = caller, `sprk_triggerpolicyrequest` = the request; a repeat with equal fields returns 200 and creates nothing.</criterion>
+    <criterion testable="true">Negative: a repeat with the same customer id and name but other fields → 409; an unresolvable owner → 409 `ONBOARDING_OWNER_UNRESOLVED`, nothing written.</criterion>
+    <criterion testable="true">Negative: preset outside the closed set, a relative or malformed cutoff, initial-import without a cutoff, custom without a document, or a custom document failing strict parse → 400 naming the field.</criterion>
+    <criterion testable="true">Policy PUT on Draft and Staged stores the request; on Validated it stores the request and moves the batch to Staged in one conditional update; on Approved, Loading, Loaded, Verified, Baselining or Released → 409 `ONBOARDING_BATCH_WRONG_STATE`, nothing written.</criterion>
+    <criterion testable="true">Negative: no token → 401; not an internal systemuser → 403; not in the approver team (create) → 403 `ONBOARDING_CAPABILITY_REQUIRED`; an unauthorized and an unknown batch (PUT) → the same 404; a body naming a person changes nothing about who is recorded.</criterion>
+    <criterion testable="true">Negative: neither route writes `sprk_triggerpolicy` or `sprk_triggerpolicyhash` (asserted on the fake's captured writes).</criterion>
+    <criterion testable="true">Seeding proof recorded; census and route ledger green; two adversarial passes and uac-r2's review have no open F-class finding; the PR states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for owner resolution on create (an unowned batch widens the audience of its Decision Records and runs). Task 080's scripts call these routes.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

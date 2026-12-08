@@ -3,7 +3,7 @@
   <metadata>
     <title>Schema: `sprk_importbatch` and `sprk_processingjob` additions</title>
     <phase>1 Platform foundation</phase>
-    <gate>startable (live apply in DEV needs the owner's OK)</gate>
+    <gate>startable (live apply in DEV needs the owner's OK); D-ON-23 amendment pending (after 036a's script edit lands)</gate>
     <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new schema script and data-model doc with explicit ADR constraints; no BFF or PCF code.</rigor-reason>
@@ -48,6 +48,8 @@
     <constraint source="ADR-015">Scope: every text and multiline column. Ids, codes, hashes, counts and metrics only; never customer row data, labels from the source or file names. The doc says so.</constraint>
     <constraint source="project">Scope: the script. Idempotent check-then-create; `-DryRun` makes only read calls and prints WOULD lines; `-DataverseUrl` parameter; DEV only for this project; unmanaged, no new solution; entity-scoped publish. Ownership type matches `sprk_processingjob` (read it with the Dataverse MCP `describe` before writing). Auditing on for `sprk_importbatch`.</constraint>
     <constraint source="project">Scope: live changes. The DEV apply needs the owner's OK in chat (project CLAUDE.md §5). Before the live run, tell the ebilling-r1 stored-file owner (through the main session) that `sprk_storedfile` gains a parent and a purpose value (memory: shared files — notify consumers first).</constraint>
+    <constraint source="owner D-ON-23 (amendment 2026-12-08; notes/d-on-23-task-changes.md)">Scope: `sprk_importbatch`, added to the base section of the script (not applied anywhere yet, so the script is amended, not a migration). (1) `sprk_batchstatus` gains 100000010 "Baselining", APPENDED: 100000000–100000009 keep their values and labels (036b's `ImportBatchStatus` mirrors them); the pre-flight refuses (exit 2) if 100000010 exists with another label, and the verify step's expected set becomes 11 values. (2) Trigger policy: `sprk_triggerpolicyrequest` (multiline 100,000; the operator's preset request; writer BFF, task 048), `sprk_triggerpolicy` (multiline 100,000; canonical expanded policy; writer job at validate, task 034), `sprk_triggerpolicyhash` (text 64; writer BFF at approval, task 036c). (3) Person lookups → `systemuser` (RemoveLink): `sprk_createdbyperson` (048), `sprk_stagedby` (042), `sprk_releasedby` and `sprk_rolledbackby` (062). Each is field-secured with the script's existing secure-and-grant helpers: a writer profile (Read, Create, Update) for the BFF application user only, a reader profile (Read) for the approver team; the migration identity gets neither. (4) Counts: `sprk_flaggedrowcount` (whole number; job at load, task 044/037), `sprk_baselinedcount` and `sprk_willraisecount` (whole number; BFF baseline pass, task 045), `sprk_baselinepasscompletedon` (date-time, user local; 045). (5) No four-eyes column: the switch is per-environment server config `OnboardingAdminOptions.RequireFourEyes` (default true), read at approval and rollback (uac-r2 2026-12-08); the approval Decision Record states whether it was on. The data-model doc names each new column's writer. Other switched sections stay separate: `-IncludeDecisionRecordLookup` (036a), `-IncludeSignalBaselinedValue` (task 041), and any Decision Record lookups task 046 needs.</constraint>
+    <constraint source="owner D-ON-23 (amendment)">Scope: ordering with other agents. The script is being edited by task 036a's agent (`-IncludeDecisionRecordLookup`). Make this amendment only after that edit is committed; rebase, never overwrite.</constraint>
   </constraints>
 
   <knowledge>
@@ -113,6 +115,8 @@
     <criterion testable="true">Negative: if value 8 or 100000004 is pre-seeded with another label (shown in a dry run against a stub or by reading the guard code path), the script exits 2 before writing anything.</criterion>
     <criterion testable="true">Negative: no plugin, workflow, business rule, form or view is created, no environment other than DEV was touched, and no file outside &lt;outputs&gt; and TASK-INDEX.md changed.</criterion>
     <criterion testable="true">`docs/data-model/sprk_importbatch.md` lists every column with its writer, the status transitions of FR-02, and the no-content rule; INDEX.md and scripts/README.md have their entries.</criterion>
+    <criterion testable="true">D-ON-23 amendment: a dry run lists `Baselining` (100000010), the three policy columns, the four person lookups with their field security, and the four count/time columns; a second live run reports nothing to do; 100000000–100000009 are unchanged.</criterion>
+    <criterion testable="true">Negative (amendment): 100000010 pre-seeded with another label exits 2 before any write (Pester against the fake); each person lookup is IsSecured after the run and the migration identity holds no profile on it; no column for four-eyes exists.</criterion>
   </acceptance-criteria>
 
   <notes>No automated tests: schema script verified by dry run, live run and re-run (the precedent `Add-ProcessingJobIntakeRunColumns.ps1` is verified the same way). The status machine itself (illegal transitions refused) is enforced in code by task 036, not by the schema.</notes>

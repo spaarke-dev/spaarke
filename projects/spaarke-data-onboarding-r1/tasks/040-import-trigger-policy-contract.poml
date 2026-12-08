@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>`ImportTriggerPolicy` shared contract: RowFacts, LiveDecision, validator, presets, hash</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable (contract shape agreed with rules-engine-r1, 2026-12-08)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# contract in `Spaarke.Dataverse` with a validator and a hash that three hosts (BFF, onboarding job, rules-engine docket build) depend on.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New shared abstraction with a cross-project consumer (rules-engine-r1 snapshots its hash); determinism and fail-closed rules need judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>M</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend, dataverse, unit-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the per-batch trigger policy (owner D-ON-21, D-ON-23) as one pure, deterministic contract in `Spaarke.Dataverse.Onboarding`: the policy document, `RowFacts`, `LiveDecision`, `IsLive`, the Don't Monitor stamp decision, the validator against a column catalog, the two presets and the canonical hash. No BFF surface and no Dataverse I/O.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in pure C# domain models, System.Text.Json strict parsing and deterministic hashing.</role>
+  <goal>`src/server/shared/Spaarke.Dataverse/Onboarding/` holds `ImportTriggerPolicy.cs`, `RowFacts.cs`, `LiveDecision.cs`, `TriggerPolicyValidator.cs`, `TriggerPolicyPresets.cs` and `ITriggerPolicyColumnCatalog.cs`; `tests/unit/domain/Dataverse/ImportTriggerPolicyTests.cs` proves every criterion below.</goal>
+
+  <context>
+    <background>Design: `notes/trigger-policy-and-importer-identity.md` §3, §3.1 and the appended sections; decisions D-ON-21, D-ON-22, D-ON-23. Contract name and path were announced to rules-engine-r1 and must not change: `Spaarke.Dataverse.Onboarding.ImportTriggerPolicy`, file `ImportTriggerPolicy.cs`, pure `IsLive(string table, RowFacts facts) → LiveDecision` carrying the deciding rule. Storage (task 011 amendment): `sprk_importbatch.sprk_triggerpolicy` (canonical JSON, written by the job's validate stage, task 034 amendment) and `sprk_triggerpolicyhash` (fixed at approval, task 036c; in the approval Decision Record). Consumers snapshot the hash: the baseline pass (045), the writer's stamp (044), the rules-engine docket build. The job's descriptor catalog (task 030 amendment) implements `ITriggerPolicyColumnCatalog`; inside the BFF the stored policy's own `columns` section is the catalog (it was validated against descriptors when the job saved it, and its hash is checked before use).</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs (document model; `Parse`, `ToCanonicalJson`, `Hash`, `IsLive`, `DecideDontMonitorStamp`, `OpenFutureDoLaneLive(table)`)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/RowFacts.cs</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/LiveDecision.cs (and `StampDecision`)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/TriggerPolicyValidator.cs (stable error codes)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/TriggerPolicyPresets.cs ("initial-import", "delta")</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/ITriggerPolicyColumnCatalog.cs (table → column → kind status | code | date, plus preset defaults: active and inactive status codes, record date column)</file>
+      <file role="new">tests/unit/domain/Dataverse/ImportTriggerPolicyTests.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStateMachine.cs (task 036b: pure type, stable codes as constants, no I/O)</file>
+      <file role="canonical-reference">tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs (test layout and naming)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="complete">036b created the `Spaarke.Dataverse/Onboarding/` namespace; nothing else is needed from it.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="rules-engine-r1 2026-12-08 (RowFacts shape)">Scope: `RowFacts`. Exactly `RowFacts(string? StatusCode, IReadOnlyDictionary&lt;string,string?&gt; Codes, IReadOnlyDictionary&lt;string,DateOnly?&gt; Dates, bool DontMonitor)`. Keys are the descriptor's column names, compared ordinally. Keys are validated against the catalog when the policy is saved (`TriggerPolicyValidator`) and when a `RowFacts` is built (`RowFacts.Create(table, catalog, ...)`). An unknown key is an error (`trigger-policy-unknown-fact`), never ignored. Dates are `DateOnly`; no NodaTime and no new package.</constraint>
+    <constraint source="owner D-ON-23 §1; rules-engine §3.1.4">Scope: the predicate set. Closed and typed, no free expressions: `statusIn` (list), `code` + `in` (list), `code` + `notIn` (list), `date` + `onOrAfter` (absolute ISO date). A rule is a named conjunction; an empty conjunction is always true (the Delta preset). `default` is `baseline` and no other value is accepted.</constraint>
+    <constraint source="rules-engine-r1 2026-12-08">Scope: `IsLive`. A row with `DontMonitor = true` is not live and its decision names the rule "Don't Monitor". Otherwise the table's `liveWhen` rules are tried in declared order and the FIRST rule whose predicates all hold makes the row live and is the deciding rule. If none holds, the row is baselined and the decision names the first declared rule and its first failing predicate. A missing date or code (absent key or null value) fails its predicate and the reason says `missing {column}`. A table with no entry is baselined with rule `default`.</constraint>
+    <constraint source="rules-engine-r1 2026-12-08">Scope: determinism. `IsLive`, `DecideDontMonitorStamp` and `Hash` are pure: no clock, no culture, no I/O. Cutoffs are absolute values only; any relative form ("today", offsets, durations) is refused by the validator (`trigger-policy-relative-date`). Comparisons are ordinal and invariant-culture. `Hash` is lowercase hex SHA-256 (64 characters) over the canonical JSON (sorted keys, no insignificant whitespace, rules kept in declared order).</constraint>
+    <constraint source="owner D-ON-22, D-ON-23 §2">Scope: the Don't Monitor stamp. Each table may carry `dontMonitorWhen` rules (same predicate set). `DecideDontMonitorStamp(table, facts)` returns Stamp with the deciding rule, or NoStamp. The "initial-import" preset stamps rows whose status is in the table's inactive status codes; "delta" stamps nothing. The policy decides only; the writer (044) enforces Create-only.</constraint>
+    <constraint source="ontology-r1 2026-12-08 (Do-lane caveat)">Scope: `openFutureDoLaneLive` per table, default true. It is a policy fact the baseline pass (045) reads; `IsLive` does not evaluate it.</constraint>
+    <constraint source="project">Scope: presets. `TriggerPolicyPresets.InitialImport(DateOnly recordCutoff, ITriggerPolicyColumnCatalog)` and `Delta(ITriggerPolicyColumnCatalog)` return full, expanded documents (never a preset reference), so the stored JSON and its hash state every rule. Initial import: inactive statuses stamped Don't Monitor; active statuses live from `recordCutoff` on the table's record date column; open future Do-lane items live. Delta: every row live.</constraint>
+    <constraint source="project">Scope: validator. Strict parse (unknown property, duplicate rule name, unknown table or column, a predicate on a column of the wrong kind, an empty `in` list, more than one status column, an unsupported `schemaVersion`, or a document over 64,000 characters is an error with a stable code). Errors are collected, not first-only, and carry table, rule and column names only, never row values (ADR-015).</constraint>
+    <constraint source="ADR-010">Scope: DI. Nothing is registered: the types are static or plain records. No interface other than `ITriggerPolicyColumnCatalog`, which has two implementers (job descriptors, stored-policy columns).</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification: `Spaarke.Dataverse` because the job, the BFF and the docket build host share it. No new package. State the BFF publish-size delta against a fresh master build.</constraint>
+    <constraint source="ADR-038">Scope: tests. `tests/unit/domain/Dataverse/`; no live Dataverse; table-driven cases.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/notes/trigger-policy-and-importer-identity.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/decisions.md (D-ON-21 to D-ON-23)</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Pure shared state type" location="src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStateMachine.cs">Pure decision function, stable codes as constants, exhaustive table-driven tests.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the design note and the 036b types; write the JSON shape into the XML doc comment of `ImportTriggerPolicy`.</step>
+    <step order="2">Write `RowFacts`, `LiveDecision`, `ITriggerPolicyColumnCatalog`, the document model with `Parse`, `ToCanonicalJson`, `Hash`, `IsLive` and `DecideDontMonitorStamp`.</step>
+    <step order="3">Write the validator and the presets.</step>
+    <step order="4">Write `ImportTriggerPolicyTests.cs`. Seeding proof: make an unknown `RowFacts` key ignored instead of refused; confirm its test fails; restore.</step>
+    <step order="5">Build the BFF and run the Dataverse domain tests and the ArchTests; measure the publish-size delta.</step>
+    <step order="6">Send the final type signatures to rules-engine-r1 through the main session (record in `notes/coordination-log.md`).</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record decisions and the canonical JSON example in `projects/spaarke-data-onboarding-r1/notes/040-trigger-policy.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a consumer (045, 044, the docket build) needs a predicate outside the closed set, STOP and escalate (owner D-ON-23 fixed the set); do not add a free-expression form.</trigger>
+    <trigger>If rules-engine-r1 asks to rename the type, file or `IsLive` signature, STOP and escalate: the name was announced and other sessions build against it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for a record-trigger policy (Grep `TriggerPolicy|IsLive|RowFacts` over `src/`: no hit). Closest neighbours: `Services/Signals/PredicateCompiler.cs` (Signal rule bodies compiled to FetchXML, BFF-only) and `MigrationGuard` (task 016, batch released or not). reuse-scan.md: no row (the need arose from D-ON-21 after the scan).</existing>
+    <extension>No. `PredicateCompiler` compiles Signal rules into Dataverse queries inside the BFF and cannot run in the job or the docket build; `MigrationGuard` answers a yes/no per batch, not per row with a reason.</extension>
+    <cost-of-doing-nothing>D-ON-21 fails: the customer cannot say "not before this date / not this record type", so release either floods worklists with history (D-ON-17) or suppresses real work; the docket build and the baseline pass would each invent their own rules and disagree.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs, RowFacts.cs, LiveDecision.cs, TriggerPolicyValidator.cs, TriggerPolicyPresets.cs, ITriggerPolicyColumnCatalog.cs</output>
+    <output type="test">tests/unit/domain/Dataverse/ImportTriggerPolicyTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/040-trigger-policy.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a policy whose first rule is `statusIn [active]` + `date onOrAfter 2026-01-01`, a row with an active status dated 2026-03-01 is live and names that rule; the same row dated 2025-12-31 is baselined and names that rule and its date predicate.</criterion>
+    <criterion testable="true">Given two rules that both hold, the decision names the first in declared order (evaluation order is stable).</criterion>
+    <criterion testable="true">Negative: a row with `DontMonitor = true` that every rule would make live is not live and names "Don't Monitor".</criterion>
+    <criterion testable="true">Negative: a row missing the date (key absent, and key present with null) or missing the code is baselined, and the reason is `missing {column}`.</criterion>
+    <criterion testable="true">Negative: `RowFacts.Create` with a key the catalog does not hold for that table throws with `trigger-policy-unknown-fact`; the validator refuses a policy naming an unknown table or column (`trigger-policy-unknown-column`).</criterion>
+    <criterion testable="true">Negative: the validator refuses a relative date, a date not in `yyyy-MM-dd`, a `date` predicate on a code column, an empty `in` list, a duplicate rule name, an unknown property, `default` other than `baseline`, and a document over 64,000 characters, each with its own stable code; all errors in one document are reported together.</criterion>
+    <criterion testable="true">`Hash` is stable: the same policy parsed from JSON with different key order and whitespace hashes equal; changing one cutoff, one code, or the order of two rules changes the hash. The hash is 64 lowercase hex characters.</criterion>
+    <criterion testable="true">`IsLive` under a culture that orders strings differently (e.g. tr-TR set as current culture) returns the same decisions (invariant, ordinal).</criterion>
+    <criterion testable="true">Presets: "initial-import" stamps an inactive row, leaves an active pre-cutoff row baselined and unstamped, and makes an active post-cutoff row live; "delta" makes every row live and stamps nothing; both validate clean against the catalog that built them.</criterion>
+    <criterion testable="true">The seeding proof is recorded. The PR states the Placement Justification and the publish-size delta; no package is added.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above, one negative case per null and determinism rule. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>IP-right facts the docket build needs (rules-engine-r1): codes IP type, office (jurisdiction), filing-type code (`sprk_ipfilingtype_ref` code), lifecycle status; dates filing, earliest priority, registration or grant, expiry, next renewal due if the import carries it. Engine-only facts (renewal.*, parentChain) are NOT policy facts. Those columns are declared by task 070's IP descriptors (note added there), not here. Seeding proof requested: the unknown-key refusal (a silently ignored key would baseline or release rows on a misspelt column).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

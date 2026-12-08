@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Don't Monitor server-only lock and the "Monitoring administrators" team</title>
+    <phase>4 Cutover</phase>
+    <gate>after 012 (Don't Monitor section); team creation on each environment needs the owner's OK; the owner sets membership</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth: adds server-only access columns on 11 tables, a duty team and its membership check.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: a column that silences monitoring must be settable by no generic path; the team check must fail closed.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>O</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits `InheritedAccessPermission.AccessColumns` in `ParentLineage.cs`, which 042 also edits.</parallel-reason>
+    <deps>012, 036</deps>
+    <tags>bff-api, auth, dataverse, unit-test, testing</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the Don't Monitor column (`sprk_dontmonitor`, task 012 amendment) server-only on all 11 monitored tables (owner D-ON-23 §3, uac-r2): add it to `InheritedAccessPermission.AccessColumns` so every generic writer refuses it, keep it out of field mapping and the external SPA, and provision the "Monitoring administrators" owner team with a fail-closed membership check that task 046's route uses.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke access-column lock, Dataverse owner teams and team-membership reads.</role>
+  <goal>The 11 tables' flag is in `AccessColumns` and refused by generic writes and mapping; `scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1` creates the team idempotently (dry run by default, `-Apply`, `-Verify`); `MonitoringAdministrators` resolves exactly one owner team and checks membership app-only per call; tests prove the criteria.</goal>
+
+  <context>
+    <background>Decisions D-ON-22, D-ON-23 §3; uac-r2 "Don't Monitor" recommendations (`notes/coordination-log.md`, 2026-12-08, last section); ontology-r1's table list (the 11 tables of `PredicateCompiler.EvaluatorGlobalReadableEntities`: sprk_matter, sprk_communication, sprk_budget, sprk_budgetrevision, sprk_invoice, sprk_project, sprk_event, sprk_memo, sprk_todo, sprk_workassignment, sprk_servicerequest). `sprk_billingevent` is OUT (ebilling-r1, 2026-12-08). The column, its field security and profiles are task 012's amendment; the set/clear route is task 046; the migration stamp is task 044.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs (`InheritedAccessPermission.AccessColumns` at :1287, reason code at :892)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Monitoring/MonitoringAdministrators.cs (resolve the team: configured id, or name + business unit; exactly one Owner team; `IsMemberAsync(systemuserId)` app-only, no cache beyond 60 s, fail closed)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Monitoring/MonitoringAdminOptions.cs (`TeamId` or `TeamName` + `BusinessUnitId`; `ValidateOnStart`)</file>
+      <file role="new">scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 and tests/scripts/Setup-MonitoringAdministratorsTeam.Tests.ps1</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Monitoring/MonitoringAdministratorsTests.cs, tests/unit/domain/Access/DontMonitorAccessColumnTests.cs</file>
+      <file role="canonical-reference">036a's approver-team resolution helper (reuse it with the monitoring option; do not write a second resolver)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/ExternalAccessAdministratorAuthorizationFilter.cs (WhoAmI over the caller's token, membership read app-only, uniform 403)</file>
+      <file role="canonical-reference">scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 (read-compare-write, dry run, -Verify)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Amendment: `sprk_dontmonitor` on the 11 tables, field-secured, writer and stamp profiles.</dependency>
+      <dependency task="036" status="pending">036a: the owner-team resolution helper.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08">Scope: the lock. `sprk_dontmonitor` on each of the 11 tables is in `AccessColumns`; any app-only generic write (create or update) that carries it is refused with `sdap.access.access_column_server_only`. It is never a field-mapping target or source (`RecordCreationService.AccessColumnsNeverMapped` and the push gate drop it). The only writers are task 046's route and task 044's migration stamp.</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: the duty. A dedicated OWNER team "Monitoring administrators", not the batch approver team, not System Administrator, not an Entra-group team (lazy sync). Membership is read app-only from `teammembership` on every check; 0 or 2+ matching teams, a non-owner team, or a read fault refuse (fail closed). No token claim is trusted.</constraint>
+    <constraint source="project">Scope: `Setup-MonitoringAdministratorsTeam.ps1`. Idempotent; dry run by default; `-Apply` creates the team in the configured business unit with no members; `-Verify` reports the team id, type and member count and exits non-zero if the team is missing, duplicated or not an owner team. It never adds or removes members (the owner sets membership). Per environment, owner OK before `-Apply`.</constraint>
+    <constraint source="ebilling-r1 2026-12-08">Scope: eBilling. No eBilling path reads or filters on the flag: `InvoiceLifecycleService` transitions, review and approval, counted-spend sums (D-103 counts by statuscode only; the flag never drops spend), and the Duplicate rule's priors (`BillingFactLoader`, FR-36, D-112). `sprk_billingevent` gets no flag. The flag stays out of the external SPA invoice projection, its allow-list and any column list there.</constraint>
+    <constraint source="ebilling-r1 2026-12-08">Scope: the PR. It names the column `sprk_dontmonitor` and the 11 tables so ebilling-r1 can check the census seam for ISS-067 (#3934), which lands after our master PR.</constraint>
+    <constraint source="ADR-028">Scope: team reads. App-only, BFF identity; no secret; the caller's identity comes from the caller's own token (WhoAmI).</constraint>
+    <constraint source="ADR-010">Scope: DI. `MonitoringAdministrators` registered as a concrete in the module that registers 046's route (or `OnboardingAdminModule` until 046 lands); options with `ValidateOnStart()`.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification, publish-size delta against a fresh master build, no new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests with a fake entity service; Pester for the script (no network).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read `ParentLineage.cs` `AccessColumns` and its readers, the mapping drop list, and 036a's team helper.</step>
+    <step order="2">Add the 11 entries; add the mapping exclusion if `AccessColumns` does not already feed it.</step>
+    <step order="3">Write `MonitoringAdministrators` and options, reusing 036a's helper.</step>
+    <step order="4">Write the team script and Pester tests.</step>
+    <step order="5">Write the tests in the criteria. Seeding proof: remove one table's entry; confirm its refusal test fails; restore.</step>
+    <step order="6">Build the BFF; run the tests, ArchTests and Pester; measure the publish-size delta.</step>
+    <step order="7">Two adversarial-reviewer passes (auth); send the diff to uac-r2 and the column name to ebilling-r1 through the main session; fix every F-class finding.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the per-table answers, codes and review outcomes in `projects/spaarke-data-onboarding-r1/notes/043-dont-monitor-lock.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a generic writer path does not consult `AccessColumns` (so the flag could be set through it), STOP and escalate to uac-r2 rather than adding a per-path check.</trigger>
+    <trigger>If any eBilling or external SPA code already selects every column of one of the 11 tables (so the flag would leak or be read), STOP and escalate to ebilling-r1 or uac-r2.</trigger>
+    <trigger>Before `-Apply` on any environment, STOP for the owner's OK.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`ParentLineage.cs:1287` `InheritedAccessPermission.AccessColumns` (the existing server-only lock, extended); 036a's approver-team helper (reused); CAPABILITY-INDEX row 9 (filters). No monitoring duty team exists (Grep `Monitoring administrators|MonitoringAdmin` over `src/` and `scripts/`: no hit).</existing>
+    <extension>Yes for the lock and the team resolution (extended and reused). New: the options type and a thin wrapper naming the monitoring team, and one team script, because no existing team or role carries this duty and uac-r2 ruled it must not be the approver team or System Administrator. Per table (all 11): existing = `AccessColumns` entry list for that table; extension = one more column in it; cost of doing nothing = any app-only generic write or mapping could silence monitoring on that table's rows with no person, reason or Decision Record.</extension>
+    <cost-of-doing-nothing>D-ON-23 §3 fails: Don't Monitor could be set through generic writes or mappings, silently removing records from monitoring, and task 046 would have no duty to check.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+    <tool name="pwsh">Team script and Pester</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Monitoring/MonitoringAdministrators.cs, MonitoringAdminOptions.cs; ParentLineage.cs</output>
+    <output type="code">scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1</output>
+    <output type="test">tests/unit/domain/Access/DontMonitorAccessColumnTests.cs; tests/unit/Sprk.Bff.Api.Tests/Services/Monitoring/MonitoringAdministratorsTests.cs; tests/scripts/Setup-MonitoringAdministratorsTeam.Tests.ps1</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/043-dont-monitor-lock.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative: for each of the 11 tables, an app-only generic create and update carrying `sprk_dontmonitor` is refused with `sdap.access.access_column_server_only` and nothing is written (one case per table).</criterion>
+    <criterion testable="true">Negative: a field mapping naming `sprk_dontmonitor` as target or source is dropped or refused; a push never writes it.</criterion>
+    <criterion testable="true">`IsMemberAsync` is true for a member of the one configured owner team; Negative: false or refused for a non-member, a missing team, two teams with the name, an access team, and a faulting membership read (fail closed).</criterion>
+    <criterion testable="true">Negative: no eBilling read path filters on the flag: `InvoiceLifecycleService`, review and approval, counted-spend sums and `BillingFactLoader` (Duplicate priors) contain no reference to `sprk_dontmonitor` (source-scan test), and `sprk_billingevent` has no such column.</criterion>
+    <criterion testable="true">Negative: the external SPA invoice projection, its allow-list and its column lists do not contain `sprk_dontmonitor` (source-scan test).</criterion>
+    <criterion testable="true">The team script dry run writes nothing and prints the plan; `-Apply` twice creates one team; `-Verify` fails on a missing, duplicated or non-owner team; the script never changes membership (Pester).</criterion>
+    <criterion testable="true">Seeding proof recorded; ArchTests green; two adversarial passes and uac-r2's review have no open F-class finding; the PR names the column and tables for ebilling-r1, and states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the lock (a missing entry silently allows monitoring to be turned off). The deployment guide entry "who can change the Monitoring administrators membership now holds the power to silence monitoring" is written in task 046 with the route.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

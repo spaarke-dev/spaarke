@@ -124,7 +124,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof (the "keep when unsure" rule has its own test). `OnboardingJobModule.cs` is at the job root (017); some siblings write `Stages/`: use the file 017 created. Group I siblings also add a line there: rebase on conflict.</notes>
+  <notes>D-ON-23 conflict to resolve before this task runs (2026-12-08, see `notes/d-on-23-task-changes.md`): the job now receives only `--stage --batch --correlation-id` (tasks 017, 042), so `--kind` cannot be passed. The kind is set once at batch create (task 048 stores `sprk_batchkind`, refuses Correction with `ONBOARDING_BATCH_KIND_INVALID`); `BatchKindPolicy` should read the kind from the batch row, and `ONBOARDING_BATCH_KIND_MISMATCH` no longer has a source. Re-scope the "set at the first stage run from `--kind`" constraint and its criteria at task-execute Step 0. No seeding proof (the "keep when unsure" rule has its own test). `OnboardingJobModule.cs` is at the job root (017); some siblings write `Stages/`: use the file 017 created. Group I siblings also add a line there: rebase on conflict.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

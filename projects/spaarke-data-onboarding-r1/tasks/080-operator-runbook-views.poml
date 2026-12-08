@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>K</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>065</deps>
+    <deps>065, 042, 046, 048</deps>
     <tags>devops, dataverse, backend, testing, unit-test</tags>
     <estimated-effort>2 days</estimated-effort>
   </metadata>
@@ -42,6 +42,9 @@
     </relevant-files>
     <dependencies>
       <dependency task="065" status="pending">Phase 4 on DEV and the recorded operator flow.</dependency>
+      <dependency task="042" status="pending">D-ON-23: the stage-start route; the only way an operator starts a stage.</dependency>
+      <dependency task="048" status="pending">D-ON-23: batch create and the trigger-policy request routes.</dependency>
+      <dependency task="046" status="pending">D-ON-23: the Don't Monitor set/clear route (runbook section and optional script action).</dependency>
     </dependencies>
   </context>
 
@@ -53,6 +56,9 @@
     <constraint source="project">Scope: `Spaarke.Dataverse` change. The PR states the Placement Justification and the BFF publish-size delta against a fresh master build (≤ 60 MB total).</constraint>
     <constraint source="project">Scope: live changes. The view and column deploy to DEV each need the owner's OK.</constraint>
     <constraint source="ADR-038">Scope: tests. Pester with mocked `az` and HTTP calls for the scripts; one unit test for the totals next to 036's `tests/unit/domain/Dataverse/` tests.</constraint>
+    <constraint source="D-ON-23">Scope: `Start-OnboardingStage.ps1` (replaces the `az containerapp job start` design in relevant-files). It calls task 042's `POST /api/admin/onboarding/batches/{batchId}/stages/{stage}/start` with the operator's own delegated token and prints the run id and the execution name the route returns. No `az containerapp job start` anywhere in `scripts/onboarding/` (a job started outside the route exits `ONBOARDING_STAGE_RUN_NOT_QUEUED`, task 017). No `-Kind` parameter: the kind is set at batch create (048).</constraint>
+    <constraint source="D-ON-23">Scope: `Invoke-OnboardingBatchAction.ps1` actions. Add `CreateBatch` and `SetTriggerPolicy` (048; `-Preset InitialImport|Delta` or `-PolicyFile`, with the record cutoff as an absolute date), `Release` (Verified → Baselining, 062), `ConfirmRelease` (prints N baselined and M will raise from the batch, asks the operator to type both back, sends them to 062's confirm route), `RequestRollback` and `ConfirmRollback` (062, four-eyes), and `SetDontMonitor` / `ClearDontMonitor` with `-Reason` (046). `Approve` prints the policy hash it sends. The script never computes a policy hash or validates a policy itself: the job and the routes do.</constraint>
+    <constraint source="D-ON-23">Scope: the runbook. Covers: choosing a preset ("Initial import" for the first load of a customer's history, "Delta" after cutover) and what each expands to; the record cutoff date (a date in the data) versus the cutover instant (when the customer stops using the old system); the trigger-policy summary in the validation report and the hash at approval; the Baselining step (what N and M mean, who confirms, what to do when M is unexpectedly high); the four-eyes switch (`OnboardingAdminOptions.RequireFourEyes`, who may stage, approve, and confirm a rollback); Don't Monitor (who may set or clear it, the reason, and that clearing baselines the record); and rollback (what is deleted, what is skipped and listed, the rollback role window and `-Verify`).</constraint>
   </constraints>
 
   <knowledge>
@@ -112,7 +118,9 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">`Start-OnboardingStage.ps1` starts one job execution with `--stage` and `--batch` (and `--kind` when given) and prints the execution name; `-WhatIf` prints the command without starting it.</criterion>
+    <criterion testable="true">`Start-OnboardingStage.ps1` (as amended by D-ON-23) sends one POST to 042's stage-start route and prints the run id and execution name; `-WhatIf` prints the request without sending it; Negative: Pester asserts no `az containerapp job start` call is made by any script in `scripts/onboarding/`.</criterion>
+    <criterion testable="true">D-ON-23: `ConfirmRelease` sends the N and M the operator typed and stops without a call when they differ from the batch's stored counts; a 409 `ONBOARDING_BASELINE_COUNTS_CHANGED` from the route is printed, not retried. `SetTriggerPolicy` with neither a preset nor a file is refused before any call.</criterion>
+    <criterion testable="true">D-ON-23: the views include Baselining in "Open import batches" and a view column for the flagged, baselined and will-raise counts (011 amendment columns); the runbook covers every topic in the D-ON-23 runbook constraint.</criterion>
     <criterion testable="true">Negative: an unknown stage name, a non-GUID batch id or a missing environment config is refused before any `az` or HTTP call (Pester asserts no call).</criterion>
     <criterion testable="true">`Invoke-OnboardingBatchAction.ps1` calls the matching admin route and prints the ProblemDetails code on refusal; Negative (auth): with no token it stops with a clear message, and a 403 prints `ONBOARDING_CAPABILITY_REQUIRED` without retrying.</criterion>
     <criterion testable="true">`ImportBatchStore` writes `sprk_rowsloaded` and `sprk_rowsrejected` equal to the sums in `sprk_tablecounts` (unit test).</criterion>
@@ -122,7 +130,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested. Task 081 tests the runbook with a second person; 083 links to it from the architecture doc.</notes>
+  <notes>D-ON-23 amendment (2026-12-08): stages start only through 042's route; new actions for batch create, trigger policy, release confirm, rollback four-eyes and Don't Monitor; runbook topics for presets, cutoff vs cutover, Baselining and four-eyes. See `notes/d-on-23-task-changes.md`. No seeding proof requested. Task 081 tests the runbook with a second person; 083 links to it from the architecture doc.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

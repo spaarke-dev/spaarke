@@ -12,7 +12,7 @@
     <effort>xhigh</effort>
     <parallel-group>G</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>014, 034, 036</deps>
+    <deps>014, 034, 036, 044</deps>
     <tags>backend, worker, dataverse, unit-test, integration-test, testing</tags>
     <estimated-effort>5-7 hours</estimated-effort>
   </metadata>
@@ -53,6 +53,7 @@
     <constraint source="project">Scope: the whole stage. No branch on a table or domain name (the 030 ArchTest); order and tables come from the load plan and descriptors.</constraint>
     <constraint source="ADR-015">Scope: logs and telemetry. Batch id, table, chunk id, counts, codes and durations only (NFR-07, NFR-09).</constraint>
     <constraint source="ADR-038">Scope: tests. Synthetic rows; fake entity service; no live Dataverse (the live run is task 039).</constraint>
+    <constraint source="owner D-ON-23 (amendment 2026-12-08); tasks 040, 044">Scope: the load gate and the writer call. The gate also requires `Hash(sprk_triggerpolicy)` to equal `sprk_triggerpolicyhash` (approved, 036c); otherwise refuse `ONBOARDING_BATCH_CHANGED` before any write. The stage passes the parsed policy to `BulkWriteRequest` so the writer stamps Don't Monitor on Create targets (task 044), and writes the summed flagged count to `sprk_flaggedrowcount` with the table counts.</constraint>
   </constraints>
 
   <knowledge>
@@ -123,6 +124,7 @@
     <criterion testable="true">Re-running the load of a Loaded batch sends no changed row and leaves counts unchanged (FR-14 "re-run changes 0 rows").</criterion>
     <criterion testable="true">An unrecoverable failure moves the batch to Failed with a `sprk_failurecode`; a later resume from Failed passes the gate again before writing.</criterion>
     <criterion testable="true">The seeding proof for the load gate is recorded in notes.</criterion>
+    <criterion testable="true">Amendment: a batch whose stored policy no longer hashes to `sprk_triggerpolicyhash` is refused before any write; a load under "initial-import" writes `sprk_flaggedrowcount` equal to the writer's flagged count, and a resumed load does not double it.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 

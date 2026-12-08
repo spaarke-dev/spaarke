@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Bulk writer's Create-only Don't Monitor stamp, flagged count and one Decision Record per batch</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>after 014 round 2 merges, 021, 040, 012 (Don't Monitor section) and 036a</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies the shared bulk writer and its send-guard ArchTest, adds a Decision Record entry and a field-security grant: a stamp on the wrong row silences monitoring.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Extends a high-risk shared writer (plan R1) under a uac-r2 send-guard ruling; Create-versus-Update correctness is security-relevant.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>014, 021, 040, 012, 036</deps>
+    <tags>dataverse, backend, bff-api, unit-test, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend task 014's `BulkRecordWriter` so that, given the batch's trigger policy, it stamps `sprk_dontmonitor = true` ONLY on the Create target of a row its own batch creates, never on an Update (owner D-ON-23 §3, uac-r2). Count the flagged rows per table in the result, extend the send-guard ArchTest so the column can appear only in `CreateTargetOf`, grant the migration identity Create (not Update) on that one column, and add the one-per-batch Decision Record entry that release (062) writes.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke bulk writer, Dataverse field security and the Decision Record writer.</role>
+  <goal>`BulkWriteRequest` takes an optional `ImportTriggerPolicy`; Create targets carry the stamp where the policy says so; `BulkWriteResult` reports flagged counts per table; `BulkRecordWriterSendGuardTests` pins the column to `CreateTargetOf`; `Set-OnboardingMigrationUser.ps1` grants and verifies the stamp profile; `DecisionRecordWriter.WriteImportBatchDontMonitorDecisionAsync` exists with tests.</goal>
+
+  <context>
+    <background>Decisions D-ON-22, D-ON-23 §3; uac-r2 (`notes/coordination-log.md`, 2026-12-08, last section): "the migration identity may set it only on the Create target of a row in its own batch, as a writer-owned landing stamp, never on Update; the send guard is extended; its field-security grant covers that one column; the batch counts the flagged rows; an import's sets get one Decision Record per batch". The policy decides which rows (040 `DecideDontMonitorStamp`, e.g. inactive history under "initial-import"); the writer only enforces Create-only. Upsert mode resolves Create versus Update before checks (task 014, uac-r2 ruling), so the stamp follows the resolved kind. The load stage (037) passes the policy read from the batch and writes the summed count to `sprk_flaggedrowcount` (task 011 amendment).</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Bulk/BulkWriteRequest.cs, BulkWriteResult.cs, BulkRecordWriter.cs (`CreateTargetOf` at :754)</file>
+      <file role="modify">tests/Spaarke.ArchTests/BulkRecordWriterSendGuardTests.cs (new rule plus must-fire and must-not-fire fixtures)</file>
+      <file role="modify">tests/unit/domain/Dataverse/Bulk/BulkRecordWriterTests.cs</file>
+      <file role="modify">scripts/onboarding/Set-OnboardingMigrationUser.ps1, scripts/onboarding/OnboardingMigrationRole.psm1, tests/scripts/OnboardingMigrationRole.Tests.ps1 (task 021: stamp profile membership in `-Apply`, checked in `-Verify`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (`ImportBatchDontMonitorDecisionKey`, `WriteImportBatchDontMonitorDecisionAsync`) and Services/Signals/Actions/DecisionActionCatalog.cs (code `onboarding.batch.dontmonitor`)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs (writer-owned landing stamp noted on the existing writer Seam entry, if uac-r2 asks)</file>
+      <file role="canonical-reference">036c's `WriteImportBatchDecisionAsync` (keyed, idempotent, subject = the batch through 036a's DR-only map)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="014" status="pending">Round 2 fixes (agent fix014r2) merged: immutable owner, widened send guard.</dependency>
+      <dependency task="021" status="pending">Migration user script and module.</dependency>
+      <dependency task="040" status="pending">`ImportTriggerPolicy.DecideDontMonitorStamp`, `RowFacts`.</dependency>
+      <dependency task="012" status="pending">Amendment: column and the stamp field-security profile (Read + Create, no Update).</dependency>
+      <dependency task="036" status="pending">036a: `sprk_importbatch` as a Decision Record subject; 036c: the approval DR entry to copy.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08">Scope: the stamp. Set only inside `CreateTargetOf`, only when the request carries a policy and `DecideDontMonitorStamp(table, facts)` returns Stamp. Facts are built with `RowFacts.Create` from the row's mapped attributes and the policy's columns; an unknown fact key fails the request before any send (040 rule). Update targets never carry the column, whatever the policy says.</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: caller values. A row whose caller-supplied attributes include `sprk_dontmonitor` is Rejected with `dont-monitor-writer-owned` and never sent (a writer-owned stamp, not a caller field).</constraint>
+    <constraint source="uac-r2 send-guard ruling (014 round 2)">Scope: `BulkRecordWriterSendGuardTests`. New rule: the flag column's name or constant appears in `BulkRecordWriter.cs` only inside `CreateTargetOf` (or one private helper called only from it). Must-fire fixtures: the column set in an Update builder, in an Upsert target, and in a helper called from the Update path. Must-not-fire: the real file.</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: field security. The migration application user joins the stamp profile (Read + Create on `sprk_dontmonitor`, no Update) through `Set-OnboardingMigrationUser.ps1 -Apply`; `-Verify` fails if the user holds Update on the column or lacks the profile. No other field-security change.</constraint>
+    <constraint source="project">Scope: counts. `BulkWriteResult` reports flagged rows per table, counted only for rows Dataverse confirmed Created; a resumed run does not double-count chunks the ledger already holds.</constraint>
+    <constraint source="uac-r2 2026-12-08; ADR-002">Scope: the Decision Record. `WriteImportBatchDontMonitorDecisionAsync` reuses the shared create and owner resolution (no second path); subject the batch; key from batch id + policy hash; facts: batch id, policy hash, flagged count per table, total; never a record id list or values. Idempotent on retry. Written by release (062) only when the total is above zero.</constraint>
+    <constraint source="ADR-015">Scope: logs and DR text. Ids, codes and counts only.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement (writer in `Spaarke.Dataverse`; DR entry in the BFF), publish-size delta against a fresh master build, no new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. The 014 fake entity service; no live Dataverse; Pester without network.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/notes/task-014-bulk-record-writer.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/021-migration-identity-notes.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the merged 014 writer and send guard, 021's scripts, and 036c's approval DR entry.</step>
+    <step order="2">Add the policy to the request, the stamp in `CreateTargetOf`, the caller-value rejection and the counts; write the writer tests.</step>
+    <step order="3">Extend the send guard with its fixtures. Seeding proof: set the column in the Update builder; confirm the guard and a writer test fail; restore.</step>
+    <step order="4">Extend 021's user script and module, and the Pester tests.</step>
+    <step order="5">Add the DR entry and catalog code with tests.</step>
+    <step order="6">Build the BFF; run the writer tests, DR tests, ArchTests and Pester; measure the publish-size delta.</step>
+    <step order="7">One adversarial-reviewer pass; send the diff to uac-r2 through the main session; fix every F-class finding.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the guard rule, Pester output and review outcome in `projects/spaarke-data-onboarding-r1/notes/044-writer-dont-monitor.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If Upsert mode cannot tell Create from Update before the send for every row, STOP and escalate: the stamp must not ride on an Upsert target.</trigger>
+    <trigger>If Dataverse field security cannot grant Create without Update on the column, STOP and escalate to uac-r2 (the code guard alone was not the ruling).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`BulkRecordWriter.CreateTargetOf` (task 014, landing stamps) and `BulkRecordWriterSendGuardTests` (extended); `DecisionRecordWriter` keyed entries (036c pattern, extended); 021's migration user script (extended). Grep `dontmonitor` over `src/`: no hit before this project.</existing>
+    <extension>Yes, all extended in place: one stamp in an existing builder, one guard rule, one script grant, one DR entry. No new type beyond the key record.</extension>
+    <cost-of-doing-nothing>D-ON-22 fails: inactive history loads unflagged and every Signal rule switched on later evaluates it; or, without the Create-only guard, a re-import would silence monitoring on rows a user already works on.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+    <tool name="pwsh">Pester</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Bulk/ (modified); DecisionRecordWriter.cs; DecisionActionCatalog.cs; scripts/onboarding/Set-OnboardingMigrationUser.ps1, OnboardingMigrationRole.psm1</output>
+    <output type="test">tests/unit/domain/Dataverse/Bulk/BulkRecordWriterTests.cs; tests/Spaarke.ArchTests/BulkRecordWriterSendGuardTests.cs; tests/scripts/OnboardingMigrationRole.Tests.ps1</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/044-writer-dont-monitor.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the "initial-import" policy and a Create of an inactive row, the sent Create target has `sprk_dontmonitor = true` and the result counts one flagged row; an active row is created without the column.</criterion>
+    <criterion testable="true">Negative: an Update (including an Upsert resolved to Update) of a row the policy would stamp carries no `sprk_dontmonitor` in its target.</criterion>
+    <criterion testable="true">Negative: a request with no policy stamps nothing; a row carrying a caller value for `sprk_dontmonitor` is Rejected with `dont-monitor-writer-owned` and never sent.</criterion>
+    <criterion testable="true">Negative: a resumed run after a stop counts flagged rows once (ledger chunks not recounted); a chunk Dataverse refused adds nothing to the count.</criterion>
+    <criterion testable="true">The send-guard rule passes on the real file and fires on each must-fire fixture; the seeding proof is recorded.</criterion>
+    <criterion testable="true">Pester: `-Apply` adds the stamp profile to the migration user; `-Verify` fails when the user lacks it or holds Update on the column.</criterion>
+    <criterion testable="true">The DR entry writes one record per batch and policy hash with counts only; a retry finds it and writes none; a total of zero is not written by the caller contract (tested on the entry's guard).</criterion>
+    <criterion testable="true">ArchTests green; uac-r2's review has no open F-class finding; the PR states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the Create-only guard (a stamp on Update silences monitoring on live records). `sprk_billingevent` is not a flag table (ebilling-r1).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

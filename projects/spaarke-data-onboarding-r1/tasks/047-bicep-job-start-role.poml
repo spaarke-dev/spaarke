@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="047" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Bicep: custom "onboarding job start" role on the one job, assigned to the BFF identity</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>after 018; what-if and deploy each need the owner's go</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag auth: a new Azure RBAC role definition and assignment for the BFF identity.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive (least-privilege Azure control-plane grant on a shared stamp template); small but judgment-bound.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>O</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>018</deps>
+    <tags>azure, bicep, auth, infrastructure, testing</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Let the BFF start the onboarding Container Apps job and nothing more (owner D-ON-23 §5, uac-r2): a custom role definition with `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/read` and the job executions read action, assigned to the stamp's BFF identity at the scope of the ONE onboarding job, wired through `customer.bicep`, pinned in the keyless template tests.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Bicep, Azure custom role definitions and resource-scoped role assignments.</role>
+  <goal>`infrastructure/bicep/modules/onboarding-job.bicep` defines the role and its assignment (BFF principal passed in); `customer.bicep` passes the stamp UAMI principal; `customer.json` is regenerated; `CustomerStampKeylessTemplateTests` pins the exact action list and the job scope.</goal>
+
+  <context>
+    <background>uac-r2 (2026-12-08): "A custom role on the ONE job resource: `Microsoft.App/jobs/start/action`, `jobs/read`, and executions read; add `jobs/stop/action` only for cancel. Never Contributor. Through Bicep with the owner's go." The module header today says "NO BFF principal and no BFF grants here" (task 018); this task changes that statement with its reason. Task 042 calls the start API with this grant.</background>
+    <relevant-files>
+      <file role="modify">infrastructure/bicep/modules/onboarding-job.bicep (role definition, assignment, `bffPrincipalId` parameter, header comment)</file>
+      <file role="modify">infrastructure/bicep/customer.bicep (pass the stamp UAMI principal id) and infrastructure/bicep/customer.json (regenerate with `az bicep build`)</file>
+      <file role="modify">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs (pin actions and scope)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/ebilling-file-store.bicep (custom role definition `spaarke-ebilling-file-store-blob-role` plus scoped assignment)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/onboarding-staging-storage.bicep (resource-scoped assignment with a reason comment)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="018" status="pending">The onboarding job module and its `customer.bicep` wiring.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08; ADR-028">Scope: the role definition. Actions exactly `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/read` and the executions read action (confirm its exact name with the `researcher` agent); no `jobs/stop/action` (no cancel in R1), no data actions, no wildcard. Assignable scope: the resource group. Deterministic name from `guid(resourceGroup().id, 'spaarke-onboarding-job-start-role')`.</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: the assignment. Principal: the BFF's stamp identity only; scope: the onboarding job resource only (never the environment, the resource group or the subscription); no other principal gains the role. A comment states the reason (task 042 starts stages for a recorded person).</constraint>
+    <constraint source="project">Scope: live changes. `what-if` and deploy are owner go each (`customer.bicep`); nothing is deployed by this task without it.</constraint>
+    <constraint source="ADR-038">Scope: tests. Template tests over the compiled `customer.json`: must-fire controls for a wildcard action, an extra action and a broader scope; must-not-fire on the real template.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/018-onboarding-bicep-modules-notes.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the three action names with the `researcher` agent (Microsoft Learn, Microsoft.App provider operations); record the source.</step>
+    <step order="2">Add the role definition, assignment and parameter to `onboarding-job.bicep`; update its header; pass the principal from `customer.bicep`; run `az bicep build` to regenerate `customer.json`.</step>
+    <step order="3">Add the template tests with controls; run the ArchTests.</step>
+    <step order="4">STOP for the owner's go before any `what-if`; on go, run it and record the output; deploy only on a second go.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="6">Record the actions, source and what-if output in `projects/spaarke-data-onboarding-r1/notes/047-job-start-role.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If starting an execution with an args override needs an action beyond the three (for example a write on the job template), STOP and escalate to uac-r2; never grant Contributor.</trigger>
+    <trigger>Before any what-if or deploy, STOP for the owner's go.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`ebilling-file-store.bicep` (the one custom role pattern in the stamp); no built-in role is limited to starting a Container Apps job (Contributor and Container Apps Contributor are far broader). Grep `Microsoft.App/jobs` over `infrastructure/`: no role uses it.</existing>
+    <extension>Extended: the onboarding job module gains one role and one assignment, copying the ebilling custom-role shape; no new module.</extension>
+    <cost-of-doing-nothing>Task 042's route cannot start a stage, so operators keep starting the job from Azure and D-ON-20 (the person who imported) cannot be recorded; the only built-in alternative grants the BFF Contributor-level control.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">`az bicep build`; what-if only with the owner's go</tool>
+    <tool name="dotnet">ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="config">infrastructure/bicep/modules/onboarding-job.bicep; infrastructure/bicep/customer.bicep; infrastructure/bicep/customer.json</output>
+    <output type="test">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/047-job-start-role.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The compiled template holds one custom role with exactly the three actions and one assignment of it to the BFF principal at the job's resource id.</criterion>
+    <criterion testable="true">Negative: the template test fails on a fixture with a wildcard action, with `jobs/stop/action` or any other extra action, and with the assignment at resource-group or environment scope.</criterion>
+    <criterion testable="true">Negative: no other principal (the job identity, any user) is assigned the role; no built-in Contributor-family role is assigned to the BFF on the job.</criterion>
+    <criterion testable="true">`customer.json` is regenerated from `customer.bicep` with no other diff; the keyless template tests stay green.</criterion>
+    <criterion testable="true">No what-if or deploy ran without the owner's go (recorded in notes).</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof beyond the must-fire fixtures. A cancel route (jobs/stop/action) is out of R1.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

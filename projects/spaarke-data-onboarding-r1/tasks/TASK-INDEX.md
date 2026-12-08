@@ -12,28 +12,37 @@
 | 003 | Throughput spike harness (bulk messages, DOP, keys) | 0 | 🔄 [wip] | none | Group A | sonnet / xhigh | FULL | harness + scripts built, build 0 warnings, selftest 22/22, dry runs clean; DEV table create, load and delete each pending owner OK (commands in notes/003-throughput-spike.md §4) |
 | 004 | Measure Phase 0 and decide defaults | 0 | 🔲 [open] | 001, 002, 003 | serial | opus / high | STANDARD | owner OK: customer-sized env (D-ON-09) |
 | 010 | WP-7 amendment and invariant registry contract | 1 | 🔄 [wip] | none | serial (.claude/) | opus / high | STANDARD | owner + write-path owners agree |
-| 011 | Schema: `sprk_importbatch` and `sprk_processingjob` additions | 1 | 🔄 [wip] | none | Group A | sonnet / high | STANDARD | script + docs + stored-file BFF change done; DEV live apply pending owner OK |
-| 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔄 [wip] | 011 | Group B | sonnet / high | STANDARD | script, Pester and docs done; live apply after 011 and owner Q-O5 |
+| 011 | Schema: `sprk_importbatch` and `sprk_processingjob` additions | 1 | 🔄 [wip] | none | Group A | sonnet / high | STANDARD | script + docs + stored-file BFF change done; DEV live apply pending owner OK. D-ON-23 amendment open (Baselining value, policy columns, person lookups, counts; after 036a's script edit lands) |
+| 012 | Schema: landing columns, alternate keys, choice values, labels | 1 | 🔄 [wip] | 011 | Group B | sonnet / high | STANDARD | script, Pester and docs done; live apply after 011 and owner Q-O5. D-ON-23 amendment (`-IncludeDontMonitorFlag`, 11 tables) ships in 041's PR; owner OK per table |
 | 013 | Bulk-message primitives on `IGenericEntityService` | 1 | ✅ [done] | none | Group A | opus / high | FULL | startable |
 | 014 | `IBulkRecordWriter` with ledger and resume | 1 | ✅ [done] | 013 | Group B | opus / high | FULL | rev. 4 rework done (keyed read, Create/Update builders, owner seam, send guard, census green); publish delta +57 KB |
 | 015 | Invariant registry and extraction with parity tests | 1 | 🔲 [open] | 010, 014 | Group C | opus / high | FULL | unblocked by field-mapping: `RecordCreationService` landed (8489a2081b, merged here 2026-12-08); 014 done; waits on 010 (owner) |
-| 016 | `MigrationGuard`, consumer checks and ArchTest | 1 | 🔲 [open] | 011 | Group C | opus / high | FULL | startable after 011 |
-| 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔄 [wip] | none | Group A | sonnet / high | FULL | code, tests, ArchTest, Dockerfile, workflow done; image build, in-image noop run and Trivy not run (no Docker here) - first CI run covers them |
+| 016 | `MigrationGuard`, consumer checks and ArchTest | 1 | 🔲 [open] | 011 | Group C | opus / high | FULL | startable after 011; D-ON-23: Baselining suppressed, Signals readers guarded by 041 (016 does not edit `Services/Signals`), post-release To Do generators escalated |
+| 017 | `Sprk.Onboarding.Job` skeleton and CI workflow | 1 | 🔄 [wip] | none | Group A | sonnet / high | FULL | code, tests, ArchTest, Dockerfile, workflow done; image build, in-image noop run and Trivy not run (no Docker here) - first CI run covers them. D-ON-23 amendment (adopt the Queued run, no person args) after 036b round 2 and 042 |
 | 018 | Bicep: onboarding job, identity and staging modules | 1 | 🔄 [wip] | 017 | Group B | sonnet / high | STANDARD | modules and customer.bicep wiring done offline; what-ifs need owner OK (notes/018) |
 | 019 | `IStagingStore` and Blob implementation | 1 | ✅ [done] | 017 | Group B | sonnet / high | FULL | code, 180 tests on Azurite + in-memory, workflow Azurite step; first CI run pending (notes/019) |
 | 020 | SQL staging store and Azure SQL Bicep module | 1 | 🔲 [open] | 018, 019 | Group C | sonnet / high | FULL | owner approves Azure SQL resource type (D-ON-06) |
 | 021 | Migration identity, application user and role scripts | 1 | 🔄 [wip] | 011, 012 | Group C | opus / high | FULL | Built + tested under uac-r2 rulings; pending owner OK: live role/user apply (task 022), notes/021-migration-identity-notes.md |
 | 022 | Deploy Phase 1 to DEV | 1 | 🔲 [open] | 012, 016, 018, 021 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |
-| 030 | Registries and table descriptors | 2 | 🔲 [open] | 017 | Group C | opus / high | FULL | startable after 017 |
-| 031 | Source adapters and canonical import format | 2 | 🔲 [open] | 030 | Group D | sonnet / high | FULL | startable after 030 |
+| 030 | Registries and table descriptors | 2 | 🔲 [open] | 017, 040 | Group C | opus / high | FULL | startable after deps (D-ON-23: descriptor `triggerPolicy` block) |
+| 031 | Source adapters and canonical import format | 2 | 🔲 [open] | 017, 030, 036 | Group D | sonnet / high | FULL | startable after deps (D-ON-23: no person writes; allowed states) |
 | 032 | Mapping definition schema, versioning and transforms | 2 | 🔲 [open] | 030 | Group D | opus / high | FULL | startable after 030 |
 | 033 | Code-list translation and load order | 2 | 🔲 [open] | 032 | Group E | sonnet / high | FULL | startable after 032 |
-| 034 | Validation stage and report | 2 | 🔲 [open] | 015, 019, 033 | Group F | sonnet / xhigh | FULL | startable after deps |
+| 034 | Validation stage and report | 2 | 🔲 [open] | 015, 019, 033, 040, 048 | Group F | sonnet / xhigh | FULL | startable after deps (D-ON-23: expands and validates the policy request, hash in the report) |
 | 035 | Users and owners mapping | 2 | 🔲 [open] | 032 | Group E | sonnet / high | FULL | startable after 032 |
-| 036 | Batch state machine and approval endpoint | 2 | 🔲 [open] | 011 | Group C | opus / high | FULL | BLOCKED (escalation, tasks/036-BLOCKED.md): no `sprk_importbatch` Decision Record subject; BFF has no read on `onboarding-staging` |
-| 037 | Load stage | 2 | 🔲 [open] | 014, 034, 036 | Group G | sonnet / xhigh | FULL | startable after deps |
+| 036 | Batch state machine and approval endpoint | 2 | 🔲 [open] | 011, 040 | Group C | opus / high | FULL | Split (tasks/036-BLOCKED.md): 036a platform done 2026-12-08 (one uac-r2 ruling open: stored-file Q2), 036b done; D-ON-23: 036b round 2 (Baselining, Routed Queued runs) and 036c approve (policy hash, four-eyes switch) pending |
+| 037 | Load stage | 2 | 🔲 [open] | 014, 034, 036, 044 | Group G | sonnet / xhigh | FULL | startable after deps (D-ON-23: policy hash check, policy to the writer, flagged count) |
 | 038 | Lineage store and Correction batches | 2 | 🔲 [open] | 037 | Group H | opus / high | FULL | startable after 037 |
 | 039 | Deploy Phase 2 to DEV and integration tests | 2 | 🔲 [open] | 002, 022, 031, 035, 038 | serial | sonnet / high | STANDARD | owner OK per live change |
+| 040 | `ImportTriggerPolicy` shared contract: RowFacts, LiveDecision, validator, presets, hash | 2 | 🔲 [open] | none | Group M | opus / high | FULL | startable (RowFacts shape agreed with rules-engine-r1; send it the final signatures) |
+| 041 | Signals baseline mode, Baselined resolution, batch and Don't Monitor guard terms | 4 | 🔲 [open] | 012, 040 | Group N | opus / high | FULL | after 012's Don't Monitor section (same PR); built on our branch, ontology-r1 reviews `Services/Signals/**`; Baselined option value checked read-only on DEV at execution |
+| 042 | BFF stage-start route: person committed, stage run created, job started with the batch id only | 2 | 🔲 [open] | 036, 048 | Group O (after 048, 043) | opus / high | FULL | after 036 round 2 and 048; two adversarial passes; uac-r2 review; live start needs 047 deployed (owner go) |
+| 043 | Don't Monitor server-only lock and the "Monitoring administrators" team | 4 | 🔲 [open] | 012, 036 | Group O | opus / high | FULL | after 012's Don't Monitor section; uac-r2 review; team creation per environment owner OK; owner sets membership; tell ebilling, intake, comms projects before the column lands |
+| 044 | Bulk writer's Create-only Don't Monitor stamp, flagged count and one Decision Record per batch | 2 | 🔲 [open] | 012, 014, 021, 036, 040 | Group P | opus / high | FULL | after deps; uac-r2 reviews the Create-only stamp |
+| 045 | Batch baseline pass: queued handler, policy hash check, N baselined / M will raise | 4 | 🔲 [open] | 036, 040, 041 | Group Q | opus / high | FULL | after 041 and 036 round 2 |
+| 046 | Don't Monitor set/clear route: Write as the user, Monitoring administrators, reason, Decision Record, baseline on clear | 4 | 🔲 [open] | 036, 041, 043 | Group R | opus / high | FULL | after 041 and 043; uac-r2 gate before merge (route census); live deploy via the uac-r2 BFF gate |
+| 047 | Bicep: custom "onboarding job start" role on the one job, assigned to the BFF identity | 2 | 🔲 [open] | 018 | Group O | opus / high | FULL | after 018; what-if and deploy each need the owner's go |
+| 048 | BFF batch create and trigger-policy request routes | 2 | 🔲 [open] | 036, 040 | Group O | opus / high | FULL | after 036 (036a owner rule, 036c admin group) and 040; uac-r2 review |
 | 050 | Crosswalk model and coverage | 3 | 🔲 [open] | 032 | Group E | opus / high | FULL | startable after 032 |
 | 051 | Crosswalk profiling | 3 | 🔲 [open] | 031, 050 | Group F | sonnet / high | FULL | startable after deps |
 | 052 | Crosswalk deterministic suggestions | 3 | 🔲 [open] | 051 | Group G | opus / high | FULL | startable after 051 |
@@ -42,23 +51,23 @@
 | 055 | Legacy label on migrated events (form and grid) | 3 | 🔲 [open] | 012, 050 | Group G | sonnet / high | STANDARD | startable after deps |
 | 056 | Crosswalk templates, corrections and rules-engine handover | 3 | 🔲 [open] | 038, 052, 054 | Group I | sonnet / xhigh | FULL | startable after deps |
 | 057 | Crosswalk known-answer test | 3 | 🔲 [open] | 002, 052, 054, 055, 056 | Group J | sonnet / high | STANDARD | startable after deps |
-| 060 | Batch kinds and delta by etag | 4 | 🔲 [open] | 038 | Group I | sonnet / xhigh | FULL | startable after 038 |
+| 060 | Batch kinds and delta by etag | 4 | 🔲 [open] | 038 | Group I | sonnet / xhigh | FULL | startable after 038; re-scope at Step 0: kind now set at batch create (048), not `--kind` (D-ON-23 note in the POML) |
 | 061 | Verify stage with check-only reconcile | 4 | 🔲 [open] | 016, 037 | Group H | opus / high | FULL | startable after deps |
-| 062 | Release and rollback | 4 | 🔲 [open] | 036, 038 | Group I | opus / high | FULL | startable after deps |
+| 062 | Release and rollback | 4 | 🔲 [open] | 036, 038, 041, 042, 044, 045 | Group I | opus / high | FULL | startable after deps; D-ON-23: release via Baselining + confirm, server-side rollback with four-eyes, window-only rollback role; split at Step 0.5 (about 3 parts) |
 | 063 | Batch signals and contract test | 4 | 🔲 [open] | 036 | Group F | sonnet / high | FULL | startable after 036 |
 | 064 | Retention lifecycle and SQL repository access | 4 | 🔲 [open] | 018, 020 | Group J | sonnet / high | STANDARD | startable after deps |
 | 065 | Deploy Phase 4 to DEV | 4 | 🔲 [open] | 039, 054, 060, 061, 062, 063, 064 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |
 | 066 | Measured rehearsal cutover (M-ON-1 to M-ON-12) | 4 | 🔲 [open] | 057, 065 | serial | opus / high | STANDARD | owner OK: customer-sized env |
-| 070 | IP table descriptors and invariants | 5 | 🔲 [open] | 015, 030 | Group K | sonnet / high | FULL | **blocked**: ip-module schema stable |
+| 070 | IP table descriptors and invariants | 5 | 🔲 [open] | 015, 030, 040 | Group K | sonnet / high | FULL | **blocked**: ip-module schema stable; D-ON-23: `sprk_ipright` declares the IP trigger-policy facts |
 | 071 | IP docket and docket-build contract test | 5 | 🔲 [open] | 056, 063, 070 | serial | sonnet / high | STANDARD | **blocked**: rules engine consumer exists |
 | 072 | Mid synthetic IP portfolio load | 5 | 🔲 [open] | 066, 071 | serial | sonnet / high | STANDARD | owner OK per live load |
-| 080 | Operator runbook, scripts and batch views | 6 | 🔲 [open] | 065 | Group K | sonnet / high | STANDARD | startable after 065 |
+| 080 | Operator runbook, scripts and batch views | 6 | 🔲 [open] | 042, 046, 048, 065 | Group K | sonnet / high | STANDARD | startable after deps; D-ON-23: stages start only via 042's route; presets, Baselining confirm and four-eyes in the runbook |
 | 081 | Second-person runbook rehearsal | 6 | 🔲 [open] | 066, 080 | serial | sonnet / medium | MINIMAL | needs a second person (owner) |
 | 082 | Source and crosswalk templates for named systems | 6 | 🔲 [open] | 031, 056 | serial | sonnet / high | FULL | **blocked**: D-ON-04 source systems named |
 | 083 | Onboarding architecture and data-model docs | 6 | 🔲 [open] | 066 | Group L | sonnet / high | MINIMAL | startable after 066 |
 | 090 | Project wrap-up | wrap-up | 🔲 [open] | all | serial | opus / high | STANDARD | all tasks done |
 
-**Total**: 50 tasks (Phase 0: 4 · Phase 1: 13 · Phase 2: 10 · Phase 3: 8 · Phase 4: 7 · Phase 5: 3 · Phase 6: 4 · wrap-up: 1).
+**Total**: 59 tasks (Phase 0: 4 · Phase 1: 13 · Phase 2: 15 · Phase 3: 8 · Phase 4: 11 · Phase 5: 3 · Phase 6: 4 · wrap-up: 1). Tasks 040–048 were added 2026-12-08 for owner decision D-ON-23; what changed in each task and why: `../notes/d-on-23-task-changes.md`.
 
 ## Critical path
 
@@ -71,6 +80,8 @@ The crosswalk (050 → 051 → 052 → 054 → 056 → 057) runs in parallel wit
 - **013** (interface change): every `IGenericEntityService` fake and implementer must compile; open PRs #3874 and #3873 touch `DataverseServiceClientImpl.cs`, so rebase first.
 - **052 / 054 / 057** (crosswalk accuracy): the owner-flagged hardest problem; the known-answer test is the gate.
 - **062** (rollback): permanent delete, so synthetic dev batches only.
+- **041** (Signals guard terms): changes shared Signals readers and the compiler; golden files and `--filter "FullyQualifiedName~Signals"` in the same PR; the Don't Monitor schema (012 amendment) ships in the same PR as its reader.
+- **042 / 046** (person-bearing admin routes): two adversarial passes each (auth); uac-r2 reviews before merge.
 - **004 / 066** (throughput): targets are conditional on these measurements.
 
 ## Parallel Execution Plan
@@ -97,6 +108,22 @@ Wave 14: serial 090 (wrap-up)                                    — goal-eligib
 
 Note on Wave 2: 030 waits for Wave 3 because 019 and 030 both register services in the job's DI module (file-overlap demotion).
 
+D-ON-23 additions (2026-12-08), slotted into the waves above:
+
+```
+040 (Group M)            — no deps; run now, before 030 and 036c (both read its hash)
+036b round 2, then 036c  — 036c needs 040
+041 + 012 amendment (N)  — one PR; after 040; serial (shared Signals readers)
+048, 043, 047 (Group O)  — parallel once 036 is done (047 needs only 018)
+042 (Group O, second)    — after 048 and 043 (shares admin endpoints with 048, `ParentLineage.cs` with 043)
+017 amendment            — after 036b round 2 and 042
+044 (Group P)            — after 014, 021, 036, 040, 012 amendment; before 037
+045 (Group Q)            — after 041
+046 (Group R)            — after 041 and 043
+062                      — now also after 041, 042, 044, 045
+080                      — now also after 042, 046, 048
+```
+
 ## Parallel Execution Groups
 
 Tasks in the same group can run simultaneously once prerequisites are met.
@@ -115,5 +142,11 @@ Tasks in the same group can run simultaneously once prerequisites are met.
 | J | 057, 064 | 052–056 / 018+020 | crosswalk tests / Bicep lifecycle + SQL access | ✅ Yes |
 | K | 070, 080 | 015+030 / 065 | IP descriptors / runbook + scripts + views | ✅ Yes |
 | L | 083 | 066 | `docs/architecture`, `docs/data-model` | — |
+| M | 040 | none | `Spaarke.Dataverse/Onboarding` trigger-policy contract + domain tests | — |
+| N | 041 | 012 amendment + 040 | `Services/Signals/**` (writer, compiler, planner, read filters), Entity.xml, 011 script section, Signals golden files | ❌ No (shared Signals readers; one PR with the 012 amendment) |
+| O | 048, 043, 047, then 042 | 036+040 / 012+036 / 018 / 036+048 | admin onboarding endpoints / `ParentLineage` AccessColumns + Monitoring administrators / Bicep role / stage-start route + `ParentLineage` | ⚠️ Partly: 048 ∥ 043 ∥ 047; 042 after 048 and 043 |
+| P | 044 | 012+014+021+036+040 | `BulkRecordWriter` Create builder + send guard + 021 user script | ✅ Yes (alone) |
+| Q | 045 | 036+040+041 | baseline-pass job handler | ✅ Yes |
+| R | 046 | 036+041+043 | Don't Monitor route + Decision Record subject fix | ✅ Yes |
 
 **How to execute a group:** confirm all prerequisites are complete → invoke the Agent tool with one task-execute subagent per task in ONE message (model = the task's `<model-tier>`) → wait for all to finish → verify the build (project-pipeline Step 5) before the next group.

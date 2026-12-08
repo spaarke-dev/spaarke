@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>C</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>017</deps>
+    <deps>017, 040</deps>
     <tags>backend, worker, unit-test, testing</tags>
     <estimated-effort>4-6 hours</estimated-effort>
   </metadata>
@@ -55,6 +55,7 @@
     <constraint source="ADR-010">Scope: the DI extension. Registers concretes (registries as singletons); no interface is added for a registry with one implementation. `ISourceAdapter`, `ITransformFunction`, `IQualityRule`, `IValidationCheck` and `IProfileContributor` are the plug-in seams and are the only new interfaces.</constraint>
     <constraint source="project">Scope: registry start-up. A descriptor naming an unknown parent table, a duplicate table, or an invariant name the registry (015) does not know fails at start with the file and reason, never at load time.</constraint>
     <constraint source="ADR-038">Scope: tests added by this task. Domain tests in `tests/unit/Sprk.Onboarding.Job.Tests/`, the guard in `tests/Spaarke.ArchTests/`; no live Dataverse.</constraint>
+    <constraint source="owner D-ON-23; task 040 (amendment 2026-12-08)">Scope: trigger-policy facts. `TableDescriptor` gains an optional `triggerPolicy` block: the status column, the code columns and date columns the policy may name (column names as in `Columns`), the table's active and inactive status codes, and its record date column (preset defaults). New file `Registry/TriggerPolicyColumnCatalog.cs` implements task 040's `ITriggerPolicyColumnCatalog` from the descriptors; registered in `AddOnboardingRegistries()`. Start-up fails when the block names a column the descriptor does not hold. Each of the eight descriptors fills the block only for columns its table really has.</constraint>
   </constraints>
 
   <knowledge>
@@ -123,6 +124,7 @@
     <criterion testable="true">`OnboardingJobNoTableNameLiteralGuardTests` passes on the job project; its must-fire control reports `"sprk_matter"` with file:line and its must-not-fire control ignores `"sprk_matternumber"` (FR-11 bullet 2). The seeding proof is recorded in notes.</criterion>
     <criterion testable="true">`ISourceAdapter`, `ITransformFunction`, `IQualityRule`, `IValidationCheck` and `IProfileContributor` exist as interfaces only (no implementations beyond test doubles) and are registered through `AddOnboardingRegistries()`.</criterion>
     <criterion testable="true">The job project has no reference to `Sprk.Bff.Api`; the existing ArchTests stay green.</criterion>
+    <criterion testable="true">Amendment: `TriggerPolicyColumnCatalog` returns each descriptor's policy columns with their kinds; Negative: a descriptor whose `triggerPolicy` block names a column not in `Columns` fails at start naming the file; task 040's presets built from this catalog validate clean.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 

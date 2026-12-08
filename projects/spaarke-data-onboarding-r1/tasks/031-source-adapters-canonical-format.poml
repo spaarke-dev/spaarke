@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>D</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>030</deps>
+    <deps>030, 017, 036</deps>
     <tags>backend, worker, unit-test, testing</tags>
     <estimated-effort>4-6 hours</estimated-effort>
   </metadata>
@@ -57,6 +57,7 @@
     <constraint source="ADR-015">Scope: logs and telemetry from adapters and stages. Counts, ids, file and sheet names and row numbers only; never a cell value (NFR-07).</constraint>
     <constraint source="project">Scope: `CanonicalFormatGenerator`. Output is generated only from `TableDescriptorRegistry` (one section per descriptor: file name, columns, landing columns, parent lookups expressed as the parent's source key); deterministic ordering so regeneration is byte-stable; no table name is hard-coded (the 030 ArchTest applies).</constraint>
     <constraint source="ADR-038">Scope: tests added by this task. Synthetic fixtures only; no customer data (NFR-07).</constraint>
+    <constraint source="owner D-ON-20, D-ON-23 §5 (amendment)">Scope: `ExtractStage` and `ProfileStage` start. They run only through task 042's route and task 017's run adoption: the job receives `--stage`, `--batch` and `--correlation-id` only, re-reads the batch, and refuses (exit 1, `ONBOARDING_BATCH_WRONG_STATE`, nothing written to staging) unless the status allows the stage: extract from Draft, Staged, Validated or Approved (Approved → Staged voids the approval through 036b's store); profile from Staged or Validated. On success extract moves the batch to Staged through `ImportBatchStore`. Neither stage writes a person: the run's person was set by the route from the caller, and `sprk_stagedby` is the route's.</constraint>
   </constraints>
 
   <knowledge>
@@ -125,6 +126,7 @@
     <criterion testable="true">`CanonicalFormatDriftTests` passes on the committed files and fails, naming the table, when a descriptor column is added without regenerating (FR-12: "a CI check fails on drift").</criterion>
     <criterion testable="true">A synthetic canonical export (manifest plus one CSV per descriptor) is read by `CanonicalFormatSourceAdapter` into source sets whose columns equal each descriptor's columns one to one. The end-to-end load "with an empty mapping beyond the identity rules" is proven in task 039.</criterion>
     <criterion testable="true">No log line in the tests contains a cell value; the 030 no-table-name ArchTest stays green.</criterion>
+    <criterion testable="true">Amendment: extract on a Loading, Loaded, Verified, Baselining, Released or Rolled back batch, and profile on a Draft batch, exit 1 with `ONBOARDING_BATCH_WRONG_STATE` and write nothing; extract on an Approved batch voids the approval and ends Staged; no stage writes `sprk_stagedby` or a run person (fake store asserts).</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 

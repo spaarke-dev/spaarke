@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="046" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Don't Monitor set/clear route: Write as the user, Monitoring administrators, reason, Decision Record, baseline on clear</title>
+    <phase>4 Cutover</phase>
+    <gate>after 041 and 043; uac-r2 gate before merge; live deploy via the uac-r2 BFF gate</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth: a new route that silences or restores monitoring on a record, with two authorization checks and a Decision Record.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive (a person turning monitoring off), cross-subsystem ordering (Signals baseline, flag write, Decision Record) that must fail safe.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>R</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>041, 043, 036</deps>
+    <tags>bff-api, auth, endpoints, unit-test, integration-test</tags>
+    <estimated-effort>7-9 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the one BFF route that sets or clears `sprk_dontmonitor` on a record of the 11 monitored tables (owner D-ON-23 §3, uac-r2): it checks the caller's Write on the record AS THE USER and membership of "Monitoring administrators" (043), requires a reason, writes the flag as the app, and writes a Decision Record about the record LAST. A clear first baselines the record through 041's single-record API so its old conditions do not all raise.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in OBO record-access checks, endpoint filters and the Decision Record writer.</role>
+  <goal>`POST /api/monitoring/records/{table}/{id:guid}/dont-monitor` exists with its filter, `DontMonitorService`, the Decision Record entry and catalog codes, the Decision Record subject fix for memo, budget and budget revision, route and census ledger entries, a deployment-guide section, and contract and auth tests.</goal>
+
+  <context>
+    <background>Decisions D-ON-22 ("clearing the flag baselines the record"), D-ON-23 §3; uac-r2 recommendations and ontology-r1 review conditions 3 and 4 (`notes/coordination-log.md` and the coordinator relay of 2026-12-08). Route census #1312 (uac-r2). `sprk_memo`, `sprk_budget` and `sprk_budgetrevision` have no Decision Record regarding lookup in `TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity` (budget is only in the To Do map). The Option B precedent (036a) added a Decision-Record-only map, `DecisionRecordRegardingLookupByEntity` (`TodoRegardingBuilder.cs:129`); the shared map must NOT gain keys (five Signal readers `$select` every value).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Monitoring/DontMonitorEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Filters/DontMonitorAuthorizationFilter.cs (Write as the user via `CallerRecordAccessProbe`; then `MonitoringAdministrators.IsMemberAsync`)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Monitoring/DontMonitorService.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/MonitoringModule.cs (`AddMonitoringModule()`; moves 043's registration here)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (`DontMonitorDecisionKey`, `WriteDontMonitorDecisionAsync`), Services/Signals/Actions/DecisionActionCatalog.cs (`monitoring.flag.set`, `monitoring.flag.clear`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/TodoRegardingBuilder.cs (only if the generic regarding fallback does not fit: DR-only entries for memo, budget, budget revision)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/EndpointMappingExtensions.cs (map the group)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.cs (ledger, census #1312) and RecordOwnerAssignmentCensusTests.cs (if the DR create needs an entry)</file>
+      <file role="modify">docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md (Monitoring administrators: who sets membership; that membership can silence monitoring)</file>
+      <file role="new">tests/integration/contract/Api/Monitoring/DontMonitorEndpointsContractTests.cs, tests/integration/auth/Monitoring/DontMonitorAuthTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordRouteAccessAuthorizationFilter.cs and Infrastructure/ExternalAccess/CallerRecordAccessProbe.cs (OBO RetrievePrincipalAccess)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Access/SecureDesignationRemoval.cs (a person-initiated access-relevant change with a Decision Record)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="041" status="pending">`SignalBaseline.BaselineRecordAsync` (same planner path, lease).</dependency>
+      <dependency task="043" status="pending">The lock and `MonitoringAdministrators`.</dependency>
+      <dependency task="036" status="pending">036a's DR-only map (for the subject fix, if needed).</dependency>
+      <dependency task="012" status="pending">Amendment: the column and the BFF writer profile.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08; ADR-008">Scope: the route. `.RequireAuthorization()`; table in the 11-table list (else 404 `MONITORING_RECORD_NOT_FOUND`); `DontMonitorAuthorizationFilter`: (1) the caller's Write on the record, asked AS THE USER over OBO (a record the caller cannot read gives the same 404 as an unknown record; readable but not writable gives 403 `MONITORING_RECORD_WRITE_REQUIRED`); (2) membership of Monitoring administrators, app-only, fail closed (403 `MONITORING_ADMIN_REQUIRED`). Both checks run on every call. Ledger entry (census #1312).</constraint>
+    <constraint source="uac-r2 2026-12-08">Scope: the request. Body `{ "dontMonitor": bool, "reason": string }`; reason 10–500 characters (else 400 `MONITORING_INVALID_REQUEST`), stored only in the Decision Record. The person is the resolved caller, never a body field.</constraint>
+    <constraint source="ontology-r1 review condition 3; ADR-002">Scope: set. Order: filters; read the flag; if already equal → 200, no write, the existing Decision Record is found (no second); write the flag as the app; THEN `WriteDontMonitorDecisionAsync` (subject the record, owned through `RecordOwnershipResolver` via the shared create; facts: table, id, value, reason, person). Idempotent on retry.</constraint>
+    <constraint source="ontology-r1 review condition 4; D-ON-22">Scope: clear. Order: filters; `BaselineRecordAsync(table, id)` under its lease (baseline Signals written BEFORE the flag clear); clear the flag as the app; Decision Record last. If the baseline fails or the lease is held, nothing is cleared and the route returns 409 `MONITORING_BASELINE_BUSY` or 503 `MONITORING_BASELINE_FAILED`. There is no second baseline implementation.</constraint>
+    <constraint source="ontology-r1 review condition 3">Scope: Decision Record subject for `sprk_memo`, `sprk_budget`, `sprk_budgetrevision`. Use the generic regarding fallback (`sprk_regardingrecordid` / `sprk_regardingrecordtype` on `sprk_decisionrecord`) if the writer's shape allows it; otherwise add Decision-Record-only entries to `DecisionRecordRegardingLookupByEntity` (never the shared map) with their schema in a switched section of task 011's script and the Signal readers' `$select` test kept green. The PR says which path and why.</constraint>
+    <constraint source="ebilling-r1 2026-12-08">Scope: eBilling. The route writes the flag only; it calls no eBilling service and changes no invoice, budget or spend state.</constraint>
+    <constraint source="ADR-019">Scope: every non-2xx: ProblemDetails with `errorCode` and `correlationId`; 401 from authentication.</constraint>
+    <constraint source="ADR-028">Scope: writes. Flag write and Decision Record app-only after the user-context checks; no secret.</constraint>
+    <constraint source="ADR-015">Scope: logs. Table, id, value, codes; never the reason text or record values.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (BFF: the person and the Write check need the caller's token), publish-size delta, no new package; `hot-path-declaration` per design.md.</constraint>
+    <constraint source="ADR-038">Scope: tests. Module-boundary route tests with fakes for the access probe, membership, baseline API and entity service.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the canonical references, 043's types, 041's single-record API and the Decision Record writer's regarding handling; decide the subject path for memo, budget and budget revision and record why.</step>
+    <step order="2">Write the filter, service, endpoints, module and DR entry; map the group; add ledger and census entries.</step>
+    <step order="3">Write the contract and auth tests. Seeding proof: clear the flag before the baseline call; confirm the order test fails; restore.</step>
+    <step order="4">Build the BFF; run the new tests, `dotnet test --filter "FullyQualifiedName~Signals"` and the ArchTests; measure the publish-size delta.</step>
+    <step order="5">Two adversarial-reviewer passes (auth); send the diff to uac-r2 (route, team check) and the baseline-on-clear to ontology-r1 through the main session; fix every F-class finding.</step>
+    <step order="6">Write the deployment-guide section.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the subject path, codes, size delta and reviews in `projects/spaarke-data-onboarding-r1/notes/046-dont-monitor-route.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If neither the generic regarding fallback nor a DR-only entry can file a Decision Record about a memo, budget or budget revision without changing the shared map, STOP and escalate to ontology-r1.</trigger>
+    <trigger>If the OBO Write check is unavailable for one of the 11 tables (no RetrievePrincipalAccess answer), STOP and escalate; never fall back to an app-only check.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`RecordRouteAccessAuthorizationFilter` + `CallerRecordAccessProbe` (OBO record access), `SecureDesignationRemoval` (person-initiated access change with a Decision Record), `DecisionRecordWriter` keyed entries. CAPABILITY-INDEX row 9 (filters). Grep `dontmonitor` over `Api/`: no route exists.</existing>
+    <extension>Extended: the probe, 043's team check, the DR writer and 041's baseline API are reused. New: one route group, one filter combining the two checks, one service for the order, because no route changes a monitoring flag and uac-r2 ruled there must be exactly one.</extension>
+    <cost-of-doing-nothing>D-ON-23 §3 fails: the flag set by an import could never be cleared (or would be cleared through generic writes, unaudited), and clearing would raise every old condition at once.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Monitoring/DontMonitorEndpoints.cs; Api/Filters/DontMonitorAuthorizationFilter.cs; Services/Monitoring/DontMonitorService.cs; Infrastructure/DI/MonitoringModule.cs</output>
+    <output type="test">tests/integration/contract/Api/Monitoring/DontMonitorEndpointsContractTests.cs; tests/integration/auth/Monitoring/DontMonitorAuthTests.cs</output>
+    <output type="docs">docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md; projects/spaarke-data-onboarding-r1/notes/046-dont-monitor-route.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a member of Monitoring administrators with Write on a matter, setting the flag with a valid reason returns 200, writes `sprk_dontmonitor = true` as the app, and then one Decision Record about the matter naming the caller and the reason; a repeat writes nothing new.</criterion>
+    <criterion testable="true">Clear: `BaselineRecordAsync` runs before the flag clear (call order asserted); then the flag is false and one Decision Record exists. Negative: a baseline failure or a held lease clears nothing (409 or 503 with its code).</criterion>
+    <criterion testable="true">Negative: a non-member with Write → 403 `MONITORING_ADMIN_REQUIRED`; a member with Read but no Write → 403 `MONITORING_RECORD_WRITE_REQUIRED`; a member without Read and an unknown id → the same 404; a faulting membership read → refused; nothing written in each case.</criterion>
+    <criterion testable="true">Negative: no token → 401; a table outside the 11 → 404; a reason under 10 or over 500 characters → 400; a body naming a person changes nothing about who is recorded.</criterion>
+    <criterion testable="true">Negative: the flag set through the generic writer (not this route) is refused (`sdap.access.access_column_server_only`; asserted end to end here with 043's lock).</criterion>
+    <criterion testable="true">A Decision Record about a memo, a budget and a budget revision is filed (path named in the PR); the Signal readers' `$select` test stays green.</criterion>
+    <criterion testable="true">Seeding proof recorded; route ledger and census green; two adversarial passes, uac-r2 and ontology-r1 reviews have no open F-class finding; the PR states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for baseline-before-clear (a clear first floods worklists for that record). The UI entry point (a command on the forms) is out of scope; file it with `/project-defer-issue-tracking` if the owner wants one.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

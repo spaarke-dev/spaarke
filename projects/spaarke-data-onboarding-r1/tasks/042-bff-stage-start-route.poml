@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>BFF stage-start route: person committed, stage run created, job started with the batch id only</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>after 036 (036a, 036b round 2, 036c) and 048; live start needs 047 deployed (owner go)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth: a new authorized admin route that records a person and starts an Azure job with the BFF identity.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive (who may start a stage, which person is recorded, a new Azure control-plane call from the BFF); ordering across Dataverse and ARM must fail safe.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>O</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Adds routes to `OnboardingAdminEndpoints.cs` and registrations to `OnboardingAdminModule.cs`, which 048, 062 and 036c also edit.</parallel-reason>
+    <deps>036, 048</deps>
+    <tags>bff-api, auth, endpoints, unit-test, integration-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add `POST /api/admin/onboarding/batches/{batchId:guid}/stages/{stage}/start` (owner D-ON-20, D-ON-23 §5). It authorizes the caller on the batch, commits the person (batch `sprk_stagedby` for pre-approval stages; the stage run's `sprk_createdbyperson` and `sprk_initiatedby`) BEFORE it starts one execution of the onboarding Container Apps job, and passes the job only `--stage`, `--batch` and `--correlation-id`. A failed start leaves the run marked start-failed and no execution.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal API endpoint filters, Dataverse conditional updates and Azure Resource Manager REST calls with managed identity.</role>
+  <goal>The route, `OnboardingStageStartService`, `OnboardingJobStarter` (ARM REST over `HttpClient`, no new package), options, census and route-ledger entries, and contract and auth tests exist and pass.</goal>
+
+  <context>
+    <background>Design: `notes/trigger-policy-and-importer-identity.md` §4 and uac-r2's conditions (§6); `notes/coordination-log.md` 2026-12-08 "stage-run create is Routed" item 4. Operators no longer start the job directly (that records only an Azure identity); task 080's script calls this route. Stage names are the job's (task 017 constraint): extract, profile, map, validate, load, correct, explain, crosswalk-suggest, crosswalk-ai-suggest, crosswalk-promote, verify, rollback. The job adopts the queued run this route creates (task 017 amendment) and never writes a person. The Azure permission is task 047's custom role on the one job resource.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs (036c: one route)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingStageStartService.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingJobStarter.cs (ARM `POST {jobResourceId}/start` with a template override of the container args; token for `https://management.azure.com/.default` from the BFF's managed identity)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingAdminOptions.cs (036c: `JobResourceId`, `ArmApiVersion`, `StageStartTimeout`; `ValidateOnStart`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs (036c)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs (`InheritedAccessPermission.AccessColumns` at :1287: `sprk_importbatch` person columns `sprk_stagedby`, `sprk_releasedby`, `sprk_rolledbackby`, `sprk_createdbyperson`)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs (`PersonBearingWriters` entry for the run create) and tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.cs (ledger entry)</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingStageStartContractTests.cs, tests/integration/auth/Admin/OnboardingStageStartAuthTests.cs, tests/unit/Sprk.Bff.Api.Tests/Services/Onboarding/OnboardingJobStarterTests.cs</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/ArmSlotStickyAppSettingWriter.cs (ARM REST with a managed-identity token, no SDK package)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs and 036c's approve route (group, ProblemDetails, filter)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs (run row Routed through the resolver, stable refusal)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">036a: no-core batch owner rule; 036b round 2: `ImportBatchStageRuns.StartAsync` Routed with a person and a Queued status; 036c: admin group, `ImportBatchAuthorizationFilter`, options.</dependency>
+      <dependency task="048" status="pending">Batch create route (a batch must exist to start a stage).</dependency>
+      <dependency task="011" status="pending">Amendment: `sprk_stagedby`, `sprk_createdbyperson` (field-secured).</dependency>
+      <dependency task="017" status="pending">Amendment: the job adopts the queued run and writes no person.</dependency>
+      <dependency task="047" status="pending">The Azure job-start role on the BFF identity (live use only).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08; ADR-008">Scope: the route. `.RequireAuthorization()` on the group; `ImportBatchAuthorizationFilter` with capability `OperateBatch`: the caller is an internal systemuser (WhoAmI over the caller's own token) AND a member of the batch's owner team, read app-only from `teammembership` on every call (no token claim, no cache beyond 60 s, fail closed on a read fault). An unknown batch and a batch the caller is not authorized for get the SAME response (404 `ONBOARDING_BATCH_NOT_FOUND`, identical body). Ledger entry in `RouteAuthorizationGuardTests`.</constraint>
+    <constraint source="uac-r2 2026-12-08 (order)">Scope: `OnboardingStageStartService`. Order: (1) filter; (2) stage in the allow-list (else 400 `ONBOARDING_INVALID_REQUEST`), batch status allows the stage (else 409 `ONBOARDING_BATCH_WRONG_STATE`), no Queued or Running run for the same stage (else 409 `ONBOARDING_STAGE_ALREADY_RUNNING`); (3) for extract, profile, map and validate, set `sprk_stagedby` to the caller's systemuserid under the row version read in (2) (lost race → 409 `ONBOARDING_BATCH_CHANGED`); (4) create the run (next attempt) with `sprk_createdbyperson` and `sprk_initiatedby` = the same server-side value, status Queued; (5) start the execution; (6) return 202 with run id and execution name. Nothing in the request body names a person.</constraint>
+    <constraint source="uac-r2 2026-12-08 (start failure)">Scope: a start that fails or times out. The run is marked start-failed with `ONBOARDING_STAGE_START_FAILED`, no execution exists, the route returns 502 with that code; `sprk_stagedby` stays as committed (it names who tried). A retry creates a new attempt.</constraint>
+    <constraint source="uac-r2 2026-12-08 (job input)">Scope: the execution's args. Exactly `--stage {name} --batch {batchId:D} --correlation-id {runId:D}`; no person, path, policy, token or free text. The values come from the server-side route values and the created run, never from the body.</constraint>
+    <constraint source="ADR-028">Scope: `OnboardingJobStarter`. Token from the BFF's managed identity for `https://management.azure.com/.default`; the target is `OnboardingAdminOptions.JobResourceId` only (validated at start: a `Microsoft.App/jobs` resource id); no other ARM call; no secret; no `Azure.ResourceManager*` package.</constraint>
+    <constraint source="uac-r2 2026-12-08 (field lock)">Scope: batch person columns. Added to `InheritedAccessPermission.AccessColumns` for `sprk_importbatch` (refusal code `sdap.access.access_column_server_only`); only this route (stagedby), 048 (createdbyperson) and 062 (releasedby, rolledbackby) write them, through the onboarding store, app-only, from the resolved caller.</constraint>
+    <constraint source="ADR-019">Scope: every non-2xx: ProblemDetails with `errorCode` and `correlationId`; codes as above plus 401 from authentication and 403 `ONBOARDING_CAPABILITY_REQUIRED` when the caller is not an internal systemuser.</constraint>
+    <constraint source="ADR-015">Scope: logs. Batch id, run id, stage, execution name, codes; never the token, ARM response bodies or the caller's name.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (the BFF holds the caller's identity; B1), publish-size delta against a fresh master build (≤ +5 MB without justification), no new package, no new HIGH CVE. `hot-path-declaration` for `Api/Admin/**` per design.md.</constraint>
+    <constraint source="ADR-038">Scope: tests. Fake ARM handler (`HttpMessageHandler`), fake entity service, module-boundary route tests; no live Azure or Dataverse.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 036c's group, filter and options, 036b's stage runs, and the ARM reference; confirm with the `researcher` agent the Container Apps job start REST shape and api-version (template override of args).</step>
+    <step order="2">Write `OnboardingJobStarter` and its unit tests (success, 4xx, 5xx, timeout).</step>
+    <step order="3">Write `OnboardingStageStartService` and the route; add the AccessColumns entries, census and ledger entries.</step>
+    <step order="4">Write the contract and auth tests named in the criteria.</step>
+    <step order="5">Seeding proof: start the execution before creating the run; confirm the order test fails; restore.</step>
+    <step order="6">Build the BFF; run the new tests and the ArchTests; measure the publish-size delta.</step>
+    <step order="7">Two adversarial-reviewer passes (auth); send the diff to uac-r2 through the main session; fix every F-class finding.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the ARM shape, codes, size delta and review outcomes in `projects/spaarke-data-onboarding-r1/notes/042-stage-start.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the job start API cannot override the container args per execution, STOP and escalate; do not pass the stage through an environment variable or a queue without a new decision.</trigger>
+    <trigger>If starting the job needs a role broader than task 047's (jobs/start, jobs/read, executions/read on the one job), STOP and escalate; never Contributor.</trigger>
+    <trigger>If uac-r2 rules that the job, not the BFF, must create the stage run, STOP and re-plan with 017 and 036b.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 9 (endpoint filter) and reuse-scan.md row 11 (admin group: extend 036c). Grep `jobs/start|ContainerAppJob` over `src/server/api`: no hit, the BFF starts no Container Apps job today; the ARM REST pattern exists only in the control plane (`ArmSlotStickyAppSettingWriter.cs`), which the BFF cannot reference.</existing>
+    <extension>Extended: 036c's admin group, filter, options and module; 036b's stage runs. New: one route, a service (order and person) and a starter (one ARM call), because nothing in the BFF starts an out-of-process job on request.</extension>
+    <cost-of-doing-nothing>D-ON-20 fails: a stage started from Azure records only the Azure identity, so four-eyes (D-ON-18) has no stager to compare and no run says who imported; operators would need Contributor-level Azure rights on the job.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, tests, publish-size measurement</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingStageStartService.cs, OnboardingJobStarter.cs; the modified files above</output>
+    <output type="test">tests/integration/contract/Api/Admin/OnboardingStageStartContractTests.cs; tests/integration/auth/Admin/OnboardingStageStartAuthTests.cs; tests/unit/Sprk.Bff.Api.Tests/Services/Onboarding/OnboardingJobStarterTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/042-stage-start.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a Draft batch and a member of its owner team, starting `extract` returns 202: `sprk_stagedby` is the caller, one Queued run exists with `sprk_createdbyperson` = `sprk_initiatedby` = the caller, and exactly one ARM start was sent with args `--stage extract --batch {id} --correlation-id {runId}`.</criterion>
+    <criterion testable="true">Order: the batch person and the run are committed before the ARM call (test records call order); starting `load` on an Approved batch records the run's person but leaves `sprk_stagedby` unchanged.</criterion>
+    <criterion testable="true">Negative: when the ARM start fails or times out, the response is 502 `ONBOARDING_STAGE_START_FAILED`, the run is start-failed, and no second ARM call is made.</criterion>
+    <criterion testable="true">Negative: no token → 401; a caller who is not an internal systemuser → 403 `ONBOARDING_CAPABILITY_REQUIRED`; a non-member and an unknown batch → the same 404 body; a faulting membership read → refused, nothing written, no ARM call.</criterion>
+    <criterion testable="true">Negative: an unknown stage name → 400; a stage the batch status does not allow → 409 `ONBOARDING_BATCH_WRONG_STATE`; a stage already Queued or Running → 409 `ONBOARDING_STAGE_ALREADY_RUNNING`; a row-version change between read and write → 409 `ONBOARDING_BATCH_CHANGED`; nothing written and no ARM call in each case.</criterion>
+    <criterion testable="true">Negative: a request body carrying a person, a path or extra args changes nothing in the execution args (they are built from route values and the run only).</criterion>
+    <criterion testable="true">Negative: a generic app-only write that sets `sprk_stagedby`, `sprk_releasedby`, `sprk_rolledbackby` or `sprk_createdbyperson` on `sprk_importbatch` is refused with `sdap.access.access_column_server_only`.</criterion>
+    <criterion testable="true">A stage run the job starts without this route (no Queued run) records no person (covered with task 017's test; asserted here by reading the census `PersonLessWriters` and `PersonBearingWriters` entries).</criterion>
+    <criterion testable="true">Seeding proof recorded; ArchTests (census, route ledger) green; two adversarial passes and uac-r2's review have no open F-class finding; the PR states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). Known limit to confirm with the owner: `sprk_stagedby` names the LAST person to start a pre-approval stage; an earlier stager can approve after someone else re-runs validate.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

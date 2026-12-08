@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Signals baseline mode, Baselined resolution, batch and Don't Monitor guard terms</title>
+    <phase>4 Cutover</phase>
+    <gate>after 012 (Don't Monitor section) and 040; built on OUR branch, ontology-r1 reviews `Services/Signals/**`</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api: modifies `SignalWriter`, `PredicateCompiler`, the episode planner and the worklist read filters, plus a schema value read by that code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change in another project's high-blast-radius subsystem (Signals: compiler, writer, planner, reads, contract baselines); a wrong term floods or hides worklists.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>N</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Owns `Services/Signals/**` for this project; 045 and 046 call its API and must run after it.</parallel-reason>
+    <deps>012, 040</deps>
+    <tags>bff-api, dataverse, unit-test, testing</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Give the Signal evaluator a baseline mode (owner D-ON-23 §1–§2): a `Baselined` system resolution written through `SignalWriter`, a `PredicateCompiler` guard term for unreleased batches with a "this batch counts as released for this pass" override, a "not flagged" Don't Monitor term on the subject and inside witness links, the mixed-row live rule, and a planner rule so a Baselined condition re-raises only on new evidence, a due-date change or a re-crossing. Expose one baseline API that the batch pass (045) and the flag clear (046) both call.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke Signals subsystem (PredicateCompiler FetchXML, SignalWriter, SignalEpisodePlanner, worklist reads) and Dataverse option sets.</role>
+  <goal>`Baselined` exists in `sprk_Signal/Entity.xml`, in a switched section of the schema script and as `SignalWriter.ResolutionBaselined`; it is a system resolution excluded from every worklist count and lane query; compiled FetchXML carries the batch and not-flagged terms; `SignalBaseline.BaselineAsync(...)` writes Baselined Signals for not-live hits and reports counts; `dotnet test --filter "FullyQualifiedName~Signals"` is green with golden files updated in the same PR.</goal>
+
+  <context>
+    <background>Design: `notes/trigger-policy-and-importer-identity.md` §2, §3, §6 (ontology-r1 review, gaps 1–4) and the Don't Monitor sections; D-ON-22, D-ON-23. ontology-r1 rulings (2026-12-08, relayed): built here, reviewed by ontology-r1; schema in the same PR as its reader; the flag is on all 11 tables in `PredicateCompiler.EvaluatorGlobalReadableEntities` (sprk_matter, sprk_communication, sprk_budget, sprk_budgetrevision, sprk_invoice, sprk_project, sprk_event, sprk_memo, sprk_todo, sprk_workassignment, sprk_servicerequest), whose list already holds the `VerifiedJoins` witnesses. The column (proposed `sprk_dontmonitor`) is created by task 012's amended section; that section and this task ship in ONE PR. The policy type is task 040's. The batch status Baselining is task 036's amendment; the nightly treats Baselining as unreleased.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs (`ResolutionBaselined`, `SystemResolutions` at :428, baseline write path; no Decision Record)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/PredicateCompiler.cs (guard terms; `EvaluatorGlobalReadableEntities` at :201, `VerifiedJoins`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalReevaluationJob.cs (`SignalEpisodePlanner` at :2027: Baselined re-raise rule; finance roll-up at :46-49 skipped in baseline mode)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalEvaluator.cs and SignalEvaluationTriggerHandler.cs (event triggers follow the same planner rule)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs and WorklistRefresh.cs (exclude Baselined from counts and lane queries)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Signals/SignalBaseline.cs (the one baseline API: batch scope and single-record scope)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Signal/Entity.xml (option `Baselined` on `sprk_signal_sprk_resolutiontype`, :1834)</file>
+      <file role="modify">scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (new switched section `-IncludeSignalBaselinedValue`) and tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1</file>
+      <file role="new">tests/Spaarke.ArchTests/DontMonitorFlagColumnGuardTests.cs</file>
+      <file role="new">tests/unit/domain/Signals/SignalBaselineTests.cs (and cases added to the existing Signals compiler, writer and planner test classes)</file>
+      <file role="modify">tests/integration/contract/Api/Signals/SignalRoutesContractBaselineTests.cs and SignalWorklistRouteContractBaselineTests.cs golden files, only where the change requires it</file>
+      <file role="canonical-reference">SignalWriter's `ResolutionConditionCleared` path (system resolution, no Decision Record) and `WorklistRefresh.cs:73` (lease over `IScheduledJobLease`)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">D-ON-23 section: `sprk_dontmonitor` on the 11 tables plus the Entity.xml edits (same PR).</dependency>
+      <dependency task="040" status="pending">`ImportTriggerPolicy`, `RowFacts`, `IsLive`, `OpenFutureDoLaneLive`.</dependency>
+      <dependency task="036" status="pending">`ImportBatchStatus.Baselining` (amendment, 036b round 2).</dependency>
+      <dependency task="external" status="pending">ontology-r1 review of `Services/Signals/**` before merge; owner OK for the live `Baselined` option add (deploys before the BFF).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ontology-r1 2026-12-08 (b)">Scope: the `Baselined` value. Value 100000005 unless DEV already holds a `Baselined` or a 100000005 option; check live, read-only, at execution time and use what DEV holds if it is `Baselined`; any other label at 100000005 is an escalation. Entity.xml, the script section, the constant and a test pairing the constant with Entity.xml land in this task.</constraint>
+    <constraint source="ontology-r1 review condition 5">Scope: `SystemResolutions`. `ResolutionBaselined` is added; a Baselined write creates no Work Item and no Decision Record (like ConditionCleared). Every worklist count and every Decide and Do lane query excludes Baselined.</constraint>
+    <constraint source="ontology-r1 review condition 2">Scope: compiled FetchXML. "Not flagged" is `sprk_dontmonitor ne true OR sprk_dontmonitor null` (rows from before the column are null). On the subject it is an outer condition; on a witness `notExists` or `exists` link it goes INSIDE the link entity, never on the outer query. Tables in `EvaluatorGlobalReadableEntities` get the term; no other table does.</constraint>
+    <constraint source="ontology-r1 2026-12-07 Q1 (D-240 guard)">Scope: the batch term. A row whose `sprk_importbatch` is set and whose batch status is not Released is excluded (Baselining counts as unreleased), except the batch named by a baseline pass, which counts as released for that pass only. A table without the `sprk_importbatch` column gets no batch term. This term replaces per-row `MigrationGuard` calls inside `Services/Signals/**` (task 016 amendment).</constraint>
+    <constraint source="owner D-ON-22 (1)">Scope: the mixed-row rule. A hit is live only if its subject is live AND, for an Existence rule with dated witnesses, at least one witness is live (live by policy in the batch, or not in the batch). Do-lane and Threshold hits are decided by the subject alone. Subjects outside the batch that are hits only because the batch's rows became visible are in scope.</constraint>
+    <constraint source="ontology-r1 Do-lane caveat">Scope: Do lane. An open Do-lane item whose date is in the future at the pass instant stays live while the table's `OpenFutureDoLaneLive` is true; past-due Do-lane hits are baselined and listed (ids only) for verification.</constraint>
+    <constraint source="ontology-r1 §6">Scope: the planner. A Baselined condition re-raises only on new evidence dated after the baseline (Decide), a due-date change (Do) or a re-crossing (Threshold). Nightly and event triggers use the same rule; there is no second implementation.</constraint>
+    <constraint source="ontology-r1 review condition 4">Scope: `SignalBaseline`. One API, two scopes: (a) batch: `BaselineBatchAsync(policy, policyHash, batchId, cursor, cap)` evaluates each enabled Signal policy ONCE with the batch visible, writes Baselined only for not-live hits, and returns `baselined N`, `will raise M`, the past-due list and a continuation cursor; (b) one record: `BaselineRecordAsync(table, id)`, used by 046 before a flag clear, through the same planner path. Both take an `IScheduledJobLease` lease (as `WorklistRefresh` does) so the nightly and a pass never evaluate the same policy together. Neither takes a list of ids from a message.</constraint>
+    <constraint source="ontology-r1 2026-12-07 Q3">Scope: finance roll-up (task 232, `SignalReevaluationJob.cs:46`). Not called for Signals written in baseline mode. If the roll-up cannot be skipped without changing ebilling-r1's `FinanceRollupService`, escalate (owner may accept the writes instead).</constraint>
+    <constraint source="ontology-r1 review condition 1">Scope: `DontMonitorFlagColumnGuardTests`. Fails when any table in `EvaluatorGlobalReadableEntities`, or any `VerifiedJoins` related table, lacks the flag column in its `Entity.xml`. Must-fire control (a fixture Entity.xml without the column) and must-not-fire control.</constraint>
+    <constraint source="ADR-002">Scope: every write. Only through `SignalWriter`; no plugin, no direct `sprk_signal` write elsewhere.</constraint>
+    <constraint source="ADR-015">Scope: logs and the past-due list. Ids, policy codes, counts; never record values.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement (Signals subsystem in the BFF, B2), publish-size delta against a fresh master build, `dotnet test --filter "FullyQualifiedName~Signals"` green with golden files updated in the same PR. No new package.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/notes/trigger-policy-and-importer-identity.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/coordination-log.md (2026-12-08 ontology-r1 sections)</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the Signals files listed; read DEV's `sprk_resolutiontype` options read-only; record the value to use.</step>
+    <step order="2">Add `Baselined` to Entity.xml, the script section (with Pester), the constant, `SystemResolutions` and the read filters.</step>
+    <step order="3">Add the batch term and the not-flagged term to `PredicateCompiler`; add the guard test.</step>
+    <step order="4">Write `SignalBaseline` (both scopes, lease, cursor and cap, mixed-row rule, Do-lane caveat, roll-up skip) and the planner rule.</step>
+    <step order="5">Seeding proofs: (a) put the not-flagged term on the outer query for a witness link and confirm the compiler test fails; (b) drop Baselined from the worklist count filter and confirm the count test fails; restore both.</step>
+    <step order="6">Run `dotnet test --filter "FullyQualifiedName~Signals"`, update golden files, build the BFF, run the ArchTests, measure the publish-size delta.</step>
+    <step order="7">Send the diff to ontology-r1 for review through the main session; fix every F-class finding.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the option value, the FetchXML before/after and the review outcome in `projects/spaarke-data-onboarding-r1/notes/041-signals-baseline.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If DEV holds 100000005 with a label other than `Baselined`, STOP and escalate; do not pick another value silently.</trigger>
+    <trigger>If a witness term cannot be placed inside its link for some `VerifiedJoins` path, STOP and escalate to ontology-r1 rather than filtering the outer query.</trigger>
+    <trigger>If the finance roll-up skip needs a change to `FinanceRollupService`, STOP and escalate (ebilling-r1 owns it; the owner may accept the writes).</trigger>
+    <trigger>Before any live schema apply, STOP for the owner's OK (table by table).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`SignalWriter.cs:428` `SystemResolutions` (ConditionCleared, Superseded, PolicyRetired); `PredicateCompiler.cs:201` table list; `WorklistRefresh.cs:73` lease pattern. CAPABILITY-INDEX: Signals rows (evaluator, writer). No baseline mode exists (Grep `Baselin` over `Services/Signals/`: no hit).</existing>
+    <extension>Yes, extended in place: a new option value, a new system resolution, two compiler terms and one planner rule. `SignalBaseline.cs` is new because no existing entry point evaluates with one batch visible or for one record on demand; it reuses the evaluator and writer, no second path.</extension>
+    <cost-of-doing-nothing>D-ON-17 fails: at release every historical condition raises a Signal and a worklist item (hundreds of thousands at Mid size), and Do-lane clears later write a flood of Decision Records; Don't Monitor rows would still be evaluated.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, `dotnet test --filter "FullyQualifiedName~Signals"`, ArchTests</tool>
+    <tool name="pwsh">Script section and Pester</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Signals/ (files above)</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Signal/Entity.xml; scripts/dataverse/Setup-OnboardingBatchSchema.ps1</output>
+    <output type="test">tests/Spaarke.ArchTests/DontMonitorFlagColumnGuardTests.cs; tests/unit/domain/Signals/SignalBaselineTests.cs; golden files</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/041-signals-baseline.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The `Baselined` constant equals the Entity.xml option value (test reads the real Entity.xml); the script section adds it idempotently and exits 2 if the value is taken by another label.</criterion>
+    <criterion testable="true">A Baselined write creates no Work Item and no Decision Record; worklist counts and every Decide and Do lane query exclude Baselined rows (tests for count, Decide lane, Do lane).</criterion>
+    <criterion testable="true">Compiled FetchXML for a subject table has `sprk_dontmonitor ne true OR null`; for an Existence rule with a witness `notExists`, the term is inside the link and absent from the outer filter; tables outside `EvaluatorGlobalReadableEntities` get no term.</criterion>
+    <criterion testable="true">Negative: a row of a Loaded, Verified or Baselining batch is not a hit in the nightly; the same row is a hit in a pass naming its batch; a row of another unreleased batch is not a hit in that pass.</criterion>
+    <criterion testable="true">Mixed-row: an Existence hit whose subject is live but whose every dated witness is baselined is written Baselined; with one live witness (or one witness outside the batch) it is left to raise; Do-lane and Threshold hits follow the subject alone.</criterion>
+    <criterion testable="true">Do lane: an open future-dated item stays live while `OpenFutureDoLaneLive` is true and is baselined when false; a past-due item is baselined and listed.</criterion>
+    <criterion testable="true">Planner: after a baseline, an unchanged condition does not re-raise; new evidence dated after the baseline (Decide), a due-date change (Do) and a re-crossing (Threshold) each re-raise, in the nightly and in an event trigger.</criterion>
+    <criterion testable="true">`BaselineBatchAsync` repeated with the same cursor writes no second Signal (idempotent) and stops at the cap with a cursor; a second caller while the lease is held is refused, not run twice. `BaselineRecordAsync` uses the same planner path (test asserts one code path).</criterion>
+    <criterion testable="true">Negative: the finance roll-up is not called for a Signal written in baseline mode (and is still called in normal mode).</criterion>
+    <criterion testable="true">`DontMonitorFlagColumnGuardTests` passes on the repo and fails on its fixture without the column. Seeding proofs (a) and (b) are recorded.</criterion>
+    <criterion testable="true">`dotnet test --filter "FullyQualifiedName~Signals"` is green with golden files updated in this PR; ArchTests green; the PR states placement and publish-size delta; ontology-r1's review has no open F-class finding.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Known limit (D-ON-22 gap 2, decided): a Signal policy enabled after release can raise on active historical rows that were not flagged; the flag covers inactive history. Seeding proofs requested for the witness-term placement and the Baselined count exclusion (a silent failure floods or hides worklists).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

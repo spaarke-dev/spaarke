@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="045" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Batch baseline pass: queued handler, policy hash check, N baselined / M will raise</title>
+    <phase>4 Cutover</phase>
+    <gate>after 041 and 036 (Baselining status, round 2)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api: a new ADR-004 job handler in the BFF that writes Signals and batch counts at release.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Depends on 3+ tasks (036, 040, 041) and sits on the release path flagged high-risk (D-ON-17 flood); continuation and idempotency need judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>Q</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>036, 040, 041</deps>
+    <tags>bff-api, worker, job, unit-test, testing</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Run the release-time baseline pass for one batch (owner D-ON-23 §1): a queued `IJobHandler` that, for a batch in Baselining whose stored policy still hashes to the approved hash, drives 041's `BaselineBatchAsync` in bounded continuations, then records "N baselined, M will raise" on the batch and stops. Release completes only when a person confirms the counts (task 062).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ADR-004 job handlers, idempotent continuations and the onboarding batch store.</role>
+  <goal>`Services/Onboarding/OnboardingBaselinePassJobHandler.cs` and its payload exist; a pass over a fake evaluator writes the counts and the past-due report, survives a mid-run stop and a duplicate message, and refuses a changed policy; tests prove the criteria.</goal>
+
+  <context>
+    <background>Design: `notes/trigger-policy-and-importer-identity.md` §3 and §6 (gap 4: counts and a person confirms; smaller points: nightly treats Baselining as unreleased, a lease); D-ON-23 §1. Release order `Approved → Loaded → Verified → Baselining → Released`. The release route (062) moves Verified → Baselining, records `sprk_releasedby` and enqueues this handler; its confirm route moves Baselining → Released only when the request's counts equal the stored ones. Per-pass row count goes to uac-r2 (D-61).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBaselinePassJobHandler.cs (payload: batch id, policy hash, cursor, attempt; ids only)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs (036c: register the handler)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs (036b: write `sprk_baselinedcount`, `sprk_willraisecount`, `sprk_baselinepasscompletedon` in one conditional update)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Onboarding/OnboardingBaselinePassJobHandlerTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/SignalEvaluationTriggerHandler.cs (an `IJobHandler` in the Signals area: payload shape, idempotency)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Files/StoredFileService.cs (`CreateForAppAsync` at :490, acting user required)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="041" status="pending">`SignalBaseline.BaselineBatchAsync` (lease, cursor, cap, counts, past-due list).</dependency>
+      <dependency task="040" status="pending">`ImportTriggerPolicy.Parse` and `Hash`.</dependency>
+      <dependency task="036" status="pending">Baselining status and transitions; store; 036c's module.</dependency>
+      <dependency task="011" status="pending">Amendment: the count columns and `sprk_triggerpolicy` / `sprk_triggerpolicyhash`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004; ADR-052">Scope: placement. One `IJobHandler` on the existing Service Bus job pipeline; no `BackgroundService`, no timer. The payload carries ids, the hash and a cursor only, never a list of record ids (ontology-r1: Service Bus size limit, stale ids).</constraint>
+    <constraint source="rules-engine §3.1.3; D-ON-23">Scope: the policy. Before any evaluation the handler reads the batch; status must be Baselining (else complete with no effect, logged `ONBOARDING_BATCH_WRONG_STATE`); `Hash(sprk_triggerpolicy)` must equal `sprk_triggerpolicyhash` and the payload's hash (else stop with `ONBOARDING_TRIGGER_POLICY_CHANGED`, nothing written). The hash, not the JSON, is what consumers snapshot.</constraint>
+    <constraint source="ontology-r1 gap 4">Scope: continuation. Each message calls `BaselineBatchAsync` with its cursor and the configured cap; a returned cursor enqueues the next message (attempt + 1, same idempotency key stem). A duplicate or replayed message finds the work done (041 is idempotent) and adds nothing to the counts: counts are recomputed from stored Signals at the end, not summed across messages.</constraint>
+    <constraint source="D-ON-23 §1">Scope: completion. The final message writes `sprk_baselinedcount` (N), `sprk_willraisecount` (M) and `sprk_baselinepasscompletedon` in one conditional update and leaves the batch in Baselining. It never moves the batch to Released.</constraint>
+    <constraint source="ontology-r1 Do-lane caveat">Scope: the past-due list. Ids and policy codes of past-due baselined Do-lane items go to a stored file under the batch (`CreateForAppAsync`, purpose Import report, acting user = `sprk_releasedby`); nothing else.</constraint>
+    <constraint source="uac-r2 D-61">Scope: telemetry. Each message logs batch id, rows evaluated, N and M so far; the notes record the cap and the per-pass row count for uac-r2.</constraint>
+    <constraint source="ADR-015">Scope: logs. Ids, codes, counts only.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (queue handler in the BFF: Signals and the writer live there, B2), publish-size delta, no new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. Fake evaluator, fake store, in-memory job submission; no live Service Bus or Dataverse.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 041's `SignalBaseline` API, 036's store, and the trigger-handler reference.</step>
+    <step order="2">Write the handler and payload; extend the store's count write.</step>
+    <step order="3">Write the tests in the criteria. Seeding proof: skip the policy-hash check; confirm the changed-policy test fails; restore.</step>
+    <step order="4">Build the BFF; run the tests and ArchTests (job-handler census, ADR-052); measure the publish-size delta.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="6">Record the cap, per-pass row counts and any deviation in `projects/spaarke-data-onboarding-r1/notes/045-baseline-pass.md`; send the counts to uac-r2 through the main session.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 041's API cannot return a cursor (the pass cannot be bounded), STOP and escalate; do not run an unbounded pass in one message.</trigger>
+    <trigger>If the per-pass row count at Mid size exceeds uac-r2's D-61 limit with the default cap, STOP and escalate with the measured numbers.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`SignalEvaluationTriggerHandler.cs` (an `IJobHandler` that evaluates Signals for a trigger) and `SignalReevaluationJob` (the nightly); CAPABILITY-INDEX row 6 (queue background work). Neither evaluates with one batch visible or records counts on a batch.</existing>
+    <extension>No: the trigger handler evaluates one subject per event, and the nightly must keep treating Baselining batches as unreleased; this handler reuses 041's evaluator API and the existing job pipeline, adding only the batch orchestration.</extension>
+    <cost-of-doing-nothing>D-ON-23 §1 fails: release has no bounded way to write Baselined Signals or to show "N baselined, M will raise" for a person to confirm, so Released either floods worklists or is blocked.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBaselinePassJobHandler.cs; ImportBatchStore.cs; OnboardingAdminModule.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Onboarding/OnboardingBaselinePassJobHandlerTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/045-baseline-pass.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a Baselining batch whose policy hashes to the approved hash and a fake evaluator with three continuation pages, the handler processes all pages and writes N, M and the completion time once; the batch stays Baselining.</criterion>
+    <criterion testable="true">Negative: a batch not in Baselining → no evaluation, nothing written; a stored policy whose hash differs from `sprk_triggerpolicyhash` or from the payload → `ONBOARDING_TRIGGER_POLICY_CHANGED`, nothing written.</criterion>
+    <criterion testable="true">Negative: a duplicate message and a replay after a stop between pages do not change N or M (recomputed, not summed) and write no second Signal.</criterion>
+    <criterion testable="true">Past-due Do-lane items are written to one stored file under the batch (ids and policy codes only), with `sprk_releasedby` as the acting user.</criterion>
+    <criterion testable="true">The payload holds no record-id list (test serialises it and asserts its fields); no log line holds a record value.</criterion>
+    <criterion testable="true">Seeding proof recorded; ArchTests green; the PR states placement and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the policy-hash check (a changed policy silently applied releases or baselines the wrong rows). The confirm route and the Released transition are task 062.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

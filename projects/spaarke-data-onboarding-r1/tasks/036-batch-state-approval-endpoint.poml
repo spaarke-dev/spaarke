@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>C</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>011</deps>
+    <deps>011, 040</deps>
     <tags>bff-api, auth, unit-test, integration-test</tags>
     <estimated-effort>6-8 hours</estimated-effort>
   </metadata>
@@ -63,6 +63,9 @@
     <constraint source="bff-extensions">Scope: this task's PR. It states the Placement Justification (approval in the BFF because the approver's identity goes into the Decision Record, B1; state model in `Spaarke.Dataverse` because job and BFF share it) and the publish-size delta against a fresh master build (≤ +5 MB without justification; ≤ 60 MB total). No new package.</constraint>
     <constraint source="ADR-028">Scope: filter and service. Caller identity from the caller's own token; Dataverse writes app-only; no secret.</constraint>
     <constraint source="ADR-038">Scope: tests. State tests in `tests/unit/domain/Dataverse/`; route tests in `tests/integration/contract` and `tests/integration/auth`; no live Dataverse.</constraint>
+    <constraint source="owner D-ON-23 §1 (amendment 2026-12-08; 036b round 2)">Scope: the state model. `ImportBatchStatus.Baselining = 100000010` (task 011 amendment; existing values unchanged). Release order is `Verified → Baselining → Released`: Verified → Released is REMOVED; added: Verified → Baselining; Baselining → Baselining (repeat with equal inputs is a NoOp); Baselining → Released, conditional on `sprk_baselinepasscompletedon` set and the supplied N and M equal to `sprk_baselinedcount` and `sprk_willraisecount`; Baselining → Failed; Baselining → Rolled back. Released is reachable only from Baselining. `ApprovedFieldsMatch` also compares `Hash(sprk_triggerpolicy)` with `sprk_triggerpolicyhash`, and Approved → Staged clears `sprk_triggerpolicyhash` with the other approved fields. The 10 x 10 matrix test becomes 11 x 11.</constraint>
+    <constraint source="uac-r2 2026-12-08 (amendment; 036b round 2)">Scope: `ImportBatchStageRuns`. The create is Routed (uac-r2 ruling): `StartAsync` takes the owner resolved by the caller through `RecordOwnershipResolver.ForChild` over `sprk_importbatch` (036a's no-core rule) and refuses an empty owner with a stable exception; only the BFF (tasks 042, 045, 062) creates runs. It takes an optional person: when set, `sprk_createdbyperson` and `sprk_initiatedby` both carry it; when null, neither is written. Runs are created Queued; add `MarkRunningAsync`, `CompleteAsync(outcome, failureCode)` and `FindQueuedAsync(batch, stage, runId)` for the job (task 017 amendment). Census: replace the proposed waiver with the Routed entry uac-r2 confirms; `PersonBearingWriters` for the BFF path.</constraint>
+    <constraint source="owner D-ON-18, D-ON-23; uac-r2 2026-12-08 (amendment; 036c)">Scope: approve. (a) The request carries `triggerPolicyHash`; it must equal `Hash(sprk_triggerpolicy)` and the policy hash in the staged `summary.json`, else 409 `ONBOARDING_BATCH_CHANGED`. The Approved transition sets `sprk_triggerpolicyhash`. (b) Four-eyes is the per-environment switch `OnboardingAdminOptions.RequireFourEyes` (default true), NOT a batch column. While on: `sprk_stagedby` empty → 409 `ONBOARDING_STAGER_UNKNOWN`; approver equal to `sprk_stagedby` → 403 `ONBOARDING_FOUR_EYES_REQUIRED`; nothing written. While off: both people are recorded and the Decision Record states four-eyes was off. (c) Decision Record facts add the policy hash, the stager and the four-eyes state. Turning the switch off is an owner decision recorded in the deployment guide.</constraint>
   </constraints>
 
   <knowledge>
@@ -132,6 +135,9 @@
     <criterion testable="true">Negative: Staged, Approved or Loading → 409 `ONBOARDING_BATCH_WRONG_STATE`; a differing request hash or version, or staged report SHA-256 → 409 `ONBOARDING_BATCH_CHANGED`; unknown id → 404; nothing written in any case.</criterion>
     <criterion testable="true">A row-version change between read and write returns `ONBOARDING_BATCH_CHANGED`, not an overwrite.</criterion>
     <criterion testable="true">The seeding proof is recorded; existing ArchTests stay green; the PR states the Placement Justification and publish-size delta.</criterion>
+    <criterion testable="true">Amendment (state): Verified → Baselining → Released is allowed; Negative: Verified → Released is refused `ONBOARDING_BATCH_WRONG_STATE`; Baselining → Released with no completed pass, or with N or M differing from the stored counts, is refused; Failed → Loading is refused when the stored policy no longer hashes to `sprk_triggerpolicyhash`.</criterion>
+    <criterion testable="true">Amendment (runs): a run created with a person carries it in both person columns; a run created with null carries neither; Negative: an empty owner is refused before any write.</criterion>
+    <criterion testable="true">Amendment (approve): the Approved batch has `sprk_triggerpolicyhash` set and the Decision Record holds the policy hash, the stager and the four-eyes state. Negative, switch on: an unknown stager → 409 `ONBOARDING_STAGER_UNKNOWN`; the stager approving → 403 `ONBOARDING_FOUR_EYES_REQUIRED`; a differing policy hash → 409 `ONBOARDING_BATCH_CHANGED`; nothing written. Switch off: the stager may approve and the Decision Record says four-eyes was off (must-fire and must-not-fire pair).</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
