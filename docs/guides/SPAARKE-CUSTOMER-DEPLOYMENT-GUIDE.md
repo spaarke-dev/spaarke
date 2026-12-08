@@ -65,9 +65,9 @@ Historically Spaarke has three generations of provisioning assets (Gen 1 manual 
    v
 [L2 Control Plane]  .NET 10 App Service  +  Cosmos DB state  +  Service Bus enqueue
    |
-   |  fires 19 idempotent handlers via IJobHandler
+   |  fires 23 idempotent handlers via IJobHandler (HandlerIds.Dispatchable)
    v
-[L1 Handlers]  H0, H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H8, H9, H10, H11, H12a, H12b, H12c, H13, H14
+[L1 Handlers]  H0, H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11, H11b, H12a, H12b, H12c, H13, H14
    |
    v
 [sprk_dataverseenvironment.Setup Status = Ready]
@@ -641,6 +641,7 @@ Every handler is idempotent, resumable, and has a verified post-condition. Full 
 | **H9** | BFF deploy | CI-published artifact (`latest.json` manifest) → scheduled-jobs slot guard on the staging slot (`Scheduling__RunScheduledJobs=false`, slot-sticky — ADR-036 A1 rule 2) → Kudu zip-deploy to staging → slot swap; hardened `Deploy-Release.ps1` Phase 4 scanned for a `spaarkedev1` hardcode | `/health` = 200; slot-swap smoke test produces no cold-start KV-ref failures | `bff-{customerId}-{buildId}` |
 | **H10** | Dataverse App User + Graph app-role parity | Runs right after H3 + H5 and **before H6** (T228 — H6 and H7 sign in as the BFF app registration it makes an application user). **T259 (ISS-010):** first finds or creates the customer's own business unit (intake `displayName`) **directly under the root**, a sibling of the `Secure Record` unit (another parent → QuarantineRequired `h10-customer-bu-wrong-parent`; two of that name → `h10-customer-bu-ambiguous`; the unit Dataverse finds for the name has the `Secure Record` unit's **id** → QuarantineRequired `h10-customer-bu-is-reserved`, no user placed — Dataverse matches names without case or accents, so H10 compares unit ids, never names; on a fresh stamp it re-checks right after creating the unit, so a colliding name leaves only an empty unit to remove), and records it as `customerBusinessUnitId`. Register 2 App Users (BFF app-reg + UAMI) **in that unit** as System Administrator (the unit's copy of the role); an App User already in another unit is QuarantineRequired `h10-app-user-in-foreign-business-unit` — never moved (a unit change strips its roles); reconcile the stamp identity's Graph app roles to `GraphAppRoles.cs` — grant `FileStorageContainer.Selected`, remove every other Graph role (**T3**, task 261) | `systemusers?$filter=applicationid eq {uami-app-id}` returns 1 (**T2**) | `appuser-{customerId}` |
 | **H11** | User provisioning | `B2BGuest` (every Model 1 run): checks the environment's security group (`sprk-{customerId}-users`) and guest access, invites each user (an existing guest is reused — no second email), then adds each redeemed guest to the group and makes it a Dataverse user **in the customer's business unit** (H10's `customerBusinessUnitId`; T259 — never the root, never `Secure Record`) with that unit's copy of the Spaarke role. `NativeAccount` (Model 2): creates + licenses users | B2B: consent-verification gate | `users-{customerId}` |
+| **H11b** | Guest external flag (Model 1; P2 B) | The step form of `scripts/Set-ExternalFlagForB2BGuests.ps1`. A Model 2 run skips it with a logged reason. Starts from the guests H11 invited (each found by its systemuser id, else its Entra object id) plus every `#EXT#` systemuser. For each guest it takes the domain of `internalemailaddress` and of the UPN's `#EXT#` address: **unresolved** when either is missing, the two differ, the domain is not a DNS name or Graph `findTenantInformationByDomainName` does not resolve it — never written; **customer** when the directory is in intake `customerWorkforceTenantIds` (the BFF's `WorkforceIdentity:CustomerTenantIds`) — never written; **other** otherwise — `sprk_isexternal = true` (If-Match the row read), then read back. A stored true is never cleared. Refuses (Resumable, nothing written) an empty list (`external-flag-customer-tenants-empty`), the empty GUID (`-customer-tenants-empty-guid`), a malformed list (`-customer-tenants-invalid`), the stamp's own or Spaarke's directory in the list (`-customer-tenants-stamp-directory`), and a pass that would write with no guest in a customer directory (`-no-customer-match`). Graph 403 → `external-flag-graph-permission-missing`: the Worker lacks `CrossTenantInformation.ReadBasic.All`, which the owner grants (`Grant-ControlPlaneIdentity.ps1`); L2 never grants it. Records `externalFlagCleanPass` (true only when no guest is unresolved, none is missing a systemuser and nothing was refused) | Manual gates: `h11b-guest-home-directory-unresolved` (a person sets the flag on each outsider, then advances) and `h11b-guest-systemuser-missing` (an H11 guest with no systemuser); verified gate `h11b-guest-external-flag` carries the per-guest evidence (ids only) | `guest-external-flag-{customerId}` |
 | **H12a** | AI seed chain | type-lookups → actions → tools → knowledge → skills → playbooks → output-types → playbook consumers (single AI routing surface per **ADR-039**) | All seed rows present, no dupes | `aiseed-{customerId}-{seedVer}` |
 | **H12b** | App-config seed | DataGrid configs, the ontology worklist row, the external record Documents grid row (`external-record-documents` scope, #3426), the ontology policies (Do-lane, know-promotion, intake approval: created **enabled**, owned by `Spaarke Restricted Content Owners`; an existing policy's enabled flag and owner are never changed), field-mapping profiles + rules (created owned by `Spaarke Customer Configuration Owners` (H7c) and read back; a missing team id fails closed; an existing row is never updated, and one with another owner is re-owned to the team, read back and listed in the step diagnostic), the Semantic Search index picker rows (`sprk_aisearchindex`, #3515: `spaarke-files-index` as Files/Document, the default unless another active row already is; `spaarke-records-index` as Matters/Matter, Projects/Project and Invoices/Invoice; on the stamp's search endpoint, for indexes H2b verified; same owner and rules as field-mapping, keyed by index + target type; needs a stamp BFF whose allow-list adds rows to `AiSearch__AllowedIndexes`, §7.8), system workspace layouts, chart definitions (DAG-parallel with H12a) | Config records seeded per manifest | `h12b-{customerId}-{manifestHash}` (SHA-256 of the embedded `scripts/seed-data/manifest.yaml`) |
 | **H12c** | Runtime references | `sprk_aimodeldeployment` rows point at the customer's **own dedicated** OpenAI deployment — both models (D-12 §3) | Endpoint resolves via env-var + join | `runtimerefs-{customerId}-{modelVer}` |
@@ -664,9 +665,14 @@ H4b  <- H4, H3, H5, H8, H10 H6   <- H5, H3, H10        H8   <- H3, H5
 H7b  <- H6                 H7c  <- H7b                H7   <- H6, H8, H9
 H9   <- H3, H4b, H6, H7b, H7c
 H10  <- H3, H5             H11  <- H10, H7            H12a <- H11
+H11b <- H11
 H12b <- H11, H7c           H12c <- H12a, H12b, H2a    H14  <- H12c
-H13  <- H14, H7b, H7c
+H13  <- H14, H7b, H7c, H11b
 ```
+
+P2 B: **H11b <- H11** (it classifies the guests H11 invited; through H11 it also follows H6/H7, so the column
+exists). H13 names H11b directly, as it does H7b and H7c, so a run already past H14 when H11b was deployed still runs it
+before acceptance.
 
 Every edge carries data: a handler that reads another's `InterStepState` output has it as an ancestor, and
 `RunContextContractTests` fails the build if a required input has no producer running first.
@@ -3007,6 +3013,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>" -Apply
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>" -Verify   # MUST exit 0
 # Not Model 1: replace -CustomerTenantIds "<…>" with -AllGuestsExternal in all three commands.
+# Provisioning's H11b (P2 B, §5) runs the Model 1 mode in a provisioning run, after H11, from intake
+# customerWorkforceTenantIds; it has no -InternalUserIds and no all-guests mode, and stops at gate
+# h11b-guest-home-directory-unresolved instead of listing "review". This script stays for environments set up before
+# H11b and for guests added outside the product.
 
 # Phase 8 — config seed
 .\scripts\seed-data\Deploy-All-AI-SeedData.ps1 -EnvironmentUrl "<dv-org-url>"
