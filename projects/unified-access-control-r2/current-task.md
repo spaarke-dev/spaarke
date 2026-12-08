@@ -6,7 +6,7 @@
 > - Master is ahead of this branch on project files: read master's TASK-INDEX and README for task status.
 > - Private details only in `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-08 ~03:10Z (uac-r2, after the candidate 66 deploy).
+> **Last Updated**: 2026-12-08 late (uac-r2, 191j started; context checkpoint).
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -15,7 +15,8 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization reviews; two adversarial passes for auth or security work. |
 | **Live** | Dev BFF `5e9f2c610c` (candidate 66 = live b841ac0897 + master 84a331bb24, C:/wtdep66) since 2026-12-08 ~03:01:40Z, owner go in this session; GATE PASS (only the known failures: catalog 503, secure census; the deploy-swap logger BadImageFormatException as on earlier deploys). LIVE/GATE notices sent to the whole list (specialist-legal-agents-r1 and mcp-r2 now run on this machine; the owner confirmed they are theirs). Rollback `b841ac0897` (C:/wtdep65). |
 | **Next candidate (67)** | Carries task 158 (#3907) once it merges, ebilling task 199 #3906 (3b22ef8c0d, finance rollup refresh; ebilling-r1 checklist AL waits on it), and #3874 (person names in document search; auto-merge on, take its merge commit with `gh pr view 3874 --json mergeCommit`; send the gate result to the shared-document-UI session local_31d5d378). Building earlier than 158 is the owner's choice: build = live 5e9f2c610c + origin/master in a fresh short worktree, Release build, owner go on the exact SHA. After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
-| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. 191: run 191j. field-mapping-r1 re-times the matter create on 66, then asks for the Console sprk_spaarkeai deploy (its session). |
+| **Active task** | **191j (docs and issues), FULL, owner said "Start" 2026-12-08.** Worktree **C:/wt191j**, branch `work/uac-r2-191j` from origin/master 8ac3a23122 (the POML exists only on master). Step 1 of 5. Knowledge loaded: the I-14 row (DATAVERSE-WRITE-PATH-ARCHITECTURE.md:153) holds BOTH limits (round 77 "accepted" and "open, task 191"); I-16 (:155) holds neither; auth.md:98 is the known-limit line; design `notes/2179-flagged-external-dataverse-design.md` §3.15 Enforced by, §3.17 AC-1..12, §4.1. **Next:** read `notes/task-191i-migration-and-live-gate.md` for the gate evidence. AC-8 = #3861 waits on the owner's browser checks, so #2201 is likely RE-SCOPE, not close (escalation trigger 2). Then edit I-14 (replace both limits with the External Collaborators model plus Enforced by; the ≤ 2 min + run window stays as prose), auth.md:98, the deployment-guide checklist, the UAC guide, and the design status (built) → PR → issue comments (evidence first) → the TASK-INDEX cells for 191j and 191. Public repo: no identities, role holdings or live exposure. |
+| **Next action (other)** | #3907: wait for word-add-in-r1's round 6 fix diff, then a scoped re-check. data-onboarding 014: two should-fixes (deep-copy values, no Upsert), then PASS; review their 036a/036b diff. ip-module: review the task 030 plumbing diff. |
 
 ## Gates in flight
 
