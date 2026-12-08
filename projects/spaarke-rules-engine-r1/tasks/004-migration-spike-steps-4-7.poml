@@ -4,7 +4,7 @@
     <title>Migration spike steps 4-7: US blocks, cycles, US signal map, EP/PCT slice</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable after 001 and 003</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# assembler code plus content that later becomes product content; more than 6 steps; depends on tasks 001 and 003.</rigor-reason>
     <model-tier>opus</model-tier>
