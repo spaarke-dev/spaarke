@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 4 is complete: 013, 014, 015 (dev schema) and 021 (BFF write-path foundation, on the branch only) |
-| **Step** | Waiting for the owner's go on wave 5 |
-| **Status** | waiting on owner |
-| **Next Action** | Ask the owner to approve wave 5: 017 (seed link types, stages, closed reasons in dev), 022 (classification), 024 (number allocator), 026 (inventor/ownership rules; its column-masking proof needs a non-admin test user added in dev, owner OK at the time), 030 (family as secure root: uac-r2 reviews the diff before merge), 034 (field-mapping purpose key). On a yes, launch the task-execute agents (watch file overlap: 022/024/026/030 all touch RecordCreation and Services/Ip). When 017 lands, send the rules engine its stage, closed-reason and link-type codes. |
+| **Task** | Wave 5 (owner OK "Yes, run wave 5", 2026-12-08): 017 runs in this worktree (agent `ip-task-017`; dev seed writes). 022, 026, 030 run in their own worktrees `C:\wt\ip022`, `C:\wt\ip026`, `C:\wt\ip030` on branches `ip-r1/task-0NN` from cabb367b11 (agents `ip-task-022b`, `ip-task-026`, `ip-task-030`); they commit there. 034 has worktree `C:\wt\ip034` (branch `ip-r1/task-034`) but is NOT started yet (4-agent cap). 024 waits for 030 (same create pipeline) |
+| **Step** | Agents running |
+| **Status** | in progress |
+| **Next Action** | When a slot frees, launch 034 in `C:\wt\ip034` (same brief style as 022b). As each reports: 017 → review, commit here, send the rules engine the stage / closed-reason / link-type codes and the three new filing types. 022/026/030/034 → review the branch, merge `ip-r1/task-0NN` into work/spaarke-ip-module-r1 (030 first), build + tests, push; send uac-r2 the 030 review packet (`notes/task-030-uac-review-packet.md`); then remove the `C:\wt\ip0NN` worktrees with `scripts/worktree/Remove-WorktreeSafe.ps1` and delete the branches. 026's masking proof needs the owner's OK to add a non-admin test user. Then run 024. **Do not use the Agent tool's isolation: worktree** (it bases on master, not this branch). |
 
 ### Open owner questions
 1. **Office-status research**: 7 decisions, `notes/research-office-status-mapping-2026-12.md` §9.
