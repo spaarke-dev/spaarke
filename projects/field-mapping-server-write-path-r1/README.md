@@ -2,7 +2,7 @@
 
 > **Portfolio**: [Project #1164](https://github.com/spaarke-dev/spaarke/issues/1164) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#535](https://github.com/spaarke-dev/spaarke/issues/535) · label `field-mapping-server-write-path-r1` — _registered 2026-10-04; board fields set 2026-10-19 (43 tasks planned)_
 
-**Status** (2026-12-06): nearly complete; live checks, guards, docs and wrap-up remain. See [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md).
+**Status** (2026-12-08): **Complete**. All tasks done. Close-out: [notes/lessons-learned.md](notes/lessons-learned.md) (including the items still open), [notes/test-diet-report.md](notes/test-diet-report.md), and the close-out table in [notes/defer-issues.md](notes/defer-issues.md). Live evidence: [notes/track-a-results.md](notes/track-a-results.md). Earlier plan: [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md).
 **Branch**: `work/field-mapping-server-write-path-r1` · **Worktree**: `c:/code_files/spaarke-wt-field-mapping-server-write-path-r1`
 
 ## Quick Links
