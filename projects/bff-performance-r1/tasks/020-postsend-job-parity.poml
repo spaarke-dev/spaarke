@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="bff-performance-r1">
+  <metadata>
+    <title>Post-send job parity for interactive sends</title>
+    <phase>2 Communications send</phase>
+    <gate>startable (R1 recorded)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code on the shared send path (tag bff-api); plan Risk Register item 1</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>High blast radius (every channel's post-send tail) and a parity judgement against the inline path</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, backend, job, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the queued `CommunicationPostSend` job produce exactly what the inline post-send tail produces for the sends task 021 will defer: sends with attachments, sends whose thread already exists, and user-mode sends. Do this before task 021 turns deferral on (spec FR-01, R1).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF communication send path and ADR-004 job handlers.</role>
+  <goal>For a deferred send, the job archives the `.eml` with its attachments, runs the attachment-document pass only when the inline path would (the `ArchiveToSpe` rule, incl. the D-217 auto-archive of a filed send creating the `.eml` alone), carries the requester shape so ownership and the bell recipient match the inline path, skips the thread step when the row has a thread, and stays idempotent under redelivery. Tests prove parity per case.</goal>
+
+  <context>
+    <background>Verification "What 4.1 missed": (2) the job's archive reads attachment rows (task 021 moves the enqueue after them); (3) `ArchiveExistingAsync` always runs the attachment-document pass, while the inline path does so only when `ArchiveToSpe` is requested, and the requester shape differs from the shared-mailbox inline path; (4) a final archive failure raises the job's single archive bell (D-216), which the owner accepted as the failure signal (2026-12-08). Server senders that already defer (Assign Task, budget inquiry, decision send-email/send-reminder) must behave exactly as before.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (inline tail ~:2793-2949 and ~:3185-3340; ArchiveToSpeAsync ~:3989; TryEnqueuePostSendAsync ~:4760)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationRequest.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004">The job handler changed in this task stays idempotent under at-least-once delivery: each stage is safe to repeat; the archive bell stays at most one per communication (marker before create).</constraint>
+    <constraint source="ADR-052">The job runs app-only: it MUST NOT need the caller's token. If a stage would need it for a user-mode send, record it for task 021 (that stage stays inline) instead of reaching for a token.</constraint>
+    <constraint source="ADR-004">The job payload carries ids and flags only (e.g. ArchiveToSpe, requester shape); never attachment bytes.</constraint>
+    <constraint source="ADR-007">Attachment bytes for the archive are read through SpeFileStore, as the inline path does.</constraint>
+    <constraint source="project">This task does not change which sends defer (task 021 does); behaviour for today's deferred server senders is unchanged, proven by their existing tests.</constraint>
+    <constraint source="project">Run conflict-check before starting: intake-pipeline-r1 and PR #3907 also change Services/Communication. Measure the publish-size delta (root CLAUDE.md §10).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>projects/bff-performance-r1/notes/assessment-verification.md</file>
+      <file>docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="deferred post-send tail" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs">Stages, idempotency markers, `ArchiveBellKeyFor` marker-before-create.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run conflict-check for Services/Communication.</step>
+    <step order="2">Table the inline tail vs the job, stage by stage, for: no attachments, attachments with/without ArchiveToSpe, filed send (D-217), existing thread, user mode. Note each difference and any stage needing the caller's token (write the table to notes/p1-tail-parity.md).</step>
+    <step order="3">Close each difference in the job (payload flags for ArchiveToSpe and requester shape; conditional attachment pass; thread skip when present).</step>
+    <step order="4">Tests per case: job output == inline output (archive document, attachment documents, ownership, bell recipient); redelivery repeats nothing; existing deferred-sender tests unchanged.</step>
+    <step order="5">Build; run communication tests; measure publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any tail stage needs the caller's token in user mode, STOP after the parity table and report which stage, so task 021 keeps it inline; do not pass a token to the job.</trigger>
+    <trigger>If parity would change behaviour for today's deferred server senders, STOP and escalate (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/ (job parity tests)</output>
+    <output type="docs">projects/bff-performance-r1/notes/p1-tail-parity.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With attachments and ArchiveToSpe requested, the job archives an .eml containing the attachments and creates the attachment documents, as the inline path does.</criterion>
+    <criterion testable="true">Without ArchiveToSpe (incl. the D-217 filed-send auto-archive), the job creates the .eml alone and no attachment documents.</criterion>
+    <criterion testable="true">A row that already has a thread is not re-threaded by the job.</criterion>
+    <criterion testable="true">For a user-mode send, archive ownership and the bell recipient match the inline path.</criterion>
+    <criterion testable="true">Negative: redelivery of the same job creates no second archive, document or bell.</criterion>
+    <criterion testable="true">Negative: today's deferred server senders' tests pass unchanged.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta reported.</criterion>
+    <criterion testable="true">Test scope: one parity test per case listed plus redelivery; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

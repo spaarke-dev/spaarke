@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="005" project="bff-performance-r1">
+  <metadata>
+    <title>Spike: Document Intelligence Retry-After</title>
+    <phase>0 Baseline and guard</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Spike producing a decision note; no product code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Bounded measurement with a numeric decision threshold</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>document-intelligence, azure-ai, ai</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Measure the Retry-After the Document Intelligence service returns while an analysis runs, and decide whether a hand-written poll loop would save ≥ 0.5 s per extraction (spec FR-05, verification §4.5).</prompt>
+  <role>SPAARKE platform developer. Expert in Azure.AI.DocumentIntelligence long-running operations.</role>
+  <goal>`projects/bff-performance-r1/notes/spikes/docintel-retry-after.md` records measured Retry-After values and operation completion times for typical files, and a build / drop decision for task 012's poll-loop part.</goal>
+
+  <context>
+    <background>The SDK waits max(polling interval, Retry-After), so shortening the interval alone does nothing. Dev 7-day stats: p50 2.2 s, median gap between polls 2,018 ms. After P2 the wizard no longer waits on extraction, so any saving is in background jobs and other inline extraction callers.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/TextExtractorService.cs</file>
+      <file role="output">projects/bff-performance-r1/notes/spikes/docintel-retry-after.md (project notes)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Spike code, if any, lives under projects/bff-performance-r1/notes/spikes/ and is not committed to src/; no product code changes in this task.</constraint>
+    <constraint source="project">Use the dev Document Intelligence resource with the developer's own `az login` identity, read-only analyses of non-sensitive sample files.</constraint>
+    <constraint source="project">Decision rule: build the manual loop in task 012 only if the measured saving is ≥ 0.5 s per extraction; otherwise record "drop".</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/text-extraction.md</file>
+      <file>projects/bff-performance-r1/notes/assessment-verification.md</file>
+    </files>
+    <patterns>
+      <pattern name="text extraction" location=".claude/patterns/ai/text-extraction.md">How TextExtractorService calls Document Intelligence.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Find how TextExtractorService starts and waits (WaitUntil.Completed sites ~:866, ~:1096) and which models it uses.</step>
+    <step order="2">With a small spike, start analyses (WaitUntil.Started) for 3–5 representative files and log each poll's Retry-After and the time the result became available.</step>
+    <step order="3">Compute the saving a loop polling at the service's real readiness would give vs today's waits.</step>
+    <step order="4">Write the note with values, method and the build/drop decision.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the dev Document Intelligence resource cannot be reached with the developer identity, STOP and report; do not use a key or secret.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Spike console or test under notes/spikes</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-performance-r1/notes/spikes/docintel-retry-after.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note lists Retry-After values and completion times for at least three files.</criterion>
+    <criterion testable="true">The note states the computed saving per extraction and the decision (build if ≥ 0.5 s, else drop).</criterion>
+    <criterion testable="true">Negative: no file under src/ changed; no key or secret used.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

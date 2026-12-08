@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="bff-performance-r1">
+  <metadata>
+    <title>Hold one Document Intelligence client; poll loop only if the spike says so</title>
+    <phase>1 Shared reads</phase>
+    <gate>after 005</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code in the BFF</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single file with a measured decision from 005</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>005</deps>
+    <tags>bff-api, document-intelligence, ai</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In `TextExtractorService`, reuse one Document Intelligence client per credential/endpoint instead of creating one per call (P9), and, only if task 005 decided "build", replace the SDK wait with a poll loop that follows the service's readiness under the same timeout token (P5).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure.AI.DocumentIntelligence and the BFF text-extraction path.</role>
+  <goal>Extraction creates its Document Intelligence client once per configuration and reuses it; if 005 said build, extraction completes earlier by the measured amount with the same timeout and error behaviour; if 005 said drop, no polling change is made.</goal>
+
+  <context>
+    <background>Reuse-scan row 11: `CreateDocIntelClient` (TextExtractorService.cs ~:103) builds a new client per call with either a key credential or the managed identity; there is no holder. P5 decision lives in notes/spikes/docintel-retry-after.md.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/TextExtractorService.cs</file>
+      <file role="canonical-reference">projects/bff-performance-r1/notes/spikes/docintel-retry-after.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="005" status="pending">Build/drop decision for the poll loop</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-010">Client reuse in this task stays inside TextExtractorService (a field or lazily created instance per configuration); no new DI registration, factory interface or service.</constraint>
+    <constraint source="project">The credential choice (key vs managed identity) and endpoint selection are unchanged; a configuration change still yields a correctly configured client.</constraint>
+    <constraint source="project">If 005 decided "drop", this task MUST NOT change the wait behaviour.</constraint>
+    <constraint source="project">Measure the publish-size delta against a fresh master build (root CLAUDE.md §10).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/text-extraction.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+    </files>
+    <patterns>
+      <pattern name="text extraction" location=".claude/patterns/ai/text-extraction.md">Extraction entry points and their callers.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 005 decision.</step>
+    <step order="2">Make CreateDocIntelClient return a reused client per (endpoint, credential kind).</step>
+    <step order="3">If 005 = build: implement the poll loop at the two wait sites under the existing timeout token; keep errors and timeouts identical.</step>
+    <step order="4">Tests: two extractions reuse one client; (if built) the loop completes when the operation completes and honours cancellation/timeout.</step>
+    <step order="5">Build; run extraction tests; measure publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the client cannot be reused safely across calls (thread-safety or credential refresh concerns in the SDK docs), STOP and report with the doc reference.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/TextExtractorService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/ (TextExtractorService tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Two extractions with the same configuration use one client instance.</criterion>
+    <criterion testable="true">If 005 = build: an analysis that completes early is returned without waiting a full fixed interval; timeout and cancellation behave as before.</criterion>
+    <criterion testable="true">If 005 = drop: the wait sites are unchanged.</criterion>
+    <criterion testable="true">Negative: an extraction failure surfaces the same error as before.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta reported.</criterion>
+    <criterion testable="true">Test scope: client reuse and (if built) completion/timeout; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

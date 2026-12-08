@@ -333,8 +333,8 @@ memo, never the shared app-only `MetadataService`.
 
 - **Baseline**: the first execution task re-measures the Finish on dev after candidate 66 (with and without attachments),
   reusing field-mapping-r1's re-timed create where available — affects every target comparison.
-- **NFR-07 owner doc**: the timeline poll cadence's owning spec/doc is located during planning and amended in FR-04's PR —
-  affects FR-04.
+- **NFR-07 owner doc**: located during planning — `projects/messaging-communication-app-r1/spec.md` NFR-07 ("~5s poll; bound
+  BFF load … tune/monitor"); amended in FR-04's PR — affects FR-04.
 - **Modal signal**: page focus/visibility is a sufficient "modal owns the screen" signal for Dataverse dialogs; an in-page
   `SprkModal` is covered by the same signal only if it moves focus out of the timeline's document — if not, the hook takes an
   explicit `paused` option from its host — affects FR-04.

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="bff-performance-r1">
+  <metadata>
+    <title>Attach endpoint enqueues app-only indexing; failure bell</title>
+    <phase>3 Wizard Finish</phase>
+    <gate>startable (R2 recorded)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs endpoint and job handler code (tags bff-api, endpoints); adds a notification kind</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Touches an endpoint, a job handler and a client mirror; failure-visibility judgement; plan Risk Register item 7</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, endpoints, job, ai, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make `POST /api/v1/documents/{id}/file` enqueue the existing app-only RAG indexing job for the document it just linked, and make that job send one bell to the uploader on its final failed delivery, so the Create wizards no longer wait for indexing in the Finish and a failed index is not silent (spec FR-02, R2).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF document endpoints, RAG indexing job and notifications.</role>
+  <goal>A successful attach enqueues `RagIndexing` app-only with the document id; the job stamps the same four document fields the inline `index-file` route stamps; on the final failed delivery exactly one bell (new notification kind, mirrored in `Spaarke.Notifications`) reaches the uploader; redelivery never double-indexes or double-bells.</goal>
+
+  <context>
+    <background>Verification §4.2: the job stamps the same fields (`FileIndexingService.cs:92-94`, `:182-187`; `RagIndexingJobHandler.cs:230-241`; `RagEndpoints.cs:646-657`) and, with a document id, the inline route already reads app-only. A client enqueue before attach fails the pointer check, so the attach endpoint enqueues, with the document id and no parent. Owner 2026-12-08: final failure → one bell to the uploader, at most one per document. Read PR #3860 (docs: app-only indexing enqueue follows task 171) before starting. The attach endpoint's access behaviour is owned by the create projects; this task adds only the enqueue after a successful attach.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs (AttachDocumentFileAsync, MapPost ~:264, handler ~:1015)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/RagIndexingJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Notifications/Envelopes/NotificationKind.cs</file>
+      <file role="modify">src/client/shared/Spaarke.Notifications/src/types.ts</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PostUploadIndexingEnqueuer.cs (stale OBO class remarks only, P9)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/IPostUploadIndexingEnqueuer.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Workers/Office/UploadFinalizationWorker.cs (enqueue caller ~:1751)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs (archive bell, marker before create)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/NotificationService.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004">The indexing job stays idempotent: the bell marker is set before the bell is created (as `ArchiveBellKeyFor`); a redelivery sends no second bell and re-indexes without duplicate chunks.</constraint>
+    <constraint source="ADR-052">Indexing runs app-only through the existing enqueuer after the document pointer is verified (bff-extensions.md §D); the caller's token never leaves the attach request.</constraint>
+    <constraint source="ADR-008">The attach endpoint's existing authorization filter and access checks are unchanged; the enqueue runs only after a successful attach.</constraint>
+    <constraint source="project">No new job type, endpoint, column or service: one new NotificationKind value, sent through NotificationService, mirrored in Spaarke.Notifications/src/types.ts.</constraint>
+    <constraint source="project">The bell's text is fixed and names no record, file name or content (as the archive bell's D-123 fixed text).</constraint>
+    <constraint source="project">`POST /api/ai/rag/index-file` keeps working for its other callers (Send to Index, Document Upload wizard); this task does not remove it.</constraint>
+    <constraint source="project">Measure the publish-size delta (root CLAUDE.md §10).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/ai/indexing-pipeline.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/guides/RAG-ARCHITECTURE.md</file>
+      <file>docs/guides/NOTIFICATIONS-AND-SUGGESTIONS-USER-GUIDE.md</file>
+      <file>projects/bff-performance-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="app-only indexing enqueue" location="src/server/api/Sprk.Bff.Api/Workers/Office/UploadFinalizationWorker.cs">`EnqueueAppOnlyIfApplicableAsync` after the document is linked.</pattern>
+      <pattern name="one bell per unit, marker first" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs">`ArchiveBellKeyFor` + IsEventProcessed/MarkEventAsProcessed before CreateNotificationAsync.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read PR #3860 and bff-extensions.md §D; confirm the enqueuer's pointer check passes for a just-attached document with no parent.</step>
+    <step order="2">Call EnqueueAppOnlyIfApplicableAsync at the end of a successful AttachDocumentFileAsync; an enqueue failure is logged and does not fail the attach.</step>
+    <step order="3">In RagIndexingJobHandler, on the final failed delivery, send one bell to the uploader with the new kind (marker before create); add the kind on both sides.</step>
+    <step order="4">Confirm the job stamps the same four document fields as RagEndpoints' inline path.</step>
+    <step order="5">Fix the stale OBO remarks in PostUploadIndexingEnqueuer (P9).</step>
+    <step order="6">Tests: attach enqueues once; failed attach enqueues nothing; final failure → one bell; redelivery → no second bell; fields stamped on success.</step>
+    <step order="7">Build; run tests; measure publish size.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the enqueuer's pointer check rejects a just-attached document, STOP and report; do not bypass the check.</trigger>
+    <trigger>If the uploader cannot be identified from data the BFF wrote from a validated token (e.g. the document's created-by), STOP and ask the owner who receives the bell.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan row 6: `NotificationService.CreateNotificationAsync` (CAPABILITY-INDEX row 19), kinds in `Services/Notifications/Envelopes/NotificationKind.cs` mirrored in `Spaarke.Notifications/src/types.ts`; row 7: `IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync`.</existing>
+    <extension>Yes — extended: one new enum value on the existing service, and a new call to the existing enqueuer; no new service or job type.</extension>
+    <cost-of-doing-nothing>After R2 a queued index that fails three times leaves the file unsearchable with no message to anyone, while the Finish no longer shows the per-file warning it shows today.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+    <tool name="npm">Build Spaarke.Notifications</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/RagIndexingJobHandler.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Notifications/Envelopes/NotificationKind.cs</output>
+    <output type="code">src/client/shared/Spaarke.Notifications/src/types.ts</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/ (attach enqueue and indexing bell tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A successful attach enqueues one app-only RagIndexing job with the document id.</criterion>
+    <criterion testable="true">On success the job stamps the same four document fields as the inline index-file route.</criterion>
+    <criterion testable="true">On the final failed delivery exactly one bell of the new kind reaches the uploader, with fixed text naming no record, file or content.</criterion>
+    <criterion testable="true">Negative: a failed or refused attach enqueues nothing; an enqueue failure does not fail the attach.</criterion>
+    <criterion testable="true">Negative: a redelivered final failure sends no second bell.</criterion>
+    <criterion testable="true">Negative: the attach endpoint's authorization behaviour is unchanged (existing tests pass).</criterion>
+    <criterion testable="true">The new kind exists in NotificationKind.cs and Spaarke.Notifications types.ts; both build.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta reported.</criterion>
+    <criterion testable="true">Test scope: each criterion above once; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

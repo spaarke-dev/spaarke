@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="034" project="bff-performance-r1">
+  <metadata>
+    <title>Back off the by-regarding poll and pause it under a modal</title>
+    <phase>3 Wizard Finish</phase>
+    <gate>after 021 (thread stays inline)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies a shared .ts hook used by every record timeline</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single hook with existing characterization tests and an explicit behaviour spec</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021</deps>
+    <tags>typescript, frontend, react, testing</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make `useRegardingPoll` back off from 5 s to ~30 s after several unchanged polls, reset on a change, on page focus/visibility or on a user action, and pause while a modal (incl. a Dataverse dialog in another frame) owns the screen; amend NFR-07 in its owning spec (spec FR-04, NFR-04, R3).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React hooks, timers and the CommunicationTimeline component.</role>
+  <goal>The hook polls at 5 s while things change, backs off to ~30 s when idle, polls at once and resets on focus/visibility/user action, pauses while the page does not have focus (a navigateTo dialog) or an in-page modal is open, and still pauses when hidden; tests cover each; NFR-07 is amended.</goal>
+
+  <context>
+    <background>`useRegardingPoll.ts` (~:51): setInterval (~:89) and a visibilitychange listener (~:100); no change detection or backoff. Reuse-scan rows 4-5: no shared modal signal exists (SprkModal has none); a page-focus signal covers a Create wizard opened with `Xrm.Navigation.navigateTo`, whose iframe takes focus from the timeline's document. If an in-page SprkModal does not move focus out of the document, take an explicit `paused` option from the host (spec Assumptions). NFR-07 owner: `projects/messaging-communication-app-r1/spec.md` (NFR-07). Sibling `useThreadPoll.ts` is out of scope.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useRegardingPoll.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/__tests__/CommunicationTimeline.characterize.poll.test.ts</file>
+      <file role="modify">projects/messaging-communication-app-r1/spec.md (NFR-07 amendment line)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useThreadPoll.ts (not changed)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Thread stays inline on every send, so a new message shows on the next poll</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">The hook's public signature stays backward compatible: new behaviour is the default, any new option is optional with a safe default; no new hook or export.</constraint>
+    <constraint source="project">Change detection compares the returned list (ids and modified stamps); no new BFF field in this task.</constraint>
+    <constraint source="project">Backoff: interval 5 s → ~30 s after 3 unchanged polls (named constants); reset to 5 s with an immediate poll on change, focus/visibility regain, or a timeline user action.</constraint>
+    <constraint source="project">A hidden tab still pauses as today; a modal/unfocused page pauses; resume polls at once.</constraint>
+    <constraint source="project">The NFR-07 amendment in messaging-communication-app-r1 is one dated line citing this project's R3; no other change to that spec.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/bff-performance-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="poll characterization tests" location="src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/__tests__/CommunicationTimeline.characterize.poll.test.ts">Fake timers and visibility events; extend for backoff and focus.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the hook and its characterization tests; list its consumers.</step>
+    <step order="2">Add change detection and the backoff schedule; add focus/blur handling and an optional `paused` input.</step>
+    <step order="3">Tests (fake timers): idle → 30 s; change → 5 s; focus/visibility regain → immediate poll + 5 s; blur/paused → no polls; hidden → no polls (unchanged).</step>
+    <step order="4">Amend NFR-07 in projects/messaging-communication-app-r1/spec.md (one dated line).</step>
+    <step order="5">Build the shared library; run its tests.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the timeline's host page keeps focus while a Create wizard dialog is open (so blur never fires), STOP and report; propose the explicit `paused` wiring per host rather than guessing.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="timeline-backs-off">
+      <steps><step>Open a matter record in {org} with the timeline; leave it idle 2 minutes; watch network calls to by-regarding.</step></steps>
+      <expected>Calls slow from every 5 s to about every 30 s.</expected>
+    </test>
+    <test name="timeline-pauses-under-wizard">
+      <steps><step>Open Create Matter from the record (dialog); wait 1 minute; close it.</step></steps>
+      <expected>No by-regarding calls while the dialog is open; one call at once on close.</expected>
+    </test>
+    <test name="timeline-new-message">
+      <steps><step>Send an email from the record; return focus to the page.</step></steps>
+      <expected>The message appears with its thread within one poll; no console errors.</expected>
+    </test>
+    <test name="dark-mode-timeline">
+      <steps><step>Repeat the first test in dark mode.</step></steps>
+      <expected>Timeline renders with theme tokens (ADR-021).</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test @spaarke/ui-components</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useRegardingPoll.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/__tests__/CommunicationTimeline.characterize.poll.test.ts</output>
+    <output type="docs">projects/messaging-communication-app-r1/spec.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">After 3 unchanged polls the interval is ~30 s.</criterion>
+    <criterion testable="true">A changed list resets the interval to 5 s.</criterion>
+    <criterion testable="true">Regaining focus or visibility polls at once and resets to 5 s; a timeline user action resets to 5 s.</criterion>
+    <criterion testable="true">While the page lacks focus or `paused` is true, no poll is made.</criterion>
+    <criterion testable="true">Negative: a hidden tab still makes no polls (existing behaviour).</criterion>
+    <criterion testable="true">Existing consumers compile without change; existing poll tests pass.</criterion>
+    <criterion testable="true">NFR-07 in messaging-communication-app-r1/spec.md carries a dated amendment line.</criterion>
+    <criterion testable="true">Test scope: the criteria above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="bff-performance-r1">
+  <metadata>
+    <title>Generalise DecisionCommitCallProfile into a route call profile</title>
+    <phase>0 Baseline and guard</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Test infrastructure only (tags testing, integration-test)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component test helper with an explicit reference to generalise</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, integration-test, bff-api</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Generalise the existing decision-commit call profile into a route-agnostic profile that counts Dataverse, Graph and Service Bus calls per request at the faked module boundaries and flags duplicate entity-metadata reads, so task 003 can write per-route budget tests (spec FR-08).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF integration test harness (WebApplicationFactory fixtures and faked module boundaries).</role>
+  <goal>A route call profile usable by any integration test (counts by boundary and operation, plus a duplicate-metadata-read list), with `DecisionCommitCallProfile`'s existing tests still passing on top of it, and must-fire / must-not-fire controls.</goal>
+
+  <context>
+    <background>Spec FR-08; reuse-scan row 1: extend `DecisionCommitCallProfile` (the only *CallProfile); the private counting fakes in auth tests are single-test fakes, not seams.</background>
+    <relevant-files>
+      <file role="modify">tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs</file>
+      <file role="canonical-reference">tests/integration/auth/UnifiedAccessControl/DataverseWebApiServiceImpersonationTests.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/RealRecordRead.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Every test added in this task asserts behaviour a reviewer can name (a count or a duplicate list), not implementation detail; place files per docs/standards/TEST-ARCHITECTURE.md.</constraint>
+    <constraint source="project">This task changes test code only: no file under src/ is modified.</constraint>
+    <constraint source="project">Generalise in place (or beside it in the same folder family): do not create a second, parallel counting mechanism; `DecisionCommitCallProfile` either becomes the general profile or a thin use of it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>projects/bff-performance-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="per-step Dataverse call counting" location="tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs">Counts every Dataverse call per decision step at the faked boundaries; generalise the step to "request".</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read DecisionCommitCallProfile and its consumers; list which boundaries it fakes today (Dataverse only?) and how Graph and Service Bus are faked in the integration fixtures.</step>
+    <step order="2">Generalise it: per-request counts keyed by boundary (Dataverse, Graph, Service Bus) and operation, and a list of duplicate `EntityDefinitions(` reads (same table, same request).</step>
+    <step order="3">Keep the decision-commit tests green on the generalised profile.</step>
+    <step order="4">Add a must-fire control (a fake that issues one extra metadata read is reported as a duplicate) and a must-not-fire control (a request with one read per table reports none).</step>
+    <step order="5">Run the integration tests that use the profile; all pass.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If Graph or Service Bus calls cannot be observed at a faked boundary without changing production code, STOP and report which boundary is missing rather than adding a hook in src/.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">dotnet test on the integration test projects</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs (generalised, or a sibling route profile file it uses)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An integration test can obtain, for one request, the Dataverse, Graph and Service Bus call counts and the duplicate metadata reads.</criterion>
+    <criterion testable="true">Existing decision-commit profile tests pass unchanged in intent.</criterion>
+    <criterion testable="true">Must-fire control: an extra metadata read for the same table in one request is reported and fails the control's assertion when expected absent.</criterion>
+    <criterion testable="true">Must-not-fire control: one read per table reports no duplicate.</criterion>
+    <criterion testable="true">Negative: no file under src/ changed.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the two controls; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

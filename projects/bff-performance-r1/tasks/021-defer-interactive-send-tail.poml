@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="bff-performance-r1">
+  <metadata>
+    <title>Defer the post-send tail for interactive sends</title>
+    <phase>2 Communications send</phase>
+    <gate>after 020</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code on the shared send path (tag bff-api); plan Risk Register items 1-2</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Shared send path used by every channel; ordering and fallback judgement</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>020</deps>
+    <tags>bff-api, backend, job, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make every interactive email send (`POST /api/communications/send`, shared-mailbox and user mode, with or without attachments, new or into an existing thread) return after its inline steps and queue the rest of the post-send tail in the `CommunicationPostSend` job (spec FR-01, R1).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF communication send path.</role>
+  <goal>`SendAsync` and `SendAsUserAsync` run inline: send, Internet-Message-Id, `sprk_communication` create and stamp, attachment rows, and the thread step; then enqueue the tail; fall back to today's bounded inline tail if the enqueue fails. The response keeps `archivedDocumentId`/`archivalWarning`, null when queued. Server time ≤ 6 s for the MAT-000120 shape (measured later in 041).</goal>
+
+  <context>
+    <background>Today `DeferPostSend` is internal, set only by three server senders, and refused for attachments, threads, system mail and server-send options (CommunicationService.cs ~:2548). R1 widens it to interactive sends under four constraints (thread inline, enqueue after attachment rows, archive parity — done in 020 — and archive failure visible via the existing bell). No UI, Office add-in or MCP client reads the two response fields (reuse-scan row 12; re-grep the server side here to close that incomplete search).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationRequest.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="canonical-reference">projects/bff-performance-r1/notes/p1-tail-parity.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Job parity and the parity table (incl. any token-bound stage)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">For every send this task defers, the thread step (resolve/create) runs inline before the response, so the message is shown on the record's timeline at once (verification §4.1 item 1).</constraint>
+    <constraint source="project">The enqueue runs after the attachment rows exist (verification §4.1 item 2).</constraint>
+    <constraint source="ADR-052">A tail stage the parity table marks as needing the caller's token stays inline; the job never receives a token.</constraint>
+    <constraint source="project">The response contract is unchanged: `archivedDocumentId`/`archivalWarning` stay, null when queued; no new field (owner 2026-12-08). The inline fallback fills them as today.</constraint>
+    <constraint source="project">A tail stage runs exactly once per send: never both inline and queued; a send whose enqueue fails is never left without its tail.</constraint>
+    <constraint source="project">`DeferPostSend` stays server-controlled (not settable from a request body). Today's deferred server senders behave exactly as before. System mail and server-send options keep their current inline behaviour unless the parity table shows the job covers them.</constraint>
+    <constraint source="project">Run conflict-check before starting; measure the publish-size delta (root CLAUDE.md §10); update docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md or the communication architecture doc that describes the send's tail, in the same PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>projects/bff-performance-r1/notes/assessment-verification.md</file>
+      <file>docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/guides/communication-user-guide.md</file>
+    </files>
+    <patterns>
+      <pattern name="deferred post-send" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs">`if (request.DeferPostSend &amp;&amp; communicationId.HasValue) deferred = await TryEnqueuePostSendAsync(...)` (~:2793, ~:3185) with the inline fallback.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run conflict-check; read notes/p1-tail-parity.md from 020.</step>
+    <step order="2">Set deferral for interactive email sends on both paths; relax the gate (~:2548) only for the cases 020 made safe.</step>
+    <step order="3">Move the thread step before the deferral point; move the enqueue after the attachment rows.</step>
+    <step order="4">Tests: response returns before archive/enrichment; row has its thread on return; attachments reach the job after their rows; enqueue failure → inline tail once; response fields null when queued; server senders unchanged.</step>
+    <step order="5">Re-grep server-side consumers of ArchivalWarning/ArchivedDocumentId; confirm none breaks.</step>
+    <step order="6">Run the budget tests from task 003 if merged (the lower send counts are recorded in the baseline by task 010, which owns that file after this task).</step>
+    <step order="7">Update the communication doc describing the tail; build; run tests; measure publish size.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a client or server consumer is found that needs `archivedDocumentId` filled synchronously, STOP and escalate to the owner (contract change, root CLAUDE.md §6).</trigger>
+    <trigger>If the thread step cannot run inline without the rest of the tail, STOP and report; do not ship a send that leaves the row without a thread.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/Models/SendCommunicationRequest.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/ (deferral tests)</output>
+    <output type="docs">docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md (or the doc that owns the send tail description)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A shared-mailbox send without attachments returns before archive and enrichment run, with the thread set on the row.</criterion>
+    <criterion testable="true">A user-mode send does the same, with any token-bound stage from the parity table still inline.</criterion>
+    <criterion testable="true">A send with attachments enqueues after the attachment rows exist; the job's .eml contains them.</criterion>
+    <criterion testable="true">A send into an existing thread is deferred and keeps its thread.</criterion>
+    <criterion testable="true">When the enqueue fails, the tail runs inline once and the response fields are filled as today.</criterion>
+    <criterion testable="true">When queued, `archivedDocumentId` and `archivalWarning` are null; no new response field exists.</criterion>
+    <criterion testable="true">Negative: no tail stage runs twice for one send; a request body cannot set DeferPostSend.</criterion>
+    <criterion testable="true">Negative: today's deferred server senders' tests pass unchanged.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta reported; the doc is updated.</criterion>
+    <criterion testable="true">Test scope: each criterion above once; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
