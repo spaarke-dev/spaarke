@@ -36,6 +36,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 012">Scope: thresholds. The task 012 corpus has only two paragraph templates plus one paraphrase per type, so thresholds fitted to it alone are optimistic: report them as provisional until real samples arrive (U-11), and do not ship an auto-accept threshold derived only from synthetic data. Run the validator with python -E -P (jsonschema is in user site-packages).</constraint>
     <constraint source="project">Action types below the U-11 minimum sample get no high threshold and are listed red-only; they always stay red. Scope: interpreter-thresholds.json.</constraint>
     <constraint source="project">The eval never reports a green outcome; the highest band it can report is yellow. Scope: harness output.</constraint>
     <constraint source="ADR-015">Eval inputs are the synthetic labelled corpus only (012 plus 501 corrections of synthetic data); no client data. Eval spend stays within .claude/constraints/ai.md. Scope: all eval runs.</constraint>

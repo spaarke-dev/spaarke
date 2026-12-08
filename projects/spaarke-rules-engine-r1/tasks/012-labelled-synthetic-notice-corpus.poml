@@ -4,7 +4,7 @@
     <title>Labelled synthetic notice corpus</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates many new fixture files (check outputs) with a label schema; test content.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -88,7 +88,9 @@
     <criterion testable="true">Negative: no item contains a real client, applicant, attorney or matter name, and none reproduces an office letter beyond public form structure.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11 justification is n/a (fixtures).</notes>
+  <notes>Section 11 justification is n/a (fixtures).
+Completed 2026-12-08. 18 US Action types x 8 positives + 40 negatives = 184 items (21.7 percent negative) under tests/fixtures/docketing/notices/, with labels.schema.json, README.md (states synthetic) and validate_corpus.py. Validator exit 0; 10 seeded defects all caught. Deviations, caveats and hand-offs (IFW codes ABN5, ISSUE.NTF, FLRCPT.O unverified, researcher agent not run; proposed Action type codes pending catalog 205): projects/spaarke-rules-engine-r1/notes/notice-corpus.md. No out-of-scope defects filed.
+rework: none task 012</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

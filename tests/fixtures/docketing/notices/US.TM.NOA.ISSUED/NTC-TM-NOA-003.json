@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-10-16T18:57:00Z",
+    "subject": "FW: Notice of Allowance - Serial 97/669,667",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: October 16, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Allowance\nSerial Number: 97/669,667\nMark: GLIMMERDALE\nIssue Date: October 14, 2026\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: QDA-8001\n\nNotice of Allowance\n\nThe application was filed on an intent-to-use basis and was not opposed. Applicant must file a statement of use, or a request for an extension of time to file one, within 6 months of the issue date of this notice. Further extensions are available in six-month steps for a fee, up to the maximum allowed.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 23,
+            "text": "Notice of Allowance"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-14",
+      "span": {
+        "part": "email.body",
+        "start": 375,
+        "end": 391,
+        "text": "October 14, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 655,
+          "end": 663,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "GLIMMERDALE",
+        "span": {
+          "part": "email.body",
+          "start": 351,
+          "end": 362,
+          "text": "GLIMMERDALE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97669667",
+      "span": {
+        "part": "email.subject",
+        "start": 33,
+        "end": 43,
+        "text": "97/669,667"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

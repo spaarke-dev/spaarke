@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Ysolde Fairweather <ysolde@marrowby.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-05-08T10:14:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on May 8, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nYsolde Fairweather\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nNotice Date: May 5, 2026\nPatent No.: 11,861,598\nPatentee: Marrowby Optics Ltd\nAttorney Docket No.: HPM-9489\n\nThis is a reminder that a periodic upkeep fee (11.5-year stage) is owed to keep the patent alive. It can be paid without penalty until October 22, 2026, and with a penalty until April 22, 2027; after that the patent lapses.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-05-05",
+      "span": {
+        "part": "email.body",
+        "start": 287,
+        "end": 298,
+        "text": "May 5, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "11.5",
+        "span": {
+          "part": "email.body",
+          "start": 430,
+          "end": 439,
+          "text": "11.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-10-22",
+        "span": {
+          "part": "email.body",
+          "start": 518,
+          "end": 534,
+          "text": "October 22, 2026"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-04-22",
+        "span": {
+          "part": "email.body",
+          "start": 561,
+          "end": 575,
+          "text": "April 22, 2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11861598",
+      "span": {
+        "part": "email.body",
+        "start": 311,
+        "end": 321,
+        "text": "11,861,598"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}
