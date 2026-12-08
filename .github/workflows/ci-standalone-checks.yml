@@ -42,7 +42,8 @@ name: CI Standalone Checks
 #                                                                 apply script: dry run, -Apply, -Remove, exit codes).
 #   owner-teams-script-tests (new)                                 Pester controls for Set-CustomerOwnerTeams.ps1 (the
 #                                                                 Secure Record unit refusal, the owner-decision
-#                                                                 dry-run exit code).
+#                                                                 dry-run exit code), and the NativeCreate ribbon,
+#                                                                 ThemeSwitch ribbon and solution-publish scripts.
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -535,6 +536,10 @@ jobs:
   # Assign/Share/Unshare/Reparent or a Delete that is not RemoveLink, over the same kind of mock.
   # Also scripts/Migrate-DirectMessagesToOwnerTeam.ps1 (field-mapping-server-write-path-r1 task 054c): the field-security
   # precondition, the Stamp pair rule, the Move assign invariant and the Direct team checks, over the same kind of mock.
+  # Also three ribbon and publish script suites that no job ran before (2026-12-08): tests/scripts/Test-NativeCreateSurfaces.Tests.ps1
+  # (field-mapping-server-write-path-r1: the generator output and the surface config agree for every NativeCreate table),
+  # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
+  # All three read checked-in files and fixtures under infrastructure/dataverse/ribbon (hence that sparse path) and talk to nothing.
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
     name: Owner teams script tests (Pester)
@@ -548,13 +553,14 @@ jobs:
             scripts
             config
             tests/scripts
+            infrastructure/dataverse/ribbon
 
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
