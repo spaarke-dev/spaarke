@@ -432,6 +432,12 @@ edit plans carry `review_basis { playbook, version, source }` (e.g. `playbook: n
 line and output metadata use the same shape and wording** (the user's own playbook when one is attached, otherwise the
 baseline), so standalone and connected outputs read alike.
 
+**Notice 2 from accelerator-r1 (2026-12-08):** Mutual v1.3 is on master (#3857, `07807aec`; accelerator key and BFF pin
+moved together). Pending the owner's go: delete `positions/Spaarke NDA – Mutual v1.2.md`, and widen
+`edit-plan.schema.json` `review_basis.side` to the ten sides in `legal-playbook.schema.json`. r2 doesn't object: it
+already reads the standard through `accelerator.yaml`, and v1's `review_basis` uses whatever side set the shared
+schema defines.
+
 **Park or fold, answered (2026-12-04, "Keep it separate"; owner in the specialist-legal-agents-r1 session, recorded in
 its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate project**, not folded into
 accelerator-r1. v1 stays inside the D7 standalone edition with the five single-sourced items and no output
