@@ -9,7 +9,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Model / effort | Rigor |
 |-----|-------|-------|--------|--------------|----------|----------------|-------|
-| 001 | Positions schema, validator and seed lint | 1 | 🔄 [wip] | none | W1 | sonnet / high | FULL |
+| 001 | Positions schema, validator and seed lint | 1 | ✅ [done] | none | W1 | sonnet / high | FULL |
 | 002 | Dataverse schema: profile tables, run columns, agreement types | 1 | ✅ [done] | none | W1 | sonnet / high | STANDARD |
 | 003 | Profile layer compiler with the escalate-only ratchet | 1 | ✅ [done] | none | W1 | opus / high | FULL |
 | 010 | IAgreementAi additive extension: type, side, positions, outcomes, tier | 2 | ✅ [done] | 001, 003 | W2a | opus / high | FULL |

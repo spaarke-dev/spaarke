@@ -13,7 +13,7 @@
 |-------|-------|
 | **Task** | 010 ✅ (`3c73a097f3`; intake-r1 approved the facade diff 2026-12-08). No PR: merge gate. Before any PR: full ArchTests + full Sprk.Bff.Api.Tests, and tell intake-r1 first |
 | **Step** | Verified 2026-12-08: focused tests 1093 passed, 0 failed; ArchTests 3092 passed + #1576 fix (guard 39/39); opus adversarial review fixed in scope; publish size +0.01 MB (42.17 MB); no vulnerable packages; restricted scan clean |
-| **Status** | 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 001 🔄 (schema location, acclerator-r1); 014 🔄 (step 1 proposal + `review-segment` addendum sent; waiting on intake-r1 and acclerator-r1); 020 🔲 (now depends on 014; start-then-status) |
+| **Status** | 001, 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 014 🔄 (step 1 proposal + `review-segment` addendum sent; waiting on intake-r1 and acclerator-r1); 020 🔲 (now depends on 014; start-then-status) |
 | **Next Action** | Task 014 steps 2–6 (unblocked 2026-12-08: intake approved "B, revised", consolidation accepted it) (intake agreed A/B/queue with conditions; acclerator-r1 agreed the renderer move). Then task 020, which needs 014's `review-segment` operation (start-then-status; its POML steps carry 012 step 5 and 013 steps 3–5) |
 
 ### Critical Context
@@ -41,7 +41,7 @@ mcp-r2 and consolidation-r1 approved the #1576 run-store condition (2026-12-08).
 
 ## Open owner questions
 
-- Task 001: acclerator-r1 invites our PR to add `src/accelerators/core/schemas/agent-positions.schema.json`; our standing rule forbids editing `src/accelerators/**`. Exception for this one file, or acclerator-r1 adds it?
+None open. Decided 2026-12-08: the positions schema file is our one-file exception under `src/accelerators/**`.
 
 Earlier: Decided 2026-12-07/08: Read privilege User (Basic); role layer by lookup on the person row; one firm row for Phase 1; run row stores `sprk_profilehash` (FR-15). See `notes/decisions.md`.
 

@@ -4,7 +4,7 @@
     <title>Positions schema, validator and seed lint</title>
     <phase>1 Foundations</phase>
     <gate>wave 1</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new code and tests; the schema is a contract shared by three projects</rigor-reason>
     <model-tier>sonnet</model-tier>
