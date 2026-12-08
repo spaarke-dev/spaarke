@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 106">Scope: renewal intents. Plans/RaiseRenewalIntent follows the W3 text in notes/ip-contract-alignment.md; IP gap G-2 (right-level last paid period) is still open, so refine the intent when the IP session answers, without changing IntentId inputs.</constraint>
     <constraint source="project">Scope: every cycle date this evaluator computes. All dates go through the task 103/104 date library (computed and rolled pair). Do not reproduce Helios defects: no unrolled date and no month-end drift.</constraint>
     <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
     <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>

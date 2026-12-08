@@ -44,7 +44,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 103 | Date library: periods, anchors, operators, computed/rolled pair | 0 | ✅ [done] | 002, 100 | W02a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after deps |
 | 104 | Calendars, roll and notification fictions | 0 | 🔲 [open] | 103 | W03a | true | opus / high | FULL | backend, unit-test | FR-02 | startable after 103 |
 | 105 | Validator | 1 | 🔲 [open] | 101, 102 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-01 | startable after deps |
-| 106 | Plan model and derivation trace | 1 | 🔲 [open] | 101 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-03, FR-09 | startable after 101 |
+| 106 | Plan model and derivation trace | 1 | ✅ [done] | 101 | W03a | true | sonnet / high | FULL | backend, unit-test | FR-03, FR-09 | startable after 101 |
 | 107 | Evaluator core, `DeadlineFamily` and task blocks | 1 | 🔲 [open] | 011, 104, 105, 106 | W04a | true | opus / high | FULL | backend, unit-test | FR-03–05 | startable after deps |
 | 108 | `Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | U-15 facts on fixtures |
 | 109 | `CycleSchedule` | 1 | 🔲 [open] | 107 | W05a | true | opus / high | FULL | backend, unit-test | FR-04, FR-07 | startable after 107 |

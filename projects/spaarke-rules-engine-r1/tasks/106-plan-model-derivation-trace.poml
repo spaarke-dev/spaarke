@@ -4,7 +4,7 @@
     <title>Plan model and derivation trace</title>
     <phase>1 Core and US content</phase>
     <gate>startable after 101</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (the evaluator output contract); modifies code files.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,7 +98,7 @@
     <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Section 11: IActionSeam is the BFF seam that task 402 maps onto.</notes>
+  <notes>Section 11: IActionSeam is the BFF seam that task 402 maps onto. Done 2026-12-08: see projects/spaarke-rules-engine-r1/notes/task-106-plan-model.md for decisions (kind is part of the intentId hash; CreateEvent system Action is CreateTask with EventKind=SystemAction, open owner question) and hand-offs.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
