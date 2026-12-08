@@ -271,7 +271,7 @@ public class AgreementEditReplanActionContractTests
     {
         ["author"] = "Spaarke Reviewer",
         ["date"] = "2026-12-01T00:00:00Z",
-        ["review_basis"] = new JsonObject { ["playbook"] = "Spaarke NDA – Mutual", ["version"] = "1.2", ["source"] = "customer", ["side"] = "mutual", ["posture"] = "balanced" },
+        ["review_basis"] = new JsonObject { ["playbook"] = "Spaarke NDA – Mutual", ["version"] = "1.3", ["source"] = "spaarke-baseline", ["side"] = "mutual", ["posture"] = "balanced" },
         ["edits"] = new JsonArray(keptEdits.EnumerateArray().Select(e =>
         {
             var edit = new JsonObject();

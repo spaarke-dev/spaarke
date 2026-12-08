@@ -60,6 +60,14 @@ describe('AISummaryDialogFrame', () => {
     expect(buttons[buttons.length - 1]).toHaveTextContent('Footer button');
   });
 
+  it('renders no footer row when no footer is given', () => {
+    renderFrame({ footer: undefined });
+    const buttons = within(dialog()).getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    expect(dialog().querySelector('.fui-DialogActions')).toBeNull();
+    expect(buttons[0]).toHaveAttribute('aria-label', 'Close AI Summary dialog');
+  });
+
   it('closes from the header dismiss button', () => {
     const props = renderFrame();
     fireEvent.click(within(dialog()).getByLabelText('Close AI Summary dialog'));

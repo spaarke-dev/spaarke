@@ -48,7 +48,8 @@ Quick writes `(none) [DEFAULT]`. Step 4 checks them.
 ## 3. Playbook
 
 Offer:
-(a) **Spaarke baseline** (the Spaarke NDA standard, not tailored to the firm);
+(a) **Spaarke baseline** (the Spaarke NDA positions for the role under review, mutual, receiving or
+disclosing; not tailored to the firm);
 (b) **Use my own**: the user attaches a Markdown playbook; validate it with
 `python scripts/playbook_parse.py <file> --topics references/topics.json` and show errors
 verbatim if any; save it to `Documents/Cowork/Playbooks/NDA/Playbook master/`;

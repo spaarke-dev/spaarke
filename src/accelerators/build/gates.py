@@ -25,6 +25,7 @@ HOST_PATHS = re.compile(r"~/\.claude|\.claude/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}[
 PRACTICE_PREFIXES = {"nda", "lh", "msa", "svc", "lic", "dpa", "intake", "invoice", "cre", "employment", "patent"}
 FILE_EXT = r"docx|docm|dotx|md|json|ya?ml|pdf|html?|txt|py|zip|xlsx?|csv|pptx|png|jpe?g|eml|msg|rtf"
 REF_RE = re.compile(r"(?<![\w/-])((?:scripts|references|assets)/[A-Za-z0-9_.\-/]+[A-Za-z0-9_])")
+PATTERN_TAIL_RE = re.compile(r"[-._/][<*{]")  # REF_RE stopped at a placeholder: 'references/baseline-<side>.md'
 CMD_RE = re.compile(r"python\s+scripts/([A-Za-z0-9_]+\.py)([^\n`]*)")
 TEXT_EXT = {".md", ".py", ".json", ".html", ".txt", ".yaml", ".yml"}
 
@@ -192,9 +193,9 @@ def lint_skill(folder, topic_ids, version=None):
                 add("host-paths", f"{os.path.relpath(path, folder)} contains a host-specific path "
                                   f"({HOST_PATHS.search(text).group(0)!r})")
             if ext == ".py":
-                continue  # code identifiers like "nda.something" are not topic references
-            if ext == ".md" and os.path.abspath(path) != os.path.abspath(skill_md):
-                md_texts[os.path.relpath(path, folder)] = text
+                continue  # code identifiers like "nda.something" are not topic references; help texts name examples
+            if os.path.abspath(path) != os.path.abspath(skill_md):
+                md_texts[os.path.relpath(path, folder)] = text  # every shipped text is checked for missing references
             for m in topic_pat.finditer(text):
                 if m.group(0) not in topic_ids:
                     add("topic-ids", f"{os.path.relpath(path, folder)} uses unknown topic id {m.group(0)}")
@@ -212,8 +213,12 @@ def lint_skill(folder, topic_ids, version=None):
     if version is not None:
         out.extend(_version_problems(folder, fm, version))
 
+    # every scripts/, references/ or assets/ path named in the skill's text files (SKILL.md and every Markdown, HTML,
+    # text, JSON or YAML file it ships; not the scripts, whose help texts name example paths) must be in the skill; a
+    # pattern such as references/baseline-<side>.md is not a path
     for src, text in md_texts.items():
-        for ref in sorted(set(REF_RE.findall(text))):
+        refs = {m.group(1) for m in REF_RE.finditer(text) if not PATTERN_TAIL_RE.match(text, m.end())}
+        for ref in sorted(refs):
             if "<" in ref or "*" in ref:
                 continue
             if not os.path.exists(os.path.join(folder, ref)):

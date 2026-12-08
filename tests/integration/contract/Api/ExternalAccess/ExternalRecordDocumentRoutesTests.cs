@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Azure.Core;
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
@@ -510,7 +511,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     // #3433: the privilege's depth is judged against each row's owner, so the list-level answer can say yes where the delete
     // route's own row check (Dataverse's Delete on the ROW, delete-own step 2b) says no. For a Dataverse-decided caller each row
-    // the caller created carries that row answer; every other row is false; a contact's rows carry nothing.
+    // the caller created carries that row answer; every other row is false. D-58 (#3744): every caller's rows carry an answer.
     private const string DocumentSet = "sprk_documents";
 
     /// <summary>A Dataverse-decided systemuser whose list-level <c>canDelete</c> is true on <paramref name="segment"/>'s RecordA.</summary>
@@ -581,10 +582,11 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     [Theory]
     [MemberData(nameof(RootParents))]
-    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsCarryNoCanDelete_WithoutAskingAnyRow(string segment)
+    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsAreFalse_WithoutAskingAnyRow(string segment)
     {
-        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
-        // the route decides), so a caller with many documents of their own keeps Delete. A row they did not create stays false.
+        // D-58 (#3744): above the limit the caller's own rows cannot be answered (Dataverse's Delete on each row is not asked), so
+        // they are false: the client offers Delete only on an explicit true, never on the creator stamp alone. A row they did not
+        // create stays false too.
         var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
         var ids = Enumerable.Range(1, Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1)
             .Select(n => _fixture.Data.Seed(KindOf(segment), RecordA, $"mine-{n}.pdf", "d", $"i{n}", caller))
@@ -599,8 +601,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
         envelope.Should().BeTrue();
         rows.Should().HaveCount(ids.Count + 1);
-        ids.Select(id => rows[id]).Should().OnlyContain(v => v == null,
-            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        ids.Select(id => rows[id]).Should().OnlyContain(v => v == false,
+            "above the limit the caller's own rows are not answered, so they offer no Delete (the route decides)");
         rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "no row is asked above the limit");
     }
@@ -628,19 +630,446 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     [Theory]
     [MemberData(nameof(AllParents))]
-    public async Task List_ForAContact_RowsCarryNoCanDelete_AndDataverseIsAskedNothing(string segment)
+    public async Task List_ForAContact_ItsOwnRowFiledOnlyHere_IsTrue_ARowItDidNotCreateIsFalse_AndDataverseIsAskedNothing(string segment)
     {
-        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; nothing is asked of Dataverse.
+        // Must not fire (D-58, #3744): the caller's own upload, filed only under this record, is the route's yes; a contact's row
+        // question asks Dataverse nothing (its rights decide). Must fire: a row someone else created is false.
         var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
         var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+        var theirs = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i2");
 
         using var client = _fixture.CreateAuthenticatedClient();
         using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
         var (envelope, rows) = await CanDeleteOfListAsync(response);
 
-        envelope.Should().NotBeNull();
-        rows[mine].Should().BeNull("a contact's row carries no canDelete");
+        envelope.Should().BeTrue();
+        rows[mine].Should().BeTrue("the caller created it and holds Read on its only parent");
+        rows[theirs].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
+    }
+
+    // =====================================================================
+    // D-58 (#3744): each row's canDelete is the delete route's OWN row decision (DeleteOwnRowDecisionAsync): the creator stamp,
+    // Read on EVERY parent the row is filed under, and the row's own Delete. A document the caller uploaded that staff also filed
+    // under a record the caller cannot read is refused by DELETE /documents/{id} (403), so the list must not offer it.
+    // =====================================================================
+
+    /// <summary>A parent of another type than <paramref name="segment"/>'s, which the callers of these tests hold nothing on.</summary>
+    private static ExternalDataService.DocumentParentKind OtherRootKind(string segment) =>
+        segment == "matters" ? ExternalDataService.DocumentParentKind.Project : ExternalDataService.DocumentParentKind.Matter;
+
+    [Fact]
+    public async Task List_ServiceRequest_TheCallersOwnUpload_AlsoFiledUnderAMatterItCannotRead_IsFalse()
+    {
+        // Must fire: the requester's own upload on their own request, also filed (by staff) under a matter the requester holds
+        // nothing on. The delete route refuses it (no Read on the matter), so the request's list offers no Delete on it.
+        // Must not fire: the requester's other upload, filed only on the request, stays true.
+        var caller = _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+        var alsoUnderMatter = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.ServiceRequest, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoUnderMatter, ExternalDataService.DocumentParentKind.Matter, OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.ServiceRequest, RecordA, "mine.pdf", "d", "i2", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/servicerequests/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoUnderMatter].Should().BeFalse("the caller holds no Read on the matter it is also filed under: the route would answer 403");
+        rows[onlyHere].Should().BeTrue("filed only on the caller's own request");
+        _fixture.Data.RequesterReads.Should().Be(1, "the list's own parent is decided once per request, not again per row");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task List_TheCallersOwnUpload_AlsoFiledUnderARecordItCannotRead_IsFalse(string segment)
+    {
+        // Must fire (uac-r2's case): on a project (matter, work assignment) list, the creator lacks Read on one of the row's
+        // parents. Must not fire: the creator's row filed only here is true.
+        var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
+        var alsoElsewhere = _fixture.Data.Seed(KindOf(segment), RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoElsewhere, OtherRootKind(segment), OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i2", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoElsewhere].Should().BeFalse("no Read on the other record the row is filed under: the route would answer 403");
+        rows[onlyHere].Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task List_TheCallersOwnUpload_AlsoFiledUnderARecordItCanRead_IsTrue()
+    {
+        // Must not fire (control for the test above): Read on EVERY parent holds, so the second parent changes nothing.
+        var caller = _fixture.Principal = CiamOn(matter: RecordA, workAssignment: RecordB);
+        var both = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(both, ExternalDataService.DocumentParentKind.WorkAssignment, RecordB);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[both].Should().BeTrue("the caller holds Read on both records the row is filed under");
+    }
+
+    [Fact]
+    public async Task List_AParentReadThatFaults_MakesOnlyThatRowFalse_AndTheListIs200()
+    {
+        // Must fire: a row also filed under the caller's own request, whose requester read FAILS, cannot be decided, so it is
+        // false (the route would answer that read's 503). The list itself still answers, and a row that needs no such read keeps
+        // its true. (Without the fault the same row is true: List_EachDistinctParent_IsDecidedOnce_ForEveryRowFiledUnderIt.)
+        var caller = _fixture.Principal = MatterCollaboratorWhoRequested(OutsideRecord);
+        var underRequest = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(underRequest, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "mine.pdf", "d", "i2", caller);
+        _fixture.Data.RequesterFaults[OutsideRecord] = new ExternalDataService.DataverseUnavailableException("requester read throttled");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[underRequest].Should().BeFalse("a parent whose Read could not be decided offers no Delete");
+        rows[onlyHere].Should().BeTrue("the fault decides only the rows filed under that parent");
+    }
+
+    [Fact]
+    public async Task List_EachDistinctParent_IsDecidedOnce_ForEveryRowFiledUnderIt()
+    {
+        // Must not fire, and the read cost: two of the caller's rows also filed under the caller's own request are both true; that
+        // request's requester is read once for the two.
+        var caller = _fixture.Principal = MatterCollaboratorWhoRequested(OutsideRecord);
+        var first = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "one.pdf", "d", "i1", caller);
+        var second = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "two.pdf", "d", "i2", caller);
+        _fixture.Data.AlsoFile(first, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+        _fixture.Data.AlsoFile(second, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (_, rows) = await CanDeleteOfListAsync(response);
+
+        rows[first].Should().BeTrue();
+        rows[second].Should().BeTrue();
+        _fixture.Data.RequesterReads.Should().Be(1, "one read for the one distinct request, whatever the number of rows under it");
+    }
+
+    // ---------------------------------------------------------------------
+    // D-58 review F3 (item 3): the invoice parents of one list are decided together (one invoice-visibility call for the invoices the
+    // principal reaches through a parent); each invoice's own parents are still read once (no batched read exists). Item 4: an
+    // invoice parent on a list row, and the parent bound. A row filed under an invoice lists WITH that invoice among its invoice
+    // links (as the real read maps them), so the list's page filter asks the predicate about it too: the calls below are the page
+    // filter's, then (a narrower delete principal only) the narrower principal's page rules, then the per-row batch.
+    // ---------------------------------------------------------------------
+
+    private static readonly Guid InvoiceOne = Guid.Parse("c0310000-0000-4000-8000-0000000000a1");
+    private static readonly Guid InvoiceTwo = Guid.Parse("c0310000-0000-4000-8000-0000000000a2");
+
+    /// <summary>A CIAM caller collaborating on matter RecordA, and <paramref name="invoices"/> filed under RecordA (so their Read
+    /// is RecordA's).</summary>
+    private CallerPrincipal MatterCollaboratorWithInvoices(params Guid[] invoices)
+    {
+        foreach (var invoice in invoices)
+            _fixture.Data.InvoiceParents[invoice] = (RecordA, null);
+        return CiamOn(matter: RecordA);
+    }
+
+    [Fact]
+    public async Task List_TheInvoiceParentsOfOneList_AreDecidedByOneInvoiceCall_AndEachInvoiceIsReadOnce()
+    {
+        // Must fire (F3): N = 4 of the caller's rows under K = 2 distinct invoices put the invoice parents to the predicate in ONE
+        // call (not K, not N), after the page filter's own call. Must not fire: every row is true (each invoice is visible and its
+        // parent matter readable). Same principal for the list and the delete route, so no narrower principal's page rules run.
+        var caller = _fixture.Principal = MatterCollaboratorWithInvoices(InvoiceOne, InvoiceTwo);
+        var rows = new[] { InvoiceOne, InvoiceOne, InvoiceTwo, InvoiceTwo }.Select((invoice, n) =>
+        {
+            var id = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, $"inv-{n}.pdf", "d", $"i{n}", caller);
+            _fixture.Data.AlsoFile(id, ExternalDataService.DocumentParentKind.Invoice, invoice);
+            return id;
+        }).ToList();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (envelope, listed) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows.Select(r => listed[r]).Should().OnlyContain(v => v == true);
+        var calls = _fixture.InvoiceHiding.Calls;
+        calls.Should().HaveCount(2, "the page filter's one call for the page, and ONE per-row call for the invoice parent set");
+        calls[0].Distinct().Should().BeEquivalentTo(new[] { InvoiceOne, InvoiceTwo }, "the page filter asks about the invoices the rows link to");
+        calls[1].Should().BeEquivalentTo(new[] { InvoiceOne, InvoiceTwo }, "one call, each invoice once, however many rows are under it");
+        _fixture.Data.InvoiceReads.Should().Be(2, "each distinct invoice's parents are read once, whatever the rows under it");
+    }
+    [Fact]
+    public async Task List_PastTheParentBound_TheRowUnderTheUnreadInvoiceIsFalse_AndNoMoreThanTheBoundIsRead()
+    {
+        // Fail closed: one more distinct remote parent than the bound; the last (in row order) is not read, so its row is false.
+        var bound = Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit;
+        var invoices = Enumerable.Range(1, bound + 1).Select(n => Guid.Parse($"c0310000-0000-4000-8001-{n:D12}")).ToArray();
+        var caller = _fixture.Principal = MatterCollaboratorWithInvoices(invoices);
+        var rows = invoices.Select((invoice, n) =>
+        {
+            var id = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, $"b-{n}.pdf", "d", $"i{n}", caller);
+            _fixture.Data.AlsoFile(id, ExternalDataService.DocumentParentKind.Invoice, invoice);
+            return id;
+        }).ToList();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (_, listed) = await CanDeleteOfListAsync(response);
+
+        rows.Take(bound).Select(r => listed[r]).Should().OnlyContain(v => v == true);
+        listed[rows[^1]].Should().BeFalse("its invoice is past the parent bound, so it was not read");
+        _fixture.Data.InvoiceReads.Should().Be(bound);
+    }
+
+    // ---------------------------------------------------------------------
+    // D-58 review F1 (item 1): the delete route's principal can be NARROWER than the list's (#3154: the Workforce role lacks
+    // Delete on the table, so the linked WorkforceHome contact's linked-only rights are dropped). The route then decides its
+    // live-parent and invoice steps for that narrower principal, so a row the list shows only through the linked contact is
+    // not the caller's to delete. Here the list's own parent is read for the narrower principal too (routeParentRead null).
+    // ---------------------------------------------------------------------
+
+    private static readonly Guid LinkedOnlyMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e1");
+
+    /// <summary>An invoice whose core lookups name BOTH project RecordA and <see cref="LinkedOnlyMatter"/>: its Read is the union
+    /// (RecordA's, by the caller's own grant), its live roots are both.</summary>
+    private static readonly Guid InvoiceOnProjectAndMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e2");
+
+    /// <summary>A licensed user on project RecordA by its OWN grant, who reaches secure matter <see cref="LinkedOnlyMatter"/> only
+    /// through its linked contact. The Workforce role lacks Delete on documents, so the delete route's principal has no Read on
+    /// the matter.</summary>
+    private CallerPrincipal UserReachingTheMatterOnlyThroughTheLinkedContact()
+    {
+        _fixture.Data.RootIsSecure[(ExternalGrantRootType.Matter, LinkedOnlyMatter)] = true;
+        _fixture.Data.InvoiceParents[InvoiceOnProjectAndMatter] = (LinkedOnlyMatter, RecordA);
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnProjectAndMatter)] = new[]
+        {
+            (ExternalGrantRootType.Matter, LinkedOnlyMatter), (ExternalGrantRootType.Project, RecordA),
+        };
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(
+            Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = CallerUser,
+            ContactId = CallerContact,
+            Email = "licensed@customer.test",
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(RecordA, ExternalAccessLevel.Collaborate) },
+            MatterAccess = new Dictionary<Guid, AccessRights> { [LinkedOnlyMatter] = Collaborate },
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Matter, LinkedOnlyMatter)] = Collaborate,
+            },
+            LinkedContactGrantsOpenRecords = true,
+        };
+    }
+
+    [Fact]
+    public async Task List_ANarrowerDeletePrincipal_ARowWhoseLiveRootItReachesOnlyThroughTheLinkedContact_IsFalse()
+    {
+        // Must fire: the caller's row on project RecordA is also filed under an invoice it reads through RecordA (step 2 holds),
+        // whose live roots include the secure matter it reaches only through the linked contact. The list shows it; the delete
+        // route's principal cannot read that live root (step 3: 403). Must not fire: the caller's row only on RecordA is true
+        // (the list's own parent decided for the narrower principal, no route read handed over).
+        var caller = _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        try
+        {
+            var underSecureRoot = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Project, RecordA, "both.pdf", "d", "i1", caller);
+            _fixture.Data.AlsoFile(underSecureRoot, ExternalDataService.DocumentParentKind.Invoice, InvoiceOnProjectAndMatter);
+            var onlyHere = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Project, RecordA, "mine.pdf", "d", "i2", caller);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+            envelope.Should().BeTrue("the caller's own grant on the project holds Delete");
+            rows[underSecureRoot].Should().BeFalse("its live root is readable only through the linked contact the delete route drops");
+            rows[onlyHere].Should().BeTrue("filed only on the project the caller holds by its own grant");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task List_ANarrowerDeletePrincipal_ARowAlsoFiledUnderTheLinkedOnlyMatter_IsFalse()
+    {
+        // Must fire (the document branch with routeParentRead null): the row's second parent is the matter the delete route's
+        // principal no longer reads (step 2: 403).
+        var caller = _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        try
+        {
+            var underMatter = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Project, RecordA, "both.pdf", "d", "i1", caller);
+            _fixture.Data.AlsoFile(underMatter, ExternalDataService.DocumentParentKind.Matter, LinkedOnlyMatter);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (_, rows) = await CanDeleteOfListAsync(response);
+
+            rows[underMatter].Should().BeFalse("the delete route's principal holds no Read on the linked-only matter");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // D-58 review F3 + F1, invoice parents under a NARROWER delete principal. The list's principal reaches an open (non-secure)
+    // matter only through its linked contact; the delete route drops that term (#3154), so its principal holds no Read there.
+    // This is the one state in which the per-row invoice decision differs from what the list already decided for the row: the
+    // page filter and the narrower principal's page rules both pass, and only the per-row reach (Read through one of the
+    // invoice's parents) can refuse. (With ONE principal the page filter has already asked the same predicate about the same
+    // invoice, so a row under an invoice the caller cannot see never reaches the per-row decision: the row is dropped from the
+    // page first. The earlier test that put such a row through the per-row decision covered a state production never reaches.)
+    // ---------------------------------------------------------------------
+
+    private static readonly Guid LinkedOnlyOpenMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e3");
+    private static readonly Guid InvoiceOnLinkedOnlyOpenMatter = Guid.Parse("c0310000-0000-4000-8000-0000000000e4");
+    private static readonly Guid InvoiceOnProjectOnly = Guid.Parse("c0310000-0000-4000-8000-0000000000e5");
+
+    /// <summary>A licensed user on project RecordA by its OWN grant, who reaches the open matter <see cref="LinkedOnlyOpenMatter"/>
+    /// only through its linked contact. With <paramref name="narrowed"/> the Workforce role lacks Delete on documents, so the delete
+    /// route's principal has no Read on the matter; without it the role holds Delete and both principals are the same.
+    /// <see cref="InvoiceOnProjectOnly"/> is read through RecordA; <see cref="InvoiceOnLinkedOnlyOpenMatter"/> only through the matter.</summary>
+    private CallerPrincipal UserReachingAnOpenMatterOnlyThroughTheLinkedContact(bool narrowed)
+    {
+        _fixture.Data.RootIsSecure[(ExternalGrantRootType.Matter, LinkedOnlyOpenMatter)] = false;
+        _fixture.Data.InvoiceParents[InvoiceOnLinkedOnlyOpenMatter] = (LinkedOnlyOpenMatter, null);
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnLinkedOnlyOpenMatter)] = new[] { (ExternalGrantRootType.Matter, LinkedOnlyOpenMatter) };
+        _fixture.Data.InvoiceParents[InvoiceOnProjectOnly] = (null, RecordA);
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnProjectOnly)] = new[] { (ExternalGrantRootType.Project, RecordA) };
+        if (narrowed)
+        {
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(
+                Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+        }
+
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = CallerUser,
+            ContactId = CallerContact,
+            Email = "licensed@customer.test",
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(RecordA, ExternalAccessLevel.Collaborate) },
+            MatterAccess = new Dictionary<Guid, AccessRights> { [LinkedOnlyOpenMatter] = Collaborate },
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Matter, LinkedOnlyOpenMatter)] = Collaborate,
+            },
+            LinkedContactGrantsOpenRecords = true,
+        };
+    }
+
+    private Guid OwnRowUnderInvoice(CallerPrincipal caller, string name, Guid invoice)
+    {
+        var id = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Project, RecordA, name, "d", $"i-{name}", caller);
+        _fixture.Data.AlsoFile(id, ExternalDataService.DocumentParentKind.Invoice, invoice);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_ARowUnderAnInvoiceReachedOnlyThroughTheLinkedContact_IsFalseForTheNarrowerDeletePrincipalOnly(bool narrowed)
+    {
+        // Must fire (narrowed): the page filter and the narrower principal's page rules both pass the row (the invoice is visible and
+        // its live root is open), and only the per-row decision refuses it: the delete route's principal holds no Read through the
+        // invoice's one parent (step 2: 403). The predicate is then asked only about the invoice that principal reaches, never the
+        // other. Must not fire (control, same principal): the row is true when the role keeps Delete, so the verdict above is the
+        // narrower principal's and not the row's.
+        var caller = _fixture.Principal = UserReachingAnOpenMatterOnlyThroughTheLinkedContact(narrowed);
+        try
+        {
+            var viaProject = OwnRowUnderInvoice(caller, "via-project.pdf", InvoiceOnProjectOnly);
+            var viaLinkedContact = OwnRowUnderInvoice(caller, "via-contact.pdf", InvoiceOnLinkedOnlyOpenMatter);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+            envelope.Should().BeTrue("the caller's own grant on the project holds Delete");
+            rows[viaProject].Should().BeTrue("the invoice is read through the project the caller holds by its own grant");
+            rows[viaLinkedContact].Should().Be(!narrowed, narrowed
+                ? "the delete route's principal holds no Read through the invoice's only parent, the linked-only matter"
+                : "with one principal the invoice is read through the matter, so the row is offered");
+            var calls = _fixture.InvoiceHiding.Calls;
+            calls.Should().HaveCount(narrowed ? 3 : 2, narrowed
+                ? "the page filter, the narrower principal's page rules, then the per-row batch"
+                : "the page filter, then the per-row batch");
+            calls[^1].Should().BeEquivalentTo(narrowed ? new[] { InvoiceOnProjectOnly } : new[] { InvoiceOnProjectOnly, InvoiceOnLinkedOnlyOpenMatter },
+                "the per-row batch asks only about the invoices the delete principal reaches through a parent");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_ARowUnderAnInvoiceTheNarrowerDeletePrincipalCannotSee_IsFalseForThatPrincipalOnly(bool narrowed)
+    {
+        // Must fire (narrowed): the invoice is visible to the list's principal (so the page lists the row) and hidden from the
+        // narrower delete principal (the predicate answers per principal), so the row is false: the route would answer 403 (step 4).
+        // Must not fire (control): the same invoice and row with one principal are true.
+        var caller = _fixture.Principal = UserReachingAnOpenMatterOnlyThroughTheLinkedContact(narrowed);
+        _fixture.InvoiceHiding = InvoiceHidingStub.HidingFor(asker =>
+            asker.GetAccessibleMatterIds().Contains(LinkedOnlyOpenMatter) ? Array.Empty<Guid>() : new[] { InvoiceOnProjectOnly });
+        try
+        {
+            var row = OwnRowUnderInvoice(caller, "seen-by-the-list.pdf", InvoiceOnProjectOnly);
+
+            using var client = _fixture.CreateAuthenticatedClient();
+            using var response = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+            var (_, rows) = await CanDeleteOfListAsync(response);
+
+            rows.Should().ContainKey(row, "the list's principal sees the invoice, so the page lists the row");
+            rows[row].Should().Be(!narrowed, "the delete route's principal cannot see the invoice the row is filed under");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+    /// <summary>A workforce contact (the requester kind) holding Collaborate on matter RecordA, who requested
+    /// <paramref name="request"/>.</summary>
+    private CallerPrincipal MatterCollaboratorWhoRequested(Guid request)
+    {
+        _fixture.Data.Requesters[request] = CallerContact;
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = CallerContact,
+            Email = "staff@customer.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            MatterAccess = new Dictionary<Guid, AccessRights> { [RecordA] = Collaborate },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ADataverseDecidedCallersOwnRow_AlsoFiledUnderARecordItCannotRead_IsFalse_WithoutAskingTheRow(string segment)
+    {
+        // Must fire: Dataverse would grant Delete on the row, but the route refuses it first for the parent it cannot read
+        // (step 2 before step 2b), so the row is false and its Delete is never asked.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var alsoElsewhere = _fixture.Data.Seed(KindOf(segment), RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoElsewhere, OtherRootKind(segment), OutsideRecord);
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, alsoElsewhere, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoElsewhere].Should().BeFalse("no Read on the other record it is filed under");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "the parent decides before the row is asked");
     }
 
     // =====================================================================
@@ -2255,6 +2684,9 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         /// <summary>Set to make the requester read fail the way a throttled or unreachable Dataverse does.</summary>
         public Exception? RequesterFault { get; set; }
 
+        /// <summary>D-58 (#3744): service request id → the fault its requester read fails with (only that request's read).</summary>
+        public ConcurrentDictionary<Guid, Exception> RequesterFaults { get; } = new();
+
         /// <summary>How many times a service request's requester was read.</summary>
         public int RequesterReads;
 
@@ -2316,6 +2748,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             Requesters.Clear();
             DocumentReads.Clear();
             RequesterFault = null;
+            RequesterFaults.Clear();
             Interlocked.Exchange(ref RequesterReads, 0);
             ServiceRequestInvoices.Clear();
             ServiceRequestInvoiceFault = null;
@@ -2428,6 +2861,66 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return id;
         }
 
+        /// <summary>D-58 (#3744): files an already-seeded document under one more parent too, through that parent type's own bind
+        /// (as staff filing it under another record would), so it lists under both.</summary>
+        public void AlsoFile(Guid documentId, DocumentParentKind kind, Guid parentId)
+        {
+            var binding = GetDocumentParentBinding(kind);
+            lock (_documents)
+            {
+                var index = _documents.FindIndex(d => d.Id == documentId);
+                var payload = new Dictionary<string, object?>(_documents[index].Payload)
+                {
+                    [binding.BindKey] = $"/{binding.EntitySet}({parentId})",
+                };
+                _documents[index] = _documents[index] with { Payload = payload };
+            }
+        }
+
+        /// <summary>D-58 (#3744): the delete-own facts of a stored row, parsed by the PRODUCTION <see cref="ParseDeleteTarget"/>
+        /// (review F2, item 4) over the columns the real list read selects: its creator stamps and every parent it is filed under.
+        /// The list's typed-row mapping onto that parse is pinned per parent column in <c>ExternalDataServiceTests</c>.</summary>
+        private static DeleteTarget DeleteTargetOf(StoredDocument d) => ParseDeleteTarget(DeletableKind.Document, RawRowOf(d));
+
+        /// <summary>D-58 review F1: the multi-root rule input the real list read decides the row on, built by the production
+        /// <see cref="DocumentRootLinks.RuleInput"/> over the same columns and the live roots <see cref="LiveRoots"/> resolves.</summary>
+        private ChildRowRoots RuleRootsOf(StoredDocument d)
+        {
+            var row = RawRowOf(d);
+            var live = new LiveParentRoots(
+                ExternalMultiRootRule.LiveParentsOf("sprk_document", row)
+                    .Where(p => Guid.TryParse(p.LookupValue, out _))
+                    .Select(p => (Table: p.Table.ToLowerInvariant(), Id: Guid.Parse(p.LookupValue!)))
+                    .Where(p => LiveRoots.ContainsKey(p))
+                    .Distinct()
+                    .ToDictionary(p => p, p => LiveRoots[p]),
+                isComplete: true, faulted: false);
+            return DocumentRootLinks.From(row).RuleInput(live);
+        }
+
+        /// <summary>The Web API row of a stored document as the list read selects it: every root, live-parent, invoice-link and
+        /// delete-parent lookup column (an explicit null when not filed there) and the creator stamps.</summary>
+        private static Dictionary<string, JsonElement> RawRowOf(StoredDocument d)
+        {
+            var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            var nil = JsonSerializer.SerializeToElement<string?>(null);
+            foreach (var column in GetDeletableBinding(DeletableKind.Document).Parents.Select(p => p.LookupValueAttribute)
+                         .Concat(InvoiceLinks.LinkColumnsOf("sprk_document").Select(c => $"_{c}_value"))
+                         .Concat(DocumentRootLinks.SelectColumns)
+                         .Concat(ExternalMultiRootRule.LiveParentSelect("sprk_document")))
+                row[column] = nil;
+            foreach (var kind in Enum.GetValues<DocumentParentKind>())
+            {
+                if (ParentOf(d, kind) is { } parent)
+                    row[GetDocumentParentBinding(kind).LookupValueAttribute] = JsonSerializer.SerializeToElement(parent.ToString("D"));
+            }
+
+            row["_sprk_createdbyperson_value"] = JsonSerializer.SerializeToElement(d.Creator?.SystemUserId?.ToString("D"));
+            row["_sprk_createdbycontact_value"] = JsonSerializer.SerializeToElement(
+                d.Creator is { SystemUserId: null } contact ? contact.ContactId.ToString("D") : null);
+            return row;
+        }
+
         public (string DriveId, string ItemId) PointersOf(Guid documentId)
         {
             var row = Documents.Single(d => d.Id == documentId);
@@ -2452,18 +2945,23 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto>
             {
                 Value = Documents.Where(d => ParentOf(d, parentKind) == parentId)
-                    // Task 130-0 fix round 2 (K1): a row's links are set explicitly (none here); unset links hide the row.
+                    // Task 130-0 fix round 2 (K1): a row's links are always set (the invoices it is filed under, as read); unset links hide the row.
                     .Select(d => ListWithUnsetLinks
                         ? new ExternalDocumentDto { SprkDocumentid = d.Id.ToString(), SprkName = d.Name }
                         : new ExternalDocumentDto
                         {
                             SprkDocumentid = d.Id.ToString(),
                             SprkName = d.Name,
-                            InvoiceLinks = Array.Empty<Guid>(),
+                            // As the real read maps them (MapDocument): the invoice columns of the row, so a row filed under an
+                            // invoice lists WITH that invoice among its links (the page filter then asks the predicate about it).
+                            InvoiceLinks = InvoiceLinksOf("sprk_document", RawRowOf(d)),
                             // #3433: the creator stamps the real read selects, as StampCreator wrote them (a systemuser's person
                             // stamp, else the contact's).
                             SprkCreatedbypersonValue = d.Creator?.SystemUserId?.ToString(),
                             SprkCreatedbycontactValue = d.Creator is { SystemUserId: null } contact ? contact.ContactId.ToString() : null,
+                            // D-58 (#3744): the delete-own facts the real read parses from the same columns.
+                            DeleteTarget = DeleteTargetOf(d),
+                            RuleRoots = RuleRootsOf(d),
                         })
                     .ToList(),
             });
@@ -2520,6 +3018,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             Interlocked.Increment(ref RequesterReads);
             if (RequesterFault is { } fault)
                 throw fault;
+            if (RequesterFaults.TryGetValue(serviceRequestId, out var oneFault))
+                throw oneFault;
             return Task.FromResult(Requesters.TryGetValue(serviceRequestId, out var requester) ? requester : (Guid?)null);
         }
 

@@ -49,8 +49,6 @@ public class SearchIndexDropGuardTests
             "Writes server-computed roll-up columns on the parent; a fixed column set.",
         ["src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceTotalsService.cs"] =
             "Writes server-computed adjustment amounts on invoice lines (not a search-indexed table); a fixed column set.",
-        ["src/server/api/Sprk.Bff.Api/Services/Finance/SignalEvaluationService.cs"] =
-            "Writes the server-decided owner of a Signal's record; a fixed column set.",
         ["src/server/api/Sprk.Bff.Api/Services/ScorecardCalculatorService.cs"] =
             "Writes server-computed scorecard grades; a fixed column set.",
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] =

@@ -70,6 +70,7 @@ public sealed class CommunicationArrivedProducerSeamTests
         public required Guid Recipient { get; init; }
         public required Guid MatterId { get; init; }
         public required List<string[]> ThreadReadColumns { get; init; }
+        public required List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Logs { get; init; }
     }
 
     /// <summary>
@@ -82,7 +83,8 @@ public sealed class CommunicationArrivedProducerSeamTests
     /// <param name="threadReadFails">A real read failure (transient Dataverse fault) on the thread.</param>
     private static Harness BuildHarness(
         int commType, int direction, bool outboxThrows = false,
-        bool regardingOnThreadOnly = false, int threadPrivacy = PrivacyOpen, bool threadReadFails = false)
+        bool regardingOnThreadOnly = false, int threadPrivacy = PrivacyOpen, bool threadReadFails = false,
+        CreateNotificationResult? notifyResult = null)
     {
         var communicationId = Guid.NewGuid();
         var threadId = Guid.NewGuid();
@@ -211,10 +213,11 @@ public sealed class CommunicationArrivedProducerSeamTests
                 notifications.Add(req);
                 events.Add($"notify:{req.RecipientId}");
             })
-            .ReturnsAsync(new CreateNotificationResult(true, Guid.NewGuid(), false, null));
+            .ReturnsAsync(() => notifyResult ?? new CreateNotificationResult(true, Guid.NewGuid(), false, null));
 
+        var logs = new List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)>();
         var producer = new CommunicationArrivedProducer(
-            entity.Object, fanout, outbox, delivery, seam.Object, NullLogger<CommunicationArrivedProducer>.Instance);
+            entity.Object, fanout, outbox, delivery, seam.Object, new CapturingLogger(logs));
 
         return new Harness
         {
@@ -228,6 +231,7 @@ public sealed class CommunicationArrivedProducerSeamTests
             Recipient = recipient,
             MatterId = matterId,
             ThreadReadColumns = threadReadColumns,
+            Logs = logs,
         };
     }
 
@@ -273,6 +277,34 @@ public sealed class CommunicationArrivedProducerSeamTests
         h.Events.Should().Equal("outbox-write", $"ping:{h.Recipient}", $"notify:{h.Recipient}");
     }
 
+    // ── #1548: a bell the recipient check could not verify (recipient_access_unverified) is withheld, but the durable outbox
+    //    row and the live ping still happen, the producer does not throw, and the failure is logged at Warning. ──
+
+    [Fact]
+    public async Task EmitCommunicationArrived_BellUnverified_StillWritesOutboxAndPings_AndLogsAWarning()
+    {
+        var h = BuildHarness(TypeEmail, DirectionIncoming,
+            notifyResult: new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified));
+
+        Func<Task> act = () => h.Producer.EmitCommunicationArrivedAsync(h.CommunicationId);
+
+        await act.Should().NotThrowAsync("NFR-05: the bell is a mirror; its failure never fails the persist path");
+        h.Events.Should().Equal("outbox-write", $"ping:{h.Recipient}", $"notify:{h.Recipient}");
+        h.Logs.Should().Contain(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && l.Message.Contains(CreateNotificationResult.RecipientAccessUnverified) && l.Message.Contains(h.ThreadId.ToString()));
+    }
+
+    private sealed class CapturingLogger(List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> lines)
+        : Microsoft.Extensions.Logging.ILogger<CommunicationArrivedProducer>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Add((logLevel, formatter(state, exception)));
+    }
     // ── NFR-05: a producer failure (here, the durable outbox write) is non-fatal — it never throws back into the
     //    persist path, and no ping fires without a durable row (write-before-ping) (c5). ──
 

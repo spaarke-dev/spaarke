@@ -15,28 +15,28 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_budgetrevision.Charts.Hide" Location="Mscrm.SubGrid.sprk_budgetrevision.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_budgetrevision.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_budgetrevision.Flows.RefreshCommandBar" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_budgetrevision.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_budgetrevision.SendSelected" />
-    <CustomAction Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.CustomAction" Location="Mscrm.Form.sprk_budgetrevision.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.CustomAction" Location="Mscrm.Form.sprk_budgetrevision.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Flyout" Command="sprk.ThemeSwitch.sprk_budgetrevision.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_budgetrevision.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Menu">
             <MenuSection Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Controls">
-                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Light" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Dark" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Light" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Form.Dark" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
-    <CustomAction Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_budgetrevision.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_budgetrevision.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_budgetrevision.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_budgetrevision.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Menu">
             <MenuSection Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Controls">
-                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Light" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Dark" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Light" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_budgetrevision.Grid.Dark" Command="sprk.ThemeSwitch.sprk_budgetrevision.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_budgetrevision.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
@@ -61,6 +61,7 @@
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
@@ -70,6 +71,7 @@
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>

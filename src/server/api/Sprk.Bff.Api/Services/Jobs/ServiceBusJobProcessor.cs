@@ -3,6 +3,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 
 namespace Sprk.Bff.Api.Services.Jobs;
 
@@ -50,7 +51,8 @@ public class ServiceBusJobProcessor : BackgroundService, IHealthCheck
         IServiceProvider serviceProvider,
         ILogger<ServiceBusJobProcessor> logger,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ServiceBusSenderCache? senderCache = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
@@ -60,7 +62,7 @@ public class ServiceBusJobProcessor : BackgroundService, IHealthCheck
         var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
         _queueName = options.QueueName;
         _maxConcurrentCalls = options.MaxConcurrentCalls;
-        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName);
+        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName, senderCache);
 
         // Log the queue name at construction to help diagnose configuration issues
         _logger.LogInformation(
@@ -134,8 +136,6 @@ public class ServiceBusJobProcessor : BackgroundService, IHealthCheck
                 }
             }
 
-            // After the processor has stopped, so no in-flight message is still scheduling a retry copy.
-            await _retrySender.DisposeAsync(_logger);
             _logger.LogInformation("Service Bus Job Processor stopped");
         }
     }

@@ -1244,6 +1244,21 @@ or the Graph PowerShell `New-MgStorageFileStorageContainer` cmdlet (round 41 ite
 .\Set-DocumentAccessPermissionSchema.ps1 -Apply       # operator only
 ```
 
+### `Set-DocumentModifiedByPersonSchema.ps1`
+**Purpose:** Creates `sprk_document.sprk_modifiedbyperson` ("Modified By (Person)", a lookup to `systemuser`, navigation property `sprk_ModifiedByPerson`) through the 1:N relationship `sprk_systemuser_sprk_document_modifiedbyperson` (Assign/Share/Unshare/Reparent/Merge `NoCascade`, Delete `RemoveLink`), adds both to `SpaarkeCore` (membership decided through `scripts/common/DataverseSolutionMembership.ps1`) and publishes `sprk_document` (GitHub #3677, owner decision 2026-12-07). The BFF writes documents app-only, so `modifiedby` is usually the BFF application user; the BFF stamps this column with the calling person on a document PUT, an Office save and a check-in, and document search shows that person as "Modified by" (see `docs/data-model/sprk_document-modified-by-person.md`). **NOT field-secured, on purpose:** it is informational (nothing decides access from it), so the script creates no profile and secures nothing; `-Verify` (and the dry run) FAIL if the column IS secured, because users without a profile would not see it and the BFF's write would be refused. `-Apply` creates the column when absent and never alters an existing one.
+**Usage:** 🟡 Per environment, BEFORE deploying a BFF that carries #3677's "Modified by" change (hard gate: that BFF selects the column in every document search details query and writes it on stamped updates, so until the column exists those reads and writes fail); `-Verify` (exit 0) any time.
+**Lifecycle:** ✅ Maintained (added 2026-12-07, #3677)
+**Dependencies:** Azure CLI (`az login`) with customizer rights in the environment, PowerShell 7+
+**Owner:** search / document model (#3677)
+**Last Used:** 2026-12-07 — offline only: `tests/scripts/Set-DocumentModifiedByPersonSchema.Tests.ps1` (simulated Dataverse; Pester 5). Not yet run against an environment.
+
+**Command:**
+```powershell
+.\Set-DocumentModifiedByPersonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com           # dry run
+.\Set-DocumentModifiedByPersonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Apply    # operator only
+.\Set-DocumentModifiedByPersonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Verify   # read-only (exit 0 / 1)
+```
+
 ### `Set-AccessInheritanceSchema.ps1`
 **Purpose:** Creates `sprk_accessinheritance` (Multiple lines of text, 4000) on `sprk_workassignment` and `sprk_project`, ships it in `SpaarkeCore`, and LOCKS it with field-level security (task 175, owner round 87; fix round, verifier F1-1). The BFF writes there, as versioned JSON, what each record's stored Secure / Access Permission were derived from: the parents' floor, the parents, and what was set on the record (see `docs/data-model/access-inheritance.md`). A forged value could make a hand-secured child look "inherited", so the column is created SECURED and only task 133's "Spaarke BFF-Managed Field Writers" profile (members = the BFF application users, checked) gets read/create/update; no reader profile. Preconditions: (p1) writer profile in the solution, (p3) its members exactly the `-BffApplicationIds` users, (p6) no field-mapping rule / AI topic row / email update field targets the column, (p7) a pre-existing unsecured column holds no value. `-Verify` also asserts no other profile can read or write it and that each BFF user can READ it (System Administrator, or the platform's `RetrievePrincipalAttributePrivileges`; `-AcceptDerivedReadCheck` accepts the membership derivation when the platform cannot be asked), plus a read probe as the BFF user once a record exists. A grant failure leaves the column secured (fail closed), never reverted. `COLUMN_MISMATCH` / `SOLUTION_MISSING` refuse. No data backfill: the BFF's job writes each record the first time it sees it.
 **Usage:** 🟡 Per environment, BEFORE deploying a BFF with task 175 (exit 0 from `-Verify` required); `-Verify` again after the BFF's first job run (read probe).

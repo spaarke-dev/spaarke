@@ -105,6 +105,32 @@ export interface IWebApiWithCreate extends IWebApiLike {
 }
 
 /**
+ * Minimal type for a Dataverse entity record returned by WebApi queries (fields by logical name).
+ * The one client copy (#3100); LegalWorkspace and `@spaarke/daily-briefing-components` re-export it.
+ */
+export type WebApiEntity = Record<string, unknown>;
+
+/**
+ * `retrieveMultipleRecords` result with {@link WebApiEntity} rows. Same shape the hosts called
+ * `RetrieveMultipleResult` (they re-export it under that name; the main barrel already has a different
+ * `RetrieveMultipleResult` in `utils/xrmContext`, so this one has its own name here).
+ */
+export type WebApiRetrieveMultipleResult = IWebApiRetrieveMultipleResponse<WebApiEntity>;
+
+/**
+ * Full record-CRUD WebAPI shape: read, create, update and delete. `ComponentFramework.WebApi` and `Xrm.WebApi`
+ * both satisfy it. Extends {@link IWebApiWithCreate}, narrowing `deleteRecord` from optional to required.
+ * The one client copy (#3100) of what LegalWorkspace and `@spaarke/daily-briefing-components` each declared.
+ */
+export interface IWebApi extends IWebApiWithCreate {
+  /** Updates an entity record. */
+  updateRecord(entityType: string, id: string, data: Record<string, unknown>): Promise<{ id: string }>;
+
+  /** Deletes an entity record. */
+  deleteRecord(entityType: string, id: string): Promise<{ id: string }>;
+}
+
+/**
  * Helper to create IWebApiLike from Xrm.WebApi in Custom Pages
  *
  * @param xrmWebApi - The Xrm.WebApi object from window.parent.Xrm or Xrm global

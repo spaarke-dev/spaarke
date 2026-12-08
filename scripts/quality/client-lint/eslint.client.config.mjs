@@ -6,8 +6,9 @@
  *
  * Rules, all at `error`, scoped to non-test `src/**`: `@typescript-eslint/no-unnecessary-condition` (NUC, P2 of
  * the client error-handling cleanup), which flags a dead `if (!res.ok)` after `AuthenticatedFetchFn` (resolves to
- * `OkResponse`: `ok: true`, 2xx); and the catch policy (P5, `CATCH` below). Existing violations are recorded in
- * `eslint-suppressions.json` (ESLint bulk suppressions); only NEW ones fail.
+ * `OkResponse`: `ok: true`, 2xx); the catch policy (P5, `CATCH` below); and the promise / deprecation rules
+ * (issue 3808, `PROMISES` below): `no-floating-promises`, `no-misused-promises`, `no-deprecated`. Existing violations
+ * are recorded in `eslint-suppressions.json` (ESLint bulk suppressions); only NEW ones fail.
  *
  * Run through `scripts/quality/client-lint/client-lint.mjs`, not directly. cwd must be the repo root.
  *
@@ -39,6 +40,9 @@ export const PACKAGES = [
   { id: "compose-components", dir: "src/client/shared/Spaarke.Compose.Components" },
   { id: "communication-components", dir: "src/client/shared/Spaarke.Communication.Components" },
   { id: "daily-briefing-components", dir: "src/client/shared/Spaarke.DailyBriefing.Components" },
+  { id: "smarttodo-components", dir: "src/client/shared/Spaarke.SmartTodo.Components" },
+  { id: "events-components", dir: "src/client/shared/Spaarke.Events.Components" },
+  { id: "visuals", dir: "src/client/shared/Spaarke.Visuals" },
   { id: "spaarkeai", dir: "src/solutions/SpaarkeAi" },
   { id: "legal-workspace-app", dir: "src/solutions/LegalWorkspace" },
   { id: "reporting", dir: "src/solutions/Reporting" },
@@ -47,7 +51,10 @@ export const PACKAGES = [
   { id: "create-invoice-wizard", dir: "src/solutions/CreateInvoiceWizard" },
   { id: "rule-review", dir: "src/solutions/RuleReview", extraDirs: EBILLING_SHARED },
   { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
+  { id: "document-upload-wizard", dir: "src/solutions/DocumentUploadWizard" },
+  { id: "spe-admin-app", dir: "src/solutions/SpeAdminApp" },
   { id: "semantic-search", dir: "src/client/code-pages/SemanticSearch" },
+  { id: "playbook-builder", dir: "src/client/code-pages/PlaybookBuilder" },
 ];
 
 /** Packages whose source is only read for types (siblings that the covered ones import). Installed, not linted. */
@@ -250,7 +257,21 @@ const CATCH = {
     },
   ],
 };
-const RULES = { ...NUC, ...CATCH };
+/**
+ * Promise and deprecation rules (issue 3808, DEF-012). Type-aware, so they only exist in this toolchain.
+ *  - no-floating-promises: an unawaited promise drops its rejection. Defaults kept (`void expr` is the explicit opt-out).
+ *  - no-misused-promises: a promise where a boolean or a void-returning callback is expected. `checksVoidReturn.attributes`
+ *    is off: JSX `onClick={async () => ...}` is idiomatic React and made up 52 of the 70 findings when measured (2026-12),
+ *    which would have buried the 18 real ones (a promise in a condition, an async callback passed to a void-returning
+ *    parameter). Every other `checksVoidReturn` check, and `checksConditionals` / `checksSpreads`, stay on.
+ *  - no-deprecated: a use of an API whose own typings mark it `@deprecated`.
+ */
+const PROMISES = {
+  "@typescript-eslint/no-floating-promises": "error",
+  "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
+  "@typescript-eslint/no-deprecated": "error",
+};
+const RULES = { ...NUC, ...CATCH, ...PROMISES };
 
 /**
  * Existing source carries `// eslint-disable-next-line react-hooks/exhaustive-deps`-style directives for rules this

@@ -62,28 +62,28 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.contact.RunScript.Hide" Location="Mscrm.SubGrid.contact.RunScript" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.contact.RunWorkflow.Hide" Location="Mscrm.SubGrid.contact.RunWorkflow" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.contact.SendSelected.Hide" Location="Mscrm.SubGrid.contact.SendSelected" />
-    <CustomAction Id="sprk.ThemeSwitch.contact.Form.CustomAction" Location="Mscrm.Form.contact.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.contact.Form.CustomAction" Location="Mscrm.Form.contact.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.contact.Form.Flyout" Command="sprk.ThemeSwitch.contact.Command" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.contact.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.contact.Command" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.contact.Form.Menu">
             <MenuSection Id="sprk.ThemeSwitch.contact.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.contact.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.contact.Form.Controls">
-                <Button Id="sprk.ThemeSwitch.contact.Form.Light" Command="sprk.ThemeSwitch.contact.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeSwitch.contact.Form.Dark" Command="sprk.ThemeSwitch.contact.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+                <Button Id="sprk.ThemeSwitch.contact.Form.Light" Command="sprk.ThemeSwitch.contact.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.contact.Form.Dark" Command="sprk.ThemeSwitch.contact.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
-    <CustomAction Id="sprk.ThemeSwitch.contact.Grid.CustomAction" Location="Mscrm.HomepageGrid.contact.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.contact.Grid.CustomAction" Location="Mscrm.HomepageGrid.contact.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.contact.Grid.Flyout" Command="sprk.ThemeSwitch.contact.Command" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.contact.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.contact.Command" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.contact.Grid.Menu">
             <MenuSection Id="sprk.ThemeSwitch.contact.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.contact.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.contact.Grid.Controls">
-                <Button Id="sprk.ThemeSwitch.contact.Grid.Light" Command="sprk.ThemeSwitch.contact.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeSwitch.contact.Grid.Dark" Command="sprk.ThemeSwitch.contact.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+                <Button Id="sprk.ThemeSwitch.contact.Grid.Light" Command="sprk.ThemeSwitch.contact.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.contact.Grid.Dark" Command="sprk.ThemeSwitch.contact.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.contact.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.contact.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
@@ -113,6 +113,7 @@
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
@@ -122,6 +123,7 @@
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>

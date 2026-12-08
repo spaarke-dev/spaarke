@@ -7,7 +7,7 @@
     One plain text column, the same on both EXISTING tables (no new table):
 
       sprk_sourcestandard  string, max length 200. The name and version of the standard a record was produced against, as
-                           "<standard name> v<version>" (for example "Spaarke NDA - Mutual v1.2"). Written by the BFF when an
+                           "<standard name> v<version>" (for example "Spaarke NDA - Mutual v1.3"). Written by the BFF when an
                            intake harness files its outputs (task 015: the NDA redline, external redline and clean copy on
                            sprk_document; the NDA review on sprk_analysis). Empty on every other record.
 

@@ -137,6 +137,11 @@ export interface ICreateWorkAssignmentResult {
   workAssignmentName?: string;
   errorMessage?: string;
   warnings: string[];
+  /**
+   * The `sprk_document` created for each attached file, by `IUploadedFile.id` (#3897), so the Finish email can attach the
+   * files the user kept in the Send Email step. A file that did not upload, or whose document was not created, has no entry.
+   */
+  documentIdByFileId?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------

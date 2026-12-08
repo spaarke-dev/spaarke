@@ -80,3 +80,8 @@ export type {
   RuntimeConfigStoreOptions,
   RuntimeConfigLazyTenantResolvePayload,
 } from './createRuntimeConfigStore';
+
+// Fetch-once, fail-soft reader of the BFF's public runtime config (`GET /api/config`: feature flags),
+// one store per page (#3052) — consolidates the LegalWorkspace and SpaarkeAi `config/publicConfig.ts` copies.
+export { createPublicConfigStore } from './createPublicConfigStore';
+export type { IPublicConfig, PublicConfigStore, PublicConfigStoreOptions } from './createPublicConfigStore';
