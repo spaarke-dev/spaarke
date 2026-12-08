@@ -151,6 +151,8 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_document',
   'sprk_event',
   'sprk_invoice',
+  // spaarke-ip-module-r1 task 030: a right is filed under its family (RecordOwnershipResolver.OwnershipParentEntities).
+  'sprk_ipright',
   'sprk_kpiassessment',
   'sprk_memo',
   'sprk_policy',

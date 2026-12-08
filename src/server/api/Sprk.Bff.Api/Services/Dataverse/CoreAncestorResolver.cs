@@ -70,6 +70,9 @@ public sealed class CoreAncestorResolver
         "sprk_matter",
         "sprk_workassignment",
         "sprk_servicerequest",
+        // spaarke-ip-module-r1 task 030 (D-IP-05, FR-16; uac-r2 conditions §3a): the IP family is the IP module's core record.
+        // Granting a family grants its rights and everything under them; a family never inherits.
+        "sprk_ipfamily",
     ];
 
     /// <summary>
@@ -99,6 +102,14 @@ public sealed class CoreAncestorResolver
         "sprk_todo",
         "sprk_analysis",
         "sprk_memo",
+        // spaarke-ip-module-r1 task 030: the right inherits its family in one hop (its stamp sprk_regardingipfamily, always
+        // equal to sprk_familyid), and so do the rows on a right: its links (from-right), inventor links and ownership rows.
+        // Each is an intermediate (IntermediateRootColumns) whose root is the family, so a record filed under one is stamped
+        // with the family in one hop: the right carries the family, so no second hop is ever read.
+        "sprk_ipright",
+        "sprk_iprightlink",
+        "sprk_ipinventorlink",
+        "sprk_ipownership",
     ];
 
     /// <summary>
@@ -121,6 +132,9 @@ public sealed class CoreAncestorResolver
         ("sprk_matter", "sprk_regardingmatter"),
         ("sprk_workassignment", "sprk_regardingworkassignment"),
         ("sprk_servicerequest", "sprk_regardingservicerequest"),
+        // spaarke-ip-module-r1 task 030: the family stamp. Live on sprk_ipright, sprk_iprightlink, sprk_ipinventorlink,
+        // sprk_ipownership (tasks 012, 014) and on sprk_event, sprk_communication, sprk_todo, sprk_memo, sprk_analysis (task 015).
+        ("sprk_ipfamily", "sprk_regardingipfamily"),
     ];
 
     private static readonly HashSet<string> CoreSet = new(CoreRecordEntities, StringComparer.OrdinalIgnoreCase);
@@ -213,6 +227,14 @@ public sealed class CoreAncestorResolver
             ["sprk_agreement"] = [("sprk_regardingmatter", "sprk_matter"), ("sprk_regardingproject", "sprk_project")],
             ["sprk_reportcard"] = [("sprk_regardingmatter", "sprk_matter"), ("sprk_regardingproject", "sprk_project")],
             ["sprk_budget"] = [("sprk_matter", "sprk_matter"), ("sprk_project", "sprk_project")],
+            // spaarke-ip-module-r1 task 030 (docs/data-model/sprk_ipright.md, sprk_ipownership.md; live spaarkedev1): a right
+            // names its family twice, the required sprk_familyid and its stamp (IpFamilyInvariant.StampRule keeps them equal);
+            // two different families on one row are a derivation error, so nothing is stamped (fail closed). A link carries its
+            // from-right's family as its stamp; an inventor link or ownership row sits on the family or on a right.
+            ["sprk_ipright"] = [("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily")],
+            ["sprk_iprightlink"] = [("sprk_regardingipfamily", "sprk_ipfamily")],
+            ["sprk_ipinventorlink"] = [("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily")],
+            ["sprk_ipownership"] = [("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily")],
         };
 
     private static IReadOnlyList<(string Column, string RootEntity)> StandardRootColumns() =>
@@ -243,6 +265,7 @@ public sealed class CoreAncestorResolver
                 ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
                 ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
                 ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingreportcard", "sprk_reportcard"),
+                IpRightSource,
             ],
             ["sprk_event"] =
             [
@@ -250,17 +273,20 @@ public sealed class CoreAncestorResolver
                 ("sprk_regardingevent", "sprk_event"), ("sprk_regardinginvoice", "sprk_invoice"),
                 ("sprk_regardingagreement", "sprk_agreement"), ("sprk_regardingbudget", "sprk_budget"),
                 ("sprk_regardingreportcard", "sprk_reportcard"),
+                IpRightSource,
             ],
             ["sprk_communication"] =
             [
                 ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingevent", "sprk_event"),
                 ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingbudget", "sprk_budget"),
                 ("sprk_regardingreportcard", "sprk_reportcard"),
+                IpRightSource,
             ],
             ["sprk_analysis"] =
             [
                 ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingcommunication", "sprk_communication"),
                 ("sprk_regardingdocument", "sprk_document"), ("sprk_regardinginvoice", "sprk_invoice"),
+                IpRightSource,
             ],
             // Task 147 r1 (live sweep of sprk_memo, read-only, 2026-10-04): a memo carries the four stamp columns and
             // these eight lookups to intermediates. Its report-card lookup is named sprk_reportcard, not
@@ -272,7 +298,13 @@ public sealed class CoreAncestorResolver
                 ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
                 ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
                 ("sprk_regardingbudget", "sprk_budget"), ("sprk_reportcard", "sprk_reportcard"),
+                IpRightSource,
             ],
+            // spaarke-ip-module-r1 task 030: the rows on a right are stamped with the right's family in one hop. A row on the
+            // family itself (sprk_familyid) is filed under no intermediate: IpFamilyInvariant.StampRule copies the family.
+            ["sprk_iprightlink"] = [("sprk_fromrightid", "sprk_ipright")],
+            ["sprk_ipinventorlink"] = [("sprk_rightid", "sprk_ipright")],
+            ["sprk_ipownership"] = [("sprk_rightid", "sprk_ipright")],
             // Ontology task 144 (D-131, child-record contract C2): a Signal and a Decision Record are stamped children OUTSIDE
             // the access taxonomy (StampedOutsideAccessTaxonomy). Their stamp lives in the four sprk_regarding{core} columns (the
             // To Do convention) and follows their SUBJECT: these are the subject lookups that name an intermediate (live
@@ -284,6 +316,10 @@ public sealed class CoreAncestorResolver
             ["sprk_signal"] = OntologySubjectSources(),
             ["sprk_decisionrecord"] = OntologySubjectSources(),
         };
+
+    /// <summary>spaarke-ip-module-r1 task 030: an activity regarding an IP right (task 015's typed lookup) is stamped with
+    /// the right's family. A property, not a field: the dictionary above initialises first in textual order.</summary>
+    private static (string Column, string Intermediate) IpRightSource => ("sprk_regardingipright", "sprk_ipright");
 
     /// <summary>The subject lookups of a Signal / Decision Record that name an intermediate (task 144): the stamp's sources.
     /// ebilling-r1 task 026 (FR-15, D-94): + the invoice-line subject, <c>sprk_regardinginvoiceline</c> → <c>sprk_billingevent</c>
@@ -397,6 +433,40 @@ public sealed class CoreAncestorResolver
     /// <summary>True when <paramref name="entityLogicalName"/> carries a stamp (it is one of <see cref="StampSourceColumns"/>).</summary>
     public static bool IsStampedChildEntity(string entityLogicalName) =>
         !string.IsNullOrWhiteSpace(entityLogicalName) && StampSourceColumns.ContainsKey(entityLogicalName);
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030: the typed lookup on a table that names its CORE record directly, so its stamp is a copy of
+    /// that lookup with no intermediate and no read (a right's <c>sprk_familyid</c>; an inventor link or ownership row that sits
+    /// on the family). Planned by <c>CoreAncestorRestamper.PlanStampOfRowAsync</c> like a stamp copied from a source, so the
+    /// create path binds it before the owner is asked (steps 6½ and 10). Kept equal afterwards by the table's writers: the
+    /// lookup and the stamp are fixed after create on every generic path (<c>RecordTableRules.Ip.cs</c>), and the key-field
+    /// change writes both (<c>IpKeyFieldChange</c>).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="StampSourceColumns"/> copies a stamp from an
+    /// intermediate's root, and a core target needs none. Extension — it is extended (a typed core column plans the same stamp
+    /// shape through the same plan and bind), not a parallel writer. Cost of doing nothing — a new right has no family stamp, so
+    /// nothing filed under it reaches the family in one hop and the family's access does not reach its rights' children.</remarks>
+    public static readonly IReadOnlyDictionary<string, (string Column, string Core)> CoreCopyColumns =
+        new Dictionary<string, (string Column, string Core)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_ipright"] = ("sprk_familyid", "sprk_ipfamily"),
+            ["sprk_ipinventorlink"] = ("sprk_familyid", "sprk_ipfamily"),
+            ["sprk_ipownership"] = ("sprk_familyid", "sprk_ipfamily"),
+        };
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030: intermediates that always name a root (a right always has its family, FR-09). A row filed
+    /// under one whose root cannot be read as a stamp is refused (<c>CoreAncestorRestamper.PlanStampOfRowAsync</c>), never created
+    /// without the family's access.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RootRequiredIntermediates =
+        new HashSet<string>(["sprk_ipright"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>task 030: true when a create of <paramref name="entityLogicalName"/> plans and binds an I-1 stamp: a stamped child
+    /// (<see cref="IsStampedChildEntity"/>) or a table that copies its core (<see cref="CoreCopyColumns"/>).</summary>
+    public static bool IsCreateStamped(string entityLogicalName) =>
+        IsStampedChildEntity(entityLogicalName)
+        || (!string.IsNullOrWhiteSpace(entityLogicalName) && CoreCopyColumns.ContainsKey(entityLogicalName));
 
     /// <summary>True when a child filed under <paramref name="entityLogicalName"/> is stamped with ITS root.</summary>
     public static bool IsStampSourceEntity(string entityLogicalName) =>

@@ -227,7 +227,10 @@ public class RecordTableRulesTests
                 // Task 017 (coordinator item 8): the other four invoice-family tables protect their core lookups too.
                 "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection",
                 // ebilling-r1 DEF-061: the Procedure Version's publish stamp, written only by ProcedureService.
-                "sprk_procedureversion");
+                "sprk_procedureversion",
+                // spaarke-ip-module-r1 task 021 (reference numbers, the derived identity) and 030 (the family stamp, the
+                // family's owner and access columns): the IP tables' own protected columns.
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership");
     }
 
     // ── Task 017 (coordinator item 8): every invoice-family table's core lookups are mapping-protected ───────────────
@@ -282,7 +285,10 @@ public class RecordTableRulesTests
     public void Kind_TheThreeSecureRootsAreRoots_EveryOtherTableIsAChild()
     {
         RecordTableRules.All.Where(r => r.Kind == RecordTableKind.Root).Select(r => r.Table)
-            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables);
+            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables.Append("sprk_ipfamily"),
+                // spaarke-ip-module-r1 task 030: the IP family is a secure root (SecureChildLineage.NonGrantRoots) that carries
+                // no creator person column (docs/data-model/sprk_ipfamily.md); the three external-grant roots carry it.
+                "the roots are the creator-stamped roots and the IP family");
     }
 
     [Theory]
@@ -753,5 +759,9 @@ public class RecordTableRulesTests
     [Fact]
     public void FixedAfterCreateColumns_NoOtherTable_DeclaresAny() =>
         RecordTableRules.All.Where(r => r.FixedAfterCreateColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord",
+                // spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1: the key fields; FR-04: the reference tables) and 030 (the
+                // family stamp, and the family lookup of a row that sits on the family).
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                "sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref");
 }

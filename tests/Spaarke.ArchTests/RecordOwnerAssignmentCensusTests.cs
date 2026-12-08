@@ -63,6 +63,9 @@ public class RecordOwnerAssignmentCensusTests
         // ebilling-r1 task 086 (procedure model 5.2): an invoice's Stored File is its invoice's child (a leaf; SecureChildLineage). The
         // table also holds Procedure-source and export files, which name no invoice; every create of the table is censused.
         "sprk_storedfile",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family's children with a write path (task 021), each
+        // created through RecordCreationService (Routed below). The family itself is a root (SecureChildLineage.NonGrantRoots).
+        "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
     };
 
     private enum Disposition

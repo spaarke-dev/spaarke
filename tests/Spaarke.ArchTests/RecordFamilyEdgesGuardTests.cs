@@ -37,6 +37,14 @@ public class RecordFamilyEdgesGuardTests
     // ------------------------------------------------------------------------------------------------------------------
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 030: the reason of the stamp-model lines it baselines (a const, so the order of static
+    /// initialisation does not matter).
+    /// </summary>
+    private const string IpModelOnly =
+        "the guard's model, not a column: the restamper writes only the stamp columns a table has, and this table has no such " +
+        "column (an IP link row carries the family stamp alone; task 030)";
+
+    /// <summary>
     /// The known disagreements at task 070, each with its one-line reason. UAC-r2 works these down; a line that no longer
     /// describes a disagreement fails (<see cref="ParityProblems"/>).
     /// </summary>
@@ -90,6 +98,31 @@ public class RecordFamilyEdgesGuardTests
         // above; whether a Stored File joins the displayed family is UAC-r2's call (raised in the 086 notes).
         [Only("SecureChildLineage", "sprk_storedfile.sprk_invoice -> sprk_invoice")] =
             "ownership lineage of an invoice Stored File (secure child, a leaf, 086); family membership pending UAC-r2",
+
+        // spaarke-ip-module-r1 task 030 (UAC-r2 review: notes/task-030-uac-review-packet.md). Peer links between rights are
+        // lineage only: SecureChildLineage keeps them to narrow a mirror; a right is filed under its family, a link under its
+        // from-right (ADR-034 one hop).
+        [Only("SecureChildLineage", "sprk_ipright.sprk_parentrightid -> sprk_ipright")] =
+            "a continuation's parent right: a peer link within the family (D-191's later peer kind), not its filing (task 030)",
+        [Only("SecureChildLineage", "sprk_iprightlink.sprk_torightid -> sprk_ipright")] =
+            "the right a link points to: a peer link, not its filing; a link is filed under its from-right (task 030)",
+        // This guard's model gives every stamped child every sprk_regarding{core} column; the restamper writes only the
+        // columns a table has (ProbeColumnsAsync). An IP link, inventor link or ownership row carries the family stamp alone
+        // (its source, a right, has the family as its one root), and a Decision Record or Signal has no family stamp column.
+        [Only("CoreAncestorResolver children", "sprk_decisionrecord.sprk_regardingipfamily -> sprk_ipfamily")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_signal.sprk_regardingipfamily -> sprk_ipfamily")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipinventorlink.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipinventorlink.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipinventorlink.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipinventorlink.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
 
         // CoreAncestorResolver's stamp sources are the intermediates a stamp is COPIED from, not every filing lookup.
         [Extra("CoreAncestorResolver.StampSourceColumns", "sprk_analysis.sprk_documentid -> sprk_document")] =
@@ -274,6 +307,8 @@ public class RecordFamilyEdgesGuardTests
     /// ebilling-r1 (UAC-r2 review accepted, 2026-10-28): the 21 rows of sprk_externalidentifier, sprk_invoiceapproval,
     /// sprk_invoicecorrection and sprk_invoicesubmission, sprk_billingevent / sprk_invoice .sprk_regardingworkassignment and
     /// sprk_decisionrecord / sprk_signal .sprk_regardinginvoiceline (RecordFamilyEdges, the ebilling-r1 block).
+    /// spaarke-ip-module-r1 task 030 (UAC-r2 review pending: notes/task-030-uac-review-packet.md): the 20 IP rows (the right,
+    /// its link, inventor link and ownership rows, and the activity tables' family stamp and right lookups).
     /// </summary>
     internal static readonly string[] PinnedAccessRows =
     {
@@ -285,6 +320,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_analysis.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_analysis.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_analysis.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
+        "Filing | sprk_analysis.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_analysis.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_analysis.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_analysis.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_analysis.sprk_regardingservicerequest -> sprk_servicerequest | Stamp | not-secure",
@@ -306,6 +343,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_communication.sprk_regardingbudget -> sprk_budget | LineageHop | secure",
         "Filing | sprk_communication.sprk_regardingevent -> sprk_event | LineageHop | secure",
         "Filing | sprk_communication.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
+        "Filing | sprk_communication.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_communication.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_communication.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_communication.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_communication.sprk_regardingreportcard -> sprk_reportcard | LineageHop | secure",
@@ -357,6 +396,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_event.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_event.sprk_regardingevent -> sprk_event | LineageHop | secure",
         "Filing | sprk_event.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
+        "Filing | sprk_event.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_event.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_event.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_event.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_event.sprk_regardingreportcard -> sprk_reportcard | LineageHop | secure",
@@ -385,6 +426,16 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_invoicesubmission.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_invoicesubmission.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_invoicesubmission.sprk_regardingworkassignment -> sprk_workassignment | Stamp | secure",
+        "Filing | sprk_ipinventorlink.sprk_familyid -> sprk_ipfamily | LineageHop | secure",
+        "Filing | sprk_ipinventorlink.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_ipinventorlink.sprk_rightid -> sprk_ipright | LineageHop | secure",
+        "Filing | sprk_ipownership.sprk_familyid -> sprk_ipfamily | LineageHop | secure",
+        "Filing | sprk_ipownership.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_ipownership.sprk_rightid -> sprk_ipright | LineageHop | secure",
+        "Filing | sprk_ipright.sprk_familyid -> sprk_ipfamily | LineageHop | secure",
+        "Filing | sprk_ipright.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_iprightlink.sprk_fromrightid -> sprk_ipright | LineageHop | secure",
+        "Filing | sprk_iprightlink.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
         "Filing | sprk_kpiassessment.sprk_matter -> sprk_matter | LineageHop | secure",
         "Filing | sprk_kpiassessment.sprk_project -> sprk_project | LineageHop | secure",
         "Filing | sprk_kpiassessment.sprk_reportcard -> sprk_reportcard | LineageHop | secure",
@@ -395,6 +446,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_memo.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_memo.sprk_regardingevent -> sprk_event | LineageHop | secure",
         "Filing | sprk_memo.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
+        "Filing | sprk_memo.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_memo.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_memo.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_memo.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_memo.sprk_regardingservicerequest -> sprk_servicerequest | Stamp | not-secure",
@@ -430,6 +483,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_todo.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_todo.sprk_regardingevent -> sprk_event | LineageHop | secure",
         "Filing | sprk_todo.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
+        "Filing | sprk_todo.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_todo.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_todo.sprk_regardingmatter -> sprk_matter | Stamp | secure",
         "Filing | sprk_todo.sprk_regardingproject -> sprk_project | Stamp | secure",
         "Filing | sprk_todo.sprk_regardingreportcard -> sprk_reportcard | LineageHop | secure",

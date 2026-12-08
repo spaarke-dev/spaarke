@@ -2251,7 +2251,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// (<see cref="ExternalGrantRoot"/>), never re-listed. A parent of one of these is read with its flag.
     /// </summary>
     private static readonly HashSet<string> SecureFlaggedRoots = new(
-        Enum.GetValues<ExternalGrantRootType>().Select(ExternalGrantRoot.LogicalNameFor),
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.Roots, // spaarke-ip-module-r1 task 030: + the IP family (NonGrantRoots)
         StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -2276,6 +2276,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         "sprk_matter",
         "sprk_workassignment",
         "sprk_servicerequest",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family is a secure-flagged root
+        // (SecureChildLineage.NonGrantRoots), and a right is its child and the parent of its links, inventor links,
+        // ownership rows and the activities regarding it. Both UserOwned (docs/data-model, task 012).
+        "sprk_ipfamily",
+        "sprk_ipright",
         "sprk_agreement",
         "sprk_analysis",
         "sprk_billingevent",
@@ -2335,7 +2340,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // are checked at send.
          ("sprk_communication", PrivateContextColumns.Matter),
          ("sprk_communication", PrivateContextColumns.Project),
-         ("sprk_communication", PrivateContextColumns.WorkAssignment)], CitationComparer.Instance);
+         ("sprk_communication", PrivateContextColumns.WorkAssignment),
+         // spaarke-ip-module-r1 task 030: a family's or a right's optional matter (FR-28, set by hand) is a cross-reference,
+         // never filing: the family is the IP record's core record (D-IP-05). Read as a parent it would file a right under the
+         // matter's business unit, and a secure matter would pull an ordinary family's right into its isolation.
+         // SecureChildLineage leaves the lookup out too.
+         ("sprk_ipfamily", "sprk_matterid"),
+         ("sprk_ipright", "sprk_matterid")], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>
@@ -2353,7 +2364,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// (graduate); a graduated copy keeps its owner until a re-file asks again (a known limit, task-194 notes).
     /// </summary>
     private static readonly HashSet<(string Table, string Column)> SecureOnlyLookups = new(
-        [("sprk_document", "sprk_canonicaldocument")], CitationComparer.Instance);
+        [("sprk_document", "sprk_canonicaldocument"),
+         // spaarke-ip-module-r1 task 030: a right's procedural parent right, and a link's other right, can sit in another family.
+         // A row about walled content is walled (secure-if-any), but the other family never decides an ordinary row's business
+         // unit: the right files under its own family, the link under its from-right (whose family it carries as its stamp).
+         ("sprk_ipright", "sprk_parentrightid"),
+         ("sprk_iprightlink", "sprk_torightid")], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> is a Secure-only parent
     /// (<see cref="SecureOnlyLookups"/>): in secure-if-any, never the primary.</summary>

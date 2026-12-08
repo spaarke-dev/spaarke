@@ -363,6 +363,24 @@ internal static class RecordFamilyEdges
             ("sprk_document", Document), ("sprk_regardingmatter", Matter),
             ("sprk_regardingproject", Project), ("sprk_regardingworkassignment", WorkAssignment)));
 
+        // --- spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a; UAC-r2 review: notes/task-030-uac-review-packet.md) ---
+        // The IP family is a core record (CoreAncestorResolver.CoreRecordEntities) and a secure root
+        // (SecureChildLineage.NonGrantRoots). A right is filed under its family (sprk_familyid, and the family stamp the write
+        // path copies from it); a link, an inventor link and an ownership row under its right (one hop, ADR-034), with the
+        // family stamp; an inventor link or ownership row with no right under the family itself. The activity tables' IP
+        // regarding lookups (task 015) are the family stamp and the right as a stamp source. Left out, each baselined in
+        // RecordFamilyEdgesGuardTests.KnownDisagreements: sprk_ipright.sprk_parentrightid and sprk_iprightlink.sprk_torightid,
+        // peer links between rights (D-191's later peer kind), which SecureChildLineage keeps only to narrow a mirror.
+        const string IpFamily = "sprk_ipfamily", IpRight = "sprk_ipright";
+        rows.AddRange(Secure(IpRight, ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)));
+        rows.AddRange(Secure("sprk_iprightlink", ("sprk_fromrightid", IpRight), ("sprk_regardingipfamily", IpFamily)));
+        rows.AddRange(Secure("sprk_ipinventorlink",
+            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        rows.AddRange(Secure("sprk_ipownership",
+            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
+            rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
+
         // --- a service request's own family: ExternalDataService.ServiceRequestRelations at de38296499 (the document's
         // link is above, from DocumentLinkFields) ---
         rows.AddRange(new[]

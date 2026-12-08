@@ -188,6 +188,8 @@ describe('FR-26 taxonomy', () => {
       'sprk_matter',
       'sprk_workassignment',
       'sprk_servicerequest',
+      // spaarke-ip-module-r1 task 030: the IP family is a core record (uac-r2 conditions §3a).
+      'sprk_ipfamily',
     ]);
   });
 
@@ -200,6 +202,10 @@ describe('FR-26 taxonomy', () => {
       'sprk_todo',
       'sprk_analysis',
       'sprk_memo',
+      'sprk_ipright',
+      'sprk_iprightlink',
+      'sprk_ipinventorlink',
+      'sprk_ipownership',
     ]);
   });
 

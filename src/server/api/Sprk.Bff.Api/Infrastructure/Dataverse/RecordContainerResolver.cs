@@ -2033,6 +2033,14 @@ public sealed partial class RecordContainerResolver
                 // ebilling-r1 task 026 (D-94): the Invoice Line names its root through its own typed sprk_matter /
                 // sprk_project and sprk_regardingworkassignment (live 2026-10-16).
                 ["sprk_billingevent"] = RecordKind.Intermediate,
+                // spaarke-ip-module-r1 task 030 (lockstep with CoreAncestorResolver): the IP family is a core root and the
+                // right, its links, inventor links and ownership rows hang off it. KNOWN LIMIT (DEF-5, task 032): the family
+                // has no sprk_containerid, so a walk that reaches one refuses (fail closed) until task 032 decides IP storage.
+                ["sprk_ipfamily"] = RecordKind.Root,
+                ["sprk_ipright"] = RecordKind.Intermediate,
+                ["sprk_iprightlink"] = RecordKind.Intermediate,
+                ["sprk_ipinventorlink"] = RecordKind.Intermediate,
+                ["sprk_ipownership"] = RecordKind.Intermediate,
 
                 ["contact"] = RecordKind.Party,
                 ["account"] = RecordKind.Party,
@@ -2049,6 +2057,15 @@ public sealed partial class RecordContainerResolver
         /// for ACCESS, but it cannot carry <c>sprk_issecure</c> and it hangs off a matter / project / work assignment —
         /// and because it is core, nothing is copied from it, so it stays HELD (task 156).
         /// </summary>
+        /// <summary>spaarke-ip-module-r1 task 030: the typed IP regarding lookups (task 015, live) on the five activity tables:
+        /// the family (a root, followed) and the right (an intermediate, compared), in lockstep with CoreAncestorResolver.
+        /// Declared before its readers: static initialisers run in textual order.</summary>
+        private static readonly (string Column, string Target)[] IpRegardingLinks =
+        [
+            ("sprk_regardingipfamily", "sprk_ipfamily"),
+            ("sprk_regardingipright", "sprk_ipright"),
+        ];
+
         private static readonly (string Column, string Target)[] SharedRegardingLinks =
         [
             ("sprk_regardingproject", "sprk_project"),
@@ -2062,6 +2079,7 @@ public sealed partial class RecordContainerResolver
             ("sprk_regardingagreement", "sprk_agreement"),
             ("sprk_regardingbudget", "sprk_budget"),
             ("sprk_regardingreportcard", "sprk_reportcard"),
+            .. IpRegardingLinks,
         ];
 
         private static readonly IReadOnlyDictionary<string, ChildAncestorLinks> ByEntity =
@@ -2087,6 +2105,7 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
                     ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
                     ("sprk_regardingbudget", "sprk_budget"), ("sprk_reportcard", "sprk_reportcard"),
+                    .. IpRegardingLinks,
                 ], parties: CoreAncestorResolver.PartyRegardingColumns["sprk_memo"]),
                 // Typed sprk_project / sprk_matter are its OWN root links; sprk_regardingagreement is an intermediate
                 // (f3). An invoice carries no copy, so a set sprk_regardingagreement stays HELD (task 156). Task 150 (owner
@@ -2144,6 +2163,7 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingservicerequest", "sprk_servicerequest"), ("sprk_regardingevent", "sprk_event"),
                     ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingbudget", "sprk_budget"),
                     ("sprk_regardingreportcard", "sprk_reportcard"),
+                    .. IpRegardingLinks,
                 ], parties: CoreAncestorResolver.PartyRegardingColumns["sprk_communication"]),
                 // Task 156 (live sweep 2026-10-02, 36 lookups). Its copy comes from budget / communication / document /
                 // invoice; its NOT NULL sprk_documentid (the document it ANALYSES) and sprk_outputfileid (the document it
@@ -2157,7 +2177,27 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingservicerequest", "sprk_servicerequest"),
                     ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingcommunication", "sprk_communication"),
                     ("sprk_regardingdocument", "sprk_document"), ("sprk_regardinginvoice", "sprk_invoice"),
+                    .. IpRegardingLinks,
                 ], carriers: [("sprk_documentid", "sprk_document"), ("sprk_outputfileid", "sprk_document")]),
+                // spaarke-ip-module-r1 task 030 (docs/data-model; live spaarkedev1), in lockstep with CoreAncestorResolver: each
+                // IP row's family columns are FOLLOWED to the family; a row on a right compares its right (the restamper's
+                // source). No pair on any of them. A right's parent right and a link's other right are not filing.
+                ["sprk_ipright"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"),
+                ]),
+                ["sprk_iprightlink"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_fromrightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipinventorlink"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipownership"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
                 // Task 156 (live sweep 2026-10-02, 50 lookups). Its record links are the CANONICAL document link
                 // vocabulary (Spaarke.Dataverse.DocumentLinkFields — the one declaration, guarded by the ArchTests
                 // DocumentLinkVocabularyGuardTests), classified by target through KindByEntity: a link to a root (typed

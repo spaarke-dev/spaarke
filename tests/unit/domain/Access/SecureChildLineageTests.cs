@@ -662,6 +662,11 @@ public class SecureChildLineageTests
             ["sprk_procedureassignment"] = ExternalMarker.HardDeny,
             ["sprk_ruleset"] = ExternalMarker.HardDeny,
             ["sprk_storedfile"] = ExternalMarker.HardDeny,
+            // spaarke-ip-module-r1 task 030: never external until task 031 decides external grants on a family.
+            ["sprk_ipright"] = ExternalMarker.Never,
+            ["sprk_iprightlink"] = ExternalMarker.Never,
+            ["sprk_ipinventorlink"] = ExternalMarker.Never,
+            ["sprk_ipownership"] = ExternalMarker.Never,
         };
 
         foreach (var table in SecureChildLineage.Children.Values)
@@ -703,7 +708,9 @@ public class SecureChildLineageTests
     public void NeverExternalTables_AreTheCommunicationContentTables()
     {
         SecureChildLineage.NeverExternalTables.Should().BeEquivalentTo(
-            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity");
+            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
+            // spaarke-ip-module-r1 task 030: the IP children are never external (no grant can name a family) until task 031.
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership");
         SecureChildLineage.ExternalMarkerOf("sprk_affinity").Should().Be(ExternalMarker.Never);
         SecureChildLineage.ExternalMarkerOf("sprk_matter").Should().BeNull("a root declares no marker: its own flags decide it");
         SecureChildLineage.ExternalMarkerOf("sprk_unknown").Should().BeNull();

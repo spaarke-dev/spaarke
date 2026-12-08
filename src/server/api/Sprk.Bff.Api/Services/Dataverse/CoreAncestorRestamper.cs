@@ -556,6 +556,26 @@ public sealed class CoreAncestorRestamper
     {
         ArgumentNullException.ThrowIfNull(row);
         var entity = (entityLogicalName ?? string.Empty).Trim().ToLowerInvariant();
+
+        // spaarke-ip-module-r1 task 030: a row whose typed lookup names its core directly (a right's family) copies it, with no
+        // read: the core IS the root. Asked first, so an inventor link or ownership row on the family is stamped from it.
+        if (CoreAncestorResolver.CoreCopyColumns.TryGetValue(entity, out var copy)
+            && row.GetAttributeValue<EntityReference>(copy.Column) is { } core && core.Id != Guid.Empty)
+        {
+            var copyHost = await _coreAncestors.ProbeColumnsAsync(entity, ct).ConfigureAwait(false);
+            var stampColumn = CoreAncestorResolver.StampColumnFor(copy.Core);
+            if (!copyHost.Contains(stampColumn))
+            {
+                // The schema carries the stamp (docs/data-model); a probe that does not list it is a schema gap, refused
+                // permanently rather than created without the family's access.
+                throw new CoreAncestorStampUnderivableException(
+                    $"{entity} has no '{stampColumn}' column to carry its {copy.Core}", true, null);
+            }
+
+            return PlanStamp(row, new HashSet<string>([copy.Core], StringComparer.OrdinalIgnoreCase),
+                [new CoreAncestorStamp(copy.Core, stampColumn, core.Id)], copyHost);
+        }
+
         if (!CoreAncestorResolver.StampSourceColumns.ContainsKey(entity))
         {
             return null;
@@ -582,6 +602,13 @@ public sealed class CoreAncestorRestamper
         {
             throw new CoreAncestorStampUnderivableException(
                 $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind);
+        }
+
+        if (CoreAncestorResolver.RootRequiredIntermediates.Contains(decision.Source.Intermediate) && root.Stamps.Count == 0)
+        {
+            // task 030: a row filed under an IP right is never created without the right's family (fail closed, AC 5).
+            throw new CoreAncestorStampUnderivableException(
+                $"its {decision.Source.Intermediate} names no core record to stamp", true, null);
         }
 
         return PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host);
