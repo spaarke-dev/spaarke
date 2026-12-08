@@ -31,6 +31,12 @@ public enum ProjectionDiagnosticKind
 
     /// <summary>There is no catalog, so the outcomes a Task can be closed with are not known.</summary>
     CatalogMissing,
+
+    /// <summary>
+    /// An expected milestone Action's date (its catalog <c>recordsFact</c>) is already recorded on the right: recorded data wins, so the
+    /// Action is simulated on the recorded date and what it derives is <see cref="ProjectedDateBasis.Computed"/> (review R4b-2).
+    /// </summary>
+    ExpectedMilestoneRecorded,
 }
 
 /// <summary>A reason the projection shows less than the rules could produce. Reported, never thrown.</summary>

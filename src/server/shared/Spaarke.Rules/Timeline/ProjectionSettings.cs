@@ -8,7 +8,10 @@ namespace Spaarke.Rules.Timeline;
 /// <summary>
 /// An Action the profile expects the right to record, and when: <see cref="AnchorFact"/> plus <see cref="Lag"/>. The timeline shows
 /// what the rules would create if the Action happened then (design 8.8, FR-20). The date is an estimate from a setting, never a fact
-/// of the right: the projection labels it so (<see cref="ProjectedDateBasis.Estimated"/>) and no Task is ever created from it.
+/// of the right: the projection labels it so (<see cref="ProjectedDateBasis.Estimated"/>) and no Task is ever created from it. When the
+/// Action is a catalog milestone whose <c>recordsFact</c> the right already holds, recorded data wins: the Action is simulated on the
+/// recorded date, its items are <see cref="ProjectedDateBasis.Computed"/>, and a
+/// <see cref="ProjectionDiagnosticKind.ExpectedMilestoneRecorded"/> diagnostic says so (review R4b-2).
 /// </summary>
 /// <remarks>
 /// Example: <c>US.PAT.OA.NONFINAL.MAILED</c>, anchor <c>asset.dates.filing</c>, lag <c>P14M</c>, stages <c>FILED</c> and

@@ -174,6 +174,27 @@ internal sealed class ProjectionRun
             }
         }
 
+        // A milestone the right already holds (review R4b-2): recorded data wins. The Action is simulated on the recorded date, so the
+        // evaluator's milestone overlay writes the value the right holds rather than the estimate, and what it derives is Computed.
+        if (_context.Catalog?.FindActionType(spec.ActionTypeCode) is { Kind: CatalogActionKind.Milestone, RecordsFact: { } recordsFact }
+            && facts.TryGet(recordsFact, out var held)
+            && held.Kind != FactKind.Null)
+        {
+            if (held.Date is not { } recordedDate)
+            {
+                _diagnostics.Add(Defect(spec, "The fact " + recordsFact + " that " + spec.ActionTypeCode + " records is not a date, so the Action cannot be projected."));
+                return null;
+            }
+
+            _diagnostics.Add(new ProjectionDiagnostic
+            {
+                Kind = ProjectionDiagnosticKind.ExpectedMilestoneRecorded,
+                Message = spec.ActionTypeCode + " is expected, but the date it records (" + recordsFact + ") is already recorded as " + Iso(recordedDate) + ": the projection uses the recorded date, not the estimate.",
+                ActionTypeCode = spec.ActionTypeCode,
+            });
+            return recordedDate > _horizonEnd ? null : NewStart(spec, recordedDate, ProjectedDateBasis.Computed);
+        }
+
         if (!facts.TryGet(spec.AnchorFact, out var anchor) || anchor.Kind == FactKind.Null)
         {
             _diagnostics.Add(Missing(spec, spec.AnchorFact));
@@ -214,6 +235,12 @@ internal sealed class ProjectionRun
             return null; // decided: beyond the horizon
         }
 
+        return NewStart(spec, date, ProjectedDateBasis.Estimated);
+    }
+
+    /// <summary>The simulated start of an expected Action on <paramref name="date"/>, with the code facts it sets.</summary>
+    private Start NewStart(ExpectedActionSpec spec, LocalDate date, ProjectedDateBasis basis)
+    {
         var codes = spec.SetsCodes
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => new KeyValuePair<string, FactValue>(pair.Key, FactValue.OfText(pair.Value)))
@@ -222,9 +249,9 @@ internal sealed class ProjectionRun
         {
             Origin = ProjectedTriggerOrigin.ExpectedAction,
             Action = new EvaluationAction { ActionId = "projected:" + spec.ActionTypeCode, TypeCode = spec.ActionTypeCode, BaseDate = date },
-            Facts = Overlay(facts, codes),
+            Facts = Overlay(_context.Facts, codes),
             Rules = _rules,
-            Basis = ProjectedDateBasis.Estimated,
+            Basis = basis,
             OpenPeriod = null,
         };
     }

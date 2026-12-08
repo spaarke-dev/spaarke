@@ -237,20 +237,35 @@ public sealed class MetamorphicRelationTests
     // ── MR-6: adding a closure ───────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "MR-6: recording one more closed day changes only the due dates that fell on it, and moves those later; computed dates never change")]
-    public void AddingAClosure_ChangesOnlyTheDatesOnIt() => Property.ForAll(406, Samples, g =>
+    public void AddingAClosure_ChangesOnlyTheDatesOnIt() =>
+        CheckAddingAClosure((closed, recordedAt) => SuiteInputs.WeekendOnly([SuiteInputs.Uspto], (closed, recordedAt)));
+
+    /// <summary>
+    /// MR-6 over <paramref name="calendarsWith"/>, the calendars with one closed day recorded at an instant: the production calendars, or
+    /// in the must-fire control (<see cref="PropertyControlTests"/>) calendars whose lookup ignores <c>recordedAt</c>. Same seed,
+    /// samples and generator either way.
+    /// </summary>
+    internal static void CheckAddingAClosure(Func<LocalDate, Instant, CalendarSet> calendarsWith) => Property.ForAll(406, Samples, g =>
     {
         var s = Sample(g);
         var baseline = Tasks(Evaluator.Evaluate(Context(SuiteInputs.Trigger(s.Rule), s.Date, s.Facts, Drafts.Value, WeekendOnlyUspto.Value)));
-        var closed = g.Chance(60) && baseline.Count > 0 ? g.Pick(baseline).DueDate!.Value : g.Date(s.Date, s.Date.PlusMonths(8));
-        return (S: s, Closed: closed);
+        var picked = g.Chance(60) && baseline.Count > 0;
+        var closed = picked ? g.Pick(baseline).DueDate!.Value : g.Date(s.Date, s.Date.PlusMonths(8));
+        return (S: s, Closed: closed, Picked: picked);
     },
     s =>
     {
         var recordedAt = Instant.FromUtc(2016, 6, 1, 0, 0);
-        var calendars = SuiteInputs.WeekendOnly([SuiteInputs.Uspto], (s.Closed, recordedAt));
+        var calendars = calendarsWith(s.Closed, recordedAt);
         var trigger = SuiteInputs.Trigger(s.S.Rule);
         var before = Tasks(Evaluator.Evaluate(Context(trigger, s.S.Date, s.S.Facts, Drafts.Value, calendars, recordedAt - Duration.FromSeconds(1))));
         var after = Tasks(Evaluator.Evaluate(Context(trigger, s.S.Date, s.S.Facts, Drafts.Value, calendars, recordedAt))).ToDictionary(t => t.Rule.RuleKey + "/" + t.MemberKey, StringComparer.Ordinal);
+        if (s.Picked)
+        {
+            // The closed day is a baseline due date; recorded only later, it is still open just before: the else branch below is not vacuous (review R4b-3).
+            Assert.Contains(before, t => t.DueDate == s.Closed);
+        }
+
         Assert.Equal(before.Count, after.Count);
         foreach (var task in before)
         {

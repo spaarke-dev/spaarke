@@ -11,10 +11,18 @@ namespace Spaarke.Rules.Tests.Properties;
 /// </summary>
 public sealed class DateOperatorProperties
 {
-    private const int Samples = 2000;
+    /// <summary>The sample count of every property here; the must-fire controls reuse it.</summary>
+    internal const int Samples = 2000;
+
+    /// <summary>The seed of the one-step month property, shared with its must-fire control.</summary>
+    internal const int MonthPartSeed = 103;
 
     private static readonly LocalDate Min = new(1990, 1, 1);
     private static readonly LocalDate Max = new(2080, 12, 31);
+
+    /// <summary>The generator of the one-step month property, shared with its must-fire control (review K-4b-1).</summary>
+    internal static (LocalDate D, int Y, int M, int A, int B, int W) MonthPartSample(Gen g) =>
+        (g.Date(Min, Max), g.Int(1, 25), g.Int(1, 11), g.Int(1, 200), g.Int(1, 200), g.Int(1, 10));
 
     [Fact(DisplayName = "Property: plus and minus are monotone in the date (a later base date never gives an earlier result)")]
     public void PlusAndMinus_AreMonotoneInTheDate() => Property.ForAll(
@@ -44,9 +52,9 @@ public sealed class DateOperatorProperties
 
     [Fact(DisplayName = "Property: a period's month part is one step (PnYmM = P(12n+m)M) and its day part adds (PaD then PbD = P(a+b)D, PnW = P7nD)")]
     public void Period_MonthPartIsOneStep_DayPartAdds() => Property.ForAll(
-        103,
+        MonthPartSeed,
         Samples,
-        g => (D: g.Date(Min, Max), Y: g.Int(1, 25), M: g.Int(1, 11), A: g.Int(1, 200), B: g.Int(1, 200), W: g.Int(1, 10)),
+        MonthPartSample,
         s =>
         {
             Assert.Equal(DateOperators.Plus(s.D, DatePeriod.Parse("P" + (12 * s.Y + s.M) + "M")), DateOperators.Plus(s.D, DatePeriod.Parse("P" + s.Y + "Y" + s.M + "M")));
