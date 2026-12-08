@@ -731,6 +731,11 @@ Describe 'request order and resume command' {
         $err | Should -Match 'pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://org.crm.dynamics.com -SolutionUniqueName MySol -PublishOnly'
         $err | Should -Match 'WITHOUT re-importing'
     }
+    It 'bounds every PublishXml request with a timeout, so a dropped connection fails instead of waiting forever (2026-12-05: 6.5 h hang)' {
+        Mock Invoke-RestMethod { }
+        Invoke-PublishXml -Context @{ Api = 'https://org.crm.dynamics.com/api/data/v9.2'; Headers = @{} } -ParameterXml '<importexportxml><entities><entity>sprk_a</entity></entities></importexportxml>'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { "$Uri" -like '*/PublishXml' -and $TimeoutSec -gt 0 -and $TimeoutSec -le 1800 }
+    }
 }
 
 Describe 'workflows (type 29)' {
@@ -915,6 +920,58 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
                 @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
                 @($r)[-1].NothingToPublish | Should -BeTrue
             } finally { Remove-Item function:global:pac-def063 -ErrorAction SilentlyContinue }
+        }
+
+        # 2026-12-06: a 17-minute import outlived the token taken before it; the first REST call of the publish got 401 and reached
+        # the caller raw, so the caller reported "nothing imported" for a solution that WAS imported.
+        It 'must fire: a raw failure after pac imported says the solution IS imported and gives the -PublishOnly resume' {
+            Mock Invoke-ImportPreflight { }
+            Mock Publish-SolutionComponents { throw 'Response status code does not indicate success: 401 (Unauthorized).' }
+            function global:pac-401 { $global:LASTEXITCODE = 0 }
+            try {
+                $err = $null
+                try { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-401' -Context $script:Ctx063 -AllowPendingCollateral | Out-Null } catch { $err = $_.Exception.Message }
+                $err | Should -BeLike 'S IS imported*401*'
+                $err | Should -BeLike '*Import-SolutionScoped.ps1 -EnvironmentUrl https://x -SolutionUniqueName S -PublishOnly -AllowPendingCollateral'
+            } finally { Remove-Item function:global:pac-401 -ErrorAction SilentlyContinue }
+        }
+        It 'must not fire: a failure before pac ran is not reported as imported, and a message that already resumes passes unchanged' {
+            Mock Invoke-ImportPreflight { throw 'Refusing to import S: type 9999. Nothing was imported.' }
+            { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-must-not-run' -Context $script:Ctx063 | Out-Null } |
+                Should -Throw 'Refusing to import S: type 9999. Nothing was imported.'
+            Mock Invoke-ImportPreflight { }
+            Mock Publish-SolutionComponents { throw 'Publish request 2 of 5 for S failed: x. The solution is already imported; resume WITHOUT re-importing: pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://x -SolutionUniqueName S -PublishOnly' }
+            function global:pac-ok { $global:LASTEXITCODE = 0 }
+            try {
+                { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-ok' -Context $script:Ctx063 | Out-Null } |
+                    Should -Throw 'Publish request 2 of 5 for S failed: x.*'
+            } finally { Remove-Item function:global:pac-ok -ErrorAction SilentlyContinue }
+        }
+        It 'a context from Get-DataverseApiContext takes a fresh token after pac and before each publish request; a hand-built one never asks az' {
+            Mock Invoke-ImportPreflight { }
+            $script:TokenN = 0
+            Mock Get-DataverseApiContext { $script:TokenN++; @{ Headers = @{ Authorization = "Bearer fresh$($script:TokenN)" } } }
+            Mock Get-SolutionPublishPlan { [pscustomobject]@{ Entities = @('a', 'b', 'c'); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }
+            Mock Test-PublishedReadBack { @() }
+            $script:Seen = @()
+            Mock Invoke-PublishXml { $script:Seen += $Context.Headers.Authorization }
+            function global:pac-renew { $global:LASTEXITCODE = 0 }
+            try {
+                $ctx = @{ Api = 'https://x/api/data/v9.2'; Headers = @{ Authorization = 'Bearer old' }; EnvironmentUrl = 'https://x'; Renewable = $true }
+                Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-renew' -Context $ctx 6>&1 | Out-Null
+                # after pac (the plan's reads use it), then before the one publish request (3 entities fit one chunk)
+                Should -Invoke Get-DataverseApiContext -Times 2 -Exactly -ParameterFilter { $EnvironmentUrl -eq 'https://x' }
+                $script:Seen[-1] | Should -Be 'Bearer fresh2'
+                $script:TokenN = 10
+                $ctx.Headers.Authorization = 'Bearer old'
+                Publish-SolutionComponents -Context $ctx -SolutionUniqueName S -SkipCollateralCheck -ChunkSize 1 6>&1 | Out-Null
+                $script:Seen[-3..-1] | Should -Be @('Bearer fresh11', 'Bearer fresh12', 'Bearer fresh13')   # one per request
+                $script:TokenN = 0
+                $hand = @{ Api = 'https://x/api/data/v9.2'; Headers = @{ Authorization = 'Bearer hand' } }
+                Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-renew' -Context $hand 6>&1 | Out-Null
+                $script:TokenN | Should -Be 0
+                $hand.Headers.Authorization | Should -Be 'Bearer hand'
+            } finally { Remove-Item function:global:pac-renew -ErrorAction SilentlyContinue }
         }
     }
 
