@@ -389,6 +389,40 @@ public class BillingAdminRoleGrantsFileGuardTests
         }
     }
 
+    /// <summary>The Billing Administrator never holds Delete, Assign or Share on the admin tables (uac-r2 review of #3925).
+    /// Stated on its own so the rule does not rest on the snapshot alone: the script derives its "never" check from what
+    /// <c>adminVerbs</c> leaves out, so a verb added there would otherwise pass the script's own check.</summary>
+    private static readonly string[] AdminNeverVerbs = ["Delete", "Assign", "Share"];
+
+    private static List<string> AdminNeverVerbFindings(BillingAdminRoleGrants g) =>
+        g.AdminVerbs
+            .Where(v => AdminNeverVerbs.Contains(v.Verb, StringComparer.OrdinalIgnoreCase))
+            .Select(v => $"adminVerbs names {v.Verb} at {v.Depth}: the Billing Administrator never holds Delete, Assign or Share on the admin tables")
+            .ToList();
+
+    [Fact(DisplayName = "billing-admin grants file: adminVerbs never names Delete, Assign or Share")]
+    public void AdminVerbsNeverNameDeleteAssignOrShare()
+    {
+        var findings = AdminNeverVerbFindings(BillingAdminRoleGrants.Live);
+        Assert.True(findings.Count == 0, string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "billing-admin grants file must-fire: Delete, Assign or Share in adminVerbs is reported at any depth")]
+    public void AdminNeverVerbFindingsFire()
+    {
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Empty(AdminNeverVerbFindings(BillingAdminRoleGrants.Parse(good))); // must-not-fire: the live file
+
+        foreach (var (verb, depth) in new[] { ("Delete", "Basic"), ("Assign", "Deep"), ("Share", "Global") })
+        {
+            var widened = BillingAdminRoleGrants.Parse(Mutate(good,
+                f => ((JsonArray)f["adminVerbs"]!).Add(new JsonObject { ["verb"] = verb, ["depth"] = depth, ["reason"] = "seeded" })));
+            var findings = AdminNeverVerbFindings(widened);
+            Assert.True(findings.Count == 1 && findings[0].StartsWith($"adminVerbs names {verb} at {depth}", StringComparison.Ordinal),
+                $"Expected one finding for {verb}; got:\n  " + string.Join("\n  ", findings));
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------
     // The script reads the file
     // ---------------------------------------------------------------------------------------------------------------------------
