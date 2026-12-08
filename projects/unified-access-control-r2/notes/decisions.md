@@ -775,3 +775,20 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The family plumbing lands first and is a uac-r2 review gate: sprk_ipfamily as a core root; its children in SecureChildLineage, secure-record-owner-role.json and the census ChildTables; the family stamp derived by CoreAncestorResolver.
   - Engine outputs outside the family carry no walled content (an aggregate count at most, the owner's call).
   - Ownership is decided at write time, never cached across a run.
+
+## 2026-12-08 — data-onboarding follow-ups: 014 re-check, 036b stage runs, 021 script questions
+
+- **014 re-check (0af416cda0):** all five round-1 items are fixed. Two should-fixes remain before PASS:
+  - (A) deep-copy mutable SDK values (EntityReference, OptionSetValue, Money, collections) when building targets, so the registry can't change a parent lookup in place;
+  - (B) no Upsert of any kind in the writer, and every CreateRequest Target is CreateTargetOf(.
+  Then PASS with CI green.
+- **036b stage runs (sprk_processingjob):** Routed through the resolver over the sprk_importbatch lookup (same as IntakeRunStore).
+  - sprk_importbatch joins OwnershipParentEntities in 036a's PR (not SecureChildLineage: a batch is not a secure root).
+  - One rule per batch: the approver team owns everything filed under it; operators see runs through a BFF endpoint authorized on the batch.
+  - Assign Deep on processingjob is allowed only if the approver team sits inside the app user's business-unit subtree (the rule refuses otherwise), the 021 preflight checks the team's Read, and the writer never assigns.
+  - A BFF start stamps sprk_createdbyperson (PersonBearingWriters); a job start acts for nobody (PersonLessWriters).
+  - Open check: who creates sprk_importbatch, and is that create counted in the census?
+- **021 script:**
+  - Reserved units are resolved by name to ids, the same as provisioning: read every unit answering each name (case- and accent-insensitive), names from the BFF's per-environment config; a rename means a config change or a refusal (known limit).
+  - Inherited Delete or Share from the default team is REFUSED at every depth when the role passes privileges to members. Basic reaches rows owned by the default team.
+  - If that blocks a real stamp, it is an owner escalation.
