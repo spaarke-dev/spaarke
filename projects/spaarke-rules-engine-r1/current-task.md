@@ -6,12 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Activity | `/project-pipeline` **Step 5 — Wave 1 execution** (pipeline Steps 0–4.2 done) |
+| Activity | `/project-pipeline` Step 5. **Wave 1 DONE** (9/9 committed, BFF 0/0, ArchTests 3103/3103, reviewed). **Wave 2 in progress** |
+| Wave 1 review fixes in flight | purity guard gaps F2-1/2/3 (RulesPurityTests.cs) · notice validator graceEnd/period check (validate_corpus.py). Records fixed in 7817b79f1b. After both land: full ArchTests, commit, push |
+| Wave 2 | Running: 004 (opus), 008. Then 101, 102, 103 (W02a; wait for the guard fix so new core code is checked by it), 009, 013, 300. 013's CU arm needs an owner-approved resource; 009 needs ontology owner sign-off (U-06) for its downstream tasks |
+| Filed | #3933 (sprk_event status/due-date multi-owner writes, pre-existing) |
 | Owner answers (2026-12-08) | Epic #535 · Start Wave 1 · "Run autonomous as much as you can unless you have an issue or dependency" |
 | Dispatch rules | Concurrent agent cap on this machine = **4**. Agents run `task-execute` in this worktree, do NOT commit / edit TASK-INDEX / current-task; main session commits each task and updates TASK-INDEX. 003 and 100 both edit `Spaarke.sln` → never together |
-| In flight | Batch 1 background: 001 (opus), 002 (opus), 003 (sonnet xhigh), 010 (sonnet) |
-| Queued | 011, 012, 007, 014 (start as slots free), then 100 after 003 is done |
-| Next action | On each completion: review report + `git status`, commit that task's files ("feat/docs(rules-engine): task NNN …"), mark ✅ in TASK-INDEX, launch next queued. After all 9: `dotnet build src/server/api/Sprk.Bff.Api/` + new test projects, push, checkpoint, then Wave 2 |
+| Next action | On each completion: review report + `git status`, commit that task's files, mark ✅ in TASK-INDEX (`check-task-status-drift.ps1`), fold hand-offs into later POMLs as constraints, launch next. After Wave 2: build BFF + ArchTests, one adversarial review of the wave, push, checkpoint |
 
 ## Artifacts (all committed and pushed)
 
@@ -28,7 +29,7 @@
 
 ## Open owner questions
 
-U-02 extraction engine (D-DK-17) · U-03 build host (D-DK-19) · U-04..U-08 · U-10 Excel report · U-11 interpreter samples · U-12 USPTO terms/keys · U-13 historical dockets · U-14 contentious + domain scope · U-15 IP fact asks (IP owner) · U-17 ADR-038 KEEP path for `Spaarke.Rules.Tests` · U-19 OQ-2 · U-20 content CI required. Also tell owner: Helios tree has hard-coded credentials at six locations (locations only, in `notes/review-helios-docketing-2026-12.md` §6.6).
+From Wave 1: U-05 trust order (A recommended; 404 builds A behind a setting) · U-09 confirm `sprk_blockid` column over `sprk_EventSet` · confirm live `sprk_eventset` has 0 rows (MCP read not entitled) · SV-10 `authored-draft` assurance value · golden cases 011/012/017/030/031/032 (legal answers; runners skip) · volume Q1–Q6 (Large upper bound, jurisdiction mix, per-asset history, 200 MB index ceiling, 50% write window, mix) · IP G-2 right-level last paid period (sent to IP session). Earlier: U-02 extraction engine (D-DK-17) · U-03 build host (D-DK-19) · U-04..U-08 · U-10 Excel report · U-11 interpreter samples · U-12 USPTO terms/keys · U-13 historical dockets · U-14 contentious + domain scope · U-15 IP fact asks (IP owner) · U-17 ADR-038 KEEP path for `Spaarke.Rules.Tests` · U-19 OQ-2 · U-20 content CI required. Also tell owner: Helios tree has hard-coded credentials at six locations (locations only, in `notes/review-helios-docketing-2026-12.md` §6.6).
 
 ## Standing rules for this session
 
