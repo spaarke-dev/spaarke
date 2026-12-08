@@ -260,6 +260,136 @@ public class BillingAdminRoleGrantsFileGuardTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
+    // The second key: the agreed grants, hard-coded
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// THE AGREED GRANTS, as config/billing-admin-role-grants.json holds them today, hard-coded so the file is not the only key: every
+    /// other check reads its expectations from the file (or from the role source, which a widening edit changes in the same commit), so
+    /// without this list a wider grant in the file and the role source would pass every test.
+    /// Agreements: ebilling-r1 task 120 (D-76, D-108, D-185 / #2285; owner EB-D-162: Read Deep; uac-r2 review of task 120: the markers
+    /// at Basic, never Delete / Assign / Share), task 121 (D-76; uac-r2 e876f5b6ff, clarified ca894866e3: the Procedure grants and Core
+    /// User's O-6 Reads; condition 2: the placement tables), task 084f (EB-D-220, uac-r2 agreed 2026-11-12: Read Deep on
+    /// sprk_procedureassignment), and SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4 (the platform defaults).
+    /// CHANGING THE FILE REQUIRES CHANGING THIS SNAPSHOT, so every grant change lands in tests/** and runs code-review + adr-check (root
+    /// CLAUDE.md section 8) and is reviewed by uac-r2 (a Procedure or Core User grant needs its written agreement, cited in the row).
+    /// </summary>
+    internal static readonly string[] AgreedSnapshot =
+    {
+        "role id 810926e0-a97c-44ea-9891-e80dadef73f0",
+        "role name Spaarke Billing Administrator",
+        "admin table sprk_ruleset (privileges spelled sprk_ruleset)",
+        "admin table sprk_policy (privileges spelled sprk_Policy)",
+        "admin table sprk_policyversion (privileges spelled sprk_PolicyVersion)",
+        "Spaarke Billing Administrator: prvCreatesprk_ruleset at Basic",
+        "Spaarke Billing Administrator: prvReadsprk_ruleset at Deep",
+        "Spaarke Billing Administrator: prvWritesprk_ruleset at Basic",
+        "Spaarke Billing Administrator: prvAppendsprk_ruleset at Basic",
+        "Spaarke Billing Administrator: prvAppendTosprk_ruleset at Basic",
+        "Spaarke Billing Administrator: prvCreatesprk_Policy at Basic",
+        "Spaarke Billing Administrator: prvReadsprk_Policy at Deep",
+        "Spaarke Billing Administrator: prvWritesprk_Policy at Basic",
+        "Spaarke Billing Administrator: prvAppendsprk_Policy at Basic",
+        "Spaarke Billing Administrator: prvAppendTosprk_Policy at Basic",
+        "Spaarke Billing Administrator: prvCreatesprk_PolicyVersion at Basic",
+        "Spaarke Billing Administrator: prvReadsprk_PolicyVersion at Deep",
+        "Spaarke Billing Administrator: prvWritesprk_PolicyVersion at Basic",
+        "Spaarke Billing Administrator: prvAppendsprk_PolicyVersion at Basic",
+        "Spaarke Billing Administrator: prvAppendTosprk_PolicyVersion at Basic",
+        "Spaarke Billing Administrator: prvCreatesprk_procedure at Global",
+        "Spaarke Billing Administrator: prvReadsprk_procedure at Global",
+        "Spaarke Billing Administrator: prvWritesprk_procedure at Global",
+        "Spaarke Billing Administrator: prvReadsprk_procedureversion at Global",
+        "Spaarke Billing Administrator: prvReadsprk_procedureassignment at Deep",
+        "core user role Spaarke Core User",
+        "Spaarke Core User: prvReadsprk_procedure at Global",
+        "Spaarke Core User: prvReadsprk_procedureversion at Global",
+        "strip prvReadsprk_ruleset at Deep from Spaarke Core User",
+        "strip prvReadsprk_ruleset at Deep from Spaarke Basic User",
+        "placement procedure sprk_procedure",
+        "placement procedure sprk_procedureversion",
+        "placement procedure sprk_procedureassignment",
+        "placement storedFile sprk_storedfile",
+        "platform default prvReadPluginAssembly",
+        "platform default prvReadPluginType",
+        "platform default prvReadSdkMessage",
+        "platform default prvReadSdkMessageProcessingStep",
+        "platform default prvReadSdkMessageProcessingStepImage",
+        "platform default prvCreateSharePointData",
+        "platform default prvReadSharePointData",
+        "platform default prvWriteSharePointData",
+        "platform default prvReadSharePointDocument",
+    };
+
+    /// <summary>The file's content as snapshot lines (one per grant: role + privilege + depth; plus the role, the tables, the strip,
+    /// the placement tables and the platform defaults), in file order, repeats kept.</summary>
+    internal static List<string> SnapshotLines(BillingAdminRoleGrants g)
+    {
+        var lines = new List<string> { $"role id {g.RoleId}", $"role name {g.RoleName}" };
+        lines.AddRange(g.AdminTables.Select(t => $"admin table {t.LogicalName} (privileges spelled {t.SchemaName})"));
+        foreach (var (_, schema) in g.AdminTables)
+            lines.AddRange(g.AdminVerbs.Select(v => $"{g.RoleName}: prv{v.Verb}{schema} at {v.Depth}"));
+        lines.AddRange(g.ProcedureGrants.Select(p => $"{g.RoleName}: {p.Privilege} at {p.Depth}"));
+        lines.Add($"core user role {g.CoreUserRoleName}");
+        lines.AddRange(g.CoreUserGrants.Select(c => $"{g.CoreUserRoleName}: {c.Privilege} at {c.Depth}"));
+        lines.AddRange(g.StripRoles.Select(r => $"strip {g.StripPrivilegeName} at {g.StripSourceDepth} from {r}"));
+        lines.AddRange(g.ProcedureTables.Select(t => $"placement procedure {t}"));
+        lines.Add($"placement storedFile {g.StoredFileTable}");
+        lines.AddRange(g.PlatformDefaults.Select(p => $"platform default {p}"));
+        return lines;
+    }
+
+    /// <summary>Every way the file differs from <see cref="AgreedSnapshot"/>: a line beyond it, a line missing, a line repeated.</summary>
+    internal static List<string> SnapshotFindings(BillingAdminRoleGrants g)
+    {
+        var lines = SnapshotLines(g);
+        return lines.Where(l => !AgreedSnapshot.Contains(l, StringComparer.Ordinal)).Select(l => $"not in the agreed snapshot: {l}")
+            .Concat(AgreedSnapshot.Where(a => !lines.Contains(a, StringComparer.Ordinal)).Select(a => $"missing from the file: {a}"))
+            .Concat(lines.GroupBy(l => l, StringComparer.Ordinal).Where(x => x.Count() > 1).Select(x => $"repeated in the file: {x.Key}"))
+            .ToList();
+    }
+
+    [Fact(DisplayName = "billing-admin grants file: the file holds exactly the agreed snapshot (the second key)")]
+    public void TheFileHoldsExactlyTheAgreedSnapshot()
+    {
+        var findings = SnapshotFindings(BillingAdminRoleGrants.Live);
+
+        Assert.True(findings.Count == 0,
+            $"config/{BillingAdminRoleGrants.FileName} differs from BillingAdminRoleGrantsFileGuardTests.AgreedSnapshot. A grant change needs "
+            + "its agreement (see the snapshot's comment) and a change to the snapshot in the same commit:\n  " + string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "billing-admin grants file must-fire: a widened, narrowed, renamed or repeated grant is reported against the snapshot")]
+    public void SnapshotFindingsFireOnEveryChange()
+    {
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Empty(SnapshotFindings(BillingAdminRoleGrants.Parse(good))); // must-not-fire: the live file
+
+        JsonObject GrantJson(string table, string verb, string depth) => new() { ["table"] = table, ["verb"] = verb, ["depth"] = depth, ["reason"] = "seeded" };
+        foreach (var (change, expected) in new (Action<JsonObject>, string)[]
+        {
+            (f => f["role"]!["id"] = "00000000-0000-0000-0000-000000000001", "not in the agreed snapshot: role id 00000000-0000-0000-0000-000000000001"),
+            (f => f["role"]!["name"] = "Spaarke Billing Admin", "missing from the file: role name Spaarke Billing Administrator"),
+            (f => f["adminVerbs"]![0]!["depth"] = "Global", "not in the agreed snapshot: Spaarke Billing Administrator: prvCreatesprk_ruleset at Global"),
+            (f => ((JsonArray)f["adminVerbs"]!).Add(new JsonObject { ["verb"] = "Delete", ["depth"] = "Basic", ["reason"] = "seeded" }), "not in the agreed snapshot: Spaarke Billing Administrator: prvDeletesprk_Policy at Basic"),
+            (f => f["adminTables"]![1]!["schemaName"] = "sprk_policy", "missing from the file: admin table sprk_policy (privileges spelled sprk_Policy)"),
+            (f => ((JsonArray)f["procedureGrants"]!).Add(GrantJson("sprk_procedureversion", "Append", "Global")), "not in the agreed snapshot: Spaarke Billing Administrator: prvAppendsprk_procedureversion at Global"),
+            (f => f["procedureGrants"]![4]!["depth"] = "Global", "not in the agreed snapshot: Spaarke Billing Administrator: prvReadsprk_procedureassignment at Global"),
+            (f => ((JsonArray)f["coreUser"]!["grants"]!).Add(GrantJson("sprk_procedure", "Write", "Global")), "not in the agreed snapshot: Spaarke Core User: prvWritesprk_procedure at Global"),
+            (f => f["coreUser"]!["roleName"] = "Spaarke Basic User", "not in the agreed snapshot: core user role Spaarke Basic User"),
+            (f => ((JsonArray)f["procedureGrants"]!).Add(GrantJson("sprk_procedure", "Read", "Global")), "repeated in the file: Spaarke Billing Administrator: prvReadsprk_procedure at Global"),
+            (f => ((JsonArray)f["ruleSetReadStrip"]!["roles"]!).RemoveAt(1), "missing from the file: strip prvReadsprk_ruleset at Deep from Spaarke Basic User"),
+            (f => ((JsonArray)f["placementCheckTables"]!).RemoveAt(2), "missing from the file: placement procedure sprk_procedureassignment"),
+            (f => ((JsonArray)f["platformDefaults"]!).Add("prvReadsprk_storedfile"), "not in the agreed snapshot: platform default prvReadsprk_storedfile"),
+        })
+        {
+            var findings = SnapshotFindings(BillingAdminRoleGrants.Parse(Mutate(good, change)));
+            Assert.True(findings.Contains(expected, StringComparer.Ordinal),
+                $"Expected the finding '{expected}'; got:\n  " + string.Join("\n  ", findings));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
     // The script reads the file
     // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -298,6 +428,16 @@ public class BillingAdminRoleGrantsFileGuardTests
             ("    [pscustomobject]@{ Table = 'sprk_procedureversion'; Verb = 'Read'; Depth = 'Global' },", "grant row"),
             ("$p = Get-Privilege 'prvReadPluginAssembly'", "privilege name"),
             ("if ($name -eq \"prvCreatesprk_procedure\") { }", "privilege name"),
+            // In-place widening of the grant variables, a depth literal, and a privilege name the file does not declare.
+            ("$AdminVerbs += 'Delete'", "appended a literal"),
+            ("$wanted += [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth; Note = 'x' }", "appended a literal"),
+            ("$AdminDepth['Write'] = 'Global'", "entry set to a literal"),
+            ("$AdminDepth.Write = 'Global'", "entry set to a literal"),
+            ("$ProcedureTables.Add('sprk_storedfile')", "entry set to a literal"),
+            ("    [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = 'Global' }", "a depth literal"),
+            ("$p = $privs[$t]['prvDeletesprk_procedure']", "privilege name literal prvDeletesprk_procedure"),
+            ("'prvDeletesprk_procedure'", "privilege name literal prvDeletesprk_procedure"),
+            ("Write-Host \"granting prvAppendTosprk_procedureversion\"", "privilege name literal prvAppendTosprk_procedureversion"),
         })
         {
             var findings = ScriptFindings(seed, g);
@@ -310,7 +450,17 @@ public class BillingAdminRoleGrantsFileGuardTests
         // must-not-fire: the same text in a comment, the loading block's empty initialisers, and a longer privilege name
         Assert.Empty(ScriptFindings("# $RoleId = '810926e0-a97c-44ea-9891-e80dadef73f0'\n<#\n $AdminDepth = @{ Create = 'Basic' }\n 'prvReadsprk_ruleset'\n#>", g));
         Assert.Empty(ScriptFindings("$AdminVerbs = @()\n$AdminDepth = @{}\n$AdminTables = [ordered]@{}\n$ProcedureTables = @(foreach ($p in $rows) { $p })", g));
-        Assert.Empty(ScriptFindings("$p = 'prvReadsprk_rulesetx'; Write-Host \"Read Global on sprk_procedure\"", g));
+        Assert.Empty(ScriptFindings("$p = 'prvReadPluginAssemblyx'; Write-Host \"Read Global on sprk_procedure\"", g));
+        // must-not-fire: the script's own file-driven lines (values read from the file, appended or set from variables)
+        Assert.Empty(ScriptFindings(
+            "$AdminVerbs += $v; $AdminDepth[$v] = $d\n"
+            + "foreach ($t in @(Get-GrantsValue $Grants 'adminTables')) { $AdminTables[[string](Get-GrantsValue $t 'logicalName')] = [string](Get-GrantsValue $t 'schemaName') }\n"
+            + "$wanted += [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth }\n"
+            + "$procedureAllowedIds += $p.Id\n"
+            + "[pscustomobject]@{ Table = $t; Verb = $v; Depth = $d }\n"
+            + "$p = @($r.value | Where-Object { $_.name -ceq \"prv$v$($info.Schema)\" })\n"
+            + "if (-not $p) { throw \"Privilege prv$($g.Verb)$($g.Table) not found.\" }\n"
+            + "$lowerReads = @($wanted | Where-Object { $_.Name -clike 'prvRead*' -and $_.Depth -ne 'Global' })", g));
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -448,13 +598,41 @@ public class BillingAdminRoleGrantsFileGuardTests
 
     private static readonly Regex GrantRow = new(@"\bTable\s*=\s*['""]sprk_", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>The script's grant, verb and depth variables: those the loading block fills from the file, and those the steps build from
+    /// them (<c>$wanted</c>, <c>$coreWanted</c>, <c>$procedureAllowedIds</c>: what the role and Core User are given).</summary>
+    private const string GrantVariables =
+        @"RoleId|RoleName|RoleDescription|AdminTables|AdminVerbs|AdminDepth|AdminProcedureGrants|CoreUserName|CoreProcedureGrants|StripRoles|"
+        + @"StripPrivilegeName|StripSourceDepth|ProcedureTables|StoredFileTable|PlatformDefaults|wanted|coreWanted|procedureAllowedIds";
+
     /// <summary>A grant variable assigned a literal: a quoted string, a non-empty hashtable, or an array of objects.</summary>
     private static readonly Regex GrantVariableLiteral = new(
-        @"\$(RoleId|RoleName|RoleDescription|AdminTables|AdminVerbs|AdminDepth|AdminProcedureGrants|CoreUserName|CoreProcedureGrants|StripRoles|"
-        + @"StripPrivilegeName|StripSourceDepth|ProcedureTables|StoredFileTable|PlatformDefaults)\s*=\s*(\[ordered\]\s*)?(['""]|@\{\s*[^\s}]|@\(\s*\[pscustomobject\])",
+        @"\$(" + GrantVariables + @")\s*=\s*(\[ordered\]\s*)?(['""]|@\{\s*[^\s}]|@\(\s*\[pscustomobject\])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>A grant variable widened in place with a literal: <c>+=</c> whose right-hand side (to the end of the line) holds a quoted
+    /// string. Narrowed to a literal right-hand side because the loading block and the steps append values read from the file
+    /// (<c>$AdminVerbs += $v</c>, <c>$wanted += [pscustomobject]@{ … Depth = $g.Depth }</c>, <c>$procedureAllowedIds += $p.Id</c>).</summary>
+    private static readonly Regex GrantVariableAppend = new(
+        @"\$(" + GrantVariables + @")\s*\+=[^\n]*?['""]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>A grant variable's entry set to a literal: an indexer or property assignment whose right-hand side starts with a quoted
+    /// string (<c>$AdminDepth['Write'] = 'Global'</c>, <c>$AdminDepth.Write = 'Global'</c>), or <c>.Add('…')</c>. Narrowed to a quoted
+    /// right-hand side because the loading block sets entries from the file (<c>$AdminDepth[$v] = $d</c>,
+    /// <c>$AdminTables[[string](…)] = [string](…)</c>).</summary>
+    private static readonly Regex GrantVariableEntry = new(
+        @"\$(" + GrantVariables + @")(\[[^\n]*?\]|\.\w+)\s*=(?!=)\s*['""]|\$(" + GrantVariables + @")\.Add\(\s*['""]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>A depth literal in a hashtable or object: <c>Depth = 'Global'</c>. The script's depths come from the file (<c>$g.Depth</c>,
+    /// <c>$AdminDepth[$v]</c>, <c>$_.Depth</c>).</summary>
+    private static readonly Regex DepthLiteral = new(@"Depth\s*=\s*['""]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex QuotedPrivilege = new(@"['""](prv\w+)['""]", RegexOptions.CultureInvariant);
+
+    /// <summary>A Spaarke-table privilege name written out anywhere in the code (quoted alone or inside a message), declared in the file
+    /// or not: the script spells them only from the file (<c>"prv$v$($info.Schema)"</c>, <c>prv$($g.Verb)$($g.Table)</c>).</summary>
+    private static readonly Regex SpaarkePrivilegeLiteral = new(
+        @"(?<![\w$])prv(Create|Read|Write|Delete|AppendTo|Append|Assign|Share)sprk_\w+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>The grant data <paramref name="script"/> hard-codes instead of reading the file, one finding per line; comments are skipped.</summary>
     internal static List<string> ScriptFindings(string script, BillingAdminRoleGrants g)
@@ -483,6 +661,11 @@ public class BillingAdminRoleGrantsFileGuardTests
         {
             if (declared.Contains(m.Groups[1].Value)) Add(m, $"the privilege name {m.Groups[1].Value}");
         }
+
+        foreach (Match m in GrantVariableAppend.Matches(code)) Add(m, $"${m.Groups[1].Value} is appended a literal (+=)");
+        foreach (Match m in GrantVariableEntry.Matches(code)) Add(m, $"${(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[3].Value)} has an entry set to a literal");
+        foreach (Match m in DepthLiteral.Matches(code)) Add(m, "a depth literal");
+        foreach (Match m in SpaarkePrivilegeLiteral.Matches(code)) Add(m, $"the privilege name literal {m.Value}");
 
         return findings;
     }
@@ -543,7 +726,7 @@ public class BillingAdminRoleGrantsFileGuardTests
     // Helpers
     // ---------------------------------------------------------------------------------------------------------------------------
 
-    private static string Mutate(string json, Action<JsonObject> change)
+    internal static string Mutate(string json, Action<JsonObject> change)
     {
         var file = JsonNode.Parse(json)!.AsObject();
         change(file);

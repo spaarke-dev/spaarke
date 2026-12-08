@@ -136,6 +136,10 @@ function Get-GrantsRows($Rows, [string]$Where) {
             [pscustomobject]@{ Table = $t; Verb = $v; Depth = $d }
         })
 }
+# { Table, Verb, Depth } rows as "Read Global on sprk_procedure, ..." for the step headings and messages (built from the file, never typed).
+function Format-GrantsRows($Rows) {
+    return (@($Rows) | ForEach-Object { "$($_.Verb) $($_.Depth) on $($_.Table)" }) -join ', '
+}
 try {
     if (-not (Test-Path -LiteralPath $GrantsFile -PathType Leaf)) { throw "the file does not exist" }
     $Grants = Get-Content -LiteralPath $GrantsFile -Raw | ConvertFrom-Json -ErrorAction Stop
@@ -175,6 +179,11 @@ try {
     if ($ProcedureTables.Count + 1 -ne $placementRows.Count) { throw "placementCheckTables has a row whose kind is neither 'procedure' nor 'storedFile'" }
     $StoredFileTable = $storedFileRows[0]
     $PlatformDefaults = @(foreach ($p in @(Get-GrantsValue $Grants 'platformDefaults')) { [string]$p })
+    # The grants as text, for the step headings and the refusal messages (so they cannot drift from the file).
+    $AdminVerbsText = ($AdminVerbs | ForEach-Object { "$_ $($AdminDepth[$_])" }) -join ' / '
+    $AdminNeverVerbsText = ($Verbs | Where-Object { $AdminVerbs -notcontains $_ }) -join ' / '
+    $AdminProcedureGrantsText = Format-GrantsRows $AdminProcedureGrants
+    $CoreProcedureGrantsText = Format-GrantsRows $CoreProcedureGrants
 }
 catch {
     Write-Host "ERROR: cannot read the grants file $GrantsFile ($($_.Exception.Message)). Nothing was read or changed." -ForegroundColor Red
@@ -456,11 +465,11 @@ try {
 
     # --- 3. The role's privileges --------------------------------------------------------------------------------------
     Write-Host ""
-    Write-Host "3. $RoleName privileges (Read Deep; Create / Write / Append / AppendTo Basic; Create / Read / Write Global on sprk_procedure, Read Global on sprk_procedureversion, Read Deep on sprk_procedureassignment)" -ForegroundColor Cyan
+    Write-Host "3. $RoleName privileges ($AdminVerbsText on $(@($AdminTables.Keys) -join ', '); $AdminProcedureGrantsText)" -ForegroundColor Cyan
     $have = if ($roleExists) { Get-RolePrivilegeMap $RoleId } else { @{} }
     $forbidden = @($forbiddenForAdmin | Where-Object { $have.ContainsKey($_.Id) })
     if ($forbidden.Count) {
-        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no Delete / Assign / Share on the rule-set and policy tables, and on the Procedure tables only Create / Read / Write on sprk_procedure, Read on sprk_procedureversion and Read on sprk_procedureassignment (D-76, uac-r2 081, 084f, 121)."
+        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no $AdminNeverVerbsText on $(@($AdminTables.Keys) -join ', '), and on the Procedure tables only $AdminProcedureGrantsText (D-76, uac-r2 081, 084f, 121)."
         if ($Verify) { $Gaps.Add($msg) } else { throw [EscalationException]::new("$msg STOP: this script removes nothing from the role. Nothing further was changed.") }
     }
     # The one lowering (owner EB-D-162): a Read still held at Global, the task 120 depth, goes to Deep. RemovePrivilegeRole first,
@@ -589,7 +598,7 @@ try {
 
     # --- 4b. Core User reads Procedures and Procedure Versions (task 121, O-6; uac-r2 condition 1) -------------------
     Write-Host ""
-    Write-Host "4b. $CoreUserName - Read Global on sprk_procedure and sprk_procedureversion (O-6)" -ForegroundColor Cyan
+    Write-Host "4b. $CoreUserName - $CoreProcedureGrantsText (O-6)" -ForegroundColor Cyan
     $core = Get-RootRole $CoreUserName
     if (-not $core) { throw [EscalationException]::new("Role '$CoreUserName' was not found as a single root role in $EnvironmentUrl. Nothing further was changed.") }
     if ($core.BusinessUnitId -ne $rootBu) { throw [EscalationException]::new("Root role '$CoreUserName' is not in the root business unit. Nothing further was changed.") }
@@ -601,7 +610,7 @@ try {
     # Anything else on the three Procedure tables or the Stored File stops the run: 121 grants nothing else (uac-r2 conditions 3, 4).
     $coreBad = @($coreForbidden | Where-Object { $coreHave.ContainsKey($_.Id) })
     if ($coreBad.Count) {
-        $msg = "$CoreUserName holds $(($coreBad | ForEach-Object { "$($_.Name) ($($coreHave[$_.Id].Depth))" }) -join ', '): on the Procedure tables and the Stored File it holds only Read Global on sprk_procedure and sprk_procedureversion (task 121, uac-r2 e876f5b6ff)."
+        $msg = "$CoreUserName holds $(($coreBad | ForEach-Object { "$($_.Name) ($($coreHave[$_.Id].Depth))" }) -join ', '): on the Procedure tables and the Stored File it holds only $CoreProcedureGrantsText (task 121, uac-r2 e876f5b6ff)."
         if ($Verify) { $Gaps.Add($msg) } else { throw [EscalationException]::new("$msg STOP: this script removes nothing from the role. Nothing further was changed.") }
     }
     $coreAdd = @($coreWanted | Where-Object { -not $coreHave.ContainsKey($_.Id) -or $coreHave[$_.Id].Depth -ne $_.Depth })
