@@ -4,7 +4,7 @@
     <title>Seed link types, stages and closed reasons (FR-05, FR-06, NFR-08)</title>
     <phase>1 Patents end to end (reference content)</phase>
     <gate>010 and 013 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Reference content authored in dev and exported to new seed files; NFR-08 constraint.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -91,6 +91,11 @@
     <criterion testable="true">Link types (task 016 notes, 2026-12-08): the link-type rows include, in contract style, MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE and REREG_SOURCE (the fixtures' MADRID-BASIC, TM-TRANSFORM-SOURCE, TM-CONVERSION-SOURCE and REREG-SOURCE placeholders), which the 47 filing types' required-link rules name.</criterion>
     <criterion testable="true">Filing-type follow-up (rules engine task 203, 2026-12-08; its coverage-full.json notConvertedOffices): add filing-type rows XX-UM-REG (utility model, REGIONAL route, offices AP, OA, no parent) and XX-UM-REGPCT (utility model, REGIONAL_PCT_PHASE route, offices AP, OA, parent WO-PAT-PCT), mirroring XX-PAT-REG / XX-PAT-REGPCT; and XX-PAT-PROV (patent, NATIONAL route, kind PROVISIONAL, offices AU, IN, no parent; later rights claim it through a PRIORITY link, not US_PROVISIONAL_BENEFIT). Each row carries a source note and content version, is authored in dev and exported to sprk_ipfilingtype_ref.json. XX-UM-APP and XX-UM-NP keep CN, DE, FR, JP, KR (no other seeded office is a national utility-model office). Never seed the legacy code ZN. No utility-model divisional type in R1. Send the new codes to the rules engine so it re-runs its migration.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08 (owner OK "Yes, run wave 5"; dev only). Dev now holds 33 link types, 60 stages, 18 closed reasons and 50 filing types (three added: XX-UM-REG, XX-UM-REGPCT, XX-PAT-PROV; seven required-link codes moved to contract style). Seed files exported; Export-ReferenceData.ps1 lists the three tables and now keeps multi-select columns. Stage code has no alternate key (reason in notes/task-017-notes.md). Utility model and SPC stages use the patent column (owner to confirm). Detail, code lists and acceptance check: projects/spaarke-ip-module-r1/notes/task-017-notes.md. Deferred: DEF-5 (fixtures still use hyphen link codes). TASK-INDEX.md is updated by the main session (step 4 of this task).
+    rework: none task 017
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

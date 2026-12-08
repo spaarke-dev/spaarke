@@ -125,7 +125,12 @@ $tables = @(
     },
     # spaarke-ip-module-r1 task 016 (FR-04, NFR-08): the 47 first IP filing types. The three firm-editable columns (rename, hide, suffix
     # override) are excluded: they belong to the customer, a seed never carries them, and a reference-data release never overwrites them.
-    @{ LogicalName = 'sprk_ipfilingtype_ref'; Exclude = @('sprk_firmnameoverride', 'sprk_ishidden', 'sprk_firmsuffixoverride') }
+    @{ LogicalName = 'sprk_ipfilingtype_ref'; Exclude = @('sprk_firmnameoverride', 'sprk_ishidden', 'sprk_firmsuffixoverride') },
+    # spaarke-ip-module-r1 task 017 (FR-05, FR-06, NFR-08): link types, stages and closed reasons. No exclusions: every custom column is
+    # reference content. sprk_applicablerighttypes is a multi-select choice, exported as its comma-separated option values.
+    @{ LogicalName = 'sprk_iplinktype_ref'; Exclude = @() },
+    @{ LogicalName = 'sprk_ipstage_ref'; Exclude = @() },
+    @{ LogicalName = 'sprk_ipclosedreason_ref'; Exclude = @() }
 )
 if ($OnlyTable.Count -gt 0) {
     $tables = @($tables | Where-Object { $_.LogicalName -in $OnlyTable })
@@ -171,7 +176,7 @@ foreach ($table in $tables) {
 
     $meta = Get-DataverseJson ("$api/EntityDefinitions(LogicalName='$logicalName')" +
         '?$select=LogicalName,EntitySetName,PrimaryIdAttribute' +
-        '&$expand=Attributes($select=LogicalName,IsCustomAttribute,IsValidForCreate,AttributeOf,AttributeType)')
+        '&$expand=Attributes($select=LogicalName,IsCustomAttribute,IsValidForCreate,AttributeOf,AttributeType,AttributeTypeName)')
 
     $entitySet = $meta.EntitySetName
     $primaryKey = $meta.PrimaryIdAttribute
@@ -180,7 +185,8 @@ foreach ($table in $tables) {
         $meta.Attributes |
             Where-Object {
                 $_.IsCustomAttribute -and $_.IsValidForCreate -and -not $_.AttributeOf -and
-                $_.AttributeType -notin @('Lookup', 'Owner', 'Customer', 'Virtual', 'State', 'Status') -and
+                ($_.AttributeType -notin @('Lookup', 'Owner', 'Customer', 'Virtual', 'State', 'Status') -or
+                    $_.AttributeTypeName.Value -eq 'MultiSelectPicklistType') -and
                 $_.LogicalName -notin $table.Exclude -and $_.LogicalName -ne $primaryKey
             } |
             ForEach-Object { $_.LogicalName } |
