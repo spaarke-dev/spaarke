@@ -189,6 +189,12 @@ internal static class ReferenceFixtures
     }
 
     /// <summary>One office calendar per calendar the rule names, defining every notification fiction the rule names on it.</summary>
+    /// <summary>The code of the excess-extension fiction every generated calendar defines.</summary>
+    internal const string ExcessFictionCode = "TEST.EXCESS";
+
+    /// <summary>The code of the fiction every generated calendar defines as deemed up to 2023-10-31 and excess from 2023-11-01.</summary>
+    internal const string MixedFictionCode = "TEST.MIXED";
+
     private static CalendarSet CalendarsFor(Refs refs)
     {
         var sources = new List<CatalogSource>();
@@ -206,6 +212,29 @@ internal static class ReferenceFixtures
                     ["sourceRef"] = "TEST-SOURCE",
                 });
             }
+
+            // An excess-extension fiction on every calendar (EPC R.126(2) style), so a case can move a fiction step onto that kind
+            // (RV033 places it after the offset; task 107 working decision on OQ-104-1).
+            fictions.Add(new JsonObject
+            {
+                ["code"] = ExcessFictionCode,
+                ["kind"] = "documentDateWithExcessExtension",
+                ["thresholdDays"] = 7,
+                ["effectiveFrom"] = "2000-01-01",
+                ["sourceRef"] = "TEST-SOURCE",
+            });
+
+            // A fiction that changes kind on 2023-11-01, as EPO.R126 does: deemed before, excess from that date.
+            fictions.Add(new JsonObject
+            {
+                ["code"] = MixedFictionCode, ["kind"] = "documentDatePlusDays", ["days"] = 10, ["effectiveFrom"] = "2000-01-01",
+                ["effectiveTo"] = "2023-10-31", ["sourceRef"] = "TEST-SOURCE",
+            });
+            fictions.Add(new JsonObject
+            {
+                ["code"] = MixedFictionCode, ["kind"] = "documentDateWithExcessExtension", ["thresholdDays"] = 7,
+                ["effectiveFrom"] = "2023-11-01", ["sourceRef"] = "TEST-SOURCE",
+            });
 
             var calendar = new JsonObject
             {

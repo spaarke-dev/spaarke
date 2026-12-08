@@ -39,15 +39,42 @@ public sealed record TraceStep
     /// <summary>The value after the step; absent only for an anchor whose facts are missing.</summary>
     public LocalDate? Value { get; init; }
 
-    /// <summary>The step of a date computation, unchanged.</summary>
+    /// <summary>
+    /// The structured roll reason of a <c>roll</c> step (calendar, version, office, as-of instant, each closed day stepped over);
+    /// absent for every other step (FR-02, FR-09; tasks 104 and 112).
+    /// </summary>
+    public PlanRollReason? Roll { get; init; }
+
+    /// <summary>
+    /// What a <c>notificationFiction</c> step applied (the fiction, the document and receipt dates, the days added); absent for every
+    /// other step and for a fiction whose facts are missing (FR-09; tasks 104 and 107).
+    /// </summary>
+    public PlanNotificationFiction? Fiction { get; init; }
+
+    /// <summary>
+    /// The step of a date computation. Every field is carried over unchanged, including the structured roll reason
+    /// (<see cref="Roll"/>) and the fiction applied (<see cref="Fiction"/>), so <see cref="Render"/> writes the same line as
+    /// <see cref="DateTraceStep.Render"/>. The explanation renderer reads the calendar of a roll from <see cref="Roll"/> (task 112).
+    /// </summary>
     public static TraceStep From(DateTraceStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
-        return new TraceStep { Operator = step.Operator, Argument = step.Argument, SavedAs = step.SavedAs, Value = step.Value };
+        return new TraceStep
+        {
+            Operator = step.Operator,
+            Argument = step.Argument,
+            SavedAs = step.SavedAs,
+            Value = step.Value,
+            Roll = step.Roll is { } reason ? PlanRollReason.From(reason) : null,
+            Fiction = step.Fiction is { } fiction ? PlanNotificationFiction.From(fiction) : null,
+        };
     }
 
-    /// <summary>The step as one line of text, exactly as <see cref="DateTraceStep.Render"/> writes it (ISO dates, no culture).</summary>
-    public string Render() => new DateTraceStep(Operator, Argument, SavedAs, Value).Render();
+    /// <summary>
+    /// The step as one line of text, exactly as <see cref="DateTraceStep.Render"/> writes it (ISO dates, no culture): a fiction reads
+    /// <c>10-day fiction -> deemed 2023-11-06</c>, a roll that left the calendar's coverage reads <c>roll forward -> outside calendar coverage</c>.
+    /// </summary>
+    public string Render() => new DateTraceStep(Operator, Argument, SavedAs, Value, Fiction?.ToDateTrace(), Roll?.ToDateReason()).Render();
 
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     private bool PrintMembers(StringBuilder builder)
@@ -55,7 +82,9 @@ public sealed record TraceStep
         builder.Append("Operator = ").Append(Operator)
             .Append(", Argument = ").Append(Argument)
             .Append(", SavedAs = ").Append(SavedAs)
-            .Append(", Value = ").Append(RuleDateText.Iso(Value));
+            .Append(", Value = ").Append(RuleDateText.Iso(Value))
+            .Append(", Roll = ").Append(Roll)
+            .Append(", Fiction = ").Append(Fiction);
         return true;
     }
 }

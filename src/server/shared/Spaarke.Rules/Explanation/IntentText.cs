@@ -192,7 +192,9 @@ internal static class IntentText
         {
             PlanDiagnosticKind.MissingFact => "Missing fact",
             PlanDiagnosticKind.HitPolicyConflict => "Rule conflict",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact or HitPolicyConflict."),
+            PlanDiagnosticKind.OutsideCalendarCoverage => "Outside calendar coverage",
+            PlanDiagnosticKind.ContentDefect => "Content defect",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage or ContentDefect."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")
@@ -216,6 +218,13 @@ internal static class IntentText
         lines.Add("Release: " + RuleText.Release(plan.Release));
         lines.Add("Engine version: " + plan.EngineVersion);
         lines.Add("Calendars: " + (plan.CalendarVersions.Count == 0 ? "none" : string.Join(", ", plan.CalendarVersions)));
+
+        // Each intent names its rule's tier in its own block. A plan with no intent has no block, so the header names the tier
+        // every R1 rule has: an explanation is never written without one (FR-12; Wave 3a review).
+        if (plan.Intents.Count == 0)
+        {
+            lines.Add("Assurance: " + AssuranceText.NotVerified + " (no outcome was decided, so no rule version is named)");
+        }
 
         lines.Add(string.Empty);
         lines.Add(plan.Intents.Count == 0 ? "Outcomes: none" : "Outcomes (" + ExplanationFormat.Number(plan.Intents.Count) + "), in the order they are applied:");

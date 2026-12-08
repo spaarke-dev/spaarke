@@ -75,4 +75,11 @@ public static class RuleExplainer
 
     /// <summary>One step of a derivation trace as one sentence, for example <c>Add 3 months: 28 Feb 2027</c>.</summary>
     public static string ExplainTraceStep(TraceStep step) => TraceText.Step(step);
+
+    /// <summary>
+    /// A structured roll reason as the clause after "because" (tasks 104, 107, 112), for example <c>the USPTO 2027.1 calendar
+    /// (office US, as known at 2026-12-08T00:00:00Z) is closed on Sunday 28 Feb 2027 (weekend)</c>. The evaluator stores it in
+    /// <see cref="CreateTaskIntent.RollReason"/>; the due-date sentence reads it from there.
+    /// </summary>
+    public static string ExplainRollReason(PlanRollReason reason) => RollReasonText.Clause(reason);
 }

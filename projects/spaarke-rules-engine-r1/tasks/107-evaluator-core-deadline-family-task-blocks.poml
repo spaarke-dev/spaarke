@@ -4,7 +4,7 @@
     <title>Evaluator core, `DeadlineFamily` and task blocks</title>
     <phase>1 Core and US content</phase>
     <gate>startable after 011, 104, 105 and 106</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code (the pure evaluator) on the correctness critical path; depends on 4 tasks; modifies code files.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -111,7 +111,7 @@
     <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
   </acceptance-criteria>
 
-  <notes>Creates the stubs so that 108 and 109 run in parallel without sharing files.</notes>
+  <notes>Creates the stubs so that 108 and 109 run in parallel without sharing files. Done 2026-12-08: pure evaluator (Unique/Priority/Collect, DeadlineFamily tiers and remedies, task blocks with firstCompletes/each/closedByAction), four stubs naming 108/109, golden runner (11 fixtures x 8 DeadlineFamily drafts pass; 2 CycleSchedule drafts skipped for 109). Also carries Wave 3a review fixes 1-4 and the OQ-104-1 working decision (RV033 relaxed for excess fictions). Decisions, hand-offs and open questions: notes/task-107-evaluator.md. Not committed (coordinator commits).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

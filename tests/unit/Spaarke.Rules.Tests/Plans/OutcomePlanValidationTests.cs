@@ -271,6 +271,40 @@ public class OutcomePlanValidationTests
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+    // ── Wave 3a review finding 2: each element of a list of names, not only its count ────────────────────────────────────
+
+    [Theory(DisplayName = "Negative: a null or blank Task type in a close is refused at its element")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void ABlankTaskTypeIsRefused(string? taskType)
+    {
+        var close = (CloseTaskIntent)PlanSamples.Intent(IntentKind.CloseTask);
+        close = close with { TaskTypes = [.. close.TaskTypes, taskType!] };
+
+        var error = Refused(PlanSamples.Plan([close]));
+
+        Assert.Equal("/intents/0/taskTypes/" + (close.TaskTypes.Count - 1).ToString(System.Globalization.CultureInfo.InvariantCulture), error.Pointer);
+    }
+
+    [Theory(DisplayName = "Negative: a null or blank calendar version is refused at its element")]
+    [InlineData(null)]
+    [InlineData("")]
+    public void ABlankCalendarVersionIsRefused(string? version)
+    {
+        var plan = PlanSamples.Plan([]) with { CalendarVersions = ["USPTO 2027.1", version!] };
+
+        Assert.Equal("/calendarVersions/1", Refused(plan).Pointer);
+    }
+
+    [Fact(DisplayName = "Negative: a blank missing-fact name is refused at its element")]
+    public void ABlankMissingFactIsRefused()
+    {
+        var plan = PlanSamples.Plan([], [new PlanDiagnostic { Kind = PlanDiagnosticKind.MissingFact, Message = "Cannot evaluate.", MissingFacts = ["asset.filingDate", " "] }]);
+
+        Assert.Equal("/diagnostics/0/missingFacts/1", Refused(plan).Pointer);
+    }
+
     private static PlanModelException Refused(OutcomePlan plan) => Assert.Throws<PlanModelException>(plan.Validate);
 
     // A rule version of 0 cannot go through IntentId.Compute, so the plan for it is built by hand with a stand-in id.

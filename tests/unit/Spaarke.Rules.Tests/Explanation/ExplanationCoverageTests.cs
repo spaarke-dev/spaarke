@@ -72,6 +72,7 @@ public class ExplanationCoverageTests
         foreach (var name in ExplanationCases.TraceSteps.Keys) { expectedNames.Add("trace-step." + name); }
         foreach (var name in ExplanationCases.RuleExampleNames()) { expectedNames.Add(name); }
         foreach (var kind in Enum.GetValues<IntentKind>()) { expectedNames.Add("intent." + kind); }
+        foreach (var name in RollReasonSnapshotTests.Cases.Keys) { expectedNames.Add(name); }
         foreach (var name in new[]
         {
             "rule.no-release-no-sources-with-hash", "trace.full", "trace.missing-anchor", "plan.full", "plan.only-diagnostics",

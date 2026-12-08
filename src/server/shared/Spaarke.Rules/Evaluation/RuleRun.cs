@@ -1,0 +1,208 @@
+using System.Globalization;
+using NodaTime;
+using NodaTime.Text;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+
+namespace Spaarke.Rules.Evaluation;
+
+/// <summary>
+/// Reads facts for one derivation and remembers what it read, in the order read, for the trace (design 7.3). A fact the snapshot does
+/// not hold is missing (the caller reports it, FR-03); a fact it holds as null is read and recorded with no value.
+/// </summary>
+internal sealed class FactReader
+{
+    /// <summary>The built-in Action fact: the Action's base date.</summary>
+    internal const string ActionBaseDate = "action.baseDate";
+
+    /// <summary>The built-in Action fact: the Action type code.</summary>
+    internal const string ActionTypeCode = "action.typeCode";
+
+    private readonly EvaluationContext _ctx;
+    private readonly List<TraceFact> _read;
+    private readonly HashSet<string> _seen;
+
+    internal FactReader(EvaluationContext ctx)
+        : this(ctx, [], new HashSet<string>(StringComparer.Ordinal))
+    {
+    }
+
+    private FactReader(EvaluationContext ctx, List<TraceFact> read, HashSet<string> seen)
+    {
+        _ctx = ctx;
+        _read = read;
+        _seen = seen;
+    }
+
+    /// <summary>The facts read so far, in the order first read.</summary>
+    internal IReadOnlyList<TraceFact> Read => _read;
+
+    /// <summary>A reader that starts with what this one has read (one per member, so each trace names the facts its own date used).</summary>
+    internal FactReader Fork() => new(_ctx, [.. _read], new HashSet<string>(_seen, StringComparer.Ordinal));
+
+    /// <summary>Reads a fact; false when the snapshot does not hold it.</summary>
+    internal bool TryRead(string name, out FactValue value)
+    {
+        if (!Lookup(name, out value))
+        {
+            return false;
+        }
+
+        Record(name, value.ToTraceText());
+        return true;
+    }
+
+    /// <summary>Records a value the derivation used that is not a snapshot fact (a parameter, a block date).</summary>
+    internal void Record(string name, string? value)
+    {
+        if (_seen.Add(name))
+        {
+            _read.Add(new TraceFact { Name = name, Value = value });
+        }
+    }
+
+    private bool Lookup(string name, out FactValue value)
+    {
+        if (string.Equals(name, ActionBaseDate, StringComparison.Ordinal))
+        {
+            value = FactValue.OfDate(_ctx.Action.BaseDate);
+            return true;
+        }
+
+        if (string.Equals(name, ActionTypeCode, StringComparison.Ordinal))
+        {
+            value = FactValue.OfText(_ctx.Action.TypeCode);
+            return true;
+        }
+
+        return name.StartsWith("action.", StringComparison.Ordinal)
+            ? _ctx.Action.Facts.TryGet(name, out value)
+            : _ctx.Facts.TryGet(name, out value);
+    }
+}
+
+/// <summary>One rule version being evaluated for one Action: its stamp, the governing date that selected it and the facts read.</summary>
+internal sealed class RuleRun
+{
+    internal RuleRun(EvaluationContext context, CompiledRule rule, LocalDate governingDate, FactReader facts)
+    {
+        Context = context;
+        Rule = rule;
+        GoverningDate = governingDate;
+        Facts = facts;
+        Reference = new PlanRuleReference { RuleKey = rule.Document.RuleKey, Version = rule.Document.Version, ContentHash = rule.ContentHash };
+    }
+
+    internal EvaluationContext Context { get; }
+
+    internal CompiledRule Rule { get; }
+
+    internal RuleDocument Document => Rule.Document;
+
+    internal PlanRuleReference Reference { get; }
+
+    /// <summary>The date that selected the version (design 7.1); the trace's effective date.</summary>
+    internal LocalDate GoverningDate { get; }
+
+    internal FactReader Facts { get; }
+
+    /// <summary>The authorities the rule cites, for the trace.</summary>
+    internal IReadOnlyList<TraceAuthority> Authorities() =>
+        Document.Sources.Select(source => new TraceAuthority { AuthorityCode = source.AuthorityCode, Locator = source.Locator, Quote = source.Quote }).ToList();
+
+    /// <summary>A trace stamped with this rule version.</summary>
+    internal DerivationTrace Trace(LocalDate effectiveDate, IReadOnlyList<TraceStep> steps, IReadOnlyList<TraceFact> facts) => new()
+    {
+        Rule = Reference,
+        EffectiveDate = effectiveDate,
+        Steps = steps,
+        Facts = facts,
+        Authorities = Authorities(),
+    };
+
+    /// <summary>The id of an intent of this rule version for the evaluated Action.</summary>
+    internal string IntentIdOf(IntentKind kind, string memberKey) => IntentId.Compute(Context.Action.ActionId, Reference, kind, memberKey);
+}
+
+/// <summary>The plan being built: intents and diagnostics in the order they are decided, and the calendar versions the dates used.</summary>
+internal sealed class PlanBuilder
+{
+    private readonly List<PlanIntent> _intents = [];
+    private readonly List<PlanDiagnostic> _diagnostics = [];
+    private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
+
+    internal IReadOnlyList<PlanIntent> Intents => _intents;
+
+    internal IReadOnlyList<PlanDiagnostic> Diagnostics => _diagnostics;
+
+    internal void Add(PlanIntent intent) => _intents.Add(intent);
+
+    internal void AddAll(IEnumerable<PlanIntent> intents) => _intents.AddRange(intents);
+
+    internal void Add(PlanDiagnostic diagnostic) => _diagnostics.Add(diagnostic);
+
+    internal void AddAll(IEnumerable<PlanDiagnostic> diagnostics) => _diagnostics.AddRange(diagnostics);
+
+    internal void UsedCalendar(string? calendarVersion)
+    {
+        if (!string.IsNullOrEmpty(calendarVersion))
+        {
+            _calendars.Add(calendarVersion);
+        }
+    }
+
+    internal void UsedCalendars(IEnumerable<string> calendarVersions)
+    {
+        foreach (var calendar in calendarVersions)
+        {
+            UsedCalendar(calendar);
+        }
+    }
+
+    /// <summary>The calendar versions, ordinal order, each once.</summary>
+    internal IReadOnlyList<string> CalendarVersions => _calendars.ToList();
+}
+
+/// <summary>The plan diagnostics the evaluator writes, one wording per kind.</summary>
+internal static class Diagnostics
+{
+    internal static PlanDiagnostic Missing(IReadOnlyList<string> facts, string? ruleKey, string? memberKey) => new()
+    {
+        Kind = PlanDiagnosticKind.MissingFact,
+        Message = "Cannot evaluate: " + string.Join(", ", facts) + (facts.Count == 1 ? " is missing." : " are missing."),
+        RuleKey = ruleKey,
+        MemberKey = memberKey,
+        MissingFacts = facts.Distinct(StringComparer.Ordinal).ToList(),
+    };
+
+    internal static PlanDiagnostic Defect(string message, string? ruleKey, string? memberKey) => new()
+    {
+        Kind = PlanDiagnosticKind.ContentDefect,
+        Message = message,
+        RuleKey = ruleKey,
+        MemberKey = memberKey,
+        MissingFacts = [],
+    };
+
+    internal static PlanDiagnostic Conflict(string message, string? ruleKey) => new()
+    {
+        Kind = PlanDiagnosticKind.HitPolicyConflict,
+        Message = message,
+        RuleKey = ruleKey,
+        MissingFacts = [],
+    };
+
+    internal static PlanDiagnostic OutsideCoverage(LocalDate computed, LocalDate outside, string calendar, string? ruleKey, string? memberKey) => new()
+    {
+        Kind = PlanDiagnosticKind.OutsideCalendarCoverage,
+        Message = "The computed date " + Iso(computed) + " cannot be rolled: calendar " + calendar + " does not cover " + Iso(outside)
+            + ". No due date is guessed.",
+        RuleKey = ruleKey,
+        MemberKey = memberKey,
+        MissingFacts = [],
+    };
+
+    internal static string Iso(LocalDate date) => LocalDatePattern.Iso.Format(date);
+
+    internal static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
+}

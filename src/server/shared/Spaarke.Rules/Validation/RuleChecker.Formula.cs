@@ -10,8 +10,10 @@ internal sealed partial class RuleChecker
     private const int MaxFormulaSteps = 12;
 
     /// <summary>
-    /// The place of each operator in a formula (SV-04). Three rules are firm: notificationFiction comes directly after the anchor,
-    /// the one offset (plus or minus) comes before every other adjustment, and roll is last. The adjustments between them
+    /// The place of each operator in a formula (SV-04). Three rules are firm: a deemed-notification fiction comes directly after the
+    /// anchor, the one offset (plus or minus) comes before every other adjustment, and roll is last. An excess-extension fiction
+    /// (EPC R.126(2) style) extends the period, so it comes after the offset and before roll (<see cref="CheckFictionPlace"/>; task
+    /// 107 working decision on OQ-104-1, owner to confirm). The adjustments between them
     /// (shiftDays, endOfMonth, anniversary, graceAfter, window, earliestOf, latestOf, cap) may be in any order: the schema text lists
     /// an order for them, but the 001 example <c>rule.valid.synthetic-operator-coverage.json</c> is valid and breaks it
     /// (anniversary before endOfMonth, window before graceAfter), so a stricter order would reject content the owner accepted
@@ -48,6 +50,7 @@ internal sealed partial class RuleChecker
         var shifts = 0;
         var lastRank = -1;
         var lastOp = string.Empty;
+        var excess = -1;
 
         for (var i = 0; i < steps.Count; i++)
         {
@@ -126,8 +129,15 @@ internal sealed partial class RuleChecker
                     break;
             }
 
-            // A second anchor is already reported as RV030; it is not also out of order.
-            var rank = step is AnchorStep && i > 0 ? -1 : Rank(step);
+            // A second anchor is already reported as RV030; it is not also out of order. An excess-extension fiction has its own
+            // place, checked after the loop.
+            var kind = step is NotificationFictionStep placed ? FictionPlace(placed, stepPointer) : FictionKindPlace.Deemed;
+            if (kind == FictionKindPlace.Excess)
+            {
+                excess = i;
+            }
+
+            var rank = (step is AnchorStep && i > 0) || kind != FictionKindPlace.Deemed ? -1 : Rank(step);
             if (rank >= 0)
             {
                 if (rank < lastRank)
@@ -146,9 +156,98 @@ internal sealed partial class RuleChecker
             }
         }
 
+        if (excess >= 0)
+        {
+            CheckFictionPlace(steps, excess, Item(pointer, excess));
+        }
+
         if (rolls != 1)
         {
             Error(DiagnosticCodes.FormulaRollCount, pointer, "a formula has exactly one roll step (use mode none for no roll); this one has " + Num(rolls));
+        }
+    }
+
+    /// <summary>Where a notification fiction step belongs, from the kind its calendar gives the code over the rule's effective window.</summary>
+    private enum FictionKindPlace
+    {
+        /// <summary>Deemed notified a fixed number of days later, or the kind is not known here: directly after the anchor.</summary>
+        Deemed,
+
+        /// <summary>The period is extended by the excess over a threshold: after the offset, before roll.</summary>
+        Excess,
+
+        /// <summary>The code changes kind inside the rule's effective window: no one place is right for both (already reported).</summary>
+        Mixed,
+    }
+
+    /// <summary>
+    /// The kind of the fiction over the rule's effective window, read from the calendar set. With no calendar set, or a calendar or code
+    /// it does not define (reported elsewhere), the step keeps the deemed place, as before. A code that is deemed for part of the window
+    /// and excess for the rest is reported here: the version has to be split at the change date so each version has one order.
+    /// </summary>
+    private FictionKindPlace FictionPlace(NotificationFictionStep step, string stepPointer)
+    {
+        if (_ctx.Calendars?.Find(step.Calendar) is not { } calendar)
+        {
+            return FictionKindPlace.Deemed;
+        }
+
+        var from = _doc.Effective.From;
+        var to = _doc.Effective.To;
+        var kinds = calendar.NotificationFictions
+            .Where(f => string.Equals(f.Code, step.Fiction, StringComparison.Ordinal)
+                && (to is not { } last || f.EffectiveFrom <= last)
+                && (f.EffectiveTo is not { } end || end >= from))
+            .Select(f => f.Kind)
+            .Distinct()
+            .ToList();
+
+        var hasExcess = kinds.Contains(Calendars.NotificationFictionKind.DocumentDateWithExcessExtension);
+        if (!hasExcess)
+        {
+            return FictionKindPlace.Deemed;
+        }
+
+        if (kinds.Count == 1)
+        {
+            return FictionKindPlace.Excess;
+        }
+
+        Error(
+            DiagnosticCodes.StepOrder,
+            stepPointer,
+            "fiction '" + step.Fiction + "' of calendar '" + step.Calendar + "' is a deemed-notification fiction for part of the rule's effective window and an excess extension for the rest; the two belong in different places in the formula, so split the version at the date the kind changes",
+            step.Op);
+        return FictionKindPlace.Mixed;
+    }
+
+    /// <summary>An excess-extension fiction comes after the offset (plus or minus) and before roll.</summary>
+    private void CheckFictionPlace(IReadOnlyList<RuleStep> steps, int index, string stepPointer)
+    {
+        for (var j = index + 1; j < steps.Count; j++)
+        {
+            if (steps[j] is PlusStep or MinusStep)
+            {
+                Error(
+                    DiagnosticCodes.StepOrder,
+                    stepPointer,
+                    "an excess-extension notificationFiction extends the period, so it comes after the '" + steps[j].Op + "' offset and before roll",
+                    steps[index].Op);
+                return;
+            }
+        }
+
+        for (var j = 0; j < index; j++)
+        {
+            if (steps[j] is RollStep)
+            {
+                Error(
+                    DiagnosticCodes.StepOrder,
+                    stepPointer,
+                    "an excess-extension notificationFiction comes before roll",
+                    steps[index].Op);
+                return;
+            }
         }
     }
 

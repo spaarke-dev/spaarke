@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -64,10 +65,10 @@ internal static class TraceText
                 return Window(argument) + ": " + Result(step) + saved;
 
             case "roll":
-                return Roll(argument) + ": " + (step.Value is { } rolled ? ExplanationFormat.DateWithWeekday(rolled) : "no date") + saved;
+                return Roll(argument, step.Roll) + ": " + (step.Value is { } rolled ? ExplanationFormat.DateWithWeekday(rolled) : step.Roll?.OutsideCoverageOn is not null ? "no date (outside calendar coverage)" : "no date") + saved;
 
             case "notificationFiction":
-                return "Apply the notification fiction " + (string.IsNullOrEmpty(argument) ? "(none named)" : argument) + ": " + Result(step) + saved;
+                return "Apply the notification fiction " + (string.IsNullOrEmpty(argument) ? "(none named)" : argument) + Fiction(step.Fiction) + ": " + Result(step) + saved;
 
             default:
                 // An operator this renderer has no sentence for: the date library's own line, unchanged. It is never dropped.
@@ -135,6 +136,29 @@ internal static class TraceText
 
     private static string Result(TraceStep step) => step.Value is { } value ? ExplanationFormat.Date(value) : "no date";
 
+    // What the fiction applied, from the data the step carries (task 104): nothing when the step carries none.
+    private static string Fiction(PlanNotificationFiction? fiction)
+    {
+        if (fiction is null)
+        {
+            return string.Empty;
+        }
+
+        var where = " of the " + ExplanationFormat.Text(fiction.CalendarId) + " calendar (" + ExplanationFormat.Text(fiction.SourceRef) + ")";
+        if (fiction.Kind == NotificationFictionKind.DocumentDatePlusDays)
+        {
+            return where + ", the document dated " + ExplanationFormat.Date(fiction.DocumentDate) + " is deemed notified "
+                + Days(fiction.AddedDays) + " later";
+        }
+
+        return where + ", the document dated " + ExplanationFormat.Date(fiction.DocumentDate) + " was received "
+            + (fiction.ReceivedDate is { } received ? ExplanationFormat.Date(received) : "(no date)") + ", "
+            + Days(fiction.DaysAfterDocument ?? 0) + " after its date; " + Days(fiction.AddedDays) + " beyond the "
+            + Days(fiction.ThresholdDays ?? 0) + " allowed are added to the period";
+    }
+
+    private static string Days(int count) => ExplanationFormat.Number(count) + (count == 1 ? " day" : " days");
+
     private static IReadOnlyList<string> SplitFacts(string? argument) => SplitList(argument, '|');
 
     private static IReadOnlyList<string> SplitList(string? argument, char separator) =>
@@ -175,8 +199,9 @@ internal static class TraceText
             : "Take the window " + (string.IsNullOrEmpty(argument) ? "(no bounds stated)" : ExplanationFormat.Text(argument)) + "; it closes";
     }
 
-    // The roll writes "mode calendar" (task 104); a first word that is not a mode means the argument is shown as written.
-    private static string Roll(string? argument)
+    // The date library writes the mode (task 104) and carries the calendar in the structured reason; an argument written as
+    // "mode calendar" is read the same way. A first word that is not a mode means the argument is shown as written.
+    private static string Roll(string? argument, PlanRollReason? reason)
     {
         if (string.IsNullOrWhiteSpace(argument))
         {
@@ -186,6 +211,10 @@ internal static class TraceText
         var space = argument.IndexOf(' ', StringComparison.Ordinal);
         var mode = space < 0 ? argument : argument[..space];
         var calendar = space < 0 ? string.Empty : argument[(space + 1)..];
+        if (calendar.Length == 0 && reason is { CalendarId: { } calendarId })
+        {
+            calendar = calendarId + (reason.CalendarVersion is { } version ? " " + version : string.Empty);
+        }
         var onto = calendar.Length == 0 ? string.Empty : " of the " + ExplanationFormat.Text(calendar) + " calendar";
         return mode switch
         {

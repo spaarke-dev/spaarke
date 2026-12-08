@@ -23,6 +23,19 @@ public enum PlanDiagnosticKind
 
     /// <summary>A Unique hit policy matched more than one rule: a conflict, with no intents (FR-03).</summary>
     HitPolicyConflict,
+
+    /// <summary>
+    /// The roll had to judge a day outside the calendar's coverage: the computed date is known, there is no due date, and nothing is
+    /// guessed (FR-02; task 104 <c>DateOutcome.OutsideCalendarCoverage</c>). Surfaced for review; no intent.
+    /// </summary>
+    OutsideCalendarCoverage,
+
+    /// <summary>
+    /// The rule content cannot be evaluated as written (an unknown calendar or parameter, a fiction with no entry for the date, an
+    /// operator or anchor not evaluated in R1, two versions in force on one date). A content defect, reported, never a crash (task 104
+    /// hand-off); no intent.
+    /// </summary>
+    ContentDefect,
 }
 
 /// <summary>A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03).</summary>
@@ -127,7 +140,13 @@ public sealed record OutcomePlan
             {
                 throw new PlanModelException(pointer + "/missingFacts", "A missing-fact diagnostic names at least one fact.");
             }
+
+            RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
         }
+
+        // Each element, not only the count: a null or blank entry would pass here and be refused by PlanJson.Parse, or render as an
+        // empty name in an explanation (Wave 3a review).
+        RequireEach(CalendarVersions, "/calendarVersions");
     }
 
     private void ValidateIntent(PlanIntent intent, string pointer)
@@ -184,6 +203,8 @@ public sealed record OutcomePlan
                 {
                     throw new PlanModelException(pointer + "/taskTypes", "A close names at least one Task type.");
                 }
+
+                RequireEach(close.TaskTypes, pointer + "/taskTypes");
 
                 if (close.Disposition == CloseDisposition.Close && close.Outcome is null)
                 {
@@ -277,6 +298,14 @@ public sealed record OutcomePlan
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new PlanModelException(pointer, "A value is required.");
+        }
+    }
+
+    private static void RequireEach(IReadOnlyList<string> values, string pointer)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            RequireText(values[i], pointer + "/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
     }
 

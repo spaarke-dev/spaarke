@@ -62,6 +62,20 @@ public class IntentSnapshotTests
         Snapshot.Assert("plan.only-diagnostics", RuleExplainer.ExplainPlan(plan, _ => null));
     }
 
+    [Fact(DisplayName = "FR-12: a plan with no intent still names the tier: draft, never verified (Wave 3a review finding 4)")]
+    public void ExplainPlan_NoIntents_NamesTheTier()
+    {
+        var onlyDiagnostics = PlanSamples.Plan([], [new PlanDiagnostic { Kind = PlanDiagnosticKind.OutsideCalendarCoverage, Message = "The roll left the calendar.", RuleKey = "US-PAT-OA-NONFINAL", MissingFacts = [] }]);
+        var empty = PlanSamples.Plan([]);
+
+        foreach (var plan in new[] { onlyDiagnostics, empty })
+        {
+            var text = RuleExplainer.ExplainPlan(plan, _ => null);
+            Assert.Contains("Assurance: " + AssuranceText.NotVerified, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("verified)", text.Replace("not counsel-verified", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+    }
+
     [Fact(DisplayName = "FR-09 snapshot: a system Action, a supersede and a date field write")]
     public void ExplainIntent_Variants_MatchTheirSnapshots()
     {
