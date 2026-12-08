@@ -906,3 +906,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Built from master d2b48b089e in C:/wtss100.
   - Solution 1.1.100; import job 100%.
   - The served bundle sha256 FEBB6974… equals the build. `customcontrols.version` lags at 1.1.96.
+- **#3958 (ebilling 202b), head f24a775e34: CHANGES REQUESTED, one item.**
+  - Add `createdby` = the job's own identity (WhoAmI once per run; if unreadable, close nothing), because native-form to-dos have no `sprk_createdbyperson`. Must-fire test.
+  - Superseded staying open (their F1) is agreed: only Superseded returns to In Review, and Returned/Rejected become new invoice rows.
+  - Everything else passes.
