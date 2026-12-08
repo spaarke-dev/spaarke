@@ -4,7 +4,7 @@
     <title>Migration spike steps 0-3: freeze, normalise, classify, vocabulary</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# code that reads sensitive legacy data, with a guard (code implementation, new project and files, more than 6 steps).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -108,7 +108,9 @@
     <criterion testable="true">`dotnet build` of the tool and `dotnet test tests/unit/Spaarke.Rules.Migration.Tests` exit 0.</criterion>
   </acceptance-criteria>
 
-  <notes>Legacy-data rules are binding: never open tblAppToken*, tblUserInfo* or Sessions* files, including the _dss_tracking variants.</notes>
+  <notes>Legacy-data rules are binding: never open tblAppToken*, tblUserInfo* or Sessions* files, including the _dss_tracking variants.
+Completed 2026-12-08. Tool src/server/tools/Spaarke.Rules.Migration (38 allow-listed tables, 54,418 rows; 3,415 rules); 107 tests pass; four reports in content/docketing/migration/reports; two runs byte-identical; all 149 review comparisons match after three reading corrections (52 = all outcome labels; 16 and 15 = operator and value pairs; 24 = distinct dangling values), recorded in notes/migration-spike.md. Open items: ADR-038 KEEP-path Path A exception for tests/unit/Spaarke.Rules.Migration.Tests (owner; same as spec U-17); read vocabulary.json once for client names before it is shared. Not committed here: the main session commits, sets the TASK-INDEX cell to done and runs scripts/check-task-status-drift.ps1.
+rework: none task 003</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spike migration tool for spaarke-rules-engine-r1 (FR-11, FR-40).
+       Reads the decoded legacy rule tables IN PLACE (never copies them into the repo) and writes
+       draft reports only. Conventions follow src/server/shared/Spaarke.Scheduling (net10.0,
+       nullable, warnings as errors). No package references: System.Text.Json ships in the framework.
+       Not part of Spaarke.sln until task 203. Not part of the BFF publish. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Spaarke.Rules.Migration</AssemblyName>
+    <RootNamespace>Spaarke.Rules.Migration</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>
