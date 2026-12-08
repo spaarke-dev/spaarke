@@ -185,4 +185,92 @@ Cross-references: G1–G13 and R1–R21 are in `notes/review-legacy-rules-2026-1
 | SV-24 | Cross-file integrity: codes exist in a catalog, `sourceRef`s resolve, parameter windows do not overlap, each Task outcome appears once, catalog codes unique across files, signal facts declared by the target Action type | loader checks | Task 102 (loader) / 105 (validator) | — |
 | SV-25 | A C# validator must support draft 2020-12 incl. `dependentRequired`, `prefixItems`, `minContains`/`maxContains`, cross-file `$ref` by `$id` | Ajv only so far | Task 101/102 picks the .NET validator and re-runs the manifest | — |
 
-Closed by v1 (no gap): G1 (`minus`, `roll: backward`), G2 (`shiftDays`), G5 (system Action kind in the catalog), G6 (`until`), G8 (`appliesWhenCycleDate`, governing date), G9 (`UpdateField` date formula), G10 (`firstPeriod`, `instalments`), G11 (`notIn` + `matchesNull`, `isNull`), G12 (rewrite as `latestOf`, no schema change), R4 (closing-Action close outcome), R5 (milestone Actions with `recordsFact`), R7, R8, R10, R11. G3 and G4 stay reserved (`plusBusinessDays`, `nextFixedDate`).
+Closed by v1 (no gap): G1 (`minus`, `roll: backward`), G2 (`shiftDays`), G5 (system Action kind in the catalog), G6 (`until`), G8 (`appliesWhenCycleDate`, governing date), G9 (`UpdateField` date formula), G10 (`firstPeriod`, `instalments`), G11 (`notIn` + `matchesNull`, `isNull`), G12 (rewrite as `latestOf`, no schema change), R4 (closing-Action close outcome), R5 (milestone Actions with `recordsFact`), R7, R8, R10, R11. G3 and G4 stay reserved (`plusBusinessDays`, `nextFixedDate`). For G1, G2, G9, G10, G11, R4 and R5 the decisions are in §9 (proposed).
+
+## 9. Gap decisions G1, G2, G9, G10, G11, R4, R5 (task 005, migration spike step 8)
+
+> **Status of every entry below: `proposed`.** The owner accepts or amends each one; this is the schema v1 gate (design §15). None is `accepted` until the owner says yes in chat, and the yes is recorded here with its date.
+>
+> Related and already decided: the owner accepted the task 004 drafting decisions MS-01..MS-24 (`notes/migration-spike.md` §11) as proposed on 2026-12-08 (relayed by the coordinator). MS-12 (rules 3921/3922) stays undrafted until counsel answers. Those are drafting decisions about rule content. The seven entries below are schema decisions and are not covered by that acceptance.
+
+All seven recommendations keep schema v1 as it is. **No schema file is changed by task 005.** Each entry gives the legacy evidence (counts from `notes/review-legacy-rules-2026-12.md` §Q1.3, §Q3.1 and §5, and the measured US reason buckets in `content/docketing/migration/reports/coverage.json`), the options, the recommendation, and the evidence that v1 carries it: schema examples, spike drafts, golden cases and the engine. Where review step 8 asks for "one golden case each" and none exists yet, the entry names the task that adds it.
+
+### G1 — offset before the anchor — `proposed`
+
+- **Legacy.** 24 rules (review §Q1.3). Examples: 3984 (day before grant), 3919–3922 (1–2 months before oral proceedings), 1908–1915 (36–60 months before an Action, a look-back).
+- **Options.**
+  - **A. Keep v1:** a `minus` step (same `period` shape as `plus`, one offset per formula), plus `roll: backward` for dates that must not move past the anchor.
+  - B. A signed period on `plus` (`"-P2M"`). Rejected: it gives two spellings of one formula and breaks the canonical-period check.
+  - C. A `before: true` flag on `plus`. Rejected for the same reason, and the trace text reads worse.
+- **Recommendation: A.** No schema change.
+- **Evidence.** Golden case-039 (`minus`) and case-040 (roll backward). The spike drafts `EP-PAT-ORAL-PROC-F2008` and `-F2310` use `minus` with roll `backward` and validate. `DateChain` and `DateOperators` implement both.
+- **Open.** The look-back rules (1908–1915) test whether something happened inside a past window; they are a condition, not a due date. Task 203 classifies them when it migrates their pack. No schema change is expected; a `range` test over a derived fact is the likely shape.
+- **Hand-off from task 004.** Task 004 filed transformation 10.1 (T-MISS tiers created with the block) and MS-01/MS-03/MS-04 under "G1/R4". They concern closure, so they are decided under R4 below.
+
+### G2 — day-before adjustment after a whole period — `proposed`
+
+- **Legacy.** 33 rules ("Ren Due Date is -1 day" in comments: 935, 937, 954, …; 6 encode it as a −1 day offset).
+- **Options.**
+  - **A. Keep v1:** one `shiftDays` step (−31..31, not 0) after the period step.
+  - B. Two offset steps (`plus P10Y`, `plus P-1D`). Rejected: "every offset is from the anchor" and "at most one offset" stop being true, and the trace cannot say which step is the legal period.
+  - C. A `dayBefore` flag on `anniversary` only. Rejected: the 6 offset-encoded rules are not anniversaries.
+- **Recommendation: A.** No schema change.
+- **Evidence.** Golden case-041. `DateOperators` implements `shiftDays`; the validator (task 105) checks the step counts.
+- **Open.** SV-04 (step order such as `shiftDays` after `roll`) belongs to the validator. SV-09 (whether "day before" applies before or after the leap-day rule, per office) is `[Counsel]`. No spike draft needed it: no renewal-with-day-before rule is in the spike plan.
+
+### G9 — computed date written to the record — `proposed`
+
+- **Legacy.** 94 rules (review §Q1.3); 9 among the US candidates (`us.effort.reason.computedDateToRight`, review 9, measured 9). Examples: 2635–2643 (Standard Expiration = filing + 180 months), 3224 (Maximum Term), 3324/3331/3388 ("Set Allowance Date …").
+- **Options.**
+  - **A. Keep v1:** a `FieldDerivation` rule whose `UpdateField` outcome carries a date formula (same formula grammar as a deadline), gated `Confirm` while the content is a draft.
+  - B. No rule: the IP module (BFF) computes expiry dates itself. Rejected: the formula then lives in code, outside the versioned rule pack and its explanation.
+  - C. Model every written date as a milestone Action (R5). Rejected for computed dates: an expiry date is derived, nobody "records" it.
+- **Recommendation: A, with one split.** Rules that write a computed date (expiry, maximum term) stay `UpdateField` (A). Rules that write a date the office states ("Set Allowance Date", "Publication Date Update") become milestone Actions under R5, because rules anchor on those dates. No schema change.
+- **Evidence.** Schema example `rule.valid.field-derivation.json` (stage code plus an expiry date formula); `rule.invalid.field-derivation-wrong-outcome.json` is its must-fire control. No spike draft: no US G9 rule was in the plan.
+- **Golden case: none yet.** Task 108 (`FieldDerivation` evaluator) adds one (filing + 20 years expiry, and a re-derivation when the filing date is corrected).
+
+### G10 — first period differs from later periods; numbered instalments — `proposed`
+
+- **Legacy.** 24 of 102 recurring pairs have a different first period; 182 one-shot rules (5th/10th/15th-year payments: 2058, 2059, 2173–2177). 7 US candidates need cycle pairing (`us.effort.reason.cyclePairing`, review 7, measured 7).
+- **Options.**
+  - **A. Keep v1:** `CycleSchedule` holds `firstPeriod` and either `period` or an explicit `instalments[{term, offset}]` table.
+  - B. `firstPeriod` only; irregular series stay as one-shot rules. Rejected: 182 one-shot rules would each need their own closure and "next" logic, and the series could not be explained as one schedule.
+  - C. A general recurrence expression (RRULE-like). Rejected: it is more than the legacy data needs and harder to review.
+- **Recommendation: A.** No schema change.
+- **Evidence.** Spike drafts `US-TM-RENEWAL-S8-S9` (`firstPeriod` P10Y) and `US-TM-MADRID-S71` (`firstPeriod` P9Y) validate; schema examples `rule.valid.cycle-schedule.json` (`firstPeriod` P3Y6M) and `rule.valid.cycle-schedule-helios.json`. Accepted drafting decisions MS-09 (`until: count 100` for perpetual series) and MS-10 (S71 drafted faithfully; the 10-year re-model is `[Counsel]`).
+- **Gap in evidence.** No example, draft or golden case uses `instalments` yet. Task 109 (`CycleSchedule` evaluator) adds a schema example and a golden case for an instalment table (a 3.5/7.5/11.5-year style series) before this decision can be relied on.
+
+### G11 — "not equal" over a nullable fact — `proposed`
+
+- **Legacy.** 1,441 NotEqualTo conditions: 1,089 become `isNull: false` (the value tested is Null); 352 need a null-tolerant `notIn` (review §Q3.1). 212 rules (review §Q1.3); 6 among the US candidates (`us.effort.reason.nullTolerantTest`, review 6, measured 6). Example: 1071 (`Relationship to Parent != 'International Design'` must fire when there is no parent).
+- **Options.**
+  - **A. Keep v1:** `notIn` must declare `matchesNull` (no default); `isNull` tests null itself; `in`, `bool` and `range` never match null. A missing attribute is still "cannot evaluate" (FR-03).
+  - B. `notIn` defaults `matchesNull: true` (the legacy behaviour). Rejected: the default would hide the choice in 352 places a reviewer should see.
+  - C. Three-valued conditions (true / false / unknown) everywhere. Rejected: FR-03 already gives "cannot evaluate" for unknown; null must mean "not applicable", not "unknown".
+- **Recommendation: A.** No schema change. The migration writes `matchesNull: true` where legacy fired on an empty value (faithful) and lists every such test in the draft's `gaps` for review.
+- **Follow-up (contract, not schema).** The fact contract must say, for each parent fact, whether empty means "has no parent" (null, not applicable) or "not yet known" (missing, cannot evaluate). Task 203 raises it with the IP contract owner.
+- **Evidence.** Schema example `rule.valid.deadline-family.json` (`notIn` with `matchesNull: true`) and `rule.valid.synthetic-operator-coverage.json` (`isNull`); `RuleMatcher` implements both; golden case-037 covers "missing means cannot evaluate". No spike draft has a `notIn` test.
+- **Golden case: none yet** for `notIn` over null. Task 111 (or 113's metamorphic suite) adds the pair: null with `matchesNull` true matches, false does not.
+
+### R4 — the close outcome of a closing Action — `proposed`
+
+- **Legacy.** 54 US CLOSE rules (`us.kind.CLOSE`, review 54, measured 54); 55 US rules need closure groups (`us.effort.reason.closureGroups`).
+- **Options.**
+  - **A. Keep v1:** each closing Action declares `closeOutcome` (`Completed` with completion date = the Action's base date, `NotApplicable`, or `Extended`) and `target` (`allOpen`, or `earliestOpen`, which `Extended` requires). Block-closing Actions close every open member with an outcome.
+  - B. The outcome follows the group policy (`firstCompletes` ⇒ Completed). Rejected: allowance and abandonment close the same group with different meanings.
+  - C. A single "Closed by block" outcome. Rejected by the review: a response filed must read as done, not as closed by the system.
+- **Recommendation: A**, and confirm task 004 transformation 10.1: **all response tiers (former T-MISS rules) are created with the block** (activation `trigger`); `firstCompletes` closes the rest. No schema change.
+- **Evidence.** Spike drafts: 7 closing rules became closing Actions, `Completed`, `allOpen` (`US-PAT-OA-FINAL`, `-NONFINAL`, `-MISSING-PARTS`, `-ISSUE-FEE`, `-371-FORMALITIES`); schema examples `rule.valid.deadline-family.json` (Completed, Extended `earliestOpen`, NotApplicable block close) and `rule.valid.deadline-family-closed-by-action.json`. Accepted drafting decisions MS-01 (no completion date on a miss), MS-03 (group closing Actions close every open member), MS-04 (allowance/abandonment kept `Completed`; the counsel question stays open as content, not schema).
+- **Golden case: none yet** for close outcomes. Task 108 (completion Actions) adds one: a response filed completes all open tiers with the document date; an extension filed extends the earliest open tier only.
+- **Doc follow-up.** The review asks FR-05's acceptance to say "a response filed Action from the signal map completes all open response tiers with the document date". Spec edits are outside task 005; listed for the owner.
+
+### R5 — milestone Actions for asset dates — `proposed`
+
+- **Legacy.** 684 rules anchor on asset dates edited on the record (review §5 Risks); 26 US candidates need a milestone trigger (`us.effort.reason.milestoneTrigger`, review 26, measured 26).
+- **Options.**
+  - **A. Keep v1:** catalog Action types of kind `milestone` with `recordsFact` (published, allowed, granted / registered, national phase entered, …); the asset date is written only by recording the Action, and a change to that date re-evaluates the rules anchored on it as a recalculation.
+  - B. A field-change trigger (rules fire when an asset date field changes). Rejected: edits made outside Spaarke would fire rules with no Action to explain them, and the trace loses its source.
+  - C. Both A and B. Rejected for R1: two ways to start the same rule.
+- **Recommendation: A.** No schema change.
+- **Evidence.** Golden case-045 (anchor date corrected: recalculation) and case-046 (milestone Action anchor, EP opposition). Catalog example `catalog.valid.us-pat.json` (`recordsFact: asset.dates.grant`) and its must-fire control `catalog.invalid.milestone-without-fact.json`. Accepted drafting decision MS-07: `US-PAT-ISSUE-FEE` triggers on `US.PAT.NOA.MAILED`; `US-TM-RENEWAL-S8-S9` on `US.TM.REGISTERED` with base `asset.dates.registration`.
+- **Open (owner).** Who records a milestone Action when the date arrives by data entry or an import: the BFF write path (one owner per invariant, ADR-002) or a `FieldDerivation` rule? Recommendation: the BFF write path records it; the engine never writes milestone dates. Task 108 implements milestones; a static check that every asset-date anchor has a milestone Action type belongs with task 111.

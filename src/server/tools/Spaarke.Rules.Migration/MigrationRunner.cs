@@ -27,10 +27,29 @@ public static class ExitCodes
 
     /// <summary>The spike plan and the legacy data disagree (a missing rule, a broken chain or a legacy contradiction): no draft is written.</summary>
     public const int AssemblyStopped = 6;
+
+    /// <summary>An assembled draft fails the schema v1 content validator (Spaarke.Rules): no draft or report is written.</summary>
+    public const int DraftInvalid = 7;
+
+    /// <summary>A coverage bucket is outside the tolerance of review Q10 and no reason explains it (task 005 escalation). The reports are written.</summary>
+    public const int CoverageUnexplained = 8;
+
+    /// <summary>The 2020-10-02 migration regression failed (task 005 escalation). The reports are written.</summary>
+    public const int RegressionFailed = 9;
 }
 
 /// <summary>What to run. <see cref="ExpectedRules"/> is the hard rule-count check (3,415 for the frozen legacy database). <see cref="Assemble"/> runs spike plan steps 4 to 7 (task 004).</summary>
-public sealed record MigrationRequest(string LegacyFolder, int ExpectedRules, bool Freeze, bool Classify, bool Vocabulary, bool Assemble = false);
+public sealed record MigrationRequest(string LegacyFolder, int ExpectedRules, bool Freeze, bool Classify, bool Vocabulary, bool Assemble = false)
+{
+    /// <summary>Spike plan step 9 (task 005): write <c>coverage.json</c>. Implies <see cref="Assemble"/>.</summary>
+    public bool Coverage { get; init; }
+
+    /// <summary>Spike plan step 10 (task 005): write <c>regression-2020-10-02.json</c>.</summary>
+    public bool Regression { get; init; }
+
+    /// <summary>The golden date corpus folder (case-051 and its fixture calendars); required with <see cref="Regression"/>.</summary>
+    public string? GoldenFolder { get; init; }
+}
 
 /// <summary>The outcome of a run: the exit code, the report texts to write (file name to content), a summary for the console and the spike drafts (path under the drafts folder to content; empty unless assembled).</summary>
 public sealed record MigrationResult(int ExitCode, IReadOnlyDictionary<string, string> Reports, IReadOnlyList<string> Messages)
@@ -64,7 +83,8 @@ public static class MigrationRunner
         var tables = new Dictionary<string, LegacyTable>(StringComparer.Ordinal);
         foreach (var table in AllowedTables.All)
         {
-            var materialise = table.Role is TableRole.Rules or TableRole.Lookup;
+            var materialise = table.Role is TableRole.Rules or TableRole.Lookup
+                || (request.Regression && RuleTables.Snapshot20201002.Contains(table.FileName));
             tables[table.FileName] = reader.Read(table.FileName, materialise);
         }
 
@@ -84,7 +104,7 @@ public static class MigrationRunner
         };
 
         AssemblyOutput? assembly = null;
-        if (request.Assemble)
+        if (request.Assemble || request.Coverage)
         {
             try
             {
@@ -94,12 +114,38 @@ public static class MigrationRunner
             {
                 return new MigrationResult(ExitCodes.AssemblyStopped, new SortedDictionary<string, string>(StringComparer.Ordinal), [$"STOPPED assembly: {ex.Message}"]);
             }
+
+            // The repeatable schema check (task 005): a draft that fails the content validator is never written.
+            var invalid = DraftValidation.Errors(assembly.Drafts);
+            if (invalid.Count > 0)
+            {
+                return new MigrationResult(ExitCodes.DraftInvalid, new SortedDictionary<string, string>(StringComparer.Ordinal), [.. invalid.Select(e => "INVALID draft: " + e)]);
+            }
+        }
+
+        // Spike plan steps 9 and 10 (task 005).
+        var extra = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        CoverageReport? coverage = null;
+        if (request.Coverage && assembly is not null)
+        {
+            coverage = new CoverageReport(data, rules, analyses, SignalMapEntryCount(assembly), assembly);
+            extra[CoverageReport.File] = coverage.Render();
+        }
+
+        RegressionReport? regression = null;
+        if (request.Regression)
+        {
+            var snapshot = LegacyDataSetLoader.Load(tables, RuleTables.Snapshot20201002);
+            regression = RegressionReport.Create(data, rules, snapshot, request.GoldenFolder
+                ?? throw new ArgumentException("The regression needs the golden corpus folder.", nameof(request)));
+            extra[RegressionReport.File] = regression.Render();
         }
 
         // The drafts and the assembly report pass the same privacy check as the reports.
         var assembled = assembly is null
             ? []
             : assembly.Drafts.Select(d => KeyValuePair.Create("drafts/" + d.Key, d.Value)).Append(KeyValuePair.Create(SpikeAssembly.ReportFile, assembly.Report)).ToArray();
+        assembled = [.. assembled, .. extra];
 
         var labels = data.Outcomes.Select(o => o.Label).Concat(data.Conditions.Select(c => c.Value)).ToArray();
         var leaks = ReportLeakCheck.Find(data.Rules, labels, rendered.Concat(assembled)).ToList();
@@ -153,13 +199,46 @@ public static class MigrationRunner
         }
 
         reports[CountsFile] = countsText;
+        foreach (var (name, text) in extra)
+        {
+            reports[name] = text;
+        }
+
+        var exit = ExitCodes.Ok;
+        if (coverage is not null)
+        {
+            var buckets = coverage.Buckets;
+            messages.Add($"Coverage against review Q10: {buckets.Count} buckets, {buckets.Count(b => b.Status == "within")} within +/-{CoverageReport.TolerancePercent:0}%, {buckets.Count(b => b.Status == "flagged")} flagged with a reason, {coverage.Unexplained.Count} unexplained.");
+            foreach (var bucket in coverage.Unexplained)
+            {
+                messages.Add($"UNEXPLAINED coverage bucket {bucket.Id}: review {bucket.Review}, measured {bucket.Measured} ({bucket.DeltaPercent:+0.0;-0.0;0}%).");
+                exit = ExitCodes.CoverageUnexplained;
+            }
+        }
+
+        if (regression is not null)
+        {
+            messages.AddRange(regression.Messages);
+            if (!regression.Passed)
+            {
+                exit = exit == ExitCodes.Ok ? ExitCodes.RegressionFailed : exit;
+            }
+        }
+
         if (assembly is null)
         {
-            return new MigrationResult(ExitCodes.Ok, reports, messages);
+            return new MigrationResult(exit, reports, messages);
         }
 
         reports[SpikeAssembly.ReportFile] = assembly.Report;
         messages.AddRange(assembly.Messages);
-        return new MigrationResult(ExitCodes.Ok, reports, messages) { Drafts = assembly.Drafts };
+        return new MigrationResult(exit, reports, messages) { Drafts = assembly.Drafts };
+    }
+
+    /// <summary>The number of entries in the assembled US signal map.</summary>
+    private static int SignalMapEntryCount(AssemblyOutput assembly)
+    {
+        using var map = System.Text.Json.JsonDocument.Parse(assembly.Drafts[SignalMapAssembler.File]);
+        return map.RootElement.GetProperty("entries").GetArrayLength();
     }
 }

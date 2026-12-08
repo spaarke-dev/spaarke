@@ -10,7 +10,9 @@ namespace Spaarke.Rules.Migration;
 /// Spaarke.Rules.Migration &lt;command&gt;... [--legacy folder] [--out folder] [--drafts folder] [--expect-rules n]
 ///   commands: freeze (freeze-manifest.json), classify (classification.json), vocabulary (vocabulary.json),
 ///             all, assemble (spike steps 4 to 7: drafts under --drafts, default content/docketing/drafts/spike,
-///             and assembly.json). counts.md is written on every run.
+///             and assembly.json; every draft must pass the content validator), coverage (step 9: coverage.json;
+///             implies assemble), regression (step 10: regression-2020-10-02.json, golden case-051 read from --golden,
+///             default content/docketing/golden/date-edge-cases). counts.md is written on every run.
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>. The tool refuses any argument that names a forbidden legacy
 /// file (credentials or personal data) before it touches the file system.
@@ -26,8 +28,11 @@ public static class Program
     /// <summary>Where the spike drafts go, relative to the repository root.</summary>
     public static readonly string[] DraftFolderSegments = ["content", "docketing", "drafts", "spike"];
 
+    /// <summary>Where the golden date corpus is (case-051, the regression case), relative to the repository root.</summary>
+    public static readonly string[] GoldenFolderSegments = ["content", "docketing", "golden", "date-edge-cases"];
+
     private const string Usage =
-        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--expect-rules <n>]";
+        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble|coverage|regression>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--golden <folder>] [--expect-rules <n>]";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -46,8 +51,9 @@ public static class Program
         string? legacy = null;
         string? output = null;
         string? drafts = null;
+        string? golden = null;
         var expectedRules = ReviewExpectations.Rules;
-        bool freeze = false, classify = false, vocabulary = false, assemble = false;
+        bool freeze = false, classify = false, vocabulary = false, assemble = false, coverage = false, regression = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -67,6 +73,15 @@ public static class Program
                     break;
                 case "assemble":
                     assemble = true;
+                    break;
+                case "coverage":
+                    coverage = assemble = true;
+                    break;
+                case "regression":
+                    regression = true;
+                    break;
+                case "--golden" when i + 1 < args.Length:
+                    golden = args[++i];
                     break;
                 case "--legacy" when i + 1 < args.Length:
                     legacy = args[++i];
@@ -94,7 +109,7 @@ public static class Program
             }
         }
 
-        if (!freeze && !classify && !vocabulary && !assemble)
+        if (!freeze && !classify && !vocabulary && !assemble && !regression)
         {
             stderr.WriteLine(Usage);
             return ExitCodes.Usage;
@@ -102,7 +117,8 @@ public static class Program
 
         output ??= FindDefaultReportFolder();
         drafts ??= FindDefaultReportFolder(DraftFolderSegments);
-        if (output is null || (assemble && drafts is null))
+        golden ??= FindDefaultReportFolder(GoldenFolderSegments);
+        if (output is null || (assemble && drafts is null) || (regression && golden is null))
         {
             stderr.WriteLine("No Spaarke.sln found above the current folder: pass --out <folder>.");
             return ExitCodes.Usage;
@@ -110,7 +126,12 @@ public static class Program
 
         try
         {
-            var result = MigrationRunner.Run(new MigrationRequest(legacy ?? DefaultLegacyFolder, expectedRules, freeze, classify, vocabulary, assemble));
+            var result = MigrationRunner.Run(new MigrationRequest(legacy ?? DefaultLegacyFolder, expectedRules, freeze, classify, vocabulary, assemble)
+            {
+                Coverage = coverage,
+                Regression = regression,
+                GoldenFolder = golden,
+            });
             foreach (var message in result.Messages)
             {
                 (result.ExitCode == ExitCodes.Ok ? stdout : stderr).WriteLine(message);
@@ -146,7 +167,7 @@ public static class Program
             stderr.WriteLine(ex.Message);
             return ExitCodes.NotAllowListed;
         }
-        catch (Exception ex) when (ex is MissingTableException or DirectoryNotFoundException or InvalidDataException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is MissingTableException or DirectoryNotFoundException or FileNotFoundException or InvalidDataException or System.Text.Json.JsonException)
         {
             stderr.WriteLine($"Input problem: {ex.Message}");
             return ExitCodes.MissingInput;

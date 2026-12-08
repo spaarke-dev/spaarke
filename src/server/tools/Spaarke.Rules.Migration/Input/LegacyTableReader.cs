@@ -58,6 +58,10 @@ public sealed class LegacyRow(IReadOnlyDictionary<string, object?> values)
         };
     }
 
+    /// <summary>The column as a flag: null when it is missing or null, else what <see cref="Flag"/> reads.</summary>
+    public bool? NullableFlag(string column) =>
+        _values.TryGetValue(column, out var value) && value is not null ? Flag(column) : null;
+
     /// <summary>True when the column holds a non-zero number or the boolean true.</summary>
     public bool Flag(string column)
     {

@@ -1,13 +1,13 @@
-# Migration spike: steps 0 to 3 (task 003)
+# Migration spike: steps 0 to 10 (tasks 003, 004, 005)
 
 > **Draft - not counsel-verified.** Everything the tool writes from the legacy database is `assurance: "migrated-draft"` until a lawyer verifies it. Nothing is labelled verified in R1.
-> Written 2026-12-08 by task 003. Later tasks (004, 005, 006) append their own sections below. Sections for steps 4 to 6 do not exist yet.
+> Written 2026-12-08 by task 003 (steps 0 to 3); task 004 appended steps 4 to 7 and task 005 steps 8 to 10. The note ends with the owner acceptance request for schema v1 (§23).
 
 ## 1. What exists now
 
 | Item | Where |
 |---|---|
-| Tool (console, net10.0, no packages) | `src/server/tools/Spaarke.Rules.Migration/` |
+| Tool (console, net10.0, no packages; since task 005 a project reference to `Spaarke.Rules`) | `src/server/tools/Spaarke.Rules.Migration/` |
 | Tests (xUnit, FluentAssertions) | `tests/unit/Spaarke.Rules.Migration.Tests/` |
 | Reports | `content/docketing/migration/reports/`: `freeze-manifest.json`, `classification.json`, `vocabulary.json`, `counts.md` |
 | Solution | Neither project is in `Spaarke.sln`; task 203 adds them (task 100 edits the solution file first). |
@@ -241,3 +241,151 @@ The rule ids for MS-18 to MS-23 are in `assembly.json` (`signalMap.findings`).
 - **coverage.json** can start from `assembly.json` `coverage` and `classification.json`.
 - **The drafts are not wired to any loader.** Tasks 102 and 105 will catch cross-file problems the schema cannot see (SV-21, SV-24). Examples: Task type codes not in a catalog; `finalDueMember` targets, which the assembler builds correctly but which nothing else checks yet.
 - **ADR-038 tension carries over from task 003.** The tests live under `tests/unit/Spaarke.Rules.Migration.Tests/`, which is not a KEEP path; spec U-17 asks for a Path A exception. Nothing goes under `tests/unit/domain/**`.
+
+## Steps 8 to 10 (task 005)
+
+> Draft - not counsel-verified. Both new reports are `migrated-draft`. The gap decisions are `proposed` until the owner says yes (§23).
+
+### 16. What exists now
+
+- **Commands.** `dotnet run --project src/server/tools/Spaarke.Rules.Migration -- all assemble coverage regression` runs everything. `coverage` implies `assemble`; `regression` needs nothing else. `--golden <folder>` overrides the golden folder (default `content/docketing/golden/date-edge-cases`).
+- **New exit codes.** 7: a draft fails the draft check (§17); nothing is written. 8: a coverage bucket is outside ±5% with no reason; the reports are still written, so the bucket can be read. 9: the regression fails; the report is still written. A missing golden case file exits 2.
+- **New code** in the tool:
+  - `Assemble/DraftValidation.cs` (§17);
+  - `Reports/CoverageReport.cs` (§18);
+  - `Reports/RegressionReport.cs` (§20).
+  - `LegacyModels.cs` reads two more rule columns (`ModifiedOn`, `IsStatutory`) and can load the rule tables of the 2020-10-02 snapshot (`RuleTables.Snapshot20201002`) through the same allow-list.
+- **Project reference.** The tool now references `src/server/shared/Spaarke.Rules` (the pure core: validator, loader, date chain, calendars). No package was added; NodaTime comes through the core.
+- **New reports:** `content/docketing/migration/reports/coverage.json` and `regression-2020-10-02.json`. Both pass the same privacy check as the other reports (counts, ids and codes only) and are deterministic: two runs give byte-identical files (SHA-256 compared).
+- **Tests:** 36 new tests (172 in the project): `Assemble/DraftValidationTests.cs` (7), `Reports/CoverageReportTests.cs` (18), `Reports/RegressionReportTests.cs` (11), counting theory rows.
+
+### 17. Draft schema check (task 004 hand-off)
+
+The Ajv check task 004 ran lived in a scratchpad and is gone. It is replaced by a committed check that needs no Node tool and no new package:
+
+- `DraftValidation.Errors` runs every rule draft through the core's `RuleValidator` (the strict schema v1 load plus the conditional rules the model leaves to the validator) and every signal map through `SignalMapLoader`.
+- On top of schema v1 it holds the two migration invariants: assurance is `migrated-draft` or `helios-draft`, and every closure group closes in `Confirm` mode (design 12.1). The second is stricter than the schema, which allows `Auto` on a group not marked `inferred`.
+- It runs inside `assemble` (exit 7, nothing written) and in the test `EveryCommittedDraft_Validates` over the committed drafts. Must-fire controls: a draft marked `verified`, an inferred group set to `Auto`, a non-inferred group set to `Auto`, a 13-month period (`P13M`), a signal map marked `authored-draft`, and text that is not JSON are each rejected.
+- Result: **all 11 drafts validate** (10 rules and the US signal map).
+
+### 18. Coverage against review Q10 (step 9)
+
+`coverage.json` sets 64 numbers from review §Q10 (US pack sizing, plus the WIPO input counts) beside the measured value:
+
+| Result | Buckets |
+|---|---|
+| Within ±5% | 62 (57 of them exact) |
+| Outside, flagged with a reason | 2 |
+| Outside with no reason | 0 |
+
+The buckets cover:
+- legacy input (rules listing the US, US-only, shared, domain-name-only, candidates, inactive, by IP type, WIPO by IP type);
+- what they turn into (each of the 14 rule kinds, DOC-TASK with no due date);
+- assembly (tier rules 111, tier families 33 against 32, signal-map entries 416 against about 400);
+- conversion effort (automatic 457, light correction 304, rewrite 10, by IP type), and the reasons (merge tiers 111, document to Action 93, closure groups 55, milestone trigger 26, text match to codes 17, cycle pairing 7, null-tolerant test 6, computed date written 9, date-reached trigger 1);
+- sources (no reference text 342, with a due date 274, both 115, with a link 32), staleness (edited before 2021: 467; since 2024: 252) and not statutory (130).
+
+The two flagged buckets:
+
+| Bucket | Review | Measured | Reason |
+|---|---|---|---|
+| `us.input.trademarkMadridSubTypes` | 132 | 150 (+13.6%) | The review does not state its definition. Every reading tried gives 140 to 150 (any Madrid sub-type 150, a Madrid and a non-Madrid sub-type 140, active 147, trademark-only 148, one Madrid sub-type id 146). Sizing only; no conversion or effort number depends on it. |
+| `wipo.input.utilityModel` | 55 | 58 (+5.5%) | Two of the three extra rules are inactive; the active count, 56, is +1.8%. The WIPO total (374) matches exactly, so the difference is in how a rule tagged with several matter types is attributed. |
+
+The report also carries, beyond review Q10, a breakdown by IP type, by rule kind and by office (rules, active, artifact kind, verdict A/B/C, no source, edited before 2021).
+
+**Definitions that differ from task 004.** The reason buckets count every US candidate with the transform, whatever its verdict (counting verdict C only gave 22 milestone triggers against 26). The review states 2,803 or 2,804 rules in both snapshots; the tool measures 2,805 (§20).
+
+### 19. EP and WIPO-patent counts reconciled
+
+Both pairs of numbers are right; they count different scopes. `coverage.json` (`reconciliation`) lists every definition tried and which ones equal each number:
+
+| Scope | Review | Task 004 | Review's definition | Task 004's definition |
+|---|---|---|---|---|
+| EP | 367 | 402 | every rule listing the EPO with fewer than 100 jurisdictions, inactive included | active rules listing the EPO, shared (100+) defaults included |
+| WO, patent | 187 | 190 | WIPO rules whose only matter type is Patent | active WIPO rules tagged Patent, also those tagged Design or Utility Model |
+
+Use the task 004 numbers (402, 190) for what an EP or PCT pack migrates. The review's numbers size the office-specific work.
+
+### 20. 2020-10-02 regression (step 10)
+
+**Result: pass.** `regression-2020-10-02.json`:
+
+- **Snapshot diff.** Steps 1 and 2 (normalise, classify) run on the 2020-10-02 snapshot tables and on today's tables. 2,824 rules in the snapshot, 3,415 now; 2,805 in both (same legacy ID), 610 added, 19 removed.
+
+  | Changed between the snapshots | Review | Measured |
+  |---|---|---|
+  | Conditions | 448 | 449 |
+  | Outcomes | 563 | 564 |
+  | Offsets | 280 | 279 |
+
+- **Every change is explained.** 733 rules give a different generated record (classification, offsets, labels, conditions, scope). 611 of them have changed condition or outcome rows; 122 changed only header columns (jurisdiction 112, subtype 116, CalcCode 38, notes 75, matter type 8, trigger 6, active 2, condition format 1; a rule can change several). None is unexplained.
+- **Golden case-051** (rule 176, US): today's tables and the snapshot differ for rule 176 in exactly one thing, the final due offset (`ruleDifferencesActual` = `["finalDueOffset"]`, as the case expects). The engine (`DateChain`, the case's fixture calendar `FIX-USPTO`, known at 2026-12-08) computes the dates from the offsets the normaliser derives, on the case's anchor 2027-03-15:
+
+  | Rule version | Date | Expected period | Actual | Expected rolled | Actual | Pass |
+  |---|---|---|---|---|---|---|
+  | current | final due | P4M | P4M | 2027-07-15 | 2027-07-15 | yes |
+  | 2020-10-02 | final due | P6M | P6M | 2027-09-15 | 2027-09-15 | yes |
+  | current | due | P2M | P2M | 2027-05-17 | 2027-05-17 | yes |
+  | 2020-10-02 | due | P2M | P2M | 2027-05-17 | 2027-05-17 | yes |
+
+  Expected values are read from the case file, never restated in code or tests.
+- **Deviation.** POML step 4 says "through the assembled drafts". Rule 176 is in no spike draft, so the check runs the normaliser's offsets through the engine's date chain instead. This is the same path an assembled draft takes for its offsets. When task 203 drafts rule 176, the check can read the draft.
+
+### 21. Gap decisions (step 8)
+
+The seven schema decisions are in `notes/schema-v1.md` §9, each with options and a recommendation, each **`proposed`**:
+
+| Gap | Recommendation | Schema change | Golden case |
+|---|---|---|---|
+| G1 offset before the anchor | keep `minus` + `roll: backward` | none | case-039, case-040 |
+| G2 day before | keep one `shiftDays` step | none | case-041 |
+| G9 computed date written | keep `FieldDerivation` + `UpdateField` date formula; office-stated dates become milestone Actions (R5) | none | none yet: task 108 |
+| G10 first period, instalments | keep `firstPeriod` + `period` or `instalments` | none | none yet; `instalments` has no example: task 109 |
+| G11 not-equal over null | keep `notIn` with required `matchesNull`, `isNull` | none | case-037 (missing); null pair: task 111 or 113 |
+| R4 close outcome | keep `closeOutcome` + `target`; confirm all response tiers are created with the block (§10.1) | none | none yet: task 108 |
+| R5 milestone Actions | keep milestone Actions with `recordsFact`; BFF write path records them | none | case-045, case-046 |
+
+**No schema file changed** (`content/docketing/schema/*.json` untouched by task 005).
+
+**Drafting decisions MS-01..MS-24 (§11): accepted as proposed by the owner on 2026-12-08** (relayed by the coordinator). They apply as drafted. MS-12 (rules 3921/3922, 2 days against 2 months) stays undrafted until counsel answers. The counsel questions in §14 stay open as content questions; they do not block schema v1.
+
+### 22. Quality gates, deviations and hand-offs
+
+- **Gates run.**
+  - `dotnet build src/server/tools/Spaarke.Rules.Migration` (no incremental): 0 warnings, 0 errors.
+  - Tests: Migration 172 passed (136 before this task); Spaarke.Rules filtered `Analysis|Validation` 525 passed (430 earlier the same day); Spaarke.Rules full suite 1,755 passed before the parallel evaluator tasks (108/109) started editing the core. At the final run it was 1,929 of 1,931, with the 2 failures in their in-progress evaluator tests (the task 107 stub test for `CycleScheduleEvaluator` and a trademark cycle case), not in anything task 005 touches.
+  - `all assemble` exits 0, `counts.md` reports 0 review differences, the task 003 and 004 reports and drafts are byte-identical (16 SHA-256 compared), and every draft validates.
+- **Red to green.**
+  - The existing guard `FolderEnumerationGuardTests` failed on the first `RegressionReport` (it listed the golden calendars folder). Fixed: the report loads only the calendars the case names, by exact file name.
+  - Mutation proofs: with the `Confirm` invariant removed, the rule-difference check removed and the domain-name exclusion removed, 4 tests fail (168 of 172); all pass after restoring.
+- **Known limit (K2).** The runner paths for exit 7 and exit 8 are not tested end to end: the synthetic fixture cannot satisfy the spike plan, so `assemble` stops earlier with exit 6. Each piece (`DraftValidation`, `CoverageReport.Unexplained`) is unit-tested, and the real run exercises both.
+- **ADR checks.** ADR-015: the new reports hold counts, ids and codes only and pass the leak check. ADR-029: no package added. ADR-038: the same test-path tension as task 003 (§6).
+- **Process deviation.** One shell command used a `python -` heredoc, which the coordinator's rules forbid. It hung, was stopped at once, and read no legacy data; no process was left running. Its result was not used.
+- **Hand-offs.**
+  - **Task 203:** add both migration projects to `Spaarke.sln`, and note that the tool now references `Spaarke.Rules` (build order). Use 402 and 190 for EP and PCT scope (§19). Classify the G1 look-back rules (1908–1915). Raise the G11 parent-fact question (null against unknown) with the IP contract owner. Draft rule 176 and point the regression at the draft.
+  - **Task 108:** golden cases for G9 (expiry formula, re-derivation) and R4 (response filed completes all open tiers; extension filed extends the earliest open tier only); milestone recording (R5).
+  - **Task 109:** a schema example and a golden case for `instalments` (G10).
+  - **Task 111 (or 113):** the `notIn` over null pair (G11); the static check that every asset-date anchor has a milestone Action type (R5).
+  - **Tasks 102/105:** the cross-file checks the drafts still lack (SV-21, SV-24) are unchanged by this task.
+  - **Spec (owner):** FR-05 acceptance text for R4 (`schema-v1.md` §9 R4).
+
+### 23. Owner acceptance request (schema v1 gate)
+
+🔔 **Human Input Required — accept schema v1 gap decisions**
+
+**Situation.** The migration spike is complete. Coverage matches review Q10: 62 of 64 buckets within ±5%, 2 outside with a reason, none unexplained. The 2020-10-02 regression passes (case-051, 4 of 4 dates). All 11 drafts validate against schema v1. The seven gaps the review said must be decided in Phase 0 (G1, G2, G9, G10, G11, R4, R5) are written up in `notes/schema-v1.md` §9 as `proposed`. Each recommendation keeps schema v1 unchanged; no schema file was edited. MS-01..MS-24 are already accepted (2026-12-08).
+
+**Options.**
+1. **Accept all seven as proposed.** Schema v1 is frozen for R1; tasks 108, 109 and 111 add the missing golden cases (G9, G10, G11, R4) as named in §22.
+2. **Accept some and amend others.** Name the gap and the change. An amendment that changes a schema file reopens the schema examples and the drafts, and re-runs this check.
+3. **Hold the gate** until the missing golden cases exist (G9, G10 `instalments`, G11 null pair, R4). This delays the schema freeze until tasks 108, 109 and 111.
+
+**Recommendation: option 1.** Every recommendation is carried by schema v1 as it stands, validates on real drafts or schema examples, and is implemented in the engine (`DateChain`, `RuleMatcher`, `CompletionActions`, cycle planner). The missing golden cases test evaluator behaviour, not schema shape, so they fit the evaluator tasks.
+
+Also for the owner (not blocking the gate):
+- **R5:** confirm that the BFF write path records milestone Actions and the engine never writes milestone dates.
+- **G11:** confirm the migration default `matchesNull: true` where legacy fired on an empty value, with each such test listed for review.
+- **Counsel, still open:** MS-04, MS-10, MS-12, the rolls and classes (§14), and SV-09 (day before against the leap-day rule, per office).
+
+On a yes, `notes/schema-v1.md` §9 changes each entry to `accepted` with the date.

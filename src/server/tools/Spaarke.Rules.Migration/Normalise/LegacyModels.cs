@@ -19,7 +19,14 @@ public sealed record LegacyRule(
     string? Notes,
     string? Reference,
     string? ReferenceLink,
-    string? VersionNotes);
+    string? VersionNotes)
+{
+    /// <summary>The legacy <c>ModifiedOn</c> column as stored (the last edit; coverage counts rules last edited before 2021, review Q10.3).</summary>
+    public string? ModifiedOn { get; init; }
+
+    /// <summary>The legacy <c>IsStatutory</c> flag; null when the column is empty (review Q10.3 item 5).</summary>
+    public bool? IsStatutory { get; init; }
+}
 
 /// <summary>A legacy condition (<c>tblConditions</c>).</summary>
 public sealed record LegacyCondition(long Id, long RuleId, long? FieldId, long? OperatorId, string? Value, long? ValueTypeId);
@@ -98,10 +105,26 @@ public sealed class LegacyDataSet
     public required IReadOnlyDictionary<string, int> RowCounts { get; init; }
 }
 
+/// <summary>
+/// The three rule tables a data set is built from: the current tables, or one complete snapshot (only 2020-10-02 has all three,
+/// review Q8.1). The lookups always come from the current tables.
+/// </summary>
+public sealed record RuleTables(string Rules, string Conditions, string Outcomes)
+{
+    public static RuleTables Current { get; } = new(AllowedTables.RuleDefinition, AllowedTables.Conditions, AllowedTables.Outcomes);
+
+    /// <summary>The 2020-10-02 snapshot, the migration regression input (review section 4 step 10).</summary>
+    public static RuleTables Snapshot20201002 { get; } = new("tblRuleDefination_20201002.json", "tblConditions_20201002.json", "tblOutcomes_20201002.json");
+
+    public bool Contains(string fileName) => fileName == Rules || fileName == Conditions || fileName == Outcomes;
+}
+
 /// <summary>Builds the typed <see cref="LegacyDataSet"/> from tables the reader already returned.</summary>
 public static class LegacyDataSetLoader
 {
-    public static LegacyDataSet Load(IReadOnlyDictionary<string, LegacyTable> tables)
+    /// <param name="tables">The tables the reader returned, by file name.</param>
+    /// <param name="ruleTables">Which rule tables to build from; null means <see cref="RuleTables.Current"/>.</param>
+    public static LegacyDataSet Load(IReadOnlyDictionary<string, LegacyTable> tables, RuleTables? ruleTables = null)
     {
         LegacyTable Table(string fileName) =>
             tables.TryGetValue(fileName, out var table)
@@ -162,7 +185,8 @@ public static class LegacyDataSetLoader
             DocCodeMaster = Table(AllowedTables.DocCodeMaster).Rows.Select(r => r.Text("DocCode") ?? string.Empty).ToArray(),
         };
 
-        var rules = Table(AllowedTables.RuleDefinition).Rows
+        ruleTables ??= RuleTables.Current;
+        var rules = Table(ruleTables.Rules).Rows
             .Select(r => new LegacyRule(
                 r.Long("ID") ?? throw new InvalidDataException("A rule row has no ID."),
                 r.Text("Activity") ?? string.Empty,
@@ -179,11 +203,15 @@ public static class LegacyDataSetLoader
                 r.Text("Notes"),
                 r.Text("Reference"),
                 r.Text("ReferenceLink"),
-                r.Text("versionNotes")))
+                r.Text("versionNotes"))
+            {
+                ModifiedOn = r.Text("ModifiedOn"),
+                IsStatutory = r.NullableFlag("IsStatutory"),
+            })
             .OrderBy(r => r.Id)
             .ToArray();
 
-        var conditions = Table(AllowedTables.Conditions).Rows
+        var conditions = Table(ruleTables.Conditions).Rows
             .Select(r => new LegacyCondition(
                 r.Long("ID") ?? throw new InvalidDataException("A condition row has no ID."),
                 r.Long("Rule") ?? throw new InvalidDataException("A condition row has no Rule."),
@@ -194,7 +222,7 @@ public static class LegacyDataSetLoader
             .OrderBy(c => c.Id)
             .ToArray();
 
-        var outcomes = Table(AllowedTables.Outcomes).Rows
+        var outcomes = Table(ruleTables.Outcomes).Rows
             .Select(r => new LegacyOutcome(
                 r.Long("ID") ?? throw new InvalidDataException("An outcome row has no ID."),
                 r.Long("Rule") ?? throw new InvalidDataException("An outcome row has no Rule."),

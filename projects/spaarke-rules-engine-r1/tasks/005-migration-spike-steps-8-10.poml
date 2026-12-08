@@ -4,7 +4,7 @@
     <title>Migration spike steps 8-10: gap decisions, coverage, regression, note</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>owner accepts schema gap decisions (schema v1 gate)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Mostly analysis plus one small report class; creates new files (check outputs) and carries explicit constraints.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -104,7 +104,11 @@
     <criterion testable="true">The task 003 and 004 acceptance commands still pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Schema v1 gate: owner accepts or amends. Extends the 003 tool.</notes>
+  <notes>Schema v1 gate: owner accepts or amends. Extends the 003 tool.
+    2026-12-08 done (not committed; coordinator commits). Gap decisions G1, G2, G9, G10, G11, R4, R5 in notes/schema-v1.md section 9, all `proposed`, all "keep v1, no schema change"; owner acceptance request at notes/migration-spike.md section 23. MS-01..MS-24 accepted by the owner 2026-12-08 (relayed); MS-12 undrafted pending counsel.
+    Coverage: 64 buckets, 62 within +/-5%, 2 flagged with a reason, 0 unexplained. Regression 2020-10-02: pass (case-051 4/4; diff 449/564/279 against review 448/563/280, 0 unexplained). Draft check: DraftValidation (core RuleValidator + SignalMapLoader + migration invariants), 11/11 drafts valid, runs in `assemble` (exit 7). EP/WO reconciled (367/187 = review scope, 402/190 = active incl. shared).
+    Deviations: regression runs normaliser offsets through DateChain (rule 176 is in no draft); missing golden cases for G9, G10 instalments, G11 null, R4 handed to 108/109/111. One forbidden `python -` heredoc was run and stopped (no data read). Hand-off 203: add both projects to Spaarke.sln; tool now references Spaarke.Rules.
+    rework: none</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
