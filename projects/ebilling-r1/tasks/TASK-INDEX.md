@@ -281,6 +281,7 @@ To begin: `work on task 001`. Wave W0-1 (001, 002, 003) and W2-1 (040, 041) have
 | 199 | ✅ [PR #3906] 3b22ef8c0d | Matter and project finance fields refresh when counted spend changes: approve (after the approve record) and Approved to Cancelled refresh the parent roll-up; no-budget records store remaining budget 0; form refresh moved to 200 (EB-D-274) | FULL | opus / high | none | 198, 165b |
 | 200 | 🔄 [PR #3915] | Configurable record-section PCF (separate RecordSection control, owner 2026-12-07; RecordHeader unchanged) (header, toolbar with AI summary, Notepad and Refresh, layoutJson body, title click collapses the body); first use: Matter and Project Financials, replacing the SubgridRollup scripts (EB-D-276) | FULL | opus / high | none | 199 |
 | 201 | 🔲 [open] | Copilot matter finance answer lists the matter's open spend and budget alerts, read as the user through ontology-r1's SignalReadService (not cached); 198 ships with "not available" (EB-D-277) | FULL | opus / high | none | 198 |
+| 202 | 🔲 [open] | To Do Generation Rule 4 ("Invoice Pending"): eBilling switch, eligible approvers as assignees, dedup per invoice and approver (EB-D-278, ISS-068 #3935; uac-r2 agreed 2026-12-08, its gate reviews) | FULL | sonnet / high | none | none |
 
 ## Parallel Execution Plan
 

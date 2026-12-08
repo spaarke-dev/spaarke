@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="202" project="ebilling-r1">
+  <metadata>
+    <title>To Do Generation Rule 4 ("Invoice Pending"): eBilling switch, eligible approvers as assignees, dedup per invoice and approver</title>
+    <phase>3 R1 fix (owner 2026-12-08 "Keep and fix", EB-D-278, ISS-068 #3935)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (TodoGenerationService, owned by uac-r2 task 152); record ownership and assignment of generated rows.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One rule in one existing service, a complete spec, an existing create path and an existing N:N to read; no new pattern.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>BFF hot path; another project's file (uac-r2 gate).</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, backend, testing</tags>
+    <estimated-effort>half a day</estimated-effort>
+  </metadata>
+
+  <prompt>TodoGenerationService Rule 4 creates "Invoice Pending: {name}" for every sprk_invoice with statecode 0 and statuscode 1. Since D-41 that value is In Review, so every invoice under eBilling review gets a to-do. Today it ignores the eBilling switch, is assigned to the core record's responsible contact rather than the invoice's approvers, and dedups by title, so a second invoice with the same name gets none. Fix Rule 4 only, as agreed with uac-r2 on 2026-12-08.</prompt>
+  <role>SPAARKE BFF developer, working in another project's service with its owner's agreement. Change Rule 4 and nothing else in the job.</role>
+  <goal>With eBilling on, each eligible approver of an In Review invoice's Pending approval portion has exactly one Rule 4 to-do for that invoice. The to-do is owned through the existing owned-child path. With an empty approver set the existing default assignee is used. With eBilling off Rule 4 creates nothing. Rules 1, 2, 3 and 5 behave exactly as before.</goal>
+
+  <context>
+    <background>uac-r2's agreement and conditions, 2026-12-08, are recorded in notes/202-todo-rule4.md. EB-D-278 is the owner's decision. Item 4 (completing the other approvers' open Rule 4 to-dos once the invoice leaves In Review) is waiting on the owner. It is in scope only if the owner says yes, and then with uac-r2's scope (see constraints).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs (ProcessPendingInvoicesAsync, QueryPendingInvoicesAsync, TodoExistsAsync gains a Rule 4 overload, CreateTodoAsync unchanged)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/**/TodoGenerationServiceTests.cs (Rule 4 cases)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/EligibleApproverRefreshJob.cs (reads IOptions&lt;EbillingOptions&gt;.Enabled first; Pending portions of In Review invoices)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/EligibleApproverResolver.cs (EligibleRelationship sprk_invoiceapproval_eligibleapprover_contact, intersect columns)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/AssignedToDefaults.cs (the fallback, unchanged)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs (PersonLessWriter entry for the job; must stay green)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-08">Every Rule 4 to-do is created through CreateTodoAsync (owner from RecordOwnershipContext.ForChild over the invoice regarding, secure-if-any). No direct create, and no change to CreateTodoAsync.</constraint>
+    <constraint source="uac-r2 2026-12-08">It is system work: no sprk_createdbyperson and no RequestedBy; the job stays a PersonLessWriter. The approver is never written as creator.</constraint>
+    <constraint source="uac-r2 2026-12-08">Approvers are read app-only, at generation time, from the stored N:N on the invoice's Pending sprk_invoiceapproval portion. Only contacts in that set are assigned. An empty set falls back to AssignedToDefaults unchanged. Never a team, never an email match. No grant or share is added for an assignee.</constraint>
+    <constraint source="uac-r2 2026-12-08">Rule 4 dedup: an existing sprk_todo with regarding = the invoice and sprk_assignedto = the approver (or the fallback assignee, or none) in ANY statecode or statuscode counts as existing (task 097 F6). Implemented as a Rule 4 overload of TodoExistsAsync, not a second helper. Rules 1, 2, 3 and 5 keep the title dedup.</constraint>
+    <constraint source="uac-r2 2026-12-08">Ebilling:Enabled is read before any Rule 4 query. When it is off, Rule 4 creates nothing and logs that it was skipped.</constraint>
+    <constraint source="owner (pending)">Only if the owner says yes to item 4: complete only open to-dos Rule 4 generated (regarding the invoice, assigned to an eligible approver or the fallback, Rule 4's title shape), never a person's own to-do; write state only; system work through the same owned-child path.</constraint>
+    <constraint source="CLAUDE.md section 11">Answer the three questions for the TodoExistsAsync overload in the notes and the PR.</constraint>
+    <constraint source="ADR-015 / project">Logs carry ids and counts only. Filtered tests only, with -- xUnit.MaxParallelThreads=4, one test process at a time; include the owner census ArchTests. No git stash, no --no-verify, no python.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-036-scheduled-jobs.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/ebilling-r1/notes/202-todo-rule4.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read TodoGenerationService Rule 4, CreateTodoAsync, TodoExistsAsync and the existing Rule 4 tests; read how EligibleApproverRefreshJob selects Pending portions and the N:N.</step>
+    <step order="2">Implement: switch first; query In Review invoices, then their Pending portions and the stored approvers (batched, not one query per invoice where avoidable); one create per approver (or the fallback) through CreateTodoAsync, after the Rule 4 dedup overload.</step>
+    <step order="3">Tests, filtered run, owner census ArchTests, build, publish-size delta against fresh master, one adversarial pass, PR to uac-r2's gate.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If CreateTodoAsync cannot set an approver as sprk_assignedto without changing it, STOP and report to uac-r2 and the owner with options.</trigger>
+    <trigger>If an In Review invoice can have more than one Pending approval portion, STOP and ask the owner whether each portion's approvers get a to-do.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">TodoGenerationService Rule 4, TodoExistsAsync Rule 4 overload, tests</output>
+    <output type="docs">projects/ebilling-r1/notes/202-todo-rule4.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Two In Review invoices with the same name both get Rule 4 to-dos (test).</criterion>
+    <criterion testable="true">An invoice whose Pending portion has N eligible approvers gets one to-do per approver, each assigned to that contact (test).</criterion>
+    <criterion testable="true">A dismissed or completed Rule 4 to-do for (invoice, approver) is not created again (test).</criterion>
+    <criterion testable="true">An empty approver set falls back to AssignedToDefaults, once per invoice (test).</criterion>
+    <criterion testable="true">With Ebilling:Enabled off, Rule 4 creates nothing and runs no Rule 4 query (test: the switch is read before any query).</criterion>
+    <criterion testable="true">A secure invoice's Rule 4 to-dos are owned by the Secure team via the owned-child path (test).</criterion>
+    <criterion testable="true">Rules 1, 2, 3 and 5 tests pass unchanged; the owner census ArchTests pass; build has no new warning; publish delta stated.</criterion>
+    <criterion testable="true">Cover the stated contract plus the cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>uac-r2 reviews the PR (its gate). Master merge is the owner's go. Dev reaches it through uac-r2's next BFF candidate (the owner's go there).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
