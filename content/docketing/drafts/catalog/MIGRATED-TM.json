@@ -1,0 +1,5401 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "MIGRATED-TM",
+  "description": "Draft - not counsel-verified. Migrated catalog for the TM area: the Action and Task types the migrated drafts use, proposed from the legacy names. Migrated by task 203; codes, kinds and categories are proposals.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MG-08"
+  ],
+  "actionTypes": [
+    {
+      "code": "ACTION.AAU_PROCESSING_COMPLETE_RECEIVED",
+      "label": "ACTION.AAU_PROCESSING_COMPLETE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3799
+      ]
+    },
+    {
+      "code": "ACTION.ABANDONMENT_NOTICE_RECEIVED",
+      "label": "ACTION.ABANDONMENT_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3800
+      ]
+    },
+    {
+      "code": "ACTION.ACCEPTANCE_OF_THE_TRADEMARK_REGISTRATION_RECEIVED",
+      "label": "Acceptance of the Trademark Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "VN"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        2303,
+        2304
+      ]
+    },
+    {
+      "code": "ACTION.ACCEPT_AAU_NOTICE_RECEIVED",
+      "label": "ACTION.ACCEPT_AAU_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3801
+      ]
+    },
+    {
+      "code": "ACTION.ADOPTION_OF_MYANMAR_REGISTRATION_ACT_2020",
+      "label": "Adoption of Myanmar Registration Act 2020",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "MM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3290,
+        3291
+      ]
+    },
+    {
+      "code": "ACTION.AMENDED_DRAWING_RECEIVED",
+      "label": "ACTION.AMENDED_DRAWING_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3802
+      ]
+    },
+    {
+      "code": "ACTION.AMENDMENT_AND_MAIL_PROCESS_COMPLETE_RECEIVED",
+      "label": "ACTION.AMENDMENT_AND_MAIL_PROCESS_COMPLETE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3803
+      ]
+    },
+    {
+      "code": "ACTION.AMENDMENT_TO_ALLEGE_USE_RECEIVED",
+      "label": "ACTION.AMENDMENT_TO_ALLEGE_USE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3804
+      ]
+    },
+    {
+      "code": "ACTION.AMENDMENT_TO_DELETE_OR_CORRECT_BASIS_RECEIVED",
+      "label": "ACTION.AMENDMENT_TO_DELETE_OR_CORRECT_BASIS_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3805
+      ]
+    },
+    {
+      "code": "ACTION.APPLICATION_EXTENSION_TO_RESPONSE_RECEIVED",
+      "label": "ACTION.APPLICATION_EXTENSION_TO_RESPONSE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3807
+      ]
+    },
+    {
+      "code": "ACTION.APPLICATION_RECEIVED",
+      "label": "ACTION.APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3806
+      ]
+    },
+    {
+      "code": "ACTION.CAUTIONARY_NOTICE_FILED",
+      "label": "Cautionary Notice Filed",
+      "kind": "filing",
+      "scope": {
+        "offices": [
+          "BT",
+          "CK",
+          "ER",
+          "ET",
+          "FM",
+          "GI",
+          "MH",
+          "MM",
+          "NR",
+          "NU",
+          "OM",
+          "PW",
+          "QA",
+          "SA",
+          "TK",
+          "TL"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1520,
+        1529,
+        1575,
+        1738,
+        1742
+      ]
+    },
+    {
+      "code": "ACTION.CHANGE_ADDRESS_OR_REPRESENTATION_FORM_RECEIVED",
+      "label": "ACTION.CHANGE_ADDRESS_OR_REPRESENTATION_FORM_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3808
+      ]
+    },
+    {
+      "code": "ACTION.CONFIRMATION_OF_RESTRICTED_GOODS_AND_SERVICES",
+      "label": "Confirmation of Restricted Goods and Services",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3627
+      ]
+    },
+    {
+      "code": "ACTION.CONFIRMATION_OF_TOTAL_PROVISIONAL_REFUSAL_RECEIVED",
+      "label": "Confirmation of Total Provisional Refusal Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        2067,
+        2068
+      ]
+    },
+    {
+      "code": "ACTION.COURTESY_E_REMINDER_OF_SEC_71_YR_6_RECEIVED",
+      "label": "ACTION.COURTESY_E_REMINDER_OF_SEC_71_YR_6_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3265
+      ]
+    },
+    {
+      "code": "ACTION.COURTESY_E_REMINDER_OF_SEC_8_6_YR_RECEIVED",
+      "label": "ACTION.COURTESY_E_REMINDER_OF_SEC_8_6_YR_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3809
+      ]
+    },
+    {
+      "code": "ACTION.COURTESY_E_REMINDER_OF_SEC_8_SEC_9_RECEIVED",
+      "label": "ACTION.COURTESY_E_REMINDER_OF_SEC_8_SEC_9_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3810
+      ]
+    },
+    {
+      "code": "ACTION.COVER_LETTER_FOR_REGISTRATION_CERTIFICATE_EUTM_FORM_NO_L304",
+      "label": "Cover Letter for Registration Certificate [EUTM Form No. L304]",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3623
+      ]
+    },
+    {
+      "code": "ACTION.DATE_OF_NOTIFICATION_OF_THE_INTERNATIONAL_REGISTRATION",
+      "label": "Date of Notification of the International Registration",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AF",
+          "AG",
+          "AL",
+          "AM",
+          "AT",
+          "AU",
+          "AZ",
+          "BA",
+          "BE",
+          "BG",
+          "BH",
+          "BN",
+          "BQ",
+          "BR",
+          "BT",
+          "BW",
+          "BX",
+          "BY",
+          "BZ",
+          "CA",
+          "CH",
+          "CL",
+          "CN",
+          "CO",
+          "CU",
+          "CV",
+          "CW",
+          "CY",
+          "CZ",
+          "DE",
+          "DK",
+          "DZ",
+          "EE",
+          "EG",
+          "EM",
+          "ES",
+          "FI",
+          "FR",
+          "GB",
+          "GE",
+          "GG",
+          "GH",
+          "GL",
+          "GM",
+          "GR",
+          "HR",
+          "HU",
+          "ID",
+          "IE",
+          "IL",
+          "IN",
+          "IR",
+          "IS",
+          "IT",
+          "JM",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KP",
+          "KR",
+          "KZ",
+          "LA",
+          "LI",
+          "LR",
+          "LS",
+          "LT",
+          "LU",
+          "LV",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MG",
+          "MK",
+          "MN",
+          "MW",
+          "MX",
+          "MY",
+          "MZ",
+          "NA",
+          "NL",
+          "NO",
+          "NZ",
+          "OA",
+          "OM",
+          "PH",
+          "PK",
+          "PL",
+          "PT",
+          "QA",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SD",
+          "SE",
+          "SG",
+          "SI",
+          "SK",
+          "SL",
+          "SM",
+          "ST",
+          "SX",
+          "SY",
+          "SZ",
+          "TH",
+          "TJ",
+          "TM",
+          "TN",
+          "TR",
+          "TT",
+          "UA",
+          "US",
+          "UZ",
+          "VN",
+          "WO",
+          "WS",
+          "ZM",
+          "ZW"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1577,
+        1578,
+        2074,
+        2075,
+        2077
+      ]
+    },
+    {
+      "code": "ACTION.DECISION_OF_OPPOSITION",
+      "label": "Decision of Opposition",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1570,
+        1573
+      ]
+    },
+    {
+      "code": "ACTION.DECLARATION_OF_INTENT_TO_USE_MADRID",
+      "label": "Declaration of Intent to Use – Madrid",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1771
+      ]
+    },
+    {
+      "code": "ACTION.DESIGNATION_SUBSEQUENT_TO_THE_INTERNATIONAL_REGISTRATION_FILED",
+      "label": "Designation Subsequent to the International Registration Filed",
+      "kind": "filing",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1772
+      ]
+    },
+    {
+      "code": "ACTION.DESIGN_SEARCH_CODE_CORR_PROJECT_RECEIVED",
+      "label": "ACTION.DESIGN_SEARCH_CODE_CORR_PROJECT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3811
+      ]
+    },
+    {
+      "code": "ACTION.DIVISIONAL_COMPLETE_LETTER_RECEIVED",
+      "label": "ACTION.DIVISIONAL_COMPLETE_LETTER_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3812
+      ]
+    },
+    {
+      "code": "ACTION.DRAWING_ORIGINAL_RESTORED_RECEIVED",
+      "label": "ACTION.DRAWING_ORIGINAL_RESTORED_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3814
+      ]
+    },
+    {
+      "code": "ACTION.DRAWING_RECEIVED",
+      "label": "ACTION.DRAWING_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3813
+      ]
+    },
+    {
+      "code": "ACTION.EXAMINERS_AMENDMENT_PRIORITY_RECEIVED",
+      "label": "ACTION.EXAMINERS_AMENDMENT_PRIORITY_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3816
+      ]
+    },
+    {
+      "code": "ACTION.EXAMINERS_AMENDMENT_RECEIVED",
+      "label": "ACTION.EXAMINERS_AMENDMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3268
+      ]
+    },
+    {
+      "code": "ACTION.EXAMINER_S_AMENDMENT_RECEIVED",
+      "label": "ACTION.EXAMINER_S_AMENDMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3815
+      ]
+    },
+    {
+      "code": "ACTION.EXHIBIT_RECEIVED",
+      "label": "ACTION.EXHIBIT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3817
+      ]
+    },
+    {
+      "code": "ACTION.FAX_INCOMING_RECEIVED",
+      "label": "ACTION.FAX_INCOMING_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3818
+      ]
+    },
+    {
+      "code": "ACTION.FILE_JACKET_RECEIVED",
+      "label": "ACTION.FILE_JACKET_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3819
+      ]
+    },
+    {
+      "code": "ACTION.FILING_RECEIPT_FOR_TRADEMARK_APPLICATION_RECEIVED",
+      "label": "ACTION.FILING_RECEIPT_FOR_TRADEMARK_APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3294
+      ]
+    },
+    {
+      "code": "ACTION.FILING_RECEIPT_TRADEMARK_APPLICATION_RECEIVED",
+      "label": "ACTION.FILING_RECEIPT_TRADEMARK_APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3820
+      ]
+    },
+    {
+      "code": "ACTION.FINAL_ACTION_RECEIVED",
+      "label": "ACTION.FINAL_ACTION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        607,
+        3821
+      ]
+    },
+    {
+      "code": "ACTION.IB_FINAL_DISPOSAL_TO_RECEIVED",
+      "label": "ACTION.IB_FINAL_DISPOSAL_TO_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3823
+      ]
+    },
+    {
+      "code": "ACTION.IB_OPPOSITION_NOTICE_TO_RECEIVED",
+      "label": "ACTION.IB_OPPOSITION_NOTICE_TO_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3824
+      ]
+    },
+    {
+      "code": "ACTION.IB_PROCESSED_TRANSACTION_RECEIVED",
+      "label": "ACTION.IB_PROCESSED_TRANSACTION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3825
+      ]
+    },
+    {
+      "code": "ACTION.INFORMATION_TO_PROPRIETORS_OF_EARLIER_APPLICATIONS_REGISTRATIONS_RECEIVED",
+      "label": "Information to Proprietors of Earlier Applications/Registrations Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3628
+      ]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_REGISTRATION_FEE_RECEIVED",
+      "label": "Invitation to Pay Registration Fee Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AM",
+          "AP",
+          "BR",
+          "CA",
+          "CL",
+          "EG",
+          "HR",
+          "IE",
+          "JO",
+          "JP",
+          "KG",
+          "KR",
+          "KW",
+          "KZ",
+          "LV",
+          "MD",
+          "MK",
+          "MN",
+          "MY",
+          "NI",
+          "PK",
+          "PL",
+          "PT",
+          "RO",
+          "RS",
+          "RU",
+          "SA",
+          "SL",
+          "TH",
+          "TJ",
+          "TM",
+          "TN",
+          "TR",
+          "TW",
+          "UA",
+          "VN"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3305,
+        3306,
+        3827,
+        3828,
+        3829,
+        3830,
+        3831,
+        3832,
+        3833,
+        3834,
+        3835,
+        3836,
+        3839,
+        3840,
+        3841,
+        3842,
+        3843,
+        3844
+      ]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_SECOND_PART_REGISTRATION_FEE_RECEIVED",
+      "label": "Invitation to Pay Second Part (Registration) Fee Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "BR"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3967
+      ]
+    },
+    {
+      "code": "ACTION.IR_NAME_ADDRESS_CHANGE_FILED",
+      "label": "ACTION.IR_NAME_ADDRESS_CHANGE_FILED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3267
+      ]
+    },
+    {
+      "code": "ACTION.IR_RENEWAL_RECEIVED",
+      "label": "ACTION.IR_RENEWAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3826
+      ]
+    },
+    {
+      "code": "ACTION.IR_REP_CHANGE_RECEIVED",
+      "label": "ACTION.IR_REP_CHANGE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3845
+      ]
+    },
+    {
+      "code": "ACTION.ITU_EXTENSION_APPROVAL_RECEIVED",
+      "label": "ACTION.ITU_EXTENSION_APPROVAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3269
+      ]
+    },
+    {
+      "code": "ACTION.ITU_UNIT_ACTION_RECEIVED",
+      "label": "ACTION.ITU_UNIT_ACTION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3276
+      ]
+    },
+    {
+      "code": "ACTION.LETTER_ON_PETITION_RECEIVED",
+      "label": "ACTION.LETTER_ON_PETITION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3846
+      ]
+    },
+    {
+      "code": "ACTION.NOS_NOTICE_OF_SUIT_INCOMING_RECEIVED",
+      "label": "ACTION.NOS_NOTICE_OF_SUIT_INCOMING_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3847
+      ]
+    },
+    {
+      "code": "ACTION.NOTATION_TO_FILE_RECEIVED",
+      "label": "ACTION.NOTATION_TO_FILE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3848
+      ]
+    },
+    {
+      "code": "ACTION.NOTE_TO_THE_FILE_RECEIVED",
+      "label": "ACTION.NOTE_TO_THE_FILE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3849
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_AND_TRIAL_DATES_RECEIVED",
+      "label": "ACTION.NOTICE_AND_TRIAL_DATES_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3182,
+        3184,
+        3185,
+        3186,
+        3187,
+        3190,
+        3191,
+        3192,
+        3193,
+        3194,
+        3195,
+        3198,
+        3199,
+        3200,
+        3310,
+        3311
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_COMPLETE_DIVISIONAL_RECEIVED",
+      "label": "ACTION.NOTICE_COMPLETE_DIVISIONAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3850
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ABANDONMENT_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ABANDONMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        625
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ABANDONMENT_RECEIVED_FAILURE_TO_FILE_SOU",
+      "label": "Notice of Abandonment Received - Failure to File SOU",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3377
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_OF_AAU_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_OF_AAU_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3852
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_OF_RENEWAL_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_OF_RENEWAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3271
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_OF_STATEMENT_OF_USE_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_OF_STATEMENT_OF_USE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3718
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_RENEWAL_EMAIL_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_RENEWAL_EMAIL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3853
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_SECTION_71_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_SECTION_71_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3854
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ADVERSE_EXAMINATION_REPORT_RECEIVED",
+      "label": "Notice of Adverse Examination Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AU"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3785,
+        3786
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ALLOWANCE_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ALLOWANCE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        608
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_APPLICATION_PUBLICATION",
+      "label": "Notice of Application Publication",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AP"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1384
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_CANCELLATION_RECEIVED",
+      "label": "Notice of Cancellation Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        932,
+        1908,
+        1909,
+        1910,
+        1911,
+        1912,
+        1913,
+        1914,
+        1915,
+        3161
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DEFAULT",
+      "label": "Notice of Default",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3196,
+        3197
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "label": "Notice of Deficiency Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3635,
+        3636
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_NON_RESPONSIVE_AMENDMENT_RECEIVED",
+      "label": "ACTION.NOTICE_OF_NON_RESPONSIVE_AMENDMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3856
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PRIORITY_ACTION_RECEIVED",
+      "label": "ACTION.NOTICE_OF_PRIORITY_ACTION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3688,
+        3692
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PROVISIONAL_REFUSAL_RECEIVED",
+      "label": "Notice of Provisional Refusal Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AM",
+          "BY",
+          "CY",
+          "KG",
+          "KZ",
+          "RU"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3404
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PSEUDO_MARK_RECEIVED",
+      "label": "ACTION.NOTICE_OF_PSEUDO_MARK_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3278
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PUBLICATION_OF_INTERNATIONAL_APPLICATION",
+      "label": "Notice of Publication of International Application",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        855
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REINSTATEMENT_RECEIVED",
+      "label": "Notice of reinstatement Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3969
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "label": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM",
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3633,
+        3858
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REVIVAL_NOTICE_RECEIVED",
+      "label": "ACTION.NOTICE_OF_REVIVAL_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3859
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REVIVE_APPLICATION_RECEIVED",
+      "label": "ACTION.NOTICE_OF_REVIVE_APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3860
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_UPDATED_REGISTRATION_EMAIL_RECEIVED",
+      "label": "ACTION.NOTICE_OF_UPDATED_REGISTRATION_EMAIL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3861
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_SEC_15_AFF_ACK_RECEIVED",
+      "label": "ACTION.NOTICE_SEC_15_AFF_ACK_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3862
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ACCEPTANCE_EUTM_FORM_NO_L124",
+      "label": "Notification of Acceptance [EUTM Form No. L124]",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3629
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+      "label": "Notification of Admissibility",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1566,
+        1567
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+      "label": "Notification of Admissibility Extended Period Granted",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3632
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_NOTICE_OF_PUBLICATION_RECEIVED",
+      "label": "ACTION.NOTIFICATION_OF_NOTICE_OF_PUBLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3292
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_PUBLICATION_NOTICE_RECEIVED",
+      "label": "ACTION.NOTIFICATION_OF_PUBLICATION_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3863
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_TOTAL_PROVISIONAL_REFUSAL_RECEIVED",
+      "label": "Notification of Total Provisional Refusal Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AU"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3794
+      ]
+    },
+    {
+      "code": "ACTION.OFFICE_ACTION_RECEIVED_49_DAY_DUE_DATE",
+      "label": "Office Action Received - 49 Day Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "CO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3952
+      ]
+    },
+    {
+      "code": "ACTION.OG_PUBLICATION_CONFIRMATION_RECEIVED",
+      "label": "ACTION.OG_PUBLICATION_CONFIRMATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3864
+      ]
+    },
+    {
+      "code": "ACTION.OPPOSITION_PERIOD_CLOSES",
+      "label": "Opposition Period Closes",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3666
+      ]
+    },
+    {
+      "code": "ACTION.OPPOSITION_PERIOD_ENDS",
+      "label": "Opposition Period Ends",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3667
+      ]
+    },
+    {
+      "code": "ACTION.PAPER_CORRESPONDENCE_INCOMING_RECEIVED",
+      "label": "ACTION.PAPER_CORRESPONDENCE_INCOMING_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3865
+      ]
+    },
+    {
+      "code": "ACTION.PETITION_TO_DIRECTOR_GRANTED_RECEIVED",
+      "label": "ACTION.PETITION_TO_DIRECTOR_GRANTED_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3866
+      ]
+    },
+    {
+      "code": "ACTION.PETITION_TO_DIRECTOR_RECEIVED_RECEIVED",
+      "label": "ACTION.PETITION_TO_DIRECTOR_RECEIVED_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3867
+      ]
+    },
+    {
+      "code": "ACTION.POST_PUBLICATION_AMENDMENT_RECEIVED",
+      "label": "ACTION.POST_PUBLICATION_AMENDMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3868
+      ]
+    },
+    {
+      "code": "ACTION.PRELIMINARY_AMENDMENT_RECEIVED",
+      "label": "ACTION.PRELIMINARY_AMENDMENT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3869
+      ]
+    },
+    {
+      "code": "ACTION.PROSECUTION_HISTORY_FOR_CANCELING_NOA_RECEIVED",
+      "label": "ACTION.PROSECUTION_HISTORY_FOR_CANCELING_NOA_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3871
+      ]
+    },
+    {
+      "code": "ACTION.PROSECUTION_HISTORY_FOR_INFORMAL_NOTICE_RECEIVED",
+      "label": "ACTION.PROSECUTION_HISTORY_FOR_INFORMAL_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3872
+      ]
+    },
+    {
+      "code": "ACTION.PROSECUTIO_HIST_FOR_REVIEW_CORRESPONDENCE_RECEIVED",
+      "label": "ACTION.PROSECUTIO_HIST_FOR_REVIEW_CORRESPONDENCE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3870
+      ]
+    },
+    {
+      "code": "ACTION.PR_SECTION_15_RECEIVED",
+      "label": "ACTION.PR_SECTION_15_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3873
+      ]
+    },
+    {
+      "code": "ACTION.PR_SECTION_8_AND_9_RECEIVED",
+      "label": "ACTION.PR_SECTION_8_AND_9_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3875
+      ]
+    },
+    {
+      "code": "ACTION.PR_SECTION_8_RECEIVED",
+      "label": "ACTION.PR_SECTION_8_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3874
+      ]
+    },
+    {
+      "code": "ACTION.PR_TEAS_RESPONSE_TO_POST_REG_OFFICE_ACT_RECEIVED",
+      "label": "ACTION.PR_TEAS_RESPONSE_TO_POST_REG_OFFICE_ACT_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3876
+      ]
+    },
+    {
+      "code": "ACTION.PR_UPDATED_REG_CERTIFICATES_RECEIVED",
+      "label": "ACTION.PR_UPDATED_REG_CERTIFICATES_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3877
+      ]
+    },
+    {
+      "code": "ACTION.PUBLICATION_ISSUE_REVIEW_COMPLETE_RECEIVED",
+      "label": "ACTION.PUBLICATION_ISSUE_REVIEW_COMPLETE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3879
+      ]
+    },
+    {
+      "code": "ACTION.PUBLIC_NOTE_RECEIVED",
+      "label": "ACTION.PUBLIC_NOTE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3878
+      ]
+    },
+    {
+      "code": "ACTION.RECEIPT_OF_APPLICATION_RECEIVED",
+      "label": "Receipt of Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3625
+      ]
+    },
+    {
+      "code": "ACTION.REGISTRATION_CERTIFICATE_RECEIVED",
+      "label": "ACTION.REGISTRATION_CERTIFICATE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM",
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3293,
+        3624
+      ]
+    },
+    {
+      "code": "ACTION.REQUEST_FOR_EXPRESS_ABANDONMENT_FILED",
+      "label": "ACTION.REQUEST_FOR_EXPRESS_ABANDONMENT_FILED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3273
+      ]
+    },
+    {
+      "code": "ACTION.REQUEST_FOR_EXTENSION_OF_TIME_TO_OPPOSE_FILED",
+      "label": "Request for Extension of Time to Oppose filed",
+      "kind": "filing",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3183
+      ]
+    },
+    {
+      "code": "ACTION.REQUEST_TO_DIVIDE_RECEIVED",
+      "label": "ACTION.REQUEST_TO_DIVIDE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3880
+      ]
+    },
+    {
+      "code": "ACTION.REQUIREMENT_TO_AMEND_CLASSIFICATION_RECEIVED",
+      "label": "Requirement to Amend Classification Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM",
+          "EU"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3634,
+        3637
+      ]
+    },
+    {
+      "code": "ACTION.RESPONSE_TO_ITU_UNIT_ACTION_FILED",
+      "label": "ACTION.RESPONSE_TO_ITU_UNIT_ACTION_FILED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3277
+      ]
+    },
+    {
+      "code": "ACTION.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_4_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 4 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1532
+      ]
+    },
+    {
+      "code": "ACTION.RESPONSE_TO_OFFICE_ACTION_RECEIVED",
+      "label": "ACTION.RESPONSE_TO_OFFICE_ACTION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3881
+      ]
+    },
+    {
+      "code": "ACTION.REVOCATION_OF_POWER_OF_ATTORNEY_FILED",
+      "label": "ACTION.REVOCATION_OF_POWER_OF_ATTORNEY_FILED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3274
+      ]
+    },
+    {
+      "code": "ACTION.SEARCH_REPORT_RECEIVED",
+      "label": "Search Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3626
+      ]
+    },
+    {
+      "code": "ACTION.SECTION_71_REQUEST_RECEIVED",
+      "label": "ACTION.SECTION_71_REQUEST_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3883
+      ]
+    },
+    {
+      "code": "ACTION.SECTION_7_REQUEST_RECEIVED",
+      "label": "ACTION.SECTION_7_REQUEST_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3882
+      ]
+    },
+    {
+      "code": "ACTION.SECTION_8_AND_15_RECEIVED",
+      "label": "ACTION.SECTION_8_AND_15_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3884
+      ]
+    },
+    {
+      "code": "ACTION.SOU_EXTENSION_REQUEST_FILED",
+      "label": "ACTION.SOU_EXTENSION_REQUEST_FILED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3275
+      ]
+    },
+    {
+      "code": "ACTION.SPECIMEN_RECEIVED",
+      "label": "ACTION.SPECIMEN_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3885
+      ]
+    },
+    {
+      "code": "ACTION.STATEMENT_OF_USE_RECEIVED",
+      "label": "ACTION.STATEMENT_OF_USE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3886
+      ]
+    },
+    {
+      "code": "ACTION.STATUS_LETTER_FOR_REGISTRATION_NO_RECEIVED",
+      "label": "ACTION.STATUS_LETTER_FOR_REGISTRATION_NO_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3887
+      ]
+    },
+    {
+      "code": "ACTION.SUBSEQUENT_DESIGNATION_TO_THE_INTERNATIONAL_REGISTRATION_FILED",
+      "label": "Subsequent Designation to the International Registration Filed",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "PH"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        4002
+      ]
+    },
+    {
+      "code": "ACTION.SUSPENSION_INQUIRY_RECEIVED",
+      "label": "ACTION.SUSPENSION_INQUIRY_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3888
+      ]
+    },
+    {
+      "code": "ACTION.SUSPENSION_LETTER_RECEIVED",
+      "label": "ACTION.SUSPENSION_LETTER_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3270,
+        3272
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_CHANGE_OF_OWNER_ADDRESS_RECEIVED",
+      "label": "ACTION.TEAS_CHANGE_OF_OWNER_ADDRESS_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3889
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_PETITION_TO_REVIVE_ABANDON_APPLIC_RECEIVED",
+      "label": "ACTION.TEAS_PETITION_TO_REVIVE_ABANDON_APPLIC_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3890
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_PETITION_TO_REVIVE_SOU_RECEIVED",
+      "label": "ACTION.TEAS_PETITION_TO_REVIVE_SOU_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3891
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_PLUS_NEW_APPLICATION_RECEIVED",
+      "label": "ACTION.TEAS_PLUS_NEW_APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3892
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_RESPONSE_TO_SUSPENSION_INQUIRY_RECEIVED",
+      "label": "ACTION.TEAS_RESPONSE_TO_SUSPENSION_INQUIRY_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3893
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_REV_APP_AND_OR_COA_OF_ATTY_DOM_REP_RECEIVED",
+      "label": "ACTION.TEAS_REV_APP_AND_OR_COA_OF_ATTY_DOM_REP_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3894
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_RF_NEW_APPLICATION_RECEIVED",
+      "label": "ACTION.TEAS_RF_NEW_APPLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3895
+      ]
+    },
+    {
+      "code": "ACTION.TEAS_WITHDRAWAL_OF_ATTORNEY_RECEIVED",
+      "label": "ACTION.TEAS_WITHDRAWAL_OF_ATTORNEY_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3896
+      ]
+    },
+    {
+      "code": "ACTION.TRAM_SNAPSHOT_OF_APP_AT_PUB_FOR_OPPOSTN_RECEIVED",
+      "label": "ACTION.TRAM_SNAPSHOT_OF_APP_AT_PUB_FOR_OPPOSTN_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3897
+      ]
+    },
+    {
+      "code": "ACTION.TRIO_CANCEL_IN_WHOLE_REEXAMINATION_NOTICE_RECEIVED",
+      "label": "ACTION.TRIO_CANCEL_IN_WHOLE_REEXAMINATION_NOTICE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3898
+      ]
+    },
+    {
+      "code": "ACTION.UNCLASSIFIED_RECEIVED",
+      "label": "ACTION.UNCLASSIFIED_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3899
+      ]
+    },
+    {
+      "code": "ACTION.UPDATED_REGISTRATION_CERTIFICATE_RECEIVED",
+      "label": "ACTION.UPDATED_REGISTRATION_CERTIFICATE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3901
+      ]
+    },
+    {
+      "code": "ACTION.XSEARCH_SEARCH_SUMMARY_RECEIVED",
+      "label": "ACTION.XSEARCH_SEARCH_SUMMARY_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        3902
+      ]
+    },
+    {
+      "code": "ASSET.REGISTRATION.RECORDED",
+      "label": "Registration date recorded",
+      "kind": "milestone",
+      "scope": {
+        "offices": [
+          "AD",
+          "AE",
+          "AF",
+          "AG",
+          "AI",
+          "AL",
+          "AM",
+          "AO",
+          "AP",
+          "AR",
+          "AT",
+          "AU",
+          "AW",
+          "AZ",
+          "BA",
+          "BB",
+          "BD",
+          "BG",
+          "BH",
+          "BI",
+          "BM",
+          "BN",
+          "BO",
+          "BQ",
+          "BR",
+          "BS",
+          "BT",
+          "BW",
+          "BX",
+          "BY",
+          "BZ",
+          "CA",
+          "CD",
+          "CG",
+          "CH",
+          "CL",
+          "CN",
+          "CO",
+          "CR",
+          "CT",
+          "CU",
+          "CV",
+          "CW",
+          "CY",
+          "CZ",
+          "DD",
+          "DE",
+          "DJ",
+          "DK",
+          "DM",
+          "DO",
+          "DZ",
+          "EC",
+          "EE",
+          "EG",
+          "ES",
+          "ET",
+          "FI",
+          "FJ",
+          "FR",
+          "GD",
+          "GE",
+          "GG",
+          "GH",
+          "GI",
+          "GM",
+          "GR",
+          "GT",
+          "GY",
+          "GZ",
+          "HK",
+          "HN",
+          "HR",
+          "HT",
+          "HU",
+          "ID",
+          "IE",
+          "IL",
+          "IN",
+          "IQ",
+          "IR",
+          "IS",
+          "IT",
+          "JM",
+          "JO",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KI",
+          "KN",
+          "KP",
+          "KR",
+          "KS",
+          "KW",
+          "KY",
+          "KZ",
+          "LA",
+          "LC",
+          "LI",
+          "LK",
+          "LR",
+          "LS",
+          "LT",
+          "LV",
+          "LY",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MG",
+          "MK",
+          "MM",
+          "MN",
+          "MO",
+          "MS",
+          "MT",
+          "MU",
+          "MV",
+          "MW",
+          "MX",
+          "MY",
+          "MZ",
+          "NA",
+          "NG",
+          "NI",
+          "NO",
+          "NP",
+          "NU",
+          "NZ",
+          "OA",
+          "OM",
+          "PA",
+          "PE",
+          "PF",
+          "PG",
+          "PH",
+          "PK",
+          "PL",
+          "PR",
+          "PT",
+          "PY",
+          "QA",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SA",
+          "SC",
+          "SD",
+          "SE",
+          "SG",
+          "SI",
+          "SK",
+          "SL",
+          "SM",
+          "SO",
+          "SR",
+          "SS",
+          "ST",
+          "SV",
+          "SX",
+          "SY",
+          "SZ",
+          "TA",
+          "TC",
+          "TH",
+          "TJ",
+          "TM",
+          "TN",
+          "TO",
+          "TR",
+          "TT",
+          "TW",
+          "TY",
+          "TZ",
+          "UA",
+          "UG",
+          "US",
+          "UY",
+          "UZ",
+          "VC",
+          "VE",
+          "VG",
+          "VN",
+          "VU",
+          "WE",
+          "WO",
+          "WS",
+          "XT",
+          "YE",
+          "ZA",
+          "ZM",
+          "ZN",
+          "ZW"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "recordsFact": "asset.dates.registration",
+      "migratedFrom": [
+        926,
+        935,
+        937,
+        938,
+        939,
+        940,
+        941,
+        942,
+        943,
+        944,
+        948,
+        949,
+        950,
+        953,
+        954,
+        955,
+        956,
+        958,
+        959,
+        960,
+        961,
+        965,
+        966,
+        967,
+        968,
+        969,
+        970,
+        971,
+        972,
+        973,
+        975,
+        977,
+        978,
+        980,
+        981,
+        982,
+        983,
+        984,
+        985,
+        987,
+        988,
+        990,
+        991,
+        992,
+        993,
+        994,
+        995,
+        996,
+        997,
+        998,
+        999,
+        1001,
+        1002,
+        1003,
+        1004,
+        1005,
+        1006,
+        1007,
+        1009,
+        1010,
+        1012,
+        1014,
+        1015,
+        1016,
+        1017,
+        1018,
+        1019,
+        1020,
+        1021,
+        1022,
+        1023,
+        1024,
+        1025,
+        1027,
+        1029,
+        1030,
+        1031,
+        1032,
+        1034,
+        1036,
+        1123,
+        1124,
+        1126,
+        1127,
+        1129,
+        1130,
+        1131,
+        1132,
+        1134,
+        1135,
+        1137,
+        1139,
+        1141,
+        1142,
+        1143,
+        1144,
+        1145,
+        1147,
+        1148,
+        1149,
+        1150,
+        1151,
+        1152,
+        1153,
+        1154,
+        1155,
+        1157,
+        1158,
+        1159,
+        1160,
+        1161,
+        1162,
+        1164,
+        1165,
+        1166,
+        1167,
+        1168,
+        1169,
+        1171,
+        1172,
+        1174,
+        1175,
+        1176,
+        1177,
+        1178,
+        1180,
+        1182,
+        1186,
+        1187,
+        1195,
+        1199,
+        1201,
+        1202,
+        1203,
+        1204,
+        1207,
+        1213,
+        1216,
+        1224,
+        1238,
+        1240,
+        1260,
+        1262,
+        1263,
+        1266,
+        1267,
+        1345,
+        1352,
+        1354,
+        1357,
+        1358,
+        1363,
+        1484,
+        1486,
+        1500,
+        1504,
+        1508,
+        1509,
+        1512,
+        1521,
+        1654,
+        1657,
+        1658,
+        1659,
+        1666,
+        1667,
+        1670,
+        1671,
+        1672,
+        1676,
+        1677,
+        1678,
+        1679,
+        1680,
+        1684,
+        1685,
+        1734,
+        1737,
+        1740,
+        1760,
+        1867,
+        1868,
+        2293,
+        3104,
+        3418,
+        3437,
+        3480,
+        3481,
+        3638,
+        3649,
+        4000,
+        4005,
+        4007,
+        4009,
+        4010,
+        4015,
+        4016
+      ]
+    },
+    {
+      "code": "COMPLETION.CAUTIONARY_NOTICE_RENEWAL",
+      "label": "Completed: Cautionary Notice Renewal",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "MM",
+          "MV",
+          "SO"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1510,
+        1521
+      ]
+    },
+    {
+      "code": "COMPLETION.DECLARATION_S71",
+      "label": "Completed: TM.DECLARATION.S71",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1234,
+        1869
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_AFFIDAVIT_OF_USE_NON_USE",
+      "label": "Completed: File Affidavit of Use/Non Use",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "DZ"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1486,
+        1488
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_AFFIDAVIT_OF_USE_NON_USE_WITH_RENEWAL",
+      "label": "Completed: File Affidavit of Use/Non Use with Renewal",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "SZ"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1356,
+        1358
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_DECLARATION_OF_ACTUAL_USE_WITHIN_5_YR_AFTER_RENEWAL",
+      "label": "Completed: File Declaration of Actual Use Within 5 yr after Renewal",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "PH"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1238,
+        2042
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_DECLARATION_OF_INTENT_TO_USE",
+      "label": "Completed: File Declaration of Intent to Use",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "MZ"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1357,
+        1359
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_DECLARATION_OF_USE",
+      "label": "Completed: File Declaration of Use",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "CV",
+          "PR"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1355,
+        1498,
+        1508,
+        4016
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_DECLARATION_OF_USE_WITH_RENEWAL",
+      "label": "Completed: File Declaration of Use with Renewal",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "AR",
+          "TZ",
+          "ZN"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1353,
+        4000,
+        4001,
+        4007,
+        4008,
+        4015
+      ]
+    },
+    {
+      "code": "COMPLETION.FILE_MID_TERM_DECLARATION_OF_USE",
+      "label": "Completed: File Mid Term Declaration of Use",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "HT"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1363,
+        1364
+      ]
+    },
+    {
+      "code": "COMPLETION.PAY_RENEWAL_FEE",
+      "label": "Completed: Pay Renewal Fee",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "AE",
+          "AF",
+          "AO",
+          "AP",
+          "AW",
+          "BR",
+          "BS",
+          "CL",
+          "CN",
+          "ET",
+          "FJ",
+          "GZ",
+          "IS",
+          "JO",
+          "KE",
+          "MK",
+          "MO",
+          "MX",
+          "PH",
+          "SA",
+          "TZ",
+          "WO",
+          "WS",
+          "ZM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        926,
+        935,
+        950,
+        954,
+        955,
+        963,
+        975,
+        977,
+        994,
+        1007,
+        1012,
+        1016,
+        1025,
+        1134,
+        1137,
+        1139,
+        1148,
+        1153,
+        1154,
+        1183,
+        1186,
+        1191,
+        1195,
+        1201,
+        1224,
+        1236,
+        1408,
+        1430,
+        1440,
+        1448,
+        1450,
+        1451,
+        1489,
+        1540,
+        1564,
+        1673,
+        1761,
+        1906,
+        2297,
+        3418,
+        3422,
+        3638,
+        3639,
+        3731,
+        3750,
+        3751,
+        3752,
+        4006
+      ]
+    },
+    {
+      "code": "COMPLETION.PROOF_OF_RENEWAL_OF_BASIC_REGISTRATION",
+      "label": "Completed: Proof of Renewal of Basic Registration",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "KI"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1563,
+        1685
+      ]
+    },
+    {
+      "code": "COMPLETION.PROVIDE_PROOF_OF_PAYMENT",
+      "label": "Completed: Provide Proof of Payment",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "CL"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        2293,
+        2294
+      ]
+    },
+    {
+      "code": "COMPLETION.RENEWAL_S8_S9",
+      "label": "Completed: TM.RENEWAL.S8_S9",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1033,
+        1211
+      ]
+    },
+    {
+      "code": "US.TM.REGISTERED",
+      "label": "US.TM.REGISTERED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1033,
+        1211
+      ]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "TASK.ANSWER_DUE",
+      "label": "Answer Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3184
+      ]
+    },
+    {
+      "code": "TASK.APPEAL_AGAINST_NOTICE_OF_FINAL_REFUSAL",
+      "label": "Appeal against Notice of Final Refusal",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3916
+      ]
+    },
+    {
+      "code": "TASK.APPLY_TO_REGISTER_UK_MARK",
+      "label": "Apply to Register UK Mark",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3281
+      ]
+    },
+    {
+      "code": "TASK.CAUTIONARY_NOTICE_RENEWAL",
+      "label": "Cautionary Notice Renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.CAUTIONARY_NOTICE_RENEWAL"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1510,
+        1520,
+        1521,
+        1738,
+        1742
+      ]
+    },
+    {
+      "code": "TASK.CHECK_STATUS_OF_REINSTATEMENT",
+      "label": "Check Status of Reinstatement",
+      "category": "review",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3969
+      ]
+    },
+    {
+      "code": "TASK.CONFIRM_PROOF_OF_PAYMENT",
+      "label": "Confirm Proof of Payment",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1506
+      ]
+    },
+    {
+      "code": "TASK.CONFIRM_STATUS_OF_REGISTRATION_CERTIFICATE",
+      "label": "Confirm Status of Registration Certificate",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3667
+      ]
+    },
+    {
+      "code": "TASK.CONVERT_TO_NATIONAL_APPLICATION",
+      "label": "Convert to National Application",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1406,
+        1572,
+        2165,
+        3644
+      ]
+    },
+    {
+      "code": "TASK.COOLING_OFF_PERIOD",
+      "label": "Cooling Off Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1567,
+        3403,
+        3406
+      ]
+    },
+    {
+      "code": "TASK.CREATE_RECORD_FOR_COMPARABLE_UK_MARK",
+      "label": "Create Record for Comparable UK Mark",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3280
+      ]
+    },
+    {
+      "code": "TASK.DEADLINE_FOR_DISCOVERY_CONFERENCE",
+      "label": "Deadline for Discovery Conference",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3185
+      ]
+    },
+    {
+      "code": "TASK.DEFENDANT_30_DAY_TRIAL_PERIOD_ENDS",
+      "label": "Defendant 30-day Trial Period Ends",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3192
+      ]
+    },
+    {
+      "code": "TASK.DEFENDANT_PRE_TRIAL_DISCLOSURES_DUE",
+      "label": "Defendant Pre-Trial Disclosures Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3311
+      ]
+    },
+    {
+      "code": "TASK.DEFENDANT_TRIAL_BRIEF_DUE",
+      "label": "Defendant Trial Brief Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3199
+      ]
+    },
+    {
+      "code": "TASK.DISCOVERY_CLOSES",
+      "label": "Discovery Closes",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3194
+      ]
+    },
+    {
+      "code": "TASK.DISCOVERY_OPENS",
+      "label": "Discovery Opens",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3195
+      ]
+    },
+    {
+      "code": "TASK.END_OF_MADRID_DEPENDENCY_PERIOD",
+      "label": "End of Madrid Dependency Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        2442
+      ]
+    },
+    {
+      "code": "TASK.EXPERT_DISCLOSURES_DUE",
+      "label": "Expert Disclosures Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3187
+      ]
+    },
+    {
+      "code": "TASK.EXTEND_REGISTRATION_TO_GAMBIA",
+      "label": "Extend Registration to Gambia",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1900,
+        1903
+      ]
+    },
+    {
+      "code": "TASK.FILE_AFFIDAVIT_OF_USE",
+      "label": "File Affidavit of Use",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        4009,
+        4010
+      ]
+    },
+    {
+      "code": "TASK.FILE_AFFIDAVIT_OF_USE_NON_USE",
+      "label": "File Affidavit of Use/Non Use",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_AFFIDAVIT_OF_USE_NON_USE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1484,
+        1486,
+        1488
+      ]
+    },
+    {
+      "code": "TASK.FILE_AFFIDAVIT_OF_USE_NON_USE_WITH_RENEWAL",
+      "label": "File Affidavit of Use/Non Use with Renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_AFFIDAVIT_OF_USE_NON_USE_WITH_RENEWAL"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1356,
+        1358
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_ACTUAL_USE_3_YRS",
+      "label": "File Declaration of Actual Use 3 yrs",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1221
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_ACTUAL_USE_AFTER_REGISTRATION",
+      "label": "File Declaration of Actual Use After Registration",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1240
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_ACTUAL_USE_WITHIN_1_YR_AFTER_RENEWAL",
+      "label": "File Declaration of Actual Use Within 1 yr after Renewal",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1760
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_ACTUAL_USE_WITHIN_5_YR_AFTER_RENEWAL",
+      "label": "File Declaration of Actual Use Within 5 yr after Renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_DECLARATION_OF_ACTUAL_USE_WITHIN_5_YR_AFTER_RENEWAL"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1238,
+        2042
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_INTENT_TO_USE",
+      "label": "File Declaration of Intent to Use",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_DECLARATION_OF_INTENT_TO_USE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1357,
+        1359
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_USE",
+      "label": "File Declaration of Use",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_DECLARATION_OF_USE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1355,
+        1498,
+        1508,
+        4016
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_USE_FOR_ITU_APPLICATION",
+      "label": "File Declaration of Use for ITU Application",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1509
+      ]
+    },
+    {
+      "code": "TASK.FILE_DECLARATION_OF_USE_WITH_RENEWAL",
+      "label": "File Declaration of Use with Renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_DECLARATION_OF_USE_WITH_RENEWAL"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1353,
+        4000,
+        4001,
+        4007,
+        4008,
+        4015
+      ]
+    },
+    {
+      "code": "TASK.FILE_EXAMINATION_REPORT_RESPONSE",
+      "label": "File Examination Report Response",
+      "category": "report",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1414,
+        2146
+      ]
+    },
+    {
+      "code": "TASK.FILE_FIRST_AFFIDAVIT_OF_USE_NON_USE_AFTER_REGISTRATION",
+      "label": "File First Affidavit of Use/Non Use After Registration",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1345
+      ]
+    },
+    {
+      "code": "TASK.FILE_MID_TERM_DECLARATION_OF_USE",
+      "label": "File Mid Term Declaration of Use",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.FILE_MID_TERM_DECLARATION_OF_USE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1352,
+        1354,
+        1363,
+        1364
+      ]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_3M_RESPONSE",
+      "label": "File Office Action 3M Response",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Extended"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3682
+      ]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_6M_EXTENDED_RESPONSE_FINAL_DEADLINE",
+      "label": "File Office Action 6M Extended Response (Final Deadline)",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3670
+      ]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_RESPONSE",
+      "label": "File Office Action Response",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        602,
+        3791
+      ]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_RESPONSE_POST_REGISTRATION_ACTIONS",
+      "label": "File Office Action Response (Post Registration Actions)",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3792
+      ]
+    },
+    {
+      "code": "TASK.FILE_POWER_OF_ATTORNEY",
+      "label": "File Power of Attorney",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1379,
+        1480,
+        1495,
+        1505,
+        1507,
+        1579,
+        1580,
+        1581,
+        1583,
+        1584,
+        1585,
+        1768,
+        1769,
+        1780,
+        1781,
+        1782,
+        1785,
+        1788,
+        1789,
+        1793,
+        1795,
+        1814,
+        1830,
+        1864,
+        1866,
+        1872,
+        1873,
+        1874,
+        1875,
+        1876,
+        1877,
+        2057,
+        2154,
+        2190,
+        2191,
+        2192,
+        2193,
+        2194,
+        2195,
+        2196,
+        2198,
+        2211,
+        2219,
+        2232,
+        2291,
+        2321,
+        2503,
+        3309,
+        3641,
+        3712,
+        4023,
+        4029
+      ]
+    },
+    {
+      "code": "TASK.FILE_POWER_OF_ATTORNEY_WITH_APPLICATION",
+      "label": "File Power of Attorney with Application",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1582,
+        2197,
+        3482
+      ]
+    },
+    {
+      "code": "TASK.FILE_RELATED_APPLICATION_S_6_MO_DEADLINE",
+      "label": "File Related Application(s) - 6 Mo. Deadline",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        852
+      ]
+    },
+    {
+      "code": "TASK.FILE_RESPONSE_TO_NOTICE_OF_DEFAULT",
+      "label": "File Response to Notice of Default",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3197
+      ]
+    },
+    {
+      "code": "TASK.FILE_RESPONSE_TO_SUSPENSION_LETTER",
+      "label": "File Response to Suspension Letter",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3272
+      ]
+    },
+    {
+      "code": "TASK.FILE_SECOND_DECLARATION_OF_USE",
+      "label": "File Second Declaration of Use",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1868
+      ]
+    },
+    {
+      "code": "TASK.FILE_SECTION_8_15_DECLARATIONS_OF_USE_AND_INCONTESTABILITY",
+      "label": "File Section 8 & 15 - Declarations of Use and Incontestability",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1187
+      ]
+    },
+    {
+      "code": "TASK.FILE_SECTION_8_DECLARATION_OF_USE_AND_OR_EXCUSABLE_NONUSE",
+      "label": "File Section 8 - Declaration of Use and/or Excusable Nonuse",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        4005
+      ]
+    },
+    {
+      "code": "TASK.FILE_STATEMENT_OF_USE_12_MO_DUE_DATE",
+      "label": "File Statement of Use - 12 Mo. Due Date",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Extended"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        596
+      ]
+    },
+    {
+      "code": "TASK.FILE_STATEMENT_OF_USE_18_MO_DUE_DATE",
+      "label": "File Statement of Use - 18 Mo. Due Date",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        597
+      ]
+    },
+    {
+      "code": "TASK.FILE_STATEMENT_OF_USE_6_MO_DUE_DATE",
+      "label": "File Statement of Use - 6 Mo. Due Date",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Extended"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        595
+      ]
+    },
+    {
+      "code": "TASK.FINAL_DEADLINE_TO_PAY_FILING_FEES",
+      "label": "Final Deadline to Pay Filing Fees",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1378
+      ]
+    },
+    {
+      "code": "TASK.INITIAL_DISCLOSURES_DUE",
+      "label": "Initial Disclosures Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3186
+      ]
+    },
+    {
+      "code": "TASK.LOOK_FOR_ACCEPTANCE_OF_THE_TRADEMARK_REGISTRATION",
+      "label": "Look for Acceptance of the Trademark Registration",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1407
+      ]
+    },
+    {
+      "code": "TASK.MADRID_NON_USE_GRACE_PERIOD",
+      "label": "Madrid Non-Use Grace Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1479
+      ]
+    },
+    {
+      "code": "TASK.NON_USE_GRACE_PERIOD",
+      "label": "Non-Use Grace Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1260,
+        1262,
+        1263,
+        1264,
+        1266,
+        1267,
+        1678,
+        1680,
+        1682,
+        1687,
+        1734,
+        3480,
+        3481
+      ]
+    },
+    {
+      "code": "TASK.NON_USE_GRACE_PERIOD_BASED_ON_CANCELLATION_REQUEST",
+      "label": "Non-Use Grace Period based on Cancellation Request",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1908,
+        1909,
+        1910,
+        1911,
+        1912,
+        1913,
+        1914,
+        1915
+      ]
+    },
+    {
+      "code": "TASK.OPPOSITION_PERIOD_BEGINS_THRU_REGISTRATION",
+      "label": "Opposition Period begins thru Registration",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1918
+      ]
+    },
+    {
+      "code": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+      "label": "Pay Annual Maintenance Fee",
+      "category": "maintenance",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1500,
+        1513,
+        1654,
+        1907,
+        2060,
+        2061,
+        2169,
+        2217,
+        2218,
+        2222,
+        2226,
+        2228,
+        2229,
+        2279,
+        2292,
+        3355,
+        3356
+      ]
+    },
+    {
+      "code": "TASK.PAY_ARIPO_PUBLICATION_FEE",
+      "label": "Pay ARIPO Publication Fee",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1405
+      ]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE",
+      "label": "Pay Renewal Fee",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.PAY_RENEWAL_FEE"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        926,
+        935,
+        937,
+        938,
+        939,
+        940,
+        941,
+        942,
+        943,
+        944,
+        948,
+        949,
+        950,
+        953,
+        954,
+        955,
+        956,
+        958,
+        959,
+        960,
+        961,
+        963,
+        965,
+        966,
+        967,
+        968,
+        969,
+        970,
+        971,
+        972,
+        973,
+        975,
+        977,
+        978,
+        980,
+        981,
+        982,
+        983,
+        984,
+        985,
+        987,
+        988,
+        990,
+        991,
+        992,
+        993,
+        994,
+        995,
+        996,
+        997,
+        998,
+        999,
+        1001,
+        1002,
+        1003,
+        1004,
+        1005,
+        1006,
+        1007,
+        1009,
+        1010,
+        1012,
+        1014,
+        1015,
+        1016,
+        1017,
+        1018,
+        1019,
+        1020,
+        1021,
+        1022,
+        1023,
+        1024,
+        1025,
+        1027,
+        1029,
+        1030,
+        1031,
+        1032,
+        1034,
+        1036,
+        1123,
+        1124,
+        1126,
+        1127,
+        1129,
+        1130,
+        1131,
+        1132,
+        1134,
+        1135,
+        1137,
+        1139,
+        1141,
+        1142,
+        1143,
+        1144,
+        1145,
+        1147,
+        1148,
+        1149,
+        1150,
+        1151,
+        1152,
+        1153,
+        1154,
+        1155,
+        1157,
+        1158,
+        1159,
+        1160,
+        1161,
+        1162,
+        1164,
+        1165,
+        1166,
+        1167,
+        1168,
+        1169,
+        1171,
+        1172,
+        1174,
+        1175,
+        1176,
+        1177,
+        1178,
+        1180,
+        1182,
+        1183,
+        1186,
+        1191,
+        1195,
+        1199,
+        1201,
+        1202,
+        1203,
+        1204,
+        1207,
+        1213,
+        1216,
+        1224,
+        1236,
+        1408,
+        1430,
+        1440,
+        1448,
+        1450,
+        1451,
+        1489,
+        1504,
+        1512,
+        1540,
+        1564,
+        1657,
+        1658,
+        1659,
+        1666,
+        1667,
+        1670,
+        1671,
+        1672,
+        1673,
+        1676,
+        1677,
+        1679,
+        1684,
+        1737,
+        1740,
+        1761,
+        1867,
+        1906,
+        2297,
+        3104,
+        3418,
+        3422,
+        3437,
+        3638,
+        3639,
+        3649,
+        3731,
+        3750,
+        3751,
+        3752,
+        4006
+      ]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_EUTM_REMINDER_6_M",
+      "label": "Pay Renewal Fee (EUTM Reminder: 6 M)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3283
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_30_DAY_TRIAL_PERIOD_ENDS",
+      "label": "Plaintiff 30-day Trial Period Ends",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3193
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_PRE_TRIAL_DISCLOSURES_DUE",
+      "label": "Plaintiff Pre-Trial Disclosures Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3310
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_REBUTTAL_DISCLOSURES_DUE",
+      "label": "Plaintiff Rebuttal Disclosures Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3190
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_REBUTTAL_TESTIMONY_PERIOD_ENDS",
+      "label": "Plaintiff Rebuttal Testimony Period Ends",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3191
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_REBUTTAL_TRIAL_BRIEF_DUE",
+      "label": "Plaintiff Rebuttal Trial Brief Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3200
+      ]
+    },
+    {
+      "code": "TASK.PLAINTIFF_TRIAL_BRIEF_DUE",
+      "label": "Plaintiff Trial Brief Due",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3198
+      ]
+    },
+    {
+      "code": "TASK.PROOF_OF_RENEWAL_OF_BASIC_REGISTRATION",
+      "label": "Proof of Renewal of Basic Registration",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.PROOF_OF_RENEWAL_OF_BASIC_REGISTRATION"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1563,
+        1685,
+        2172
+      ]
+    },
+    {
+      "code": "TASK.PROVIDE_PROOF_OF_PAYMENT",
+      "label": "Provide Proof of Payment",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.PROVIDE_PROOF_OF_PAYMENT"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        2293,
+        2294
+      ]
+    },
+    {
+      "code": "TASK.PROVISIONAL_REFUSAL_TIME_LIMIT",
+      "label": "Provisional Refusal Time Limit",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1537,
+        2148,
+        2161
+      ]
+    },
+    {
+      "code": "TASK.PROVISIONAL_REFUSAL_TIME_LIMIT_18_MO",
+      "label": "Provisional Refusal Time Limit - 18 Mo.",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1578,
+        2077
+      ]
+    },
+    {
+      "code": "TASK.PUBLICATION_FEES_DUE",
+      "label": "Publication Fees Due",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1346
+      ]
+    },
+    {
+      "code": "TASK.REGISTER_RECORDED_MARK",
+      "label": "Register Recorded Mark",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3291
+      ]
+    },
+    {
+      "code": "TASK.REGISTRATION_FEES_DUE",
+      "label": "Registration Fees Due",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3306,
+        3828,
+        3830,
+        3832,
+        3836,
+        3838,
+        3839,
+        3841,
+        3843
+      ]
+    },
+    {
+      "code": "TASK.REGISTRATION_FEE_DUE",
+      "label": "Registration fee due",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3834
+      ]
+    },
+    {
+      "code": "TASK.REPLY_TO_NOTICE_OF_DEFICIENCY",
+      "label": "Reply to Notice of Deficiency",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3636
+      ]
+    },
+    {
+      "code": "TASK.REPLY_TO_PRIORITY_ACTION_LETTER",
+      "label": "Reply to Priority Action Letter",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3692
+      ]
+    },
+    {
+      "code": "TASK.REPLY_TO_REQUIREMENT_TO_AMEND_CLASSIFICATION",
+      "label": "Reply to Requirement to Amend Classification",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3637
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_1_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 1 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1541,
+        2116,
+        2842
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_2_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 2 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1542,
+        2114,
+        2844
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_30_DAY_DUE_DATE",
+      "label": "Request for Reconsideration - 30 Day Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1546,
+        2111,
+        2847
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_3_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 3 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1543,
+        2115,
+        2843
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_4_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 4 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1544,
+        2113,
+        2845
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_5_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 5 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1545,
+        2112,
+        2846
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_60_DAY_DUE_DATE",
+      "label": "Request for Reconsideration - 60 Day Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1547,
+        2110,
+        2848
+      ]
+    },
+    {
+      "code": "TASK.REQUEST_FOR_RECONSIDERATION_6_MO_DUE_DATE",
+      "label": "Request for Reconsideration - 6 Mo. Due Date",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1921,
+        2109,
+        2849
+      ]
+    },
+    {
+      "code": "TASK.RESPOND_TO_NOTICE_OF_ADVERSE_EXAMINATION_REPORT",
+      "label": "Respond to Notice of Adverse Examination Report",
+      "category": "report",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        3786
+      ]
+    },
+    {
+      "code": "TASK.RESPOND_TO_NOTICE_OF_CANCELLATION_PETITION_TO_REVIVE",
+      "label": "Respond to Notice of Cancellation / Petition to Revive",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        932
+      ]
+    },
+    {
+      "code": "TASK.RESPOND_TO_NOTICE_OF_IRREGULARITIES",
+      "label": "Respond to Notice of Irregularities",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1576,
+        2119
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_1_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 1 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1920,
+        2095
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_2_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 2 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1530,
+        2085
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_30_DAYS_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 30 Days Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1535,
+        2096
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_3_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 3 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1531,
+        2093
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_4_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 4 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1532,
+        2091
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_5_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 5 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1534,
+        2090
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_60_DAYS_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 60 Days Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1536,
+        2088
+      ]
+    },
+    {
+      "code": "TASK.RESPONSE_TO_NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_6_MO_DUE_DATE",
+      "label": "Response to Notice to Comply with Formal Requirements - 6 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1533,
+        2089
+      ]
+    },
+    {
+      "code": "TASK.SEND_DECLARATION_OF_OWNERSHIP_OF_TRADEMARK",
+      "label": "Send Declaration of Ownership of Trademark",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1529
+      ]
+    },
+    {
+      "code": "TASK.START_OF_OPPOSITION_PERIOD",
+      "label": "Start of Opposition Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        2304
+      ]
+    },
+    {
+      "code": "TM.DECLARATION.S71",
+      "label": "TM.DECLARATION.S71",
+      "category": "maintenance",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.DECLARATION_S71"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1234,
+        1869
+      ]
+    },
+    {
+      "code": "TM.RENEWAL.S8_S9",
+      "label": "TM.RENEWAL.S8_S9",
+      "category": "renewal",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.RENEWAL_S8_S9"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        1033,
+        1211
+      ]
+    }
+  ]
+}

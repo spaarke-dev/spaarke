@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L890",
+  "version": 1,
+  "title": "File Corrected Declaration of Priority under Rule 52 EPC (migrated legacy rule 890)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    890
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.COMMUNICATION_TO_FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-APP",
+          "EP-PAT-DIV",
+          "EP-PAT-EPCT"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L890",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

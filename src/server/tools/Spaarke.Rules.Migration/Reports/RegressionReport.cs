@@ -22,10 +22,19 @@ namespace Spaarke.Rules.Migration.Reports;
 /// chain (anchor, plus, roll) and computed with the engine's date chain and the case's fixture calendar. Expected values come from the
 /// case file, never from this code; the case also requires that rule 176 differs between the snapshots by the final-due offset alone.</description></item>
 /// </list>
-/// The regression passes when both parts pass. Ids, codes, counts and dates only.
+/// The regression passes when both parts pass: the three change counts within +/-5% of the expected counts (review Q8.2 unless
+/// given), no unexplained generated change (explained by raw table rows, independent of the normaliser) and every case-051 check.
+/// Both snapshots use today's lookup tables; the report states that limit. Ids, codes, counts and dates only.
 /// </summary>
 public sealed class RegressionReport
 {
+    /// <summary>Rules (in both) whose conditions, outcomes and offsets changed since the snapshot.</summary>
+    public sealed record ChangeCounts(int Conditions, int Outcomes, int Offsets)
+    {
+        /// <summary>Review Q8.2.</summary>
+        public static ChangeCounts Review { get; } = new(ReviewConditionsChanged, ReviewOutcomesChanged, ReviewOffsetsChanged);
+    }
+
     public const string File = "regression-2020-10-02.json";
     public const string CaseFile = "case-051.json";
 
@@ -37,17 +46,33 @@ public sealed class RegressionReport
     public const int ReviewOutcomesChanged = 563;
     public const int ReviewOffsetsChanged = 280;
 
+    /// <summary>The tolerance on the change counts, in percent of the expected count (the coverage tolerance, review Q10).</summary>
+    public const double TolerancePercent = CoverageReport.TolerancePercent;
+
+    /// <summary>What the report states it cannot see (written into the report).</summary>
+    public const string SharedLookupLimit =
+        "Both snapshots are normalised and classified with today's lookup tables (field, operator, value type, outcome type, subtype, matter type, country): a lookup row renamed or recoded since 2020-10-02 is not detected by this regression.";
+
     private readonly List<CaseCheck> _checks = [];
     private readonly List<string> _ruleDifferences = [];
     private readonly List<string> _messages = [];
+    private readonly ChangeCounts _expected;
     private DiffCounts _diff = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, []);
 
-    private RegressionReport()
+    private RegressionReport(ChangeCounts expected)
     {
+        _expected = expected;
     }
 
-    /// <summary>True when the diff is fully explained and every case-051 check passes.</summary>
-    public bool Passed => _diff.Unexplained.Count == 0 && _checks.Count > 0 && _checks.All(c => c.Pass) && _ruleDifferences.SequenceEqual(ExpectedRuleDifferences);
+    /// <summary>True when the change counts are within tolerance of the expected counts, the diff is fully explained and every case-051 check passes.</summary>
+    public bool Passed => CountsWithin && _diff.Unexplained.Count == 0 && _checks.Count > 0 && _checks.All(c => c.Pass) && _ruleDifferences.SequenceEqual(ExpectedRuleDifferences);
+
+    /// <summary>True when the condition, outcome and offset change counts are each within <see cref="TolerancePercent"/> of the expected counts.</summary>
+    public bool CountsWithin =>
+        Within(_expected.Conditions, _diff.ConditionsChanged) && Within(_expected.Outcomes, _diff.OutcomesChanged) && Within(_expected.Offsets, _diff.OffsetsChanged);
+
+    /// <summary>Within tolerance: the absolute difference is at most <see cref="TolerancePercent"/> of the expected count (exact when it is 0).</summary>
+    public static bool Within(int expected, int measured) => Math.Abs(measured - expected) <= expected * TolerancePercent / 100.0;
 
     public IReadOnlyList<string> Messages => _messages;
 
@@ -58,14 +83,23 @@ public sealed class RegressionReport
     /// <param name="currentRules">Today's normalised rules.</param>
     /// <param name="snapshot">The 2020-10-02 data (<see cref="RuleTables.Snapshot20201002"/>).</param>
     /// <param name="goldenFolder">The golden date corpus folder (holds <see cref="CaseFile"/> and <c>calendars/</c>).</param>
-    public static RegressionReport Create(LegacyDataSet current, IReadOnlyList<NormalisedRule> currentRules, LegacyDataSet snapshot, string goldenFolder)
+    /// <param name="expected">The expected change counts; default review Q8.2 (<see cref="ChangeCounts.Review"/>).</param>
+    /// <param name="normalise">The normaliser applied to the snapshot (default <see cref="RuleNormaliser.Normalise"/>); a seam for tests.</param>
+    public static RegressionReport Create(
+        LegacyDataSet current,
+        IReadOnlyList<NormalisedRule> currentRules,
+        LegacyDataSet snapshot,
+        string goldenFolder,
+        ChangeCounts? expected = null,
+        Func<LegacyDataSet, IReadOnlyList<NormalisedRule>>? normalise = null)
     {
-        var report = new RegressionReport();
-        var snapshotRules = RuleNormaliser.Normalise(snapshot);
+        var report = new RegressionReport(expected ?? ChangeCounts.Review);
+        var snapshotRules = (normalise ?? RuleNormaliser.Normalise)(snapshot);
         report.Diff(current.Lookups, currentRules, snapshotRules, current, snapshot);
         report.RunCase(goldenFolder, currentRules, snapshotRules);
+        var e = report._expected;
         report._messages.Add(
-            $"Regression 2020-10-02: {report._diff.InBoth:N0} rules in both; conditions changed {report._diff.ConditionsChanged} (review {ReviewConditionsChanged}), outcomes {report._diff.OutcomesChanged} (review {ReviewOutcomesChanged}), offsets {report._diff.OffsetsChanged} (review {ReviewOffsetsChanged}); generated changes {report._diff.GeneratedChanged}, unexplained {report._diff.Unexplained.Count}; case-051 {(report._checks.All(c => c.Pass) ? "pass" : "FAIL")} ({report._checks.Count(c => c.Pass)}/{report._checks.Count}).");
+            $"Regression 2020-10-02: {report._diff.InBoth:N0} rules in both; conditions changed {report._diff.ConditionsChanged} (expected {e.Conditions}), outcomes {report._diff.OutcomesChanged} (expected {e.Outcomes}), offsets {report._diff.OffsetsChanged} (expected {e.Offsets}), {(report.CountsWithin ? "within" : "OUTSIDE")} +/-{TolerancePercent:0}%; generated changes {report._diff.GeneratedChanged}, unexplained {report._diff.Unexplained.Count}; case-051 {(report._checks.All(c => c.Pass) ? "pass" : "FAIL")} ({report._checks.Count(c => c.Pass)}/{report._checks.Count}).");
         if (!report.Passed)
         {
             report._messages.Add("FAILED regression 2020-10-02: see " + File + ".");
@@ -81,6 +115,11 @@ public sealed class RegressionReport
         var both = now.Keys.Intersect(then.Keys).Order().ToArray();
         var nowGenerated = RuleClassifier.ClassifyAll(both.Select(id => now[id]).ToArray(), lookups).ToDictionary(a => a.RuleId);
         var thenGenerated = RuleClassifier.ClassifyAll(both.Select(id => then[id]).ToArray(), lookups).ToDictionary(a => a.RuleId);
+
+        // The explanation side reads the raw table rows, never the normaliser's output: a generated change is explained only by a
+        // source row that changed in the tables themselves, so a normaliser defect cannot explain its own effects.
+        var nowRows = RawRows(currentData);
+        var thenRows = RawRows(snapshotData);
 
         int conditions = 0, outcomes = 0, offsets = 0, headers = 0, generated = 0, withConditions = 0, withOutcomes = 0, byRows = 0, byHeaderOnly = 0;
         var headerOnlyColumns = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -106,7 +145,7 @@ public sealed class RegressionReport
             offsets += ReviewOffsetKey(a) != ReviewOffsetKey(b) ? 1 : 0;
 
             // The explanation is strict: any byte of a source row counts, so a generated change is never put down to nothing.
-            var rowsChanged = ConditionKey(a) != ConditionKey(b) || OutcomeKey(a) != OutcomeKey(b);
+            var rowsChanged = nowRows.GetValueOrDefault(id, string.Empty) != thenRows.GetValueOrDefault(id, string.Empty);
             var columns = HeaderColumns(a).Zip(HeaderColumns(b)).Where(p => p.First.Value != p.Second.Value).Select(p => p.First.Name).ToArray();
             headers += columns.Length > 0 ? 1 : 0;
             if (GeneratedKey(a, thenGenerated[id]) == GeneratedKey(b, nowGenerated[id]))
@@ -154,19 +193,16 @@ public sealed class RegressionReport
         };
     }
 
+    /// <summary>Every raw condition and outcome row of each rule as read from the tables (row ids left out: a re-keyed row is not a change).</summary>
+    private static Dictionary<long, string> RawRows(LegacyDataSet data)
+    {
+        var rows = data.Conditions.Select(c => (c.RuleId, Row: "C\u001f" + string.Join("\u001f", Num(c.FieldId), Num(c.OperatorId), c.Value ?? "\u0000", Num(c.ValueTypeId))))
+            .Concat(data.Outcomes.Select(o => (o.RuleId, Row: "O\u001f" + string.Join("\u001f", Num(o.OutcomeTypeId), o.Label ?? "\u0000", Num(o.FieldId), o.Value ?? "\u0000", Num(o.ValueTypeId), Num(o.BaseFieldId), Num(o.BaseFieldValueTypeId)))));
+        return rows.GroupBy(r => r.RuleId).ToDictionary(g => g.Key, g => string.Join("\u001e", g.Select(r => r.Row).Order(StringComparer.Ordinal)));
+    }
+
     private static string ConditionKey(NormalisedRule rule) =>
         string.Join("\u001e", rule.Conditions.Select(c => string.Join("\u001f", c.Field, c.Operator, c.Value ?? "\u0000", c.ValueType)).Order(StringComparer.Ordinal));
-
-    private static string OutcomeKey(NormalisedRule rule) =>
-        string.Join("\u001e", rule.Outcomes.Select(o => string.Join(
-            "\u001f",
-            Num(o.OutcomeTypeId),
-            o.Label ?? "\u0000",
-            Num(o.FieldId),
-            o.Value ?? "\u0000",
-            Num(o.ValueTypeId),
-            Num(o.BaseFieldId),
-            Num(o.BaseFieldValueTypeId))).Order(StringComparer.Ordinal));
 
     private static string OffsetKey(NormalisedRule rule) => string.Join("|", Off(rule.Base), Off(rule.Due), Off(rule.Final));
 
@@ -341,9 +377,11 @@ public sealed class RegressionReport
         w.WriteNumber("rulesRemoved", _diff.Removed);
         w.WriteNumber("inBothWithConditions", _diff.WithConditions);
         w.WriteNumber("inBothWithOutcomes", _diff.WithOutcomes);
-        Compare(w, "conditionsChanged", ReviewConditionsChanged, _diff.ConditionsChanged);
-        Compare(w, "outcomesChanged", ReviewOutcomesChanged, _diff.OutcomesChanged);
-        Compare(w, "offsetsChanged", ReviewOffsetsChanged, _diff.OffsetsChanged);
+        w.WriteNumber("tolerancePercent", TolerancePercent);
+        Compare(w, "conditionsChanged", _expected.Conditions, _diff.ConditionsChanged);
+        Compare(w, "outcomesChanged", _expected.Outcomes, _diff.OutcomesChanged);
+        Compare(w, "offsetsChanged", _expected.Offsets, _diff.OffsetsChanged);
+        w.WriteString("counts", CountsWithin ? "within tolerance of the expected counts" : "FAIL: a change count is outside tolerance");
         w.WriteString("countedAs", "conditions: (field, operator, value as a cleaned lower-case key, value type); outcomes: every column, label and value cleaned of extra whitespace; offsets: every dated outcome row (label key, field, number, base field, unit). Rules in both: same legacy ID.");
         w.WriteNumber("headerChanged", _diff.HeaderChanged);
         w.WriteNumber("generatedChanged", _diff.GeneratedChanged);
@@ -352,6 +390,8 @@ public sealed class RegressionReport
         json.Counts("headerOnlyColumns", _diff.HeaderOnlyColumns);
         json.Ids("generatedChangedUnexplained", _diff.Unexplained);
         w.WriteString("explained", _diff.Unexplained.Count == 0 ? "every generated change has a changed source row" : "FAIL: generated changes with no changed source row");
+        w.WriteString("explainedBy", "raw condition and outcome rows as read from the tables, and the rule header columns; never the normaliser's output");
+        w.WriteString("limit", SharedLookupLimit);
         w.WriteEndObject();
 
         w.WriteStartObject("case051");
@@ -363,11 +403,12 @@ public sealed class RegressionReport
         return json.Finish();
     }
 
-    private static void Compare(Utf8JsonWriter w, string name, int review, int measured)
+    private static void Compare(Utf8JsonWriter w, string name, int expected, int measured)
     {
         w.WriteStartObject(name);
-        w.WriteNumber("review", review);
+        w.WriteNumber("review", expected);
         w.WriteNumber("measured", measured);
+        w.WriteBoolean("within", Within(expected, measured));
         w.WriteEndObject();
     }
 

@@ -1,0 +1,132 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "UP-PAT-L4033",
+  "version": 1,
+  "title": "Deadline to Request Validation (migrated legacy rule 4033)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    4033
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-04",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.grant"
+  },
+  "scope": {
+    "offices": [
+      "UP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-PAT-NP"
+        ]
+      },
+      {
+        "attr": "asset.parent.officeCode",
+        "test": "in",
+        "values": [
+          "EP"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-PAT-APP",
+          "XX-PAT-NP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "UP-PAT-L4033",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.DEADLINE_TO_REQUEST_VALIDATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.DEADLINE_TO_REQUEST_VALIDATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

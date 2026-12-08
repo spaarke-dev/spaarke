@@ -1,0 +1,205 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-UM-L2982",
+  "version": 1,
+  "title": "File Office Action Response - 5 Mo. Due Date (Extendable) (migrated legacy rule 2982)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2982
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MG-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "AE",
+      "AG",
+      "AL",
+      "AM",
+      "AO",
+      "AP",
+      "AR",
+      "AS",
+      "AT",
+      "AZ",
+      "BF",
+      "BG",
+      "BI",
+      "BJ",
+      "BO",
+      "BR",
+      "BW",
+      "BY",
+      "BZ",
+      "CF",
+      "CG",
+      "CI",
+      "CL",
+      "CM",
+      "CN",
+      "CO",
+      "CR",
+      "CU",
+      "CV",
+      "CZ",
+      "DE",
+      "DK",
+      "DM",
+      "DO",
+      "EC",
+      "EE",
+      "EG",
+      "EH",
+      "ES",
+      "ET",
+      "FI",
+      "FO",
+      "FR",
+      "GA",
+      "GE",
+      "GH",
+      "GL",
+      "GM",
+      "GN",
+      "GQ",
+      "GR",
+      "GT",
+      "GW",
+      "HN",
+      "HR",
+      "HU",
+      "IQ",
+      "IT",
+      "JP",
+      "KE",
+      "KG",
+      "KH",
+      "KM",
+      "KN",
+      "KP",
+      "KR",
+      "KW",
+      "LA",
+      "LS",
+      "MD",
+      "ML",
+      "MN",
+      "MO",
+      "MR",
+      "MU",
+      "MV",
+      "MX",
+      "MY",
+      "MZ",
+      "NE",
+      "NI",
+      "OA",
+      "OM",
+      "PA",
+      "PE",
+      "PH",
+      "PL",
+      "PT",
+      "PY",
+      "RO",
+      "RU",
+      "RW",
+      "SC",
+      "SK",
+      "SL",
+      "SM",
+      "SN",
+      "ST",
+      "SV",
+      "SY",
+      "TD",
+      "TG",
+      "TH",
+      "TO",
+      "TR",
+      "TT",
+      "TW",
+      "TZ",
+      "UA",
+      "UG",
+      "UY",
+      "UZ",
+      "VC",
+      "VE",
+      "VN",
+      "WO",
+      "WS",
+      "YE",
+      "ZN"
+    ],
+    "ipTypes": [
+      "UTILITY_MODEL"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.OFFICE_ACTION_RECEIVED_5_MO_DUE_DATE_EXTENDABLE",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-UM-APP",
+          "XX-UM-NP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-UM-L2982",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_OFFICE_ACTION_RESPONSE_5_MO_DUE_DATE_EXTENDABLE",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -12,7 +12,8 @@ namespace Spaarke.Rules.Migration;
 ///             all, assemble (spike steps 4 to 7: drafts under --drafts, default content/docketing/drafts/spike,
 ///             and assembly.json; every draft must pass the content validator), coverage (step 9: coverage.json;
 ///             implies assemble), regression (step 10: regression-2020-10-02.json, golden case-051 read from --golden,
-///             default content/docketing/golden/date-edge-cases). counts.md is written on every run.
+///             default content/docketing/golden/date-edge-cases), migrate (task 203: every jurisdiction, drafts under
+///             --full-drafts, default content/docketing/drafts, and coverage-full.json; implies coverage). counts.md is written on every run.
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>. The tool refuses any argument that names a forbidden legacy
 /// file (credentials or personal data) before it touches the file system.
@@ -31,8 +32,14 @@ public static class Program
     /// <summary>Where the golden date corpus is (case-051, the regression case), relative to the repository root.</summary>
     public static readonly string[] GoldenFolderSegments = ["content", "docketing", "golden", "date-edge-cases"];
 
+    /// <summary>Where the full migration's drafts go (task 203), relative to the repository root: a content root.</summary>
+    public static readonly string[] FullDraftFolderSegments = ["content", "docketing", "drafts"];
+
+    /// <summary>The generated subfolders of the full drafts root, emptied before a migrate run writes them (the spike folder is kept).</summary>
+    public static readonly string[] FullDraftGeneratedFolders = ["catalog", "signal-map", "rules", "_deferred"];
+
     private const string Usage =
-        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble|coverage|regression>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--golden <folder>] [--expect-rules <n>]";
+        "Usage: Spaarke.Rules.Migration <freeze|classify|vocabulary|all|assemble|coverage|regression|migrate>... [--legacy <folder>] [--out <folder>] [--drafts <folder>] [--full-drafts <folder>] [--golden <folder>] [--expect-rules <n>] [--expect-changes <conditions,outcomes,offsets>]";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -52,8 +59,10 @@ public static class Program
         string? output = null;
         string? drafts = null;
         string? golden = null;
+        string? fullDrafts = null;
+        RegressionReport.ChangeCounts? expectedChanges = null;
         var expectedRules = ReviewExpectations.Rules;
-        bool freeze = false, classify = false, vocabulary = false, assemble = false, coverage = false, regression = false;
+        bool freeze = false, classify = false, vocabulary = false, assemble = false, coverage = false, regression = false, migrate = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -80,6 +89,12 @@ public static class Program
                 case "regression":
                     regression = true;
                     break;
+                case "migrate":
+                    migrate = coverage = assemble = true;
+                    break;
+                case "--full-drafts" when i + 1 < args.Length:
+                    fullDrafts = args[++i];
+                    break;
                 case "--golden" when i + 1 < args.Length:
                     golden = args[++i];
                     break;
@@ -91,6 +106,17 @@ public static class Program
                     break;
                 case "--drafts" when i + 1 < args.Length:
                     drafts = args[++i];
+                    break;
+                case "--expect-changes" when i + 1 < args.Length:
+                    var parts = args[++i].Split(',');
+                    if (parts.Length != 3 || !parts.All(p => int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out _)))
+                    {
+                        stderr.WriteLine("--expect-changes needs three whole numbers: conditions,outcomes,offsets.");
+                        return ExitCodes.Usage;
+                    }
+
+                    var counts = parts.Select(p => int.Parse(p, NumberStyles.None, CultureInfo.InvariantCulture)).ToArray();
+                    expectedChanges = new RegressionReport.ChangeCounts(counts[0], counts[1], counts[2]);
                     break;
                 case "--expect-rules" when i + 1 < args.Length:
                     if (!int.TryParse(args[++i], NumberStyles.None, CultureInfo.InvariantCulture, out expectedRules))
@@ -118,7 +144,8 @@ public static class Program
         output ??= FindDefaultReportFolder();
         drafts ??= FindDefaultReportFolder(DraftFolderSegments);
         golden ??= FindDefaultReportFolder(GoldenFolderSegments);
-        if (output is null || (assemble && drafts is null) || (regression && golden is null))
+        fullDrafts ??= FindDefaultReportFolder(FullDraftFolderSegments);
+        if (output is null || (assemble && drafts is null) || (regression && golden is null) || (migrate && fullDrafts is null))
         {
             stderr.WriteLine("No Spaarke.sln found above the current folder: pass --out <folder>.");
             return ExitCodes.Usage;
@@ -131,6 +158,8 @@ public static class Program
                 Coverage = coverage,
                 Regression = regression,
                 GoldenFolder = golden,
+                Migrate = migrate,
+                RegressionCounts = expectedChanges,
             });
             foreach (var message in result.Messages)
             {
@@ -148,6 +177,27 @@ public static class Program
                 var path = Path.Combine(drafts!, name);
                 ReportWriter.Write(Path.GetDirectoryName(path)!, Path.GetFileName(path), content);
                 stdout.WriteLine($"Wrote draft {name} ({ReportWriter.Bytes(content).Length:N0} bytes).");
+            }
+
+            if (migrate && result.FullDrafts.Count > 0)
+            {
+                // The generated folders are rewritten whole, so a draft the run no longer produces does not linger.
+                foreach (var folder in FullDraftGeneratedFolders)
+                {
+                    var generated = Path.Combine(fullDrafts!, folder);
+                    if (Directory.Exists(generated))
+                    {
+                        Directory.Delete(generated, recursive: true);
+                    }
+                }
+
+                foreach (var (name, content) in result.FullDrafts)
+                {
+                    var path = Path.Combine(fullDrafts!, name);
+                    ReportWriter.Write(Path.GetDirectoryName(path)!, Path.GetFileName(path), content);
+                }
+
+                stdout.WriteLine($"Wrote {result.FullDrafts.Count:N0} full-migration drafts.");
             }
 
             if (result.ExitCode == ExitCodes.Ok)

@@ -1,0 +1,164 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1578",
+  "version": 1,
+  "title": "Provisional Refusal Time Limit - 18 Mo. (migrated legacy rule 1578)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1578,
+    2069
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MG-12",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "AE",
+      "AG",
+      "AM",
+      "AU",
+      "BG",
+      "BH",
+      "BN",
+      "BR",
+      "BY",
+      "CA",
+      "CH",
+      "CN",
+      "CO",
+      "CY",
+      "DK",
+      "DZ",
+      "EE",
+      "EM",
+      "FI",
+      "GB",
+      "GE",
+      "GH",
+      "GM",
+      "GR",
+      "ID",
+      "IE",
+      "IL",
+      "IN",
+      "IR",
+      "IS",
+      "IT",
+      "JM",
+      "JP",
+      "KE",
+      "KH",
+      "KR",
+      "LA",
+      "LT",
+      "MG",
+      "MX",
+      "MY",
+      "NO",
+      "NZ",
+      "OA",
+      "OM",
+      "PH",
+      "PK",
+      "PL",
+      "SE",
+      "SG",
+      "SK",
+      "SM",
+      "SY",
+      "TH",
+      "TJ",
+      "TM",
+      "TN",
+      "TR",
+      "TT",
+      "UA",
+      "US",
+      "UZ",
+      "WS",
+      "ZW"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.DATE_OF_NOTIFICATION_OF_THE_INTERNATIONAL_REGISTRATION",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-MD"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-MD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1578",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PROVISIONAL_REFUSAL_TIME_LIMIT_18_MO",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.TM.MADRID.PROTECTION.GRANTED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

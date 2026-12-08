@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "GB-PAT-L1467",
+  "version": 1,
+  "title": "File Request for Registration and Grant of GB Patent in Hong Kong (migrated legacy rule 1467)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1467
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "G11",
+    "MG-01",
+    "MG-03",
+    "MG-04",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.grant"
+  },
+  "scope": {
+    "offices": [
+      "GB"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.parent.officeCode",
+        "test": "notIn",
+        "values": [
+          "EP"
+        ],
+        "matchesNull": true
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-PAT-APP",
+          "XX-PAT-DIV",
+          "XX-PAT-NP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "GB-PAT-L1467",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_REQUEST_FOR_REGISTRATION_AND_GRANT_OF_GB_PATENT_IN_HONG_KONG",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

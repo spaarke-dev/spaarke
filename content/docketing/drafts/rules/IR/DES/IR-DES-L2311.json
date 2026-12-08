@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "IR-DES-L2311",
+  "version": 1,
+  "title": "Pay Grant and Publication Fees (migrated legacy rule 2311)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2311
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "G11",
+    "MG-01",
+    "MG-03",
+    "MG-04",
+    "MG-07",
+    "MG-08",
+    "MG-16",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.allowance"
+  },
+  "scope": {
+    "offices": [
+      "IR"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.ALLOWANCE.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "notIn",
+        "values": [
+          "HAGUE_DESIGNATION"
+        ],
+        "matchesNull": true
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-DES-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "IR-DES-L2311",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_GRANT_AND_PUBLICATION_FEES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.allowance"
+        },
+        {
+          "op": "plus",
+          "period": "P90D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

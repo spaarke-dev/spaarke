@@ -4,7 +4,7 @@
     <title>Migration tool: all jurisdictions and taxonomy mapping</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>U-14 scope for coverage targets</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Extends a tool with more than 6 steps and produces all draft legal content; migration and deletion-adjacent data handling (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -112,7 +112,8 @@
     <criterion testable="true">The U-14 handling is stated in the coverage report, with deferred items under `drafts/_deferred/`.</criterion>
   </acceptance-criteria>
 
-  <notes>Raw legacy data stays at C:\code_files\spaarke-rules-legacy-data\legacy-json\ (outside the repo). The task 200 CLI is a dependency of acceptance item 1 only at verify time.</notes>
+  <notes>Raw legacy data stays at C:\code_files\spaarke-rules-legacy-data\legacy-json\ (outside the repo). The task 200 CLI is a dependency of acceptance item 1 only at verify time.
+  Done 2026-12-08: 2,589 of 3,415 rules converted (1,417 DeadlineFamily, 45 CycleSchedule, 16 FieldDerivation, 300 signal entries, 311 manual Actions), 19 U-14 deferred under drafts/_deferred/, 678 not converted with reasons, 0 invalid drafts (CLI validate --stage load: 0 errors); 005 Q10 buckets and EP/WO scope met; automatic-rule conversion 1,537/1,734 ESCALATED to the owner (notes/task-203-migration-full.md, Q-203-1). Layout deviation: drafts root is a content root (rules/{JUR}/{AREA}/). Wave 3b fixes R3b-12 and K3 done here. rework: none task 203</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

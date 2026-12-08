@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-DES-D3079",
+  "version": 1,
+  "title": "Derived asset date (migrated legacy rule 3079)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "FieldDerivation",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3079
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "G9",
+    "MG-02",
+    "MG-03",
+    "MG-04",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.grant"
+  },
+  "scope": {
+    "offices": [
+      "AE",
+      "AP",
+      "AU",
+      "BO",
+      "CG",
+      "CO",
+      "CR",
+      "CU",
+      "DZ",
+      "EC",
+      "ID",
+      "IQ",
+      "KW",
+      "MN",
+      "OM",
+      "PE",
+      "SA",
+      "SV",
+      "TH",
+      "VC",
+      "VE",
+      "VU",
+      "YE",
+      "ZA"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-DES-APP",
+          "XX-DES-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Collect",
+  "slot": "MULTI-DES-D3079",
+  "outcomes": [
+    {
+      "type": "UpdateField",
+      "gate": "Confirm",
+      "field": "asset.dates.expiry",
+      "valueKind": "date",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P10Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    }
+  ],
+  "sources": []
+}

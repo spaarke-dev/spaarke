@@ -1,0 +1,152 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1410",
+  "version": 1,
+  "title": "End Of opposition Period (migrated legacy rule 1410)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1410
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-04",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.publication"
+  },
+  "scope": {
+    "offices": [
+      "AG",
+      "AL",
+      "AP",
+      "AT",
+      "AZ",
+      "BA",
+      "BG",
+      "BN",
+      "BT",
+      "BW",
+      "CH",
+      "CN",
+      "CY",
+      "CZ",
+      "FJ",
+      "GE",
+      "GG",
+      "GM",
+      "GR",
+      "GZ",
+      "HK",
+      "HR",
+      "HU",
+      "ID",
+      "IE",
+      "IT",
+      "JO",
+      "KN",
+      "KS",
+      "LK",
+      "LS",
+      "LT",
+      "LV",
+      "LY",
+      "MD",
+      "MS",
+      "NO",
+      "NU",
+      "NZ",
+      "PG",
+      "PL",
+      "SE",
+      "SI",
+      "SK",
+      "SL",
+      "ST",
+      "SZ",
+      "TO",
+      "TT",
+      "TW",
+      "VC",
+      "VG",
+      "WE",
+      "WS",
+      "ZA"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.PUBLICATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP",
+          "XX-TM-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1410",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.END_OF_OPPOSITION_PERIOD",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.publication"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

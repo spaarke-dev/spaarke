@@ -26,35 +26,100 @@ public class DraftValidationTests
         throw new DirectoryNotFoundException("content/docketing/drafts was not found above the test output folder.");
     }
 
-    /// <summary>Every committed draft, keyed by its path under its pack folder (for example <c>US/US-PAT-OA-FINAL.json</c>, <c>signal-map/US.json</c>).</summary>
-    private static Dictionary<string, string> CommittedDrafts()
+    /// <summary>The task 004 spike drafts, keyed by their path under <c>drafts/spike/</c> (for example <c>US/US-PAT-OA-FINAL.json</c>, <c>signal-map/US.json</c>).</summary>
+    private static Dictionary<string, string> SpikeDrafts() => Files(Path.Combine(DraftsRoot(), "spike"));
+
+    /// <summary>
+    /// The task 203 drafts: the drafts root as a content root (<c>catalog/</c>, <c>signal-map/</c>, <c>rules/</c>, <c>_deferred/</c>),
+    /// keyed by their path under it; the spike folder is a separate pack.
+    /// </summary>
+    private static Dictionary<string, string> FullDrafts()
     {
         var root = DraftsRoot();
         var drafts = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var pack in Directory.GetDirectories(root))
+        foreach (var folder in new[] { "catalog", "signal-map", "rules", "_deferred" })
         {
-            foreach (var file in Directory.GetFiles(pack, "*.json", SearchOption.AllDirectories))
+            var path = Path.Combine(root, folder);
+            if (Directory.Exists(path))
             {
-                var key = Path.GetFileName(pack) + "|" + Path.GetRelativePath(pack, file).Replace('\\', '/');
-                drafts[key] = File.ReadAllText(file);
+                foreach (var (key, json) in Files(path))
+                {
+                    drafts[folder + "/" + key] = json;
+                }
             }
         }
 
         return drafts;
     }
 
+    private static Dictionary<string, string> Files(string folder) =>
+        Directory.GetFiles(folder, "*.json", SearchOption.AllDirectories)
+            .ToDictionary(file => Path.GetRelativePath(folder, file).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
+
     private static IReadOnlyList<string> Validate(string path, string json) => DraftValidation.Errors([KeyValuePair.Create(path, json)]);
 
-    private static string Draft(string relative) => CommittedDrafts()["spike|" + relative];
+    private static string Draft(string relative) => SpikeDrafts()[relative];
 
     [Fact]
-    public void EveryCommittedDraft_Validates()
+    public void EveryCommittedSpikeDraft_Validates()
     {
-        var drafts = CommittedDrafts();
+        var drafts = SpikeDrafts();
 
         drafts.Should().HaveCountGreaterThanOrEqualTo(11, "task 004 wrote ten rule drafts and the US signal map");
-        var errors = DraftValidation.Errors(drafts.Select(d => KeyValuePair.Create(d.Key[(d.Key.IndexOf('|') + 1)..], d.Value)));
-        errors.Should().BeEmpty();
+        DraftValidation.Errors(drafts).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EveryCommittedFullMigrationDraft_ValidatesAgainstTheDraftCatalog()
+    {
+        var drafts = FullDrafts();
+
+        drafts.Keys.Should().Contain("catalog/GENERIC.json");
+        drafts.Keys.Should().Contain(k => k.StartsWith("rules/", StringComparison.Ordinal));
+        DraftValidation.Errors(drafts).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EveryCommittedFullMigrationRule_IsAMigratedDraftThatNamesItsLegacyRules()
+    {
+        foreach (var (path, json) in FullDrafts().Where(d => d.Key.StartsWith("rules/", StringComparison.Ordinal) || (d.Key.StartsWith("_deferred/", StringComparison.Ordinal) && !d.Key.Contains("/signal-map/", StringComparison.Ordinal))))
+        {
+            var rule = JsonNode.Parse(json)!;
+            rule["assurance"]!.GetValue<string>().Should().Be("migrated-draft", path);
+            rule["migratedFrom"]!.AsArray().Should().NotBeEmpty(path);
+        }
+    }
+
+    [Fact]
+    public void AFullTreeRuleWithAnUnknownTaskType_IsRejectedAgainstTheDraftCatalog()
+    {
+        var drafts = FullDrafts();
+        var (path, json) = drafts.First(d => d.Key.StartsWith("rules/", StringComparison.Ordinal) && d.Value.Contains("\"DeadlineFamily\"", StringComparison.Ordinal));
+        var rule = JsonNode.Parse(json)!;
+        rule["members"]![0]!["taskType"] = "TASK.NOT_IN_THE_CATALOG";
+        drafts[path] = rule.ToJsonString();
+
+        DraftValidation.Errors(drafts).Should().Contain(e => e.StartsWith(path, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AMigratedRuleWithoutMigratedFrom_IsRejected()
+    {
+        var rule = JsonNode.Parse(Draft("US/US-PAT-OA-FINAL.json"))!.AsObject();
+        rule.Remove("migratedFrom");
+
+        Validate("US/US-PAT-OA-FINAL.json", rule.ToJsonString()).Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public void ADraftTheValidatorAcceptsButTheModelCannotParse_IsAnErrorNotSkipped()
+    {
+        // Fail closed (review wave 3b, K3): the migration invariants are checked on the parsed rule, so a draft that does not parse
+        // may not pass unchecked.
+        var drafts = new[] { KeyValuePair.Create("US/US-PAT-OA-FINAL.json", Draft("US/US-PAT-OA-FINAL.json")) };
+
+        DraftValidation.Errors(drafts).Should().BeEmpty();
+        DraftValidation.Errors(drafts, _ => null).Should().ContainSingle(e => e.Contains("[migration]") && e.Contains("does not parse"));
     }
 
     [Fact]

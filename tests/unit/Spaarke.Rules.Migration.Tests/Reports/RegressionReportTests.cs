@@ -45,23 +45,42 @@ public class RegressionReportTests
             new { ID = ActionDateField, IPFolioObjectName = "Action", IPFolioFieldName = "Action Date" },
         });
 
-        object[] Rules() => [LegacyFixture.Rule(176, "Respond to notice", ruleType: 2, trigger: "5")];
-        object[] Conditions(string actionName) => [LegacyFixture.Condition(1, 176, 5, actionName)];
+        // Rule 177 is a second rule whose tested Action name changed since the snapshot: the fixture's one condition change. Rule 178
+        // is the same in both snapshots.
+        object[] Rules() =>
+        [
+            LegacyFixture.Rule(176, "Respond to notice", ruleType: 2, trigger: "5"),
+            LegacyFixture.Rule(177, "Answer the summons", ruleType: 2, trigger: "5"),
+            LegacyFixture.Rule(178, "File the appeal brief", ruleType: 2, trigger: "5"),
+        ];
+        object[] Conditions(string actionName, string otherName) =>
+            [LegacyFixture.Condition(1, 176, 5, actionName), LegacyFixture.Condition(2, 177, 5, otherName), LegacyFixture.Condition(3, 178, 5, "Appeal Filed")];
         object[] Outcomes(int due, int final) =>
         [
             LegacyFixture.Outcome(1, 176, 2, "Respond to Notice"),
             LegacyFixture.Outcome(2, 176, 2, "Respond to Notice", field: 3, value: due.ToString(System.Globalization.CultureInfo.InvariantCulture), valueType: 1, baseField: ActionDateField, baseFieldValueType: 8),
             LegacyFixture.Outcome(3, 176, 2, "Respond to Notice", field: 4, value: final.ToString(System.Globalization.CultureInfo.InvariantCulture), valueType: 1, baseField: ActionDateField, baseFieldValueType: 8),
+            LegacyFixture.Outcome(4, 177, 2, "Answer Summons"),
+            LegacyFixture.Outcome(5, 178, 2, "File Appeal Brief"),
         ];
 
-        fixture.SetRules(Rules(), Conditions("Notice Received"), Outcomes(2, currentFinal));
+        fixture.SetRules(Rules(), Conditions("Notice Received", "Summons Served"), Outcomes(2, currentFinal));
         fixture.Write(RuleTables.Snapshot20201002.Rules, Rules());
-        fixture.Write(RuleTables.Snapshot20201002.Conditions, Conditions(snapshotActionName));
+        fixture.Write(RuleTables.Snapshot20201002.Conditions, Conditions(snapshotActionName, "Summons Received"));
         fixture.Write(RuleTables.Snapshot20201002.Outcomes, Outcomes(snapshotDue, snapshotFinal));
         return fixture;
     }
 
-    private static RegressionReport Create(LegacyFixture fixture)
+    /// <summary>The fixture's true change counts: rule 177's condition; rule 176's final-due outcome row and its offset.</summary>
+    private static readonly RegressionReport.ChangeCounts FixtureCounts = new(1, 1, 1);
+
+    private const string FixtureCountsArgument = "1,1,1";
+
+    private static RegressionReport Create(
+        LegacyFixture fixture,
+        RegressionReport.ChangeCounts? expected = null,
+        Func<LegacyDataSet, LegacyDataSet>? defect = null,
+        Func<LegacyDataSet, LegacyDataSet>? snapshotDefect = null)
     {
         var reader = new LegacyTableReader(fixture.Folder);
         var tables = AllowedTables.All.ToDictionary(
@@ -70,7 +89,84 @@ public class RegressionReportTests
             StringComparer.Ordinal);
         var current = LegacyDataSetLoader.Load(tables);
         var snapshot = LegacyDataSetLoader.Load(tables, RuleTables.Snapshot20201002);
-        return RegressionReport.Create(current, RuleNormaliser.Normalise(current), snapshot, GoldenFolder());
+        defect ??= d => d;
+        var onSnapshot = snapshotDefect ?? defect;
+        return RegressionReport.Create(
+            current,
+            RuleNormaliser.Normalise(defect(current)),
+            snapshot,
+            GoldenFolder(),
+            expected ?? FixtureCounts,
+            data => RuleNormaliser.Normalise(onSnapshot(data)));
+    }
+
+    /// <summary>A normaliser defect: every condition dropped (applied to both snapshots alike).</summary>
+    private static LegacyDataSet DropConditions(LegacyDataSet data) =>
+        new() { Lookups = data.Lookups, Rules = data.Rules, Conditions = [], Outcomes = data.Outcomes, RowCounts = data.RowCounts };
+
+    [Fact]
+    public void Create_WhenTheNormaliserDropsConditionsFromBothSnapshots_FailsOnTheConditionCount()
+    {
+        using var fixture = Fixture(currentFinal: 4, snapshotFinal: 6);
+
+        var healthy = Create(fixture);
+        var broken = Create(fixture, defect: DropConditions);
+
+        healthy.Passed.Should().BeTrue();
+        broken.CountsWithin.Should().BeFalse();
+        broken.Passed.Should().BeFalse();
+        broken.Messages.Should().Contain(m => m.StartsWith("FAILED regression", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Create_WhenTheMeasuredCountsAreFarFromTheReview_Fails()
+    {
+        // The fixture changes 1/1/1 rules, nowhere near review Q8.2's 448/563/280: the default expectation must not pass.
+        using var fixture = Fixture(currentFinal: 4, snapshotFinal: 6);
+
+        var report = Create(fixture, RegressionReport.ChangeCounts.Review);
+
+        report.Checks.Should().OnlyContain(c => c.Pass);
+        report.Passed.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(448, 448, true)]
+    [InlineData(448, 470, true)]
+    [InlineData(448, 471, false)]
+    [InlineData(448, 425, false)]
+    [InlineData(0, 0, true)]
+    [InlineData(0, 1, false)]
+    public void Within_AllowsFivePercentOfTheExpectedCount(int expected, int measured, bool within)
+    {
+        RegressionReport.Within(expected, measured).Should().Be(within);
+    }
+
+    [Fact]
+    public void Render_StatesTheSharedLookupLimitAndTheExplanationSource()
+    {
+        using var fixture = Fixture(currentFinal: 4, snapshotFinal: 6);
+
+        using var json = JsonDocument.Parse(Create(fixture).Render());
+
+        var diff = json.RootElement.GetProperty("diff");
+        diff.GetProperty("limit").GetString().Should().Be(RegressionReport.SharedLookupLimit);
+        diff.GetProperty("conditionsChanged").GetProperty("within").GetBoolean().Should().BeTrue();
+        diff.GetProperty("explainedBy").GetString().Should().Contain("raw");
+    }
+
+    [Fact]
+    public void Create_WhenOnlyTheNormalisedSnapshotChanges_TheGeneratedChangeIsUnexplained()
+    {
+        // Rule 178's raw rows are identical in both snapshots. A defect that drops the snapshot's conditions changes what is generated
+        // for it; the explanation reads the raw rows, so that change must stay unexplained (it may not explain itself).
+        using var fixture = Fixture(currentFinal: 4, snapshotFinal: 6);
+
+        var report = Create(fixture, snapshotDefect: DropConditions);
+
+        using var json = JsonDocument.Parse(report.Render());
+        json.RootElement.GetProperty("diff").GetProperty("generatedChangedUnexplained").EnumerateArray().Select(e => e.GetInt64()).Should().Contain(178);
+        report.Passed.Should().BeFalse();
     }
 
     [Fact]
@@ -123,7 +219,7 @@ public class RegressionReportTests
         root.GetProperty("assurance").GetString().Should().Be("migrated-draft");
         root.GetProperty("result").GetString().Should().Be("pass");
         var diff = root.GetProperty("diff");
-        diff.GetProperty("rulesInBoth").GetInt32().Should().Be(1);
+        diff.GetProperty("rulesInBoth").GetInt32().Should().Be(3);
         diff.GetProperty("offsetsChanged").GetProperty("measured").GetInt32().Should().Be(1);
         diff.GetProperty("generatedChangedUnexplained").GetArrayLength().Should().Be(0);
         var check = root.GetProperty("case051").GetProperty("checks")[0];
@@ -149,7 +245,7 @@ public class RegressionReportTests
         var stdout = new StringWriter();
         var stderr = new StringWriter();
 
-        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", GoldenFolder(), "--expect-rules", "1"], stdout, stderr);
+        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", GoldenFolder(), "--expect-rules", "3", "--expect-changes", FixtureCountsArgument], stdout, stderr);
 
         exit.Should().Be(ExitCodes.Ok, stderr.ToString());
         fixture.OutputFiles().Should().Contain(RegressionReport.File);
@@ -162,7 +258,7 @@ public class RegressionReportTests
         var stdout = new StringWriter();
         var stderr = new StringWriter();
 
-        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", GoldenFolder(), "--expect-rules", "1"], stdout, stderr);
+        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", GoldenFolder(), "--expect-rules", "3", "--expect-changes", FixtureCountsArgument], stdout, stderr);
 
         exit.Should().Be(ExitCodes.RegressionFailed);
         fixture.OutputFiles().Should().Contain(RegressionReport.File);
@@ -176,7 +272,7 @@ public class RegressionReportTests
         var empty = Path.Combine(fixture.Output, "no-golden");
         Directory.CreateDirectory(empty);
 
-        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", empty, "--expect-rules", "1"], new StringWriter(), new StringWriter());
+        var exit = Program.Run(["regression", "--legacy", fixture.Folder, "--out", fixture.Output, "--golden", empty, "--expect-rules", "3", "--expect-changes", FixtureCountsArgument], new StringWriter(), new StringWriter());
 
         exit.Should().Be(ExitCodes.MissingInput);
     }

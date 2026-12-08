@@ -1,5 +1,6 @@
 using Spaarke.Rules.Migration.Assemble;
 using Spaarke.Rules.Migration.Classify;
+using Spaarke.Rules.Migration.Emit;
 using Spaarke.Rules.Migration.Input;
 using Spaarke.Rules.Migration.Normalise;
 using Spaarke.Rules.Migration.Reports;
@@ -49,12 +50,21 @@ public sealed record MigrationRequest(string LegacyFolder, int ExpectedRules, bo
 
     /// <summary>The golden date corpus folder (case-051 and its fixture calendars); required with <see cref="Regression"/>.</summary>
     public string? GoldenFolder { get; init; }
+
+    /// <summary>The expected regression change counts; null means review Q8.2 (448, 563, 280).</summary>
+    public RegressionReport.ChangeCounts? RegressionCounts { get; init; }
+
+    /// <summary>Task 203: migrate every jurisdiction (<see cref="FullMigration"/>) and write <c>coverage-full.json</c>. Implies <see cref="Assemble"/> and <see cref="Coverage"/>.</summary>
+    public bool Migrate { get; init; }
 }
 
 /// <summary>The outcome of a run: the exit code, the report texts to write (file name to content), a summary for the console and the spike drafts (path under the drafts folder to content; empty unless assembled).</summary>
 public sealed record MigrationResult(int ExitCode, IReadOnlyDictionary<string, string> Reports, IReadOnlyList<string> Messages)
 {
     public IReadOnlyDictionary<string, string> Drafts { get; init; } = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The full migration's drafts (path under content/docketing/drafts to content; empty unless migrated).</summary>
+    public IReadOnlyDictionary<string, string> FullDrafts { get; init; } = new SortedDictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -104,7 +114,7 @@ public static class MigrationRunner
         };
 
         AssemblyOutput? assembly = null;
-        if (request.Assemble || request.Coverage)
+        if (request.Assemble || request.Coverage || request.Migrate)
         {
             try
             {
@@ -126,10 +136,35 @@ public static class MigrationRunner
         // Spike plan steps 9 and 10 (task 005).
         var extra = new SortedDictionary<string, string>(StringComparer.Ordinal);
         CoverageReport? coverage = null;
-        if (request.Coverage && assembly is not null)
+        if ((request.Coverage || request.Migrate) && assembly is not null)
         {
             coverage = new CoverageReport(data, rules, analyses, SignalMapEntryCount(assembly), assembly);
             extra[CoverageReport.File] = coverage.Render();
+        }
+
+        // Task 203: every jurisdiction. A draft the validator rejects is removed inside the run and its rules listed as not converted;
+        // the whole tree is validated again here, so nothing invalid is ever written.
+        FullMigrationOutput? full = null;
+        FullCoverageReport? fullCoverage = null;
+        if (request.Migrate && assembly is not null && coverage is not null)
+        {
+            try
+            {
+                full = FullMigration.Run(data, rules, analyses, assembly);
+            }
+            catch (AssemblyException ex)
+            {
+                return new MigrationResult(ExitCodes.AssemblyStopped, new SortedDictionary<string, string>(StringComparer.Ordinal), [$"STOPPED full migration: {ex.Message}"]);
+            }
+
+            var invalidFull = DraftValidation.Errors(full.Drafts);
+            if (invalidFull.Count > 0)
+            {
+                return new MigrationResult(ExitCodes.DraftInvalid, new SortedDictionary<string, string>(StringComparer.Ordinal), [.. invalidFull.Take(50).Select(e => "INVALID full draft: " + e)]);
+            }
+
+            fullCoverage = new FullCoverageReport(data, rules, coverage, full, analyses);
+            extra[FullCoverageReport.File] = fullCoverage.Render();
         }
 
         RegressionReport? regression = null;
@@ -137,7 +172,7 @@ public static class MigrationRunner
         {
             var snapshot = LegacyDataSetLoader.Load(tables, RuleTables.Snapshot20201002);
             regression = RegressionReport.Create(data, rules, snapshot, request.GoldenFolder
-                ?? throw new ArgumentException("The regression needs the golden corpus folder.", nameof(request)));
+                ?? throw new ArgumentException("The regression needs the golden corpus folder.", nameof(request)), request.RegressionCounts);
             extra[RegressionReport.File] = regression.Render();
         }
 
@@ -146,6 +181,10 @@ public static class MigrationRunner
             ? []
             : assembly.Drafts.Select(d => KeyValuePair.Create("drafts/" + d.Key, d.Value)).Append(KeyValuePair.Create(SpikeAssembly.ReportFile, assembly.Report)).ToArray();
         assembled = [.. assembled, .. extra];
+        if (full is not null)
+        {
+            assembled = [.. assembled, .. full.Drafts.Select(d => KeyValuePair.Create("drafts-full/" + d.Key, d.Value))];
+        }
 
         var labels = data.Outcomes.Select(o => o.Label).Concat(data.Conditions.Select(c => c.Value)).ToArray();
         var leaks = ReportLeakCheck.Find(data.Rules, labels, rendered.Concat(assembled)).ToList();
@@ -216,6 +255,21 @@ public static class MigrationRunner
             }
         }
 
+        if (fullCoverage is not null)
+        {
+            messages.AddRange(full!.Messages);
+            foreach (var target in fullCoverage.Unexplained)
+            {
+                messages.Add($"UNEXPLAINED full-migration target {target.Id}: target {target.Target}, measured {target.Measured}.");
+                exit = ExitCodes.CoverageUnexplained;
+            }
+
+            foreach (var target in fullCoverage.EscalatedTargets)
+            {
+                messages.Add($"ESCALATED full-migration target {target.Id}: target {target.Target}, measured {target.Measured} (owner decision; see {FullCoverageReport.File}).");
+            }
+        }
+
         if (regression is not null)
         {
             messages.AddRange(regression.Messages);
@@ -232,7 +286,11 @@ public static class MigrationRunner
 
         reports[SpikeAssembly.ReportFile] = assembly.Report;
         messages.AddRange(assembly.Messages);
-        return new MigrationResult(exit, reports, messages) { Drafts = assembly.Drafts };
+        return new MigrationResult(exit, reports, messages)
+        {
+            Drafts = assembly.Drafts,
+            FullDrafts = full?.Drafts ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
+        };
     }
 
     /// <summary>The number of entries in the assembled US signal map.</summary>
