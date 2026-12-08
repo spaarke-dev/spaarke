@@ -457,6 +457,8 @@ public class TodoGenerationOpenWorkTests
         services.AddSingleton(_events.Object);
         services.AddSingleton(_comm.Object);
         services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(_ownership);
+        // Rule 4 runs only with eBilling on (ebilling-r1 EB-D-278); its paging tests below need it.
+        services.AddSingleton(Options.Create(new Sprk.Bff.Api.Configuration.EbillingOptions { Enabled = true }));
         var svc = new TodoGenerationService(
             services.BuildServiceProvider(),
             _logger,
