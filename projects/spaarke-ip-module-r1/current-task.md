@@ -12,9 +12,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 001 - Phase 0 Dataverse spike (FR-01) |
-| **Step** | 2 of 11: get the owner's OK for live dev writes |
-| **Status** | blocked on owner OK (asked 2026-12-07, not yet answered) |
-| **Next Action** | Ask the owner whether task 001 may create throwaway `sprk_ipspikefamily` / `sprk_ipspikeright` tables (plus a temporary lookup on `sprk_event`) in dev and delete them after the report. On yes, run task-execute for `tasks/001-dataverse-spike.poml` (opus, high). |
+| **Step** | 8 of 11 done: report written; all dev spike artefacts deleted and verified |
+| **Status** | blocked: owner decision on FR-01(c) |
+| **Next Action** | Owner chooses for FR-01(c): option 1 accept as covered by tasks 015 + 030 (recommended), 2 second spike, 3 right as access anchor (notes/phase0-spike.md Escalation). On option 1: record it in notes/decisions.md, mark 001 done, start wave 2 (010, 011, 020). |
 
 ### Critical Context
 - The owner said "Start Phase 0" on 2026-12-07.

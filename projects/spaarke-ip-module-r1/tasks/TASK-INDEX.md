@@ -10,7 +10,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel |
 |---|---|---|---|---|---|
-| 001 | Phase 0 Dataverse spike: hierarchy, keys, family stamp, sections (FR-01) | 0 | 🔲 [open] | none | W1 |
+| 001 | Phase 0 Dataverse spike: hierarchy, keys, family stamp, sections (FR-01) | 0 | ⛔ [blocked] | none | W1 |
 | 002 | Worked-example fixtures for patents, trademarks and designs | 0 | ✅ [done] | none | W1 |
 | 003 | Draft IP fact contract v1 for the rules engine (FR-23) | 0 | ✅ [done] | none | W1 |
 | 010 | Schema: filing type, stage and closed-reason reference tables | 1 | 🔲 [open] | 001 | W2 |

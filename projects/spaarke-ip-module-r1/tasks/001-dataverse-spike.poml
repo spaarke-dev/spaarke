@@ -4,7 +4,7 @@
     <title>Phase 0 Dataverse spike: hierarchy, keys, family stamp, sections (FR-01)</title>
     <phase>0 Prove</phase>
     <gate>startable (owner go on execution; live dev writes need owner OK)</gate>
-    <status>not-started</status>
+    <status>blocked-shipped</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new files (spike script, spike report) and throwaway dev schema; no product code; has explicit ADR constraints.</rigor-reason>
     <model-tier>opus</model-tier>
