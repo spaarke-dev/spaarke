@@ -109,6 +109,7 @@
     <criterion testable="true">Negative: a user update of a date, period or basis column is refused with ip_renewal_column_not_user_editable; decision, payer, money and pipeline updates succeed.</criterion>
     <criterion testable="true">Negative (authorization): a user token calling the engine endpoint gets 403; no token gets 401.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Engine identity (OQ-2, owner 2026-12-08) is settled as in task 062; the OQ-2 escalation trigger no longer fires.</criterion>
   </acceptance-criteria>
 
   <execution>

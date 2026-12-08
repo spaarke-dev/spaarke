@@ -212,7 +212,9 @@
           "normalised": "GB24000011"
         },
         "date": "2023-12-20"
-      }
+      },
+      "claimed": false,
+      "note": "Related outside filing, not claimed: exercises the claimed-links-only rule (the PCT's earliest priority stays 2024-01-15)"
     },
     {
       "key": "lnk-ns-benefit-prov",

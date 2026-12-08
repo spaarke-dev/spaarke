@@ -1,6 +1,6 @@
-# Ownership split with spaarke-rules-engine-r1 (proposal, 2026-12-08)
+# Ownership split with spaarke-rules-engine-r1 (agreed 2026-12-08)
 
-> **Status: proposed by ip-module-r1. Not agreed yet.** This answers rules engine U-18 (its tasks 410 and 603). Its counterparts are rules engine FR-18 (`CreateFamilyMembers`), FR-19 (Decide-lane wizards) and FR-31 (the office-notice detector). Once agreed, tasks 033, 037 and 064 and fact contract 1.3.0 are updated.
+> **Status: agreed 2026-12-08** (proposed by ip-module-r1 in ce82b5c236; recorded as agreed in rules engine spec U-18). Applied to tasks 036, 037, 064 and fact contract 1.3.0 (W5). This answers rules engine U-18 (its tasks 410 and 603). Its counterparts are rules engine FR-18 (`CreateFamilyMembers`), FR-19 (Decide-lane wizards) and FR-31 (the office-notice detector). 
 
 ## 1. Creating family members: one backend, possibly two screens
 
@@ -31,5 +31,5 @@ IP task 033 puts the match in one named service, `IpRightNumberMatcher.Match(off
 
 ## 4. Open contract questions
 
-- OQ-2 (the engine's caller identity) is a security decision. It goes to the owner (2026-12-08) and is agreed with unified-access-control-r2.
+- OQ-2 (the engine's caller identity), **owner 2026-12-08**: an in-process seam with no public endpoint for engine writes. In a user request, writes and reads are authorized as the signed-in user; in background jobs they run as the BFF managed identity and record the system actor "Rules engine". The wiring is agreed with unified-access-control-r2 before task 063.
 - OQ-1 default stands: an in-process seam, with the raise sent through the outbox.

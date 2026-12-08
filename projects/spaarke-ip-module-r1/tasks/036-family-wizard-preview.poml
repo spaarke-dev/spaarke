@@ -110,6 +110,7 @@
     <criterion testable="true">Negative: a caller without read access to the basis right's family gets 403; unauthenticated gets 401; an unknown action gets 400.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Ownership split (agreed 2026-12-08): the preview asks the engine seam for each member's Tasks preview and shows it per member; with no engine (stub) the preview shows none and still succeeds.</criterion>
   </acceptance-criteria>
 
   <execution>

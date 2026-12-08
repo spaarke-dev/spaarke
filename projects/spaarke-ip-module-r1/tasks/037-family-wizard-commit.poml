@@ -96,6 +96,7 @@
     <criterion testable="true">Commit of 20 members ≤ 5 s server time, recorded in notes.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Ownership split (notes/ownership-split-rules-engine-2026-12.md §1, agreed 2026-12-08): the same commit operation serves the family wizard, the rules engine's Decide-lane wizard and CreateFamilyMembers (engine-supplied member template and run id through the in-process seam); one duplicate check and one field copy for all three. Negative: no caller creates IP rights through RecordCreationService directly.</criterion>
   </acceptance-criteria>
 
   <execution>

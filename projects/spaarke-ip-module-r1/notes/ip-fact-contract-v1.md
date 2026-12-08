@@ -1,10 +1,10 @@
-# IP fact contract — v1.2.0 (IP module ↔ rules engine)
+# IP fact contract — v1.3.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.2.0` · **Status**: agreed by both sessions (2026-12-08) · **Date**: 2026-12-08
+> **Contract version**: `1.3.0` · **Status**: 1.0.0–1.2.0 agreed by both sessions; 1.3.0 draft for agreement · **Date**: 2026-12-08
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
-> **Agreed by rules engine session**: ☐ _open — name, date and rules-engine commit to be filled in by that session_
+> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☐ 1.3.0 open
 > **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
 
 ---
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.2.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.3.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -220,11 +220,23 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 | `renewalInstruction.serviceStartDate` | date or null | `sprk_renewalservicestartdate` *(proposed)*; periods due before it resolve to `PAID_OTHER_CHANNEL` | §9.4 |
 | `parent.lastPaidPeriod`, `parent.lastPaidOn` | int or null, date or null | the procedural parent's latest recorded renewal with outcome paid | §9.4: inherited paid terms are computed by `CycleSchedule` |
 
+**The right's own renewal state (1.3.0; rules engine G-2).** Derived on read from the right's `sprk_iprenewal` rows, including imported history rows (onboarding task 070); null when the right has no renewal row.
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `renewal.lastRecordedPeriod` | int or null | the highest `periodNumber` whose row has a terminal outcome (paid, paid by another channel, abandoned) | §2.4 "recorded"; W3 writes `lastRecordedPeriod + 1` |
+| `renewal.lastPaidPeriod`, `renewal.lastPaidOn` | int or null, date or null | the highest period with outcome paid or paid by another channel, and its paid date | mirror of `parent.lastPaid*` |
+| `renewal.openPeriodNumber` | int or null | the one open (not yet recorded) period, if any (§3.3 invariant) | W3 refusal `ip.renewal.openPeriodExists` |
+
+**Procedural ancestors (1.3.0; rules engine G-3).** `parentChain`: array from the immediate procedural parent up to the root, each `{ rightId, filingTypeCode, officeSt3Code, filingDate }`. Data only: which ancestor anchors a term or a deadline (e.g. the earliest US non-provisional of a continuation chain) is a rule, computed by the engine.
+
+**Which priority date rules read (1.3.0; rules engine G-6).** Rules read the right's own `dates.earliestPriority` (from its claimed priority and benefit links). `family.earliestPriorityDate` is a summary for lists: the BFF keeps it equal to the earliest `dates.earliestPriority` of the family's rights, and no rule reads it.
+
 ### 1.13 Example (structure only)
 
 ```json
 {
-  "contractVersion": "1.2.0",
+  "contractVersion": "1.3.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -276,7 +288,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.2.0` |
+| `contractVersion` | string | `1.3.0` |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -366,11 +378,22 @@ The chain that turns a recorded renewal into the next period. Every step is eith
 6. **Undo**: reopening the completed task retracts its completion Action, and the engine cancels the period N+1 row and tasks through its normal recalculation path (rules engine §8.8). The IP side of that cancel (state, not delete): OQ-8.
 7. On `…LAPSE.INSTRUCTED` no next period is written. The right moves to `IN_GRACE_PERIOD` or Closed + `LAPSED` through W2, when the office confirms (FR-22).
 
+### 3.6 W5 — Record a renewal decision (1.3.0; ownership split 2026-12-08)
+
+| | |
+|---|---|
+| Operation | `RecordIpRenewalDecision` *(logical name)*: the single path for a renewal's decision, outcome and pipeline fields from a decision closure |
+| Caller | The engine's `decision` closure on the renewal's instruction task (rules engine §8.7), after it has written the Decision Record entry |
+| Payload | `renewalId`; `decision` (`PAY` · `ABANDON` · `HOLD`); `decisionRecordId`; `actorKind` (`USER` · `STANDING_INSTRUCTION`); `actorId` (guid or null); `reason` (required for `ABANDON`); `occurredAt`; `idempotencyKey` = `{renewalId}:{decision}:{decisionRecordId}` |
+| BFF does | Sets the decision and pipeline fields (pay → instructed pay; abandon → abandoned), applies provider scope, and raises §2.4 when the outcome becomes terminal. It never changes engine dates (W3 owns those) |
+| No task (auto-pay, do not renew) | IP writes the Decision Record entry itself (actor = standing instruction) and runs the same operation internally |
+| Errors | `ip.renewal.notFound`, `ip.renewal.reasonRequired`, `ip.renewal.decisionClosed` (the row is already terminal) |
+
 ### 3.5 Writes the engine never makes
 
 - The filing type, IP type, office, family, parent right, links, classes, design items, inventors, ownership or reference numbers. Those belong to this module (the `CreateFamilyMembers` member template names the filing type, but the BFF creates the rows, rules engine §8.6).
 - The lifecycle (derived from the stage).
-- A renewal's decision, payer, money or pipeline fields (user and decision-closure owned).
+- A renewal's payer or money fields. Decision, outcome and pipeline fields only through W5 (§3.6), never through W3.
 - Any delete of an IP row.
 
 Proposed error codes: `ip.contract.versionUnsupported`, `ip.right.notFound`, `ip.stage.invalidForType`, `ip.stage.closedReasonRequired`, `ip.stage.decisionRequired`, `ip.stage.manualValueNewer`, `ip.renewal.openPeriodExists`, `ip.renewal.fieldNotEngineWritable`, `ip.renewal.designItemMismatch`.
@@ -403,6 +426,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.1.0 | 2026-12-07 | IP design v0.4.2 (Helios record review R-01 to R-04, owner-adopted 2026-12-07). MINOR, optional facts only: `numbers.identityNumber` and `numbers.identityDiscriminator` (§1.12; identity = office + IP type + identity number + discriminator); `status.closedReasonContinued`, and `st27State` from the closed-reason row when Closed (§1.4); stage code `NATIONAL_PHASE` and closed-reason codes `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION`, `NO_EXAM_REQUEST` (reference release, listed in §1.4); filing-plan facts `planning.*` (§1.12); `CreateFamilyMembers` run key and duplicate check (§4) | ☑ rules engine session (aligned in its a2b8539bf7; confirmed by message 2026-12-08) |
 
 | 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task. New raise `IpRenewalCompletion` (§2.4): every terminal renewal outcome raises the period's completion or lapse-instructed Action; settles OQ-5 | ☑ rules engine session (agreed 2026-12-08, its 2347620685: design §12.2, spec FR-07, U-16 closed) |
+| 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☐ rules engine session (open) |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 
@@ -413,11 +437,11 @@ Listed for the owner and the rules engine session. Nothing here is decided by th
 | ID | Question | Why it matters | Recommendation (not a decision) | Blocks |
 |---|---|---|---|---|
 | **OQ-1** | **How is the engine called?** Transport for the creating-Action raise, the fact read (single and batch) and the engine writes: an in-process interface in the BFF, ADR-004 jobs, or HTTP endpoints. And the delivery guarantee of the raise (at-most-once or at-least-once, retry or outbox) | Both designs place the engine in the BFF (rules engine §4.3, §16.3), but IP spec FR-21 says "a BFF endpoint". It decides the seam's shape in tasks 062 and 063 | An in-process interface (`IIpFactReader`, `IRulesEngineSeam`), with the raise sent through the existing outbox (ADR-047) after commit, so it is at-least-once with the idempotency key | 061, 062, 063 |
-| **OQ-2** | **Engine caller identity and authorization** for engine writes (W1–W3) and fact reads, in the request path and in background jobs | A security decision (root CLAUDE.md §6). Already an escalation trigger in task 063 | Owner decides; agree with unified-access-control-r2 | 063 |
+| **OQ-2** (**settled 2026-12-08, owner**: in-process seam, no public endpoint for engine writes; in a user request IP writes and fact reads are authorized as the signed-in user; in background jobs they run as the BFF managed identity and every write records the named system actor "Rules engine". To be agreed with unified-access-control-r2 before task 063) | **Engine caller identity and authorization** for engine writes (W1–W3) and fact reads, in the request path and in background jobs | A security decision (root CLAUDE.md §6). Already an escalation trigger in task 063 | Owner decides; agree with unified-access-control-r2 | 063 |
 | **OQ-3** | **Who writes the right's current-term expiry (`dates.expiry`)** when `…RENEWAL.FILED` is recorded? Rules engine §8.8 has a `FieldDerivation` advance it; IP §11.1 names only the **stage** as an engine-written field. Also: which gate (Auto or Confirm) | W4 step 3 needs a write operation for an asset date on the right; without it the next period has no anchor | Allow-list `dates.expiry` (and `dates.nextRenewal`, already in §11) as engine-writable through a W2-like operation, gate Auto for an office-confirmed renewal, Confirm otherwise | 063 |
 | **OQ-4** | **Action type codes for the creating Action**: one generic code (e.g. `IP.RIGHT.CREATED` / `IP.RIGHT.CONFIRMED`) with `purpose` and `filingTypeCode` as facts, or a code per purpose (e.g. "national phase entered"), and who maps it | The catalog is engine content (rules engine §6.7). Rule matching depends on it | Generic codes plus purpose and filing type, so the IP module needs no catalog knowledge | 062 |
 | **OQ-5** (**settled 2026-12-08, owner**: a period is recorded when its renewal row has a terminal outcome; each terminal outcome raises the renewal-completion Action, §2.4; this replaces the default below) | **What "the current period is recorded" means**, and which task's completion starts the next period. Rules engine design §5.3 says the **pay/abandon decision on the instruction task** does; its §8.8 and its spec FR-07 (commit 18e22f51e4) use the **renewal task** completed (`TM.RENEWAL` quick close → `TM.RENEWAL.FILED`). Also: how the renewal row's pipeline (paid, receipt received, closed) relates to those task closes, and who closes the row | Decides when W3 accepts period N+1 (the one-open-period invariant) and the FR-21 stub test ("a second only after the first is recorded") | The due-date task's *Completed* outcome records `…FILED`; the pay decision only sets the renewal's decision field. The BFF treats the row as recorded when its due-date task is completed | 063, 064 |
-| **OQ-6** | **Provider-managed scope** ("off" / "monitor only", rules engine §14.1, FR-22): where the per-client, per-type and per-right "engine-managed" settings live (design §11 says "with the right and family" but names no columns), and what "monitor only" writes (a row with no tasks, tasks only, or nothing) | Schema for tasks 060 and 064, and the W3 scope check | Settings on the family and right as option columns; "monitor only" writes the row and the due-date task, with no instruction task | 060, 064 |
+| **OQ-6** (**settled 2026-12-08, both sessions**: the proposed default below; "monitor only" writes the renewal row and its due-date task, with no instruction task) | **Provider-managed scope** ("off" / "monitor only", rules engine §14.1, FR-22): where the per-client, per-type and per-right "engine-managed" settings live (design §11 says "with the right and family" but names no columns), and what "monitor only" writes (a row with no tasks, tasks only, or nothing) | Schema for tasks 060 and 064, and the W3 scope check | Settings on the family and right as option columns; "monitor only" writes the row and the due-date task, with no instruction task | 060, 064 |
 | **OQ-7** | **Onboarding (`spaarke-data-onboarding-r1`)**: it proposes an `IRecordInvariant<T>` registry in `Spaarke.Dataverse` and `sprk_importbatch` (plus `source = migration`) on migrated tables. Open: (a) do `sprk_ipright` and `sprk_iprenewal` carry `sprk_importbatch` / source, and should the fact read model expose `importBatchId` / `source` so the docket build can select a batch; (b) how the BFF recognises an import write so it suppresses the creating-Action raise (§2.1); (c) whether the IP invariants behind W2 and W3 (stage validity, one open renewal period) register in that registry, so the docket build's bulk write path (D-DK-22) enforces them too | The docket build writes the next renewal periods and tasks for imported in-force rights in bulk; those must hit the same invariants as W3 | Not designed here (coordinator instruction). Raise it with the onboarding and rules engine sessions | 021, 061–063 |
 | **OQ-8** | **Renewal row on recalculation and undo**: update the open row's dates in place, or supersede it with a new row (rules engine §7.1 "supersede rather than delete")? Which state a cancelled period N+1 row takes after an undo (W4 step 6)? Do the stamp columns of rules engine §7.3 sit on `sprk_iprenewal`? Design §9.2 lists none | Schema task 060 needs the stamp columns and a cancelled or superseded state; the one-open-period invariant must ignore superseded rows | Stamp columns on `sprk_iprenewal`, update in place for date recalculation (with audit), and a `Cancelled` pipeline state for undo | 060, 063 |
 | **OQ-9** | **Stage and closed-reason codes in the engine's static analysis**: rules name stage codes in `FieldDerivation` outcomes. Design §11.1 makes filing types versioned reference data that static analysis checks. The rules engine spec FR-08 (18e22f51e4) checks filing-type, route, kind, subtype and **link-type** codes against the IP reference release, but not **stage** or **closed-reason** codes | A renamed or missing stage code would pass publish | Add stage and closed-reason codes to the same `referenceRelease` check | Engine FR-08 |

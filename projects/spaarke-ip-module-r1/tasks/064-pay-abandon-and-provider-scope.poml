@@ -87,13 +87,14 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Pay records a Decision Record entry and moves the renewal to instructed pay.</criterion>
-    <criterion testable="true">Abandon records a Decision Record entry with reason and moves the renewal to abandoned; office confirmation moves the right to Closed with closed reason lapsed.</criterion>
+    <criterion testable="true">W5 RecordIpRenewalDecision (fact contract 1.3.0 §3.6) with decision PAY and the engine's Decision Record id moves the renewal to instructed pay; with no task (auto-pay) or the stub engine, the IP path writes the Decision Record entry itself (actor = standing instruction or user).</criterion>
+    <criterion testable="true">W5 with decision ABANDON and a reason moves the renewal to abandoned (the Decision Record entry comes from the engine's decision closure, or from IP when no task exists); office confirmation moves the right to Closed with closed reason lapsed.</criterion>
     <criterion testable="true">With scope off, an engine renewal write is refused with an outcome code and no row; with monitor only, the row is written without the instruction-deadline task.</criterion>
     <criterion testable="true">Negative: abandon without a reason is refused; a user without access to the family gets 403.</criterion>
     <criterion testable="true">BFF builds; tests pass with the stub engine; publish-size delta recorded.</criterion>
   <criterion testable="true">Renewal-completion raise (fact contract 1.2.0 §2.4, owner 2026-12-08): a terminal outcome (paid, paid by another channel) raises IpRenewalCompletion with outcomeKind COMPLETED; abandoned or a resolved DO_NOT_RENEW raises LAPSE_INSTRUCTED; not payable, cancelled and on hold raise nothing. With the stub engine, an auto-paid series reaches period 3 with no user action; completing the due-date task sets the outcome to Paid and raises once; a repeated raise is a no-op.</criterion>
-</acceptance-criteria>
+  <criterion testable="true">Ownership split (notes/ownership-split-rules-engine-2026-12.md §2, agreed 2026-12-08): decision, outcome and pipeline fields are written only through W5; a W3 payload that carries them is refused with ip.renewal.fieldNotEngineWritable. Negative: a repeated W5 with the same idempotency key changes nothing; W5 on a terminal row is refused with ip.renewal.decisionClosed.</criterion>
+  </acceptance-criteria>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

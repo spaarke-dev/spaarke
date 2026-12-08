@@ -104,6 +104,7 @@
     <criterion testable="true">Negative: a gateway failure does not fail the create; the right exists and the failure is logged with an outcome code.</criterion>
     <criterion testable="true">Negative: the stub never writes to Dataverse directly.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Engine identity (OQ-2, owner 2026-12-08): the seam is in-process with no public endpoint for engine writes; in a user request IP writes and fact reads are authorized as the signed-in user; in background jobs they run as the BFF managed identity and record the system actor "Rules engine". Agree the wiring with unified-access-control-r2 (run /conflict-check) before the PR.</criterion>
   </acceptance-criteria>
 
   <execution>

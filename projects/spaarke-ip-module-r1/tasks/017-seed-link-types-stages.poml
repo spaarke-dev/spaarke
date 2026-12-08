@@ -87,6 +87,7 @@
     <criterion testable="true">Every required link-type code used in the filing-type seed has a link-type row.</criterion>
     <criterion testable="true">Negative: no row has an empty source note; no office status mapping row is seeded.</criterion>
     <criterion testable="true">The stage table's sprk_code (added by task 010, not keyed) is filled for every stage row; this task decides whether it gets an alternate key and records why.</criterion>
+    <criterion testable="true">Codes (fact contract 1.3.0, agreed with the rules engine fixtures): stage and closed-reason codes are the upper snake case of the design §5.5.5 names (e.g. DRAFT, APPROVED_TO_FILE, FILED, EXAMINATION, NATIONAL_PHASE, GRANTED, REGISTERED, IN_GRACE_PERIOD, CLOSED); the Madrid basic-mark link type is MADRID_BASIC, priority PRIORITY, provisional benefit US_PROVISIONAL_BENEFIT, terminal disclaimer TERMINAL_DISCLAIMER, filed together FILED_TOGETHER. The exported code lists are attached to the task notes for the rules engine.</criterion>
   </acceptance-criteria>
 
   <execution>

@@ -93,6 +93,7 @@
     <criterion testable="true">Negative: an unauthenticated call gets 401; a user without access to the family gets 403; an unknown id gets 404 ProblemDetails.</criterion>
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Fact contract 1.3.0: the read model emits renewal.lastRecordedPeriod, renewal.lastPaidPeriod, renewal.lastPaidOn, renewal.openPeriodNumber and parentChain, and every code in contract style (upper snake case, e.g. US_PROVISIONAL_BENEFIT, UTILITY_MODEL, IN_FORCE); tested against tests/fixtures/ip-module.</criterion>
   </acceptance-criteria>
 
   <execution>

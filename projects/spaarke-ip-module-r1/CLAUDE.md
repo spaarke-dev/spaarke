@@ -59,6 +59,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 - 2026-12-07 — family joins the ethical-wall roots (coordinate wiring with unified-access-control-r2).
 - 2026-12-07 — Field Mapping purpose key on `sprk_FieldMappingProfile`, chosen by the creating flow; shared with rules engine D-DK-23.
 - 2026-12-07 — no counsel review gate for seed content.
+- 2026-12-08 — rules engine identity (OQ-2): in-process seam, no public endpoint for engine writes; user identity in requests; BFF managed identity + system actor "Rules engine" in background jobs.
+- 2026-12-08 — ownership split with the rules engine agreed (`notes/ownership-split-rules-engine-2026-12.md`): one commit operation for every member-creating screen; renewal decisions only through W5.
 - 2026-12-07 — Helios schema, attributes and reference data may be used as draft seed (Spaarke holds the rights); legal content (annuity rules, holidays) stays unverified and belongs to the rules engine.
 - 2026-12-07 — pipeline stopped after task creation for owner review of `tasks/TASK-INDEX.md`; do not start execution until the owner says so.
 
