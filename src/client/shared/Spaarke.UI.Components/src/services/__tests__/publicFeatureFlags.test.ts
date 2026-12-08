@@ -6,6 +6,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+  PUBLIC_CONFIG_RETRY_MS,
   __resetPublicFeatureFlagsForTests,
   fetchPublicFeatureFlags,
   usePublicFeatureFlag,
@@ -175,6 +176,95 @@ describe('usePublicFeatureFlag', () => {
       releaseOld(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
     });
     expect(result.current).toBe(false);
+  });
+});
+
+describe('retry after a failed read (owner decision 2026-12-08)', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await act(async () => undefined);
+  };
+  const advance = async (ms: number) => {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+    });
+    await settle();
+  };
+
+  it('asks once more after PUBLIC_CONFIG_RETRY_MS and shows the flag when the retry succeeds', async () => {
+    fetchMock
+      .mockResolvedValueOnce(configResponse({}, 429))
+      .mockResolvedValueOnce(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    const { result } = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    expect(result.current).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await advance(PUBLIC_CONFIG_RETRY_MS - 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current).toBe(true);
+  });
+
+  it('retries only once per mount: a second failure stays false with no third request', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    await advance(PUBLIC_CONFIG_RETRY_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await advance(PUBLIC_CONFIG_RETRY_MS * 3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current).toBe(false);
+  });
+
+  it('does not retry after unmount', async () => {
+    fetchMock.mockResolvedValue(configResponse({}, 500));
+    const { unmount } = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    unmount();
+    await advance(PUBLIC_CONFIG_RETRY_MS * 2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('never re-reads after a successful read, even when the flag is false', async () => {
+    fetchMock.mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: false }));
+    renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    await advance(PUBLIC_CONFIG_RETRY_MS * 2);
+    const later = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    expect(later.result.current).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('two mounted hooks on one host share the retry request', async () => {
+    fetchMock
+      .mockResolvedValueOnce(configResponse({}, 429))
+      .mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    const a = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    const b = renderHook(() => usePublicFeatureFlag(HOST, MESSAGE_ATTACHMENTS_FEATURE_FLAG));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(PUBLIC_CONFIG_RETRY_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(a.result.current).toBe(true);
+    expect(b.result.current).toBe(true);
+  });
+
+  it('fetchPublicFeatureFlags shares a failure until PUBLIC_CONFIG_RETRY_MS has passed, then reads again', async () => {
+    fetchMock
+      .mockResolvedValueOnce(configResponse({}, 503))
+      .mockResolvedValueOnce(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    await expect(fetchPublicFeatureFlags(HOST)).resolves.toEqual({});
+    await expect(fetchPublicFeatureFlags(HOST)).resolves.toEqual({});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(PUBLIC_CONFIG_RETRY_MS);
+    await expect(fetchPublicFeatureFlags(HOST)).resolves.toEqual({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
