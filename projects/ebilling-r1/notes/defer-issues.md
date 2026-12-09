@@ -3310,3 +3310,31 @@ Add `Find-MissingCustomControlReferences` beside the web-resource check: collect
 **Related**: PR #3983, task 200, task 153 (the SpaarkeMaster sync that will bring RecordSection and the placed forms together)
 
 ---
+
+### ISS-070 — Re-filing an invoice to another core record leaves both records' finance roll-ups stale
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-09 |
+| **Source** | Task 203 adversarial review, finding 8 (2026-12-09) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4003 |
+
+**Description**
+
+An invoice's core record (`sprk_matter` / `sprk_project`) can change after create through the generic update paths: a re-file allowed by D-96 when no line names another core, checked by `InvoiceFamilyCoreRecordGuard.CheckGenericUpdateAsync`. Those paths queue neither the re-index nor the finance roll-up. Task 203's roll-up job only knows an invoice's current parent and runs only from the invoice-change producers. So after a re-file the old matter keeps the invoice's spend and invoice count, and the new matter lacks them, until someone presses Refresh on each record or a later change recalculates them. A Threshold Signal can then read the wrong figures.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs` (~146, the invoice family guard on generic updates)
+- `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceChangeJobs.cs` (task 203's producer helper)
+- `src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceParentRollupJobHandler.cs`
+
+**Suggested fix**: when a generic update writes an invoice's core lookup, recalculate both the old and the new parent. Either queue a roll-up job that names both parents, or call `FinanceRollupService` for the old parent after the write. Re-index the invoice in the same place.
+
+**Estimated effort**: half a day with tests
+**Blockers**: task 203 merged
+**Related**: D-96, task 203, task 199 (EB-D-274)
+
+---
