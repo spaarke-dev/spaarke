@@ -6,6 +6,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Communication;
@@ -132,6 +134,36 @@ public class PreparedCommunicationContainerParityTests
         prepared.Should().Be(saved);
     }
 
+    /// <summary>
+    /// A communication filed under an intermediate whose stored copy of the root (here: a non-secure matter) differs from the
+    /// intermediate's live root (the secure matter) is STALE. The saved row refuses (409) and enqueues itself for re-stamping; the
+    /// prepared row refuses with the same code but has no id to re-stamp, so nothing is enqueued for
+    /// (<c>sprk_communication</c>, <see cref="Guid.Empty"/>).
+    /// </summary>
+    [Fact]
+    public async Task ResolvePreparedContainerAsync_WithAStaleCopyOfTheRoot_RefusesLikeASavedRow_AndEnqueuesNothingForTheUnsavedRow()
+    {
+        var links = RecordContainerResolver.ChildAncestorLinks.For(Communication)!;
+        var (column, target) = links.IntermediateColumns.First();
+        var shape = new Shape($"{column} -> {target} with a stale copy", Links(
+            (column, new EntityReference(target, IntermediateOf(target))),
+            ("sprk_regardingmatter", new EntityReference("sprk_matter", PlainMatter))));
+
+        var savedQueue = new RecordingRestampQueue();
+        var savedResolver = Resolver(shape, out _, savedQueue);
+        var saved = await AnswerAsync(() => savedResolver.ResolveContainerAsync(SavedCommunicationId, ArchiveContainer));
+
+        var preparedQueue = new RecordingRestampQueue();
+        var preparedResolver = Resolver(shape, out var preparedRow, preparedQueue);
+        var prepared = await AnswerAsync(() => preparedResolver.ResolvePreparedContainerAsync(preparedRow, ArchiveContainer));
+
+        saved.Code.Should().Be(RecordContainerResolver.AncestorStaleCode, "the premise: this shape is a stale copy");
+        saved.Status.Should().Be(409);
+        savedQueue.Children.Should().Equal(new (string, Guid)[] { (Communication, SavedCommunicationId) }, "a saved row is re-stamped");
+        prepared.Should().Be(saved, "the prepared row is refused with the saved row's answer");
+        preparedQueue.Children.Should().BeEmpty("an unsaved row (Guid.Empty) has nothing to re-stamp");
+    }
+
     /// <summary>A sanity anchor for the theory: the shapes do reach the three kinds of answer (a container, the archive, a refusal).</summary>
     [Fact]
     public async Task Shapes_CoverASecureContainer_TheArchiveFallback_AndARefusal()
@@ -186,7 +218,7 @@ public class PreparedCommunicationContainerParityTests
     /// The resolver over a world holding the saved communication (with <paramref name="shape"/>'s links), the records those links
     /// name, and the same links on an unsaved row (<paramref name="preparedRow"/>, no id).
     /// </summary>
-    private static CommunicationContainerResolver Resolver(Shape shape, out Entity preparedRow)
+    private static CommunicationContainerResolver Resolver(Shape shape, out Entity preparedRow, CoreAncestorRestampQueue? restampQueue = null)
     {
         var rows = new Dictionary<(string, Guid), Entity>();
 
@@ -253,7 +285,7 @@ public class PreparedCommunicationContainerParityTests
             });
 
         return new CommunicationContainerResolver(
-            new RecordContainerResolver(registry.Object, entities.Object, NullLogger<RecordContainerResolver>.Instance),
+            new RecordContainerResolver(registry.Object, entities.Object, NullLogger<RecordContainerResolver>.Instance, restampQueue),
             registry.Object,
             NullLogger<CommunicationContainerResolver>.Instance);
     }

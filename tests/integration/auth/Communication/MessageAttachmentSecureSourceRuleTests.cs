@@ -276,6 +276,19 @@ public class MessageAttachmentSecureSourceRuleTests
         await RefusedBeforeTheSendAsync(MessageTo(OtherAddress).WithAttachments(restricted) with { Cc = new[] { OutsideAddress } });
     }
 
+    /// <summary>Bcc is part of the participant set (To ∪ Cc ∪ Bcc): a flagged-external user addressed ONLY on Bcc still refuses.</summary>
+    [Fact]
+    public async Task SendMessage_WithARestrictedSource_AndAFlaggedExternalAddresseeOnBcc_Is422SourceProtected()
+    {
+        var restricted = await SeedAsync("Privileged.pdf", permission: RestrictedPermission);
+
+        // To is internal and unflagged; the flagged-external partner is on Bcc alone.
+        var refusal = await RefusedBeforeTheSendAsync(MessageTo(OtherAddress).WithAttachments(restricted) with { Bcc = new[] { ExternalAddress } });
+
+        refusal.Extensions!["failedDocumentId"].Should().Be(restricted.Id.ToString());
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("FR-09 b"));
+    }
+
     [Fact]
     public async Task SendMessage_WithARestrictedSource_WhenTheSenderIsFlaggedExternal_Is422SourceProtected()
     {

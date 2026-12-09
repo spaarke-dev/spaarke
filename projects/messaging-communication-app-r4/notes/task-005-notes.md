@@ -329,3 +329,14 @@ Supersedes §10's last known limit ("(c) is not built").
   - Master changed `CommunicationService.cs` 7 times since the merge-base (#3907, task 158), including "a secure source's copy is left as built" in the email-archive placement that this task moved into `DecideSourceSecurityAsync`. Expect a conflict there at the master merge.
   - `RecordContainerResolver`, `CommunicationContainerResolver` and `MessageAttachmentMaterializer` are unchanged on master. #3880 is NOT on master yet.
 - Placement: in the BFF, inside the existing Message pre-flight. The check is request-bound, runs before the send, and has no queue, schedule or AI dependency. It adds no endpoint, DI registration or package. New surface: one internal resolver entry and one `CommunicationContainerResolver` method (§11 answers in §9).
+- **After the master merge (`93e13a9d9c`, 0 behind):** master `905dd6309f` 186 files, 42.21 MB; branch 186 files, 42.23 MB. **Delta +0.02 MB** (same convention as above). This is the whole 002–005 change set. No HIGH CVE.
+
+## 13. Review pass 1 test gaps (F3 x2), 2026-12-09
+
+Two missing tests found by the adversarial review. Tests only; no production change (`git diff -- src/server` is empty).
+
+- `MessageAttachmentSecureSourceRuleTests.SendMessage_WithARestrictedSource_AndAFlaggedExternalAddresseeOnBcc_Is422SourceProtected` (rule (b), Bcc must-fire). To is internal and unflagged; the flagged-external partner is on Bcc alone. Asserts 422, code, title and detail, no send, no message row, no document or attachment row, no upload (the class's `RefusedBeforeTheSendAsync`), plus `failedDocumentId` and the "FR-09 b" warning.
+  - Seeding proof: `DistinctRecipientAddresses` made to drop Bcc. The new test failed (1 failed, 22 passed in the class). Restored, rebuilt.
+- `PreparedCommunicationContainerParityTests.ResolvePreparedContainerAsync_WithAStaleCopyOfTheRoot_RefusesLikeASavedRow_AndEnqueuesNothingForTheUnsavedRow` (resolver stale-copy guard). A communication filed under its first intermediate (read from `ChildAncestorLinks`), whose stored copy of the root is a non-secure matter while the intermediate's live root is the secure matter. The saved row refuses `container_ancestor_stale` (409) and enqueues (`sprk_communication`, saved id); the prepared row gives the same answer and the `RecordingRestampQueue` double records nothing. The rig's `Resolver` took an optional `CoreAncestorRestampQueue`.
+  - Seeding proof: `staleId != Guid.Empty` removed from `RecordContainerResolver.StaleAsync`. The new test failed on "preparedQueue.Children to be empty" (1 failed, 32 passed). Restored, rebuilt.
+- Verify: filter `MessageAttachmentSecureSourceRuleTests | PreparedCommunicationContainerParityTests | RecordContainerResolver`: 110 passed, 0 failed.
