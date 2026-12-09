@@ -95,6 +95,7 @@ public class RecordContainerResolverTests
 
         ex.Which.Code.Should().Be("secure_record_container_missing");
         ex.Which.StatusCode.Should().Be(409);
+        ex.Which.Detail.Should().Contain("Provision the record's container first");
     }
 
     [Theory(DisplayName = "Task 075: every blank form of a secure record's container fails closed")]
@@ -966,6 +967,7 @@ public class RecordContainerResolverTests
         var ex = await act.Should().ThrowAsync<SdapProblemException>(
             "a secure record with no container of its own is refused; a shared fallback must never be used");
         ex.Which.Code.Should().Be("secure_record_container_missing");
+        ex.Which.Detail.Should().Contain("cannot hold stored content").And.NotContain("Provision");
         reads.Should().NotBeEmpty().And.OnlyContain(columns => !columns.Contains("sprk_containerid"));
 
         var own = await resolver.ResolveOwnContainerAsync(NoContainerTable, RecordId);

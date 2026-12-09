@@ -499,12 +499,18 @@ public sealed partial class RecordContainerResolver
                 recordId,
                 string.IsNullOrWhiteSpace(nonSecureFallbackContainerId) ? "absent" : "AVAILABLE");
 
+            // #3980: a secure table without sprk_containerid (sprk_ipfamily, sprk_ipright) can never be given a
+            // container, so "provision it first" would send the caller after something that cannot exist.
+            var remedy = await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false)
+                ? "Provision the record's container first."
+                : "This record type cannot hold stored content.";
+
             throw new SdapProblemException(
                 code: "secure_record_container_missing",
                 title: "Secure record has no storage container",
                 detail: $"{normalizedEntity} '{recordId}' is marked secure but has no container of its own. "
                         + "Its content cannot be stored in a shared container, so this operation is refused. "
-                        + "Provision the record's container first.",
+                        + remedy,
                 statusCode: 409);
         }
 
