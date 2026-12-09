@@ -84,7 +84,8 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Given a matter with an account lookup and a contact lookup set, the indexed document's organizations and people contain their names.</criterion>
+    <criterion testable="true">Given a matter with an assigned law firm (sprk_organization) and an assigned attorney (contact) set, the indexed document's organizations and people contain their names. (Reworded 2026-12-09 to the real schema: sprk_matter has no account lookup.)</criterion>
+<criterion testable="true">Owner decisions 2026-12-09: "people" means contact rows only and "organizations" means sprk_organization rows only; account is not used. Matter and project: people = assigned attorney 1/2, paralegal 1/2, internal, external and the billing contact; organizations = assigned law firm 1/2, billing firm and assigned outside counsel. Invoice: organizations = vendor org; the creator (sprk_createdbyperson, a systemuser) is not a person here. Contact: organizations = contact.sprk_organization (parentcustomerid is ignored); people empty. Account: both lists empty. Verify each column's target in the solution files; if a column is missing or its target differs from this list, stop and report.</criterion>
     <criterion testable="true">Given a record with those lookups empty, both lists are empty and the record is still indexed.</criterion>
     <criterion testable="true">Given an entity type with no party lookups, both lists are empty.</criterion>
     <criterion testable="true">Negative: the sync issues no per-record extra Dataverse request (query count per page unchanged in the test).</criterion>
