@@ -281,6 +281,54 @@ public class OfficeDocumentSaveGuardTests
             """));
     }
 
+    private static readonly Regex StageEmailClassificationCall = new(
+        @"\bStageDocumentEmailClassification\s*\(\s*\w+\s*,\s*request\s*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    internal static bool StagesEmailClassification(string source)
+    {
+        var code = Code(source);
+        return MethodSpan(code, "CreateDocumentAsync") is { } span && StageEmailClassificationCall.IsMatch(code[span.Start..span.End]);
+    }
+
+    [Fact(DisplayName = "Task 155g G2: DataverseServiceClientImpl.CreateDocumentAsync stages the email classification in the create")]
+    public void G2_CreateDocumentAsync_StagesTheEmailClassification() =>
+        Assert.True(StagesEmailClassification(Read(DataverseClientFile)),
+            $"{DataverseClientFile}: CreateDocumentAsync no longer calls StageDocumentEmailClassification(document, request). An "
+            + "Office .eml or standalone attachment would be created hand-linked (LinkedOnly) and would not move with its "
+            + "communication, and no Office test notices because they all mock the create (task 155g).");
+
+    [Fact(DisplayName = "Task 155g G2 control: a missing or commented email-classification stage fires; the call passes")]
+    public void G2_EmailClassification_Controls()
+    {
+        Assert.False(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                // StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+        Assert.True(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+    }
+
+    [Fact(DisplayName = "Task 155g G4: CreateDocumentRequest.SourceType and IsEmailArchive exist and are [JsonIgnore]")]
+    public void G4_TheEmailClassification_IsServerOnly_NeverBoundFromABody()
+    {
+        foreach (var name in new[] { "SourceType", "IsEmailArchive" })
+        {
+            var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            Assert.NotNull(property);
+            Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        }
+    }
+
     // ── G3: the save calls the owner class ────────────────────────────────────────────────────────────────────────
 
     private static readonly Regex OwnerQuestion = new(
@@ -372,6 +420,8 @@ public class OfficeDocumentSaveGuardTests
         "AccessPermission", "AccessInheritance", "AccessInheritanceRecord", "RestrictedBySubmission", "RelatedCommunicationId",
         "OwningTeamId", "OwnerId", "OwningBusinessUnit", "CreatedByPersonId",
         "Id", "DocumentId", "PreAssignedDocumentId",
+        // Task 155g (field-mapping-r1): an email document's classification decides whether it moves with its communication.
+        "SourceType", "IsEmailArchive",
     };
 
     /// <summary>The public instance properties of <paramref name="type"/> a JSON body can bind (no <c>[JsonIgnore]</c>).</summary>

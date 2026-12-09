@@ -272,8 +272,10 @@ public class OfficeDocumentPersistence
     /// <paramref name="emailCommunicationId"/> is final: a null is "none", and no second lookup may link the document to a
     /// communication the owner question did not include.</param>
     /// <param name="emailFilingAtCreate">Task 155b-2: the Office email save's filing and Access Permission for its <c>.eml</c>
-    /// under the communication, decided by the caller before any write (<see cref="EmailFilingAtCreate"/>). Email saves only, and
-    /// only with the communication. Internal (this overload was public) because the decision's type is the create helper's.</param>
+    /// under the communication, decided by the caller before any write (<see cref="EmailFilingAtCreate"/>). Task 155g: also an
+    /// attachment saved on its own, for its document under its parent email's communication. Email and Attachment saves only,
+    /// never with the submission narrowing, and only with the communication. Internal (this overload was public) because the
+    /// decision's type is the create helper's.</param>
     internal async Task<(Guid DocumentId, bool WasContentDuplicate, Guid? RelatedCommunicationId)> CreateDocumentWithSpePointersAsync(
         SaveRequest request,
         string driveId,
@@ -300,12 +302,14 @@ public class OfficeDocumentPersistence
             throw new InvalidOperationException("The submission narrowing applies only to an Email save's .eml (task 095).");
 
         // Task 155b-2: the filing decided for an email save's .eml under its communication; never with the submission's own rule.
+        // Task 155g: also for an attachment saved on its own, under its parent email's communication (it follows C as the .eml does).
         if (emailFilingAtCreate is not null
-            && (request.ContentType != SaveContentType.Email || submissionNarrowing
+            && (request.ContentType is not (SaveContentType.Email or SaveContentType.Attachment) || submissionNarrowing
                 || emailCommunicationId is not { } decidedFor || decidedFor == Guid.Empty))
         {
             throw new InvalidOperationException(
-                "An email filing at create applies only to an Email save's .eml under its communication (task 155b-2).");
+                "An email filing at create applies only to an Email save's .eml, or an Attachment save's document, under its "
+                + "communication (tasks 155b-2, 155g).");
         }
 
         // Task 080 (write-path invariant I-6): an Office document create is ALWAYS team-owned. The writers resolve the
@@ -426,6 +430,14 @@ public class OfficeDocumentPersistence
             },
             // Task 030b: the SPE pointer is part of the CREATE. The upload above ran first, so it is final here.
             FilePointer = new DocumentFilePointer(driveId, itemId, webUrl),
+            // Task 155g (uac-r2): the email classification is part of the CREATE, so the document follows its communication from
+            // its first write: an Email save's .eml is its archive; an attachment saved on its own is an Email Attachment (for
+            // every such save: the classifier also requires the communication link, so an unlinked one stays as it is). Written
+            // in a follow-up update, a failed update left it hand-linked, and it stayed on a looser record when C was re-filed.
+            IsEmailArchive = request.ContentType == SaveContentType.Email && request.Email != null ? true : null,
+            SourceType = request.ContentType == SaveContentType.Attachment
+                ? Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeEmailAttachment
+                : null,
         };
 
         // Task 030b (field-mapping-server-write-path-r1, FR-18, word gaps G1/G2): the association is part of the CREATE, so
@@ -433,7 +445,8 @@ public class OfficeDocumentPersistence
         // no longer depends on the follow-up update below. Shared map — see Spaarke.Dataverse.DocumentAssociationMap for why
         // four copies of this switch became one.
         // Task 155b-2: an .eml filed like its Resolved communication carries the communication's filing instead (below), never
-        // the pick: a governing event or contact puts nothing direct, so the pick's direct lookup would otherwise stay.
+        // the pick: a governing event or contact puts nothing direct, so the pick's direct lookup would otherwise stay. Task 155g:
+        // so does an attachment saved on its own under the same communication.
         var filedLikeCommunication = emailFilingAtCreate?.Targets.Values.Any(target => target is not null) == true;
         if (request.TargetEntity != null && !filedLikeCommunication
             && !DocumentAssociationMap.TryApply(createRequest, request.TargetEntity.EntityType, request.TargetEntity.EntityId))
@@ -457,7 +470,8 @@ public class OfficeDocumentPersistence
         if (filedLikeCommunication && !EmailDocumentFilingMap.TryApply(createRequest, emailFilingAtCreate!.Targets))
         {
             throw new InvalidOperationException(
-                "The communication's filing could not be applied to the .eml's create (task 155b-2); it was checked before any write.");
+                "The communication's filing could not be applied to the email document's create (tasks 155b-2, 155g); it was checked "
+                + "before any write.");
         }
 
         var documentIdString = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
@@ -469,9 +483,9 @@ public class OfficeDocumentPersistence
         }
         else if (emailFilingAtCreate is { Access.IsDecided: false })
         {
-            // Task 155b-2 (the D3 fallback): ids and the reason only.
+            // Task 155b-2 (the D3 fallback): ids and the reason only. Task 155g: an .eml or an attachment saved on its own.
             _logger.LogWarning(
-                "Email .eml sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created Restricted "
+                "Email document sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created Restricted "
                 + "(provisional, linked): its Access Permission could not be decided ({ReasonCode}). The reconciler releases it "
                 + "once its parents can be read.",
                 documentId, jobId, canonicalCommunicationId, emailFilingAtCreate.Access.ReasonCode);
@@ -504,7 +518,7 @@ public class OfficeDocumentPersistence
             // Task 121: the RFC Message-ID (an older pane's item id is still stored as before — see the resolver).
             updateRequest.EmailMessageId = OfficeEmailEnricher.ResolveStoredMessageId(request.Email);
             updateRequest.EmailConversationIndex = request.Email.ConversationId;
-            updateRequest.IsEmailArchive = true;
+            // Task 155g: IsEmailArchive is written in the create above (one writer), no longer here.
         }
 
         await _documentService.UpdateDocumentAsync(documentIdString, updateRequest, cancellationToken);

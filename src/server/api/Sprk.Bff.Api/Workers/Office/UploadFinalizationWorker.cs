@@ -810,16 +810,25 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             CreatedByPersonId = payload.CreatedByPersonId,
             // Task 030b: the SPE pointer is part of the CREATE; the item was uploaded before this runs.
             FilePointer = new Spaarke.Dataverse.DocumentFilePointer(driveId, itemId, webUrl),
+            // Task 155g: the email classification is part of the CREATE, as in the save's own create: an Email payload's .eml is
+            // its archive; an Attachment payload (an attachment saved on its own) is an Email Attachment.
+            IsEmailArchive = payload.ContentType == SaveContentType.Email && payload.EmailMetadata != null ? true : null,
+            SourceType = payload.ContentType == SaveContentType.Attachment
+                ? Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeEmailAttachment
+                : null,
         };
 
         // Task 155c: the filing and Access Permission the save decided for its .eml under the communication, carried on the
         // payload (null for a message from before task 155c, and for every save that decides none). Never decided again here.
+        // Task 155g: an Attachment payload (an attachment saved on its own) carries its own decision under its parent email's
+        // communication, applied exactly as an Email payload's.
         var carried = CarriedEmailFiling(payload, payload.RelatedCommunicationId, payload.EmailFilingDecision, out var plannedOn);
         ThrowIfFiledWithoutItsTeam(payload, carried);
 
         // Task 030b (FR-18): the association is part of the create, the same column the owner question above was asked over
-        // (shared with attachment children so they inherit the same "File to" association). Task 155c: a .eml filed like its
-        // Resolved communication carries the communication's filing instead (below), never the pick.
+        // (shared with attachment children so they inherit the same "File to" association). Task 155c: a .eml (task 155g: or an
+        // attachment saved on its own) filed like its Resolved communication carries the communication's filing instead (below),
+        // never the pick.
         if (carried is not { IsFiled: true })
         {
             ApplyAssociationLookup(createRequest, payload.AssociationType, payload.AssociationId);
@@ -872,7 +881,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             updateRequest.EmailBody = payload.EmailMetadata.BodyPreview;
             updateRequest.EmailMessageId = payload.EmailMetadata.InternetMessageId;
             updateRequest.EmailConversationIndex = payload.EmailMetadata.ConversationId;
-            updateRequest.IsEmailArchive = true;
+            // Task 155g: IsEmailArchive is written in the create above (one writer), no longer here.
         }
 
         await _documentService.UpdateDocumentAsync(documentIdString, updateRequest, cancellationToken);

@@ -200,6 +200,35 @@ public class CreateDocumentRequest
     /// </summary>
     [JsonIgnore]
     public string? SourceStandard { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_sourcetype</c> option value, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office
+    /// save sets Email Attachment (659490004) for an attachment saved on its own, so the document is an email document of its
+    /// communication from its first write (<c>EmailDocumentClassifier</c>) and follows a later re-file of it. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the document hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen email
+    /// classification would decide whether a document moves with a communication.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public int? SourceType { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_isemailarchive</c> flag, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office save
+    /// sets it for an email's <c>.eml</c>, so the document is its communication's archive from its first write. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the <c>.eml</c> hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and the archive flag is a BFF-owned
+    /// column (the archive link sweep turns it into a communication link).</para>
+    /// </remarks>
+    [JsonIgnore]
+    public bool? IsEmailArchive { get; set; }
 }
 
 /// <summary>

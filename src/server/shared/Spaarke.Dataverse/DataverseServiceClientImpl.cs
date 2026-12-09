@@ -346,6 +346,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
         StageDocumentIntakeFields(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155g: an email document's classification (its archive flag or its source type), in this
+        // same write.
+        StageDocumentEmailClassification(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
@@ -549,6 +553,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (!string.IsNullOrWhiteSpace(request.SourceStandard))
             document[SourceStandardColumn] = request.SourceStandard;
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.IsEmailArchive"/> (<c>sprk_isemailarchive</c>) and
+    /// <see cref="CreateDocumentRequest.SourceType"/> (<c>sprk_sourcetype</c>, a choice) onto the document
+    /// <see cref="CreateDocumentAsync"/> creates, so an email document is classified in the ONE create write
+    /// (spaarkeai-word-add-in-r1 task 155g). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentIntakeFields"/> is.
+    /// </summary>
+    internal static void StageDocumentEmailClassification(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.IsEmailArchive is { } isEmailArchive)
+            document[DocumentIsEmailArchiveColumn] = isEmailArchive;
+
+        if (request.SourceType is { } sourceType)
+            document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
+    }
+
+    // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
+    private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";
+    private const string DocumentSourceTypeColumn = "sprk_sourcetype";
 
     // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
     // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
