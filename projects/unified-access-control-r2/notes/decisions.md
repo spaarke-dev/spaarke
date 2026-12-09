@@ -1109,3 +1109,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - I verify the fix SHA myself.
 - **2026-12-09: ebilling #4004 merge.** Owner go given in ebilling-r1; auto-merge at 2c867f712b. It rides the next dev candidate.
 - **2026-12-09: GHSA-699m-v2jh-245p (Moderate) against Microsoft.Identity.Web 4.x ≤ 4.15.0 (#4006, ISS-071).** No patched 4.x exists yet, so there is nothing to bump to. The dependency audit job fails on BFF PRs but isn't required. Bump once a fix ships, with owner review (auth library).
+  - **Correction, same day:** a fix does exist: **4.16.1** (the `>= 4.16.0, < 4.16.1` range is patched there). I truncated the advisory output and missed it. The path is 4.14.2 → 4.16.1, an auth-library minor bump: it needs the owner's review plus the auth smoke checks (bff-deploy "Auth Setup").
