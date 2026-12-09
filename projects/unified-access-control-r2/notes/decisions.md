@@ -968,3 +968,17 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     data-onboarding raises both with provisioning-r1 as an issue.
   - **ACME HOLD:** no onboarding BFF build carrying the import-batch edge goes to ACME until (a) SpaarkeMaster with the batch columns is imported there and (b) `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes against ACME. Enforce it when provisioning-r1 coordinates an ACME build.
 - field-mapping AFTER (FYI): 5 wizard pages live at 22:46Z. MAT-000121 created on candidate 68, with PostCreate at 805 ms (was 6,378 ms). The test records stay until the owner decides on cleanup.
+- **data-onboarding 036a+036b, pass 2 on 5df5be8f72 (2026-12-08): 5 small fix-now items.**
+  - Verified: pass-1 fixes 1, 4, 5 and 6. Fixes 2 and 3 hold as written.
+  - Fix now:
+    - (A) `sprk_importbatch` gets a writer-only `RecordTableRules` row. Confirmed missing; an app-only playbook update could move the batch status.
+    - (B) The store checks that the approval Decision Record regards this batch.
+    - (C) `actingPersonId` is required on Staged, Released and RolledBack.
+    - (D) The three-argument `IsCitation` is used in Repair, OwnedChildWrite and DataverseCreateRecordHandler.
+    - (E) A weak test asserts the exact answer.
+  - 036c must:
+    - four-eyes covers every stager and validator, plus the outcome and author of the approval;
+    - the bulk writer requires Loading;
+    - the 045 release goes through the store;
+    - the approver team can read StoredFile.
+  - Next: a scoped re-check only.
