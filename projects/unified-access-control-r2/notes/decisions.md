@@ -1150,3 +1150,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - spe-container-membership-sync: `sprk_containerid` faults on sprk_ipfamily/sprk_ipright. #3995 fixed the resolver; the sync is fixed only by #3979;
     - the secure-isolation census: the known, accepted dev demo accounts.
   - LIVE/GATE notices sent. Rollback = 87838be08e (C:/wtdep69).
+- **2026-12-09 20:53Z: ACME BFF moved to master e5c2fe84e9 (build 2026.12.09-256) by provisioning-r1 on its owner's go.**
+  - Production hashes match. (b) unknown access permission is 0 in all seven tables; (d) both settings unset.
+  - Rollback is 2026.12.05-159 on staging. Staging wasn't answering yet: S1 plan CPU 78–97% (U2-L03 sizing).
