@@ -87,4 +87,20 @@ public interface IAgreementAi
     Task<AgreementPositionPlan> BuildPositionPlanAsync(
         AgreementPositionPlanRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementEditReplan"/> ONCE over the edits of a POSITIONS plan that were refused, against the same positions the plan was
+    /// built for (specialist-legal-agents-contracts-r2 task 020, decisions row 40). The positions sibling of <see cref="ReplanRefusedEditsAsync"/>: the same
+    /// Action, kept-plan replay, exact-match pre-check, one replacement per refused edit and no second ask, but the topics, their wording and the model tier
+    /// (the profile's, passed on the run, FR-03) come from the request instead of the pinned NDA standard. An edit that kept no content, or names a topic that
+    /// is not one of the request's positions, is not sent and comes back in <see cref="AgreementReplanResult.StillRefused"/>, which here never carries content.
+    /// With nothing to rewrite no Action runs.
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation or the kept plan is malformed, two refused edits share an index, or a value is not well formed (caller bugs, as in <see cref="BuildPositionPlanAsync"/>).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs; otherwise binding missing, completion failed, the output does not meet its contract, or the merged plan is refused.
+    /// </exception>
+    Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
+        AgreementPositionReplanRequest request,
+        CancellationToken cancellationToken = default);
 }

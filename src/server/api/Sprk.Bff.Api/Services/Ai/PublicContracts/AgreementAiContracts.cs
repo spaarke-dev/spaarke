@@ -306,6 +306,55 @@ public sealed record AgreementPositionPlan
 
     /// <summary>Exactly one outcome per position of the request, in its order (FR-07). Never partial: an incomplete set is refused.</summary>
     public required IReadOnlyList<AgreementPositionOutcome> PositionOutcomes { get; init; }
+
+    /// <summary>
+    /// The plan's refused edits that kept their content, for <see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/> only (task 020): the same
+    /// edits as <see cref="AgreementEditPlan.RefusedEdits"/> (whose <see cref="AgreementRefusedEdit.Content"/> stays null, so the NDA rewrite cannot be
+    /// fed one), on a type only the positions rewrite takes. Document text: not serialized, not in equality, printed as a placeholder (ADR-015).
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<AgreementPositionRefusedEdit> RefusedForReplan { get; init; } = [];
+}
+
+/// <summary>
+/// A refused edit of a positions plan together with the edit itself, for ONE rewrite against the same positions
+/// (<see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/>). Its own type, not <see cref="AgreementRefusedEdit"/>, so a positions refusal can never be
+/// handed to <see cref="IAgreementAi.ReplanRefusedEditsAsync"/>, which rewrites against the pinned NDA standard and would replace the attorney's position
+/// on an <c>nda.*</c> topic with the Spaarke baseline. For an edit the redline engine refused, build <paramref name="Content"/> with
+/// <see cref="AgreementEditContent.FromPlanEdit"/>.
+/// </summary>
+public sealed record AgreementPositionRefusedEdit(int Index, string Code, string TopicId, [property: JsonIgnore] AgreementEditContent Content);
+
+/// <summary>
+/// Input of <see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/> (specialist-legal-agents-contracts-r2 task 020, decisions row 40): ONE rewrite of the
+/// edits of a positions plan that were refused, against the SAME positions the plan was built for, on the profile's model tier (FR-03).
+/// </summary>
+public sealed record AgreementPositionReplanRequest
+{
+    /// <summary>The segmentation the positions plan was built from.</summary>
+    public required string SegmentationJson { get; init; }
+
+    /// <summary>The plan without the refused edits (<see cref="AgreementEditPlan.PlanJson"/> with every engine-refused edit removed), replayed through the anchor pre-check.</summary>
+    public required string KeptPlanJson { get; init; }
+
+    /// <summary>The same contract type, side, positions, model tier and profile version the plan was built with (the rewrite may touch no other topic).</summary>
+    public required string ContractType { get; init; }
+
+    public required string PartySide { get; init; }
+
+    public required IReadOnlyList<AgentPosition> Positions { get; init; }
+
+    public required AiModelTier ModelTier { get; init; }
+
+    public required string ProfileVersion { get; init; }
+
+    /// <summary>The edits to rewrite, from <see cref="AgreementPositionPlan.RefusedForReplan"/> (or built from an engine refusal). <see cref="AgreementPositionRefusedEdit.Index"/> must be unique.</summary>
+    public required IReadOnlyList<AgreementPositionRefusedEdit> RefusedEdits { get; init; }
+
+    public string? TenantId { get; init; }
+
+    /// <summary>An identifier for log correlation (the request, run or document id). Never content.</summary>
+    public Guid? SubjectId { get; init; }
 }
 
 /// <summary>The outcome of one position in force: its topic, the side it is held for, and one of <see cref="AgreementPositionOutcomeCodes"/>.</summary>

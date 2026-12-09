@@ -23,11 +23,17 @@ internal sealed class ContractRunDataverse : IGenericEntityService
     /// <summary>Throws from <see cref="CreateAsync"/> for an entity this returns true for (a Dataverse fault on the dispatch row).</summary>
     public Func<Entity, bool>? FailCreateWhen { get; set; }
 
+    /// <summary>Throws from <see cref="UpsertAsync"/> for an entity this returns true for (the run row cannot be written).</summary>
+    public Func<Entity, bool>? FailUpsertWhen { get; set; }
+
     /// <summary>Throws from every query (a read fault).</summary>
     public bool FailReads { get; set; }
 
     /// <summary>Runs just before a conditional update is checked (outside the lock): lets a test make a concurrent writer win.</summary>
     public Action<string, Guid>? BeforeConditionalUpdate { get; set; }
+
+    /// <summary>Runs at the start of <see cref="CreateAsync"/> (outside the lock): lets a test make a second writer create its row first, so this create meets a duplicate id.</summary>
+    public Action<Entity>? BeforeCreate { get; set; }
 
     public List<Entity> Created { get; } = new();
 
@@ -38,6 +44,15 @@ internal sealed class ContractRunDataverse : IGenericEntityService
     public List<(string Entity, Guid Id, Dictionary<string, object> Fields)> UnconditionalUpdates { get; } = new();
 
     public List<string> Events { get; } = new();
+
+    private readonly Dictionary<Guid, Guid> _userOids = new();
+    private readonly HashSet<Guid> _disabledUsers = new();
+
+    /// <summary>A Dataverse user (<c>systemuserid</c>) with its Entra object id: the owner join of a review read matches a run's <c>sprk_triggeredby</c> against it.</summary>
+    public void AddUser(Guid systemUserId, Guid oid) => _userOids[systemUserId] = oid;
+
+    /// <summary>Marks a user disabled (<c>isdisabled</c>): its runs no longer join (issue #1576).</summary>
+    public void DisableUser(Guid systemUserId) => _disabledUsers.Add(systemUserId);
 
     public Entity Seed(Entity row, long version = 1)
     {
@@ -132,6 +147,7 @@ internal sealed class ContractRunDataverse : IGenericEntityService
 
     public Task<Guid> CreateAsync(Entity entity, CancellationToken ct = default)
     {
+        BeforeCreate?.Invoke(entity);
         lock (_gate)
         {
             if (FailCreateWhen?.Invoke(entity) == true)
@@ -159,6 +175,11 @@ internal sealed class ContractRunDataverse : IGenericEntityService
     {
         lock (_gate)
         {
+            if (FailUpsertWhen?.Invoke(entity) == true)
+            {
+                throw new InvalidOperationException("Dataverse unavailable (test).");
+            }
+
             var created = !_rows.TryGetValue((entity.LogicalName, entity.Id), out var row);
             row ??= new Entity(entity.LogicalName, entity.Id) { [Version] = 0L };
             Apply(row, entity.Attributes.ToDictionary(a => a.Key, a => a.Value));
@@ -209,8 +230,8 @@ internal sealed class ContractRunDataverse : IGenericEntityService
 
             var matches = _rows.Values
                 .Where(r => r.LogicalName == query.EntityName)
-                .Where(r => query.Criteria.Conditions.All(c => Matches(r, query.EntityName, c)))
-                .Select(r => Project(r, query.ColumnSet))
+                .Where(r => query.Criteria.Conditions.All(c => Matches(r, query.EntityName, c)) && JoinsStarter(r, query))
+                .Select(r => Project(r, query))
                 .ToList();
             if (query.TopCount is { } top)
             {
@@ -222,27 +243,75 @@ internal sealed class ContractRunDataverse : IGenericEntityService
     }
 
     /// <summary>A copy of the row with ONLY the requested columns (and its id), as Dataverse returns it: production code that reads a column it did not ask for gets nothing, and a test fails.</summary>
-    private static Entity Project(Entity row, ColumnSet? columns)
+    private Entity Project(Entity row, QueryExpression query)
     {
+        var columns = query.ColumnSet;
+        Entity copy;
         if (columns is null || columns.AllColumns)
         {
-            return Clone(row);
+            copy = Clone(row);
+        }
+        else
+        {
+            copy = new Entity(row.LogicalName, row.Id);
+            foreach (var column in columns.Columns)
+            {
+                if (row.Contains(column))
+                {
+                    copy[column] = row[column];
+                }
+            }
         }
 
-        var copy = new Entity(row.LogicalName, row.Id);
-        foreach (var column in columns.Columns)
+        // The owner join's column comes back under its link alias, as Dataverse returns it.
+        foreach (var link in query.LinkEntities.Where(l => l.Columns.Columns.Contains("azureactivedirectoryobjectid")))
         {
-            if (row.Contains(column))
-            {
-                copy[column] = row[column];
-            }
+            var user = row.GetAttributeValue<EntityReference>("sprk_triggeredby")!;
+            copy[$"{link.EntityAlias}.azureactivedirectoryobjectid"] = new AliasedValue("systemuser", "azureactivedirectoryobjectid", _userOids[user.Id]);
         }
 
         return copy;
     }
 
+    /// <summary>An inner join from <c>sprk_triggeredby</c> to <c>systemuser</c>, filtered by its Equal link criteria (oid and <c>isdisabled</c>).</summary>
+    private bool JoinsStarter(Entity row, QueryExpression query)
+    {
+        foreach (var link in query.LinkEntities)
+        {
+            if (link.LinkToEntityName != "systemuser" || link.LinkFromAttributeName != "sprk_triggeredby" || link.JoinOperator != JoinOperator.Inner)
+            {
+                throw new NotSupportedException("ContractRunDataverse joins only sprk_triggeredby to systemuser.");
+            }
+
+            if (row.GetAttributeValue<EntityReference>("sprk_triggeredby") is not { } user
+                || !_userOids.TryGetValue(user.Id, out var oid)
+                || !link.LinkCriteria.Conditions.All(c => c.Operator == ConditionOperator.Equal && c.AttributeName switch
+                {
+                    "azureactivedirectoryobjectid" => Equals(oid, c.Values[0]),
+                    "isdisabled" => Equals(_disabledUsers.Contains(user.Id), c.Values[0]),
+                    _ => throw new NotSupportedException($"ContractRunDataverse does not join on {c.AttributeName}."),
+                }))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool Matches(Entity row, string entityName, ConditionExpression condition)
     {
+        if (condition.Operator == ConditionOperator.NotNull)
+        {
+            return row.Contains(condition.AttributeName) && row[condition.AttributeName] is not null;
+        }
+
+        if (condition.Operator == ConditionOperator.BeginsWith)
+        {
+            return row.Contains(condition.AttributeName) && row[condition.AttributeName] is string text
+                && text.StartsWith((string)condition.Values[0], StringComparison.Ordinal);
+        }
+
         if (condition.Operator != ConditionOperator.Equal)
         {
             throw new NotSupportedException($"ContractRunDataverse does not model {condition.Operator}.");

@@ -1,0 +1,273 @@
+{
+  "paragraphs": 22,
+  "has_tracked_changes": false,
+  "revised_parts": [],
+  "has_comments": false,
+  "has_hidden_text": false,
+  "sections": [
+    {
+      "index": 0,
+      "number": null,
+      "heading": null,
+      "para_key": "SOFTWARE LICENCE",
+      "auto_numbered": false,
+      "text": "SOFTWARE LICENCE AGREEMENT",
+      "anchor_text": {
+        "visible": "SOFTWARE LICENCE AGREEMENT",
+        "editable": "SOFTWARE LICENCE AGREEMENT"
+      }
+    },
+    {
+      "index": 1,
+      "number": null,
+      "heading": null,
+      "para_key": "This Software",
+      "auto_numbered": false,
+      "text": "This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”). Licensee runs distribution centres in Tennessee, Ohio and Texas, and told Licensor before signing that its outsourced IT provider will operate the Software.",
+      "anchor_text": {
+        "visible": "This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”). Licensee runs distribution centres in Tennessee, Ohio and Texas, and told Licensor before signing that its outsourced IT provider will operate the Software.",
+        "editable": "This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”). Licensee runs distribution centres in Tennessee, Ohio and Texas, and told Licensor before signing that its outsourced IT provider will operate the Software."
+      }
+    },
+    {
+      "index": 2,
+      "number": "1",
+      "heading": "Licence Grant",
+      "para_key": "1. Licence Grant.",
+      "auto_numbered": false,
+      "text": "1.\tLicence Grant. Licensor grants Licensee a non-exclusive, non-transferable licence to install and use the Software at Licensee’s Memphis, Tennessee facility for Licensee’s internal business purposes.",
+      "anchor_text": {
+        "visible": "1.\tLicence Grant. Licensor grants Licensee a non-exclusive, non-transferable licence to install and use the Software at Licensee’s Memphis, Tennessee facility for Licensee’s internal business purposes.",
+        "editable": "1.\tLicence Grant. Licensor grants Licensee a non-exclusive, non-transferable licence to install and use the Software at Licensee’s Memphis, Tennessee facility for Licensee’s internal business purposes."
+      }
+    },
+    {
+      "index": 3,
+      "number": "2",
+      "heading": "Named Users",
+      "para_key": "2. Named Users.",
+      "auto_numbered": false,
+      "text": "2.\tNamed Users. Use is limited to fifty (50) named users. Each system that accesses the Software, directly or indirectly, counts as a separate named user.",
+      "anchor_text": {
+        "visible": "2.\tNamed Users. Use is limited to fifty (50) named users. Each system that accesses the Software, directly or indirectly, counts as a separate named user.",
+        "editable": "2.\tNamed Users. Use is limited to fifty (50) named users. Each system that accesses the Software, directly or indirectly, counts as a separate named user."
+      }
+    },
+    {
+      "index": 4,
+      "number": "3",
+      "heading": "Restrictions",
+      "para_key": "3. Restrictions.",
+      "auto_numbered": false,
+      "text": "3.\tRestrictions. Licensee shall not reverse engineer, decompile or disassemble the Software, publish benchmark results, or permit any third party, including outsourcers, to use the Software.",
+      "anchor_text": {
+        "visible": "3.\tRestrictions. Licensee shall not reverse engineer, decompile or disassemble the Software, publish benchmark results, or permit any third party, including outsourcers, to use the Software.",
+        "editable": "3.\tRestrictions. Licensee shall not reverse engineer, decompile or disassemble the Software, publish benchmark results, or permit any third party, including outsourcers, to use the Software."
+      }
+    },
+    {
+      "index": 5,
+      "number": "4",
+      "heading": "Transfer and Assignment",
+      "para_key": "4. Transfer and",
+      "auto_numbered": false,
+      "text": "4.\tTransfer and Assignment. Licensee may not assign or transfer the licence, including by merger, change of control or operation of law, and any change of control of Licensee terminates the licence. Licensor may assign this Agreement without consent.",
+      "anchor_text": {
+        "visible": "4.\tTransfer and Assignment. Licensee may not assign or transfer the licence, including by merger, change of control or operation of law, and any change of control of Licensee terminates the licence. Licensor may assign this Agreement without consent.",
+        "editable": "4.\tTransfer and Assignment. Licensee may not assign or transfer the licence, including by merger, change of control or operation of law, and any change of control of Licensee terminates the licence. Licensor may assign this Agreement without consent."
+      }
+    },
+    {
+      "index": 6,
+      "number": "5",
+      "heading": "Term",
+      "para_key": "5. Term. The",
+      "auto_numbered": false,
+      "text": "5.\tTerm. The licence is perpetual once all licence fees are paid.",
+      "anchor_text": {
+        "visible": "5.\tTerm. The licence is perpetual once all licence fees are paid.",
+        "editable": "5.\tTerm. The licence is perpetual once all licence fees are paid."
+      }
+    },
+    {
+      "index": 7,
+      "number": "6",
+      "heading": "Fees and True-Up",
+      "para_key": "6. Fees and True-Up.",
+      "auto_numbered": false,
+      "text": "6.\tFees and True-Up. Additional licences, and any use above the licensed quantity, are charged at Licensor’s then-current list price, plus back-dated support fees and interest at one and one-half percent (1.5%) per month from the date of first use.",
+      "anchor_text": {
+        "visible": "6.\tFees and True-Up. Additional licences, and any use above the licensed quantity, are charged at Licensor’s then-current list price, plus back-dated support fees and interest at one and one-half percent (1.5%) per month from the date of first use.",
+        "editable": "6.\tFees and True-Up. Additional licences, and any use above the licensed quantity, are charged at Licensor’s then-current list price, plus back-dated support fees and interest at one and one-half percent (1.5%) per month from the date of first use."
+      }
+    },
+    {
+      "index": 8,
+      "number": "7",
+      "heading": "Audit",
+      "para_key": "7. Audit. Licensor",
+      "auto_numbered": false,
+      "text": "7.\tAudit. Licensor may audit Licensee’s use at any time on five (5) business days’ notice, including by remote access to Licensee’s systems. Licensee shall pay the audit costs if any under-licensing is found.",
+      "anchor_text": {
+        "visible": "7.\tAudit. Licensor may audit Licensee’s use at any time on five (5) business days’ notice, including by remote access to Licensee’s systems. Licensee shall pay the audit costs if any under-licensing is found.",
+        "editable": "7.\tAudit. Licensor may audit Licensee’s use at any time on five (5) business days’ notice, including by remote access to Licensee’s systems. Licensee shall pay the audit costs if any under-licensing is found."
+      }
+    },
+    {
+      "index": 9,
+      "number": "8",
+      "heading": "Support",
+      "para_key": "8. Support. Support",
+      "auto_numbered": false,
+      "text": "8.\tSupport. Support and updates are included for the first year. Renewal support fees are at Licensor’s then-current rates, and Licensor supports only the current major version. Support is provided under Licensor’s Support Policy at veridyne.example/support-policy, as Licensor updates it from time to time.",
+      "anchor_text": {
+        "visible": "8.\tSupport. Support and updates are included for the first year. Renewal support fees are at Licensor’s then-current rates, and Licensor supports only the current major version. Support is provided under Licensor’s Support Policy at veridyne.example/support-policy, as Licensor updates it from time to time.",
+        "editable": "8.\tSupport. Support and updates are included for the first year. Renewal support fees are at Licensor’s then-current rates, and Licensor supports only the current major version. Support is provided under Licensor’s Support Policy at veridyne.example/support-policy, as Licensor updates it from time to time."
+      }
+    },
+    {
+      "index": 10,
+      "number": "9",
+      "heading": "Warranty",
+      "para_key": "9. Warranty.",
+      "auto_numbered": false,
+      "text": "9.\tWarranty. Licensor warrants that the Software will materially conform to its Documentation for ninety (90) days after delivery. Licensee’s sole remedy is repair or replacement or, if Licensor cannot do either, a refund of the licence fee.",
+      "anchor_text": {
+        "visible": "9.\tWarranty. Licensor warrants that the Software will materially conform to its Documentation for ninety (90) days after delivery. Licensee’s sole remedy is repair or replacement or, if Licensor cannot do either, a refund of the licence fee.",
+        "editable": "9.\tWarranty. Licensor warrants that the Software will materially conform to its Documentation for ninety (90) days after delivery. Licensee’s sole remedy is repair or replacement or, if Licensor cannot do either, a refund of the licence fee."
+      }
+    },
+    {
+      "index": 11,
+      "number": "10",
+      "heading": "Infringement Indemnity",
+      "para_key": "10. Infringement",
+      "auto_numbered": false,
+      "text": "10.\tInfringement Indemnity. Licensor shall defend Licensee against third-party claims that the Software infringes a third party’s intellectual property rights and pay the resulting damages, subject to Section 11. If use is enjoined, Licensor may modify or replace the Software or refund the licence fee.",
+      "anchor_text": {
+        "visible": "10.\tInfringement Indemnity. Licensor shall defend Licensee against third-party claims that the Software infringes a third party’s intellectual property rights and pay the resulting damages, subject to Section 11. If use is enjoined, Licensor may modify or replace the Software or refund the licence fee.",
+        "editable": "10.\tInfringement Indemnity. Licensor shall defend Licensee against third-party claims that the Software infringes a third party’s intellectual property rights and pay the resulting damages, subject to Section 11. If use is enjoined, Licensor may modify or replace the Software or refund the licence fee."
+      }
+    },
+    {
+      "index": 12,
+      "number": "11",
+      "heading": "Limitation of Liability",
+      "para_key": "11. Limitation",
+      "auto_numbered": false,
+      "text": "11.\tLimitation of Liability. Licensor’s aggregate liability shall not exceed the support fees paid in the twelve (12) months preceding the claim. Licensee’s liability for breach of Section 3 is unlimited. Neither party is liable for consequential damages.",
+      "anchor_text": {
+        "visible": "11.\tLimitation of Liability. Licensor’s aggregate liability shall not exceed the support fees paid in the twelve (12) months preceding the claim. Licensee’s liability for breach of Section 3 is unlimited. Neither party is liable for consequential damages.",
+        "editable": "11.\tLimitation of Liability. Licensor’s aggregate liability shall not exceed the support fees paid in the twelve (12) months preceding the claim. Licensee’s liability for breach of Section 3 is unlimited. Neither party is liable for consequential damages."
+      }
+    },
+    {
+      "index": 13,
+      "number": "12",
+      "heading": "Ownership and Feedback",
+      "para_key": "12. Ownership",
+      "auto_numbered": false,
+      "text": "12.\tOwnership and Feedback. Licensor owns the Software and all configurations, integrations and outputs that Licensee creates with it. Licensor may use any Feedback without restriction.",
+      "anchor_text": {
+        "visible": "12.\tOwnership and Feedback. Licensor owns the Software and all configurations, integrations and outputs that Licensee creates with it. Licensor may use any Feedback without restriction.",
+        "editable": "12.\tOwnership and Feedback. Licensor owns the Software and all configurations, integrations and outputs that Licensee creates with it. Licensor may use any Feedback without restriction."
+      }
+    },
+    {
+      "index": 14,
+      "number": "13",
+      "heading": "Usage Data",
+      "para_key": "13. Usage Data.",
+      "auto_numbered": false,
+      "text": "13.\tUsage Data. The Software sends usage and telemetry data, including the shipment records it processes, to Licensor, which may use them to improve its products and to train machine learning models.",
+      "anchor_text": {
+        "visible": "13.\tUsage Data. The Software sends usage and telemetry data, including the shipment records it processes, to Licensor, which may use them to improve its products and to train machine learning models.",
+        "editable": "13.\tUsage Data. The Software sends usage and telemetry data, including the shipment records it processes, to Licensor, which may use them to improve its products and to train machine learning models."
+      }
+    },
+    {
+      "index": 15,
+      "number": "14",
+      "heading": "Confidentiality",
+      "para_key": "14. Confidentiality.",
+      "auto_numbered": false,
+      "text": "14.\tConfidentiality. Licensee shall keep the Software and its Documentation confidential.",
+      "anchor_text": {
+        "visible": "14.\tConfidentiality. Licensee shall keep the Software and its Documentation confidential.",
+        "editable": "14.\tConfidentiality. Licensee shall keep the Software and its Documentation confidential."
+      }
+    },
+    {
+      "index": 16,
+      "number": "15",
+      "heading": "Termination",
+      "para_key": "15. Termination.",
+      "auto_numbered": false,
+      "text": "15.\tTermination. Licensor may terminate this Agreement and the licence immediately on any breach by Licensee. On termination, Licensee shall immediately cease all use and destroy all copies. Licensor may disable the Software remotely on termination.",
+      "anchor_text": {
+        "visible": "15.\tTermination. Licensor may terminate this Agreement and the licence immediately on any breach by Licensee. On termination, Licensee shall immediately cease all use and destroy all copies. Licensor may disable the Software remotely on termination.",
+        "editable": "15.\tTermination. Licensor may terminate this Agreement and the licence immediately on any breach by Licensee. On termination, Licensee shall immediately cease all use and destroy all copies. Licensor may disable the Software remotely on termination."
+      }
+    },
+    {
+      "index": 17,
+      "number": "16",
+      "heading": "Export",
+      "para_key": "16. Export. Licensee",
+      "auto_numbered": false,
+      "text": "16.\tExport. Licensee shall comply with all export control and sanctions laws that apply to the Software.",
+      "anchor_text": {
+        "visible": "16.\tExport. Licensee shall comply with all export control and sanctions laws that apply to the Software.",
+        "editable": "16.\tExport. Licensee shall comply with all export control and sanctions laws that apply to the Software."
+      }
+    },
+    {
+      "index": 18,
+      "number": "17",
+      "heading": "Governing Law",
+      "para_key": "17. Governing",
+      "auto_numbered": false,
+      "text": "17.\tGoverning Law. This Agreement is governed by the laws of the State of California, and the courts of Santa Clara County, California have exclusive jurisdiction.",
+      "anchor_text": {
+        "visible": "17.\tGoverning Law. This Agreement is governed by the laws of the State of California, and the courts of Santa Clara County, California have exclusive jurisdiction.",
+        "editable": "17.\tGoverning Law. This Agreement is governed by the laws of the State of California, and the courts of Santa Clara County, California have exclusive jurisdiction."
+      }
+    },
+    {
+      "index": 19,
+      "number": null,
+      "heading": null,
+      "para_key": "IN WITNESS WHEREOF,",
+      "auto_numbered": false,
+      "text": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date.",
+      "anchor_text": {
+        "visible": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date.",
+        "editable": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date."
+      }
+    },
+    {
+      "index": 20,
+      "number": null,
+      "heading": "Veridyne Software, Inc",
+      "para_key": "Veridyne Software, Inc. By:",
+      "auto_numbered": false,
+      "text": "Veridyne Software, Inc.\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Veridyne Software, Inc.\tBy: ____________________\tName:\tTitle:",
+        "editable": "Veridyne Software, Inc.\tBy: ____________________\tName:\tTitle:"
+      }
+    },
+    {
+      "index": 21,
+      "number": null,
+      "heading": "Ostrander Logistics Corp",
+      "para_key": "Ostrander Logistics Corp. By:",
+      "auto_numbered": false,
+      "text": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:",
+        "editable": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:"
+      }
+    }
+  ]
+}

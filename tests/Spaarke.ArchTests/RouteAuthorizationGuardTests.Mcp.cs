@@ -87,6 +87,7 @@ public partial class RouteAuthorizationGuardTests
         ("MatterSummary", McpToolsMatterSummary),
         ("Finance", McpToolsFinance),
         ("Email", McpToolsEmail),
+        ("Agreements", McpToolsAgreements),
     ];
 
     private static readonly Regex McpToolClass = new(

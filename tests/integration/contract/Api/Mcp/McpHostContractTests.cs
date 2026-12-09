@@ -314,7 +314,16 @@ public sealed class McpHostContractTests
 
         // tools/list is judged per tool policy for THIS caller (the SDK filter hides a tool the caller may not call), so a sixth tool behind a
         // stricter policy (e.g. SystemAdmin) would be invisible above. The catalog is the unfiltered set of the area.
-        factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea).Select(t => t.ProtocolTool.Name)
+        // A profile-governed tool (FR-16, specialist-legal-agents-contracts-r2 tasks 011 and 020) is listed only for a caller whose agent profile
+        // names it, so it is absent above for a caller with none: the catalog holds the pinned tools PLUS exactly the governed ones.
+        var catalog = factory.Services.GetRequiredService<McpToolCatalog>();
+        var all = catalog.ToolsFor(McpEndpoints.LegalOperationsArea);
+        all.Where(t => !catalog.IsProfileGoverned(t)).Select(t => t.ProtocolTool.Name)
             .Should().BeEquivalentTo(names, "the area's catalog holds exactly the pinned tools, whatever the caller may see");
+        all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name)
+            .Should().BeEquivalentTo(
+                ["spaarke_review_agreement", "spaarke_get_agreement_review"], // specialist-legal-agents-contracts-r2 task 020
+                "the governed tools are the contracts agent's, each a reviewed addition to this list");
+        names.Should().NotContain(all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name), "a caller with no profile is not offered a governed tool");
     }
 }

@@ -96,11 +96,34 @@ public static class ContractEngineCodes
     public static string RunFailureCode(string? rowCode) => rowCode switch
     {
         Timeout or PlaybookRunRecordStore.ParentNotRunningCode => PlaybookRunReasonCodes.TimedOut,
-        Disabled or NotConfigured => PlaybookRunReasonCodes.Unavailable,
+        Disabled or NotConfigured or ReviewNotConfigured or ReviewProfileChanged or ReviewProfileUnavailable => PlaybookRunReasonCodes.Unavailable,
         IntakeEngineOutcomes.InputInvalid => ToolErrorCodes.InvalidContent,
-        RowWriteFailed or DispatchFailed => ToolErrorCodes.DependencyUnavailable,
+        RowWriteFailed or DispatchFailed or ReviewPlanFailed => ToolErrorCodes.DependencyUnavailable,
         _ => NodeErrorCodes.InternalError,
     };
+
+    // ---- general contract review (task 020): why a review's own step ended its run failed. Mapped through RunFailureCode like the rest. ----
+
+    /// <summary>The services a review's completion needs (the profile resolver, the agreement AI) are not registered on this stamp.</summary>
+    public const string ReviewNotConfigured = "contract.review_not_configured";
+
+    /// <summary>The caller's compiled profile at completion is not the one the run recorded at start (a version was activated meanwhile): the review is not built on a different profile.</summary>
+    public const string ReviewProfileChanged = "contract.review_profile_changed";
+
+    /// <summary>The starter's profile could not be resolved at completion (refused or the store could not be read).</summary>
+    public const string ReviewProfileUnavailable = "contract.review_profile_unavailable";
+
+    /// <summary>The engine reported completed but staged no <c>clauses.json</c>.</summary>
+    public const string ReviewOutputMissing = "contract.review_output_missing";
+
+    /// <summary>The run has no positions in force for its type and side at completion (it had some at start: the profile changed, or the run row is incomplete).</summary>
+    public const string ReviewNoPositions = "contract.review_no_positions";
+
+    /// <summary>The position plan could not be built (the model call failed, or its binding is not available).</summary>
+    public const string ReviewPlanFailed = "contract.review_plan_failed";
+
+    /// <summary>The position plan was refused: the model's output or the merged plan did not meet its contract.</summary>
+    public const string ReviewPlanInvalid = "contract.review_plan_invalid";
 }
 
 /// <summary>

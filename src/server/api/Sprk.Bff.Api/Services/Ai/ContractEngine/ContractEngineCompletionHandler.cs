@@ -27,9 +27,11 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// <para><b>Result mapping.</b> Completed: success. AlreadyTerminal (a duplicate or late completion, or a lost race): success, nothing
 /// written. NotFound: poisoned, because the dispatch row is written BEFORE the request is sent, so this stamp never recorded the dispatch.
 /// ParentNotRunning: success, nothing used (the row was marked Failed).</para>
-/// <para><b>No continuation yet.</b> This handler records the dispatch's end only; the review functions (task 020 onwards) add what happens
-/// next. A failure to end the run after the row was closed is logged and retried, and if it never succeeds the run reads timed out by the
-/// read-time stale rule (#3178).</para>
+/// <para><b>Continuation.</b> This handler records the dispatch's end, and for a completed <c>review-segment</c> of a general contract review
+/// (task 020) runs <see cref="ContractReviewContinuation"/> inline: the position plan, the recorded outcomes and the run's end. It dispatches
+/// nothing (one dispatch per run). The markup and library-grid operations still only record their end; their functions (task 021 onwards)
+/// add what happens next. A failure to end the run after the row was closed is logged and retried, and if it never succeeds the run reads
+/// timed out by the read-time stale rule (#3178).</para>
 /// <para><b>Dependencies are unconditional and cheap</b> (the processor resolves a handler per completion of its operations; K8): options,
 /// the scope's provider and a clock. The run records are resolved lazily, because they are registered only where the AI services are.</para>
 /// <para>ADR-015: ids and closed codes only in logs and in the stored row.</para>
@@ -142,12 +144,16 @@ public sealed class ContractEngineCompletionHandler : IEngineCompletionHandler
             return RetryRunNotEnded(ex);
         }
 
+        // Task 020: a completed review-segment of a general contract review is continued inline (the position plan, the outcomes, the run's end).
+        // A duplicate or late delivery (AlreadyTerminal) of a COMPLETED dispatch continues too: the continuation is idempotent and a no-op once
+        // the run has ended, and it is what finishes a review whose first delivery faulted after the row was closed.
+        var continuesReview = succeeded && dispatch.Operation == ContractEngineOperations.ReviewSegment;
         switch (result)
         {
             case EngineNodeRunCompletion.Completed:
                 _logger.LogInformation(
                     "Contract run {RunId}: {Operation} attempt {DispatchAttempt} ended {Outcome}", dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt, completion.Outcome);
-                return Done();
+                return continuesReview ? await ContinueReviewAsync().ConfigureAwait(false) : Done();
 
             case EngineNodeRunCompletion.NotFound:
                 _logger.LogError(
@@ -155,8 +161,31 @@ public sealed class ContractEngineCompletionHandler : IEngineCompletionHandler
                     dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt, ContractEngineCodes.NoDispatchRecorded);
                 return Poison(ContractEngineCodes.NoDispatchRecorded);
 
+            case EngineNodeRunCompletion.AlreadyTerminal when continuesReview:
+                return await ContinueReviewAsync().ConfigureAwait(false);
+
             default: // AlreadyTerminal (duplicate, late, lost race) and ParentNotRunning: nothing is used
                 return NoChange(result.ToString(), Done);
+        }
+
+        async Task<JobOutcome> ContinueReviewAsync()
+        {
+            try
+            {
+                var continued = await new ContractReviewContinuation(_services, _time, _logger).RunAsync(store, dispatch, ct).ConfigureAwait(false);
+                _logger.LogInformation(
+                    "Contract run {RunId}: review continuation of {Operation} attempt {DispatchAttempt} ended {Result}",
+                    dispatch.RunId, dispatch.Operation, dispatch.DispatchAttempt, continued);
+                return Done();
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                // A store or staging fault: the delivery is retried, and the retry finds the row ended and continues again (idempotent).
+                _logger.LogError(
+                    "Contract run {RunId}: the review could not be continued ({ExceptionType}); the delivery is retried",
+                    dispatch.RunId, ex.GetType().Name);
+                return JobOutcome.Failure(job.JobId, jobType, "the review could not be completed", job.Attempt, stopwatch.Elapsed);
+            }
         }
 
         // The dispatch row or the run could not be written: the delivery is retried, and the retry finds the row's stored outcome and finishes the run.

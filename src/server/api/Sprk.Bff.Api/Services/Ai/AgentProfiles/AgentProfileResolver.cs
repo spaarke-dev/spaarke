@@ -44,6 +44,12 @@ public sealed record AgentProfileResolution
     /// <summary>An identifier-only explanation of a refusal (a reason id or row ids, never content); null when resolved.</summary>
     public string? Detail { get; init; }
 
+    /// <summary>
+    /// The Dataverse <c>systemuserid</c> the profile was resolved for (the token's user, task 020: a review run records its starter);
+    /// null when refused.
+    /// </summary>
+    public Guid? SystemUserId { get; init; }
+
     /// <summary>True when a profile was resolved.</summary>
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Profile))]
     public bool IsResolved => Profile is not null;
@@ -135,8 +141,24 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
             return Refuse(AgentProfileResolutionCodes.ProfileInvalid, "matter-id-empty");
         }
 
+        return await ResolveForSubjectAsync(systemUserId, matterId, TenantResolution.ResolveTenantId(caller), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Resolves the profile of the Dataverse user <paramref name="systemUserId"/> with no caller principal, for a background step that must
+    /// compile the profile a run's starter had (specialist-legal-agents-contracts-r2 task 020: a review's completion re-reads the starter's
+    /// own layers and checks the compiled hash against the one the run recorded at start). No tenant claim means the rows are read from the
+    /// store, never from the cache, so a profile changed since the start is seen as changed. The same refusals as <see cref="ResolveAsync"/>;
+    /// the matter layer is never included.
+    /// </summary>
+    internal Task<AgentProfileResolution> ResolveForSystemUserAsync(Guid systemUserId, CancellationToken ct) =>
+        systemUserId == Guid.Empty
+            ? Task.FromResult(Refuse(AgentProfileResolutionCodes.CallerUnresolved, "no-systemuser"))
+            : ResolveForSubjectAsync(systemUserId, matterId: null, tenantId: null, ct);
+
+    private async Task<AgentProfileResolution> ResolveForSubjectAsync(Guid systemUserId, Guid? matterId, string? tenantId, CancellationToken ct)
+    {
         // ---- 2. The caller's rows. ------------------------------------------------------------------------------------------
-        var tenantId = TenantResolution.ResolveTenantId(caller);
         var cacheId = ProfileCacheId(systemUserId, matterId);
         StoredProfileLayers stored;
         bool fromCache;
@@ -213,6 +235,7 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
         return new AgentProfileResolution
         {
             Profile = compiled.Profile,
+            SystemUserId = systemUserId,
             Versions = stored.Layers
                 .Select(l => new AgentProfileLayerVersion(l.Kind, l.ProfileId, l.VersionId, l.VersionNumber))
                 .ToList(),

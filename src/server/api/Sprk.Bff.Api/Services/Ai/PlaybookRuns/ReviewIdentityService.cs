@@ -46,6 +46,15 @@ public sealed record ReviewRunStart
     /// <summary>The compiled profile's version hash, naming every layer version used (FR-15; set by <see cref="WithProfile"/>).</summary>
     public string? ProfileHash { get; init; }
 
+    /// <summary>
+    /// Task 020: the agreement type (a <c>sprk_agreementtype</c> key) a general contract review is for. Kept in the run's input context
+    /// (no new column) so the completion can build the position plan for the same type and side. Null for any other review run.
+    /// </summary>
+    public string? ReviewType { get; init; }
+
+    /// <summary>Task 020: the side (<c>customer</c>, <c>mutual</c>, ...) a general contract review is for; set together with <see cref="ReviewType"/>.</summary>
+    public string? ReviewSide { get; init; }
+
     /// <summary>The request's hashed Microsoft AI headers (<see cref="HeaderHasher.HashRequest"/>).</summary>
     public AiRunHeaderHashes Headers { get; init; } = AiRunHeaderHashes.None;
 
@@ -218,6 +227,8 @@ public sealed partial class ReviewIdentityService
             DocumentIds = start.DocumentIds,
             ProfileVersionId = start.ProfileVersionId,
             ProfileHash = start.ProfileHash,
+            ReviewType = start.ReviewType,
+            ReviewSide = start.ReviewSide,
             ReviewRef = ToReviewRef(runId),
             RouteCode = DeriveRouteCode(runId),
             ConversationHash = start.Headers.Conversation.RecordedValue,

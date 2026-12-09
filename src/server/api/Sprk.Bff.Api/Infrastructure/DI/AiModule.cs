@@ -40,6 +40,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///  15. AddScoped&lt;IAgentProfileToolAccess&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — PublicContracts facade over line 14 for the MCP per-caller pre-filter (ADR-013)
 ///  16. AddSingleton&lt;HeaderHasher&gt;                     — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — hashes of the X-Microsoft-AI-* headers for run rows (NFR-02)
 ///  17. AddScoped&lt;ReviewIdentityService&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — review id + route code issue/check; gated side effect only after its run row (Scoped: PlaybookRunRecordStore is)
+///  18. AddScoped&lt;IContractReviewAi, ContractReviewService&gt; — ADR-010 (specialist-legal-agents-contracts-r2 task 020) — PublicContracts seam: start + read a general contract review for the MCP tools (ADR-013)
 ///
 /// PROMOTED TO UNCONDITIONAL (registered by AnalysisServicesModule.AddUnconditionalChatAndNotificationServices —
 /// task 011 Phase 1b Tier 1, D-09 §2 B4/B5/L5, 2026-06-01):
@@ -315,6 +316,13 @@ public static class AiModule
         // ADR-010: both concrete — the Dataverse boundary is faked in tests.
         services.AddSingleton<Services.Ai.PlaybookRuns.HeaderHasher>();
         services.AddScoped<Services.Ai.PlaybookRuns.ReviewIdentityService>();
+
+        // IContractReviewAi — specialist-legal-agents-contracts-r2 task 020 (FR-02/FR-03/FR-09/FR-15). The PublicContracts seam the contracts MCP tools
+        // call to start a general contract review and read it back (ADR-013: Api/Mcp names no other Services/Ai type). Scoped: it joins the scoped
+        // profile resolver, review identity, run store and engine dispatcher. The ONE implementation is concrete (ADR-010: the seam exists for ADR-013,
+        // not for a second implementation). Registered inside the compound AI gate with the rest of this module (ADR-032): the MCP host asks for it with
+        // GetService and a stamp without it refuses the tools as unavailable, so there is no Null peer.
+        services.AddScoped<Services.Ai.PublicContracts.IContractReviewAi, Services.Ai.ContractEngine.ContractReviewService>();
 
         return services;
     }

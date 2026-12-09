@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 /// </summary>
 internal sealed class ContractEngineRig
 {
-    public ContractEngineRig(bool enabled = true, bool engineConfigured = true, bool withRunStore = true)
+    public ContractEngineRig(bool enabled = true, bool engineConfigured = true, bool withRunStore = true, Action<ContractEngineRig, IServiceCollection>? configure = null)
     {
         Bed = new EngineBed(engineConfigured);
         Options = new ContractEngineOptions { Enabled = enabled };
@@ -29,6 +29,7 @@ internal sealed class ContractEngineRig
             services.AddSingleton(Store);
         }
 
+        configure?.Invoke(this, services); // task 020: a review's completion also needs the profile resolver, the agreement AI and the staging
         Services = services.BuildServiceProvider();
         Dispatch = new ContractEngineDispatchService(
             Monitor, Bed.Dispatcher, Bed.Staging, Services, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractEngineDispatchService>());

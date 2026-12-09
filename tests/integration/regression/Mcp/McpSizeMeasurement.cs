@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Sprk.Bff.Api.Api.Events.Dtos;
 using Sprk.Bff.Api.Api.Mcp;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Agreements;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Analysis;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
@@ -389,6 +390,32 @@ internal static class McpSizeMeasurement
             RecordTopicReadState.Fresh, Enumerable.Range(0, RecordTopicReader.MaxTldrPoints).Select(_ => new string('語', RecordTopicReader.TldrPointMaxChars)).ToArray(), new string('語', 2000), now, CanGenerate: true);
         add("spaarke_get_matter_summary", "fresh: the reader's maximum (3 TL;DR points of 500 + a 2,000-character summary, all non-ASCII)", GetMatterSummaryTool.ResultOfFresh(summaryRead), string.Empty);
         add("spaarke_get_matter_summary", "in flight: worst-case run view with the stale summary", GetMatterSummaryTool.RunResult(summaryRead, worst with { Phase = PlaybookRunPhase.Running }, Env + "/" + new string('a', 2_000), inFlight: true), string.Empty);
+
+        // specialist-legal-agents-contracts-r2 task 020: the general contract review's start (a 2,000-character link, a 200-character type and side) and its
+        // status (200 positions, topic ids at the agent-positions schema's longest, non-ASCII outcome text the model could not make it say).
+        add(
+            "spaarke_review_agreement", "worst-case start (2,000-character link)",
+            ReviewAgreementTool.ResultOf(
+                new ReviewAgreementTool.RetryEntry(
+                    Guid.NewGuid(), "spk-rv-" + Guid.NewGuid().ToString("N"), "SPK-C-ZZZZ", "⟨SPK·C·ZZZZ⟩", "licensing", "licensor", Env + "/" + new string('a', 2_000), "fp"),
+                replayed: true),
+            string.Empty);
+        add(
+            "spaarke_get_agreement_review", "completed: 200 positions, longest topic ids",
+            GetAgreementReviewTool.StatusResult(new ContractReviewView
+            {
+                RunId = Guid.NewGuid(),
+                ReviewId = "spk-rv-" + Guid.NewGuid().ToString("N"),
+                RouteCode = "SPK-C-ZZZZ",
+                RouteCodeDisplay = "⟨SPK·C·ZZZZ⟩",
+                ContractType = "licensing",
+                Side = "licensor",
+                State = ContractReviewState.Completed,
+                Outcomes = Enumerable.Range(0, 200)
+                    .Select(i => new ContractReviewPositionOutcome("lic." + new string('t', 60) + i.ToString("D3"), AgreementPositionOutcomeCodes.MeetsClauseAbsent))
+                    .ToList(),
+            }),
+            string.Empty);
     }
 
     // ---- briefing: the real Program host, the composite answering a worst-case briefing --------------------------------------

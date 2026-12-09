@@ -92,7 +92,7 @@
     <step order="1">Run /conflict-check; read the email create-task path end to end</step>
     <step order="2">Author agreement-obligations.action.json with schemas</step>
     <step order="3">Add the extraction member to IAgreementAi (intake review) and the tool: extract then confirm then create</step>
-    <step order="4">Require Read and AppendTo on the regarding record</step>
+    <step order="4">Require Read and AppendTo on the regarding record. Gate the create through ReviewIdentityService.RunGatedAsync, passing CompiledAgentProfile.GateFloor into ConfirmationPolicyEngine.Evaluate (task 013 step 3, moved here from 020 because the review has no side effect; decisions.md 2026-12-09); decide whether the chat path SideEffectGateAIFunction.EvaluatePolicy also takes the floor and record it</step>
     <step order="5">Tests: quote not in source dropped; no create without confirmation; no matter means no create; access refused</step>
     <step order="6">dotnet build and dotnet test</step>
     <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>

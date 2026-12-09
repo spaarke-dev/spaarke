@@ -4,7 +4,7 @@
     <title>Run record, review id, route code and header hashes</title>
     <phase>2 Server core</phase>
     <gate>after 002 and 011</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>

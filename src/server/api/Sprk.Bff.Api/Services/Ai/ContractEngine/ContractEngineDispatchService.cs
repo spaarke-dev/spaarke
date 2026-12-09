@@ -212,6 +212,29 @@ public sealed class ContractEngineDispatchService
             return await EndFailedAsync(store, id, rowWritten: false, ContractEngineCodes.DispatchAlreadyEnded).ConfigureAwait(false);
         }
 
+        // 4b. The run-row touch (task 020, decisions row 70): the run's 60-minute staleness counts from THIS step, and the conditional write
+        // doubles as the K2 check: a run that was cancelled or ended since the header read above is not Running, so nothing is staged or sent.
+        bool touched;
+        try
+        {
+            touched = await store.TouchRunIfRunningAsync(id.RunId, _time.GetUtcNow(), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            _logger.LogError(
+                "Contract run {RunId}: {Operation} attempt {DispatchAttempt} not dispatched ({Code}, {ExceptionType})",
+                id.RunId, id.Operation, id.DispatchAttempt, ContractEngineCodes.RowWriteFailed, ex.GetType().Name);
+            return await EndFailedAsync(store, id, rowWritten: true, ContractEngineCodes.RowWriteFailed).ConfigureAwait(false);
+        }
+
+        if (!touched)
+        {
+            _logger.LogWarning(
+                "Contract run {RunId}: {Operation} attempt {DispatchAttempt} not dispatched ({Code})", id.RunId, id.Operation, id.DispatchAttempt, ContractEngineCodes.RunNotRunning);
+            await EndFailedAsync(store, id, rowWritten: true, ContractEngineCodes.RunNotRunning).ConfigureAwait(false);
+            return ContractEngineDispatchResult.Invalid(ContractEngineCodes.RunNotRunning);
+        }
+
         // 5-6. Stage the inputs, then send. A failure here closes the row and ends the run: it is never left Running with nothing in flight.
         IntakeHarnessStepOutcome outcome;
         try

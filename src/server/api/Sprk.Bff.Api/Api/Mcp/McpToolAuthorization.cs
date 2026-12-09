@@ -77,6 +77,7 @@ public static class McpToolAuthorization
         "spaarke_create_task", // r2 task 036: one event through IEventsCapability.CreateAsync; retry key per caller
         "spaarke_complete_task", // r2 task 036: one event through IEventsCapability.CompleteAsync; a completed task is success; retry key per caller
         "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
+        "spaarke_review_agreement", // specialist-legal-agents-contracts-r2 task 020: starts a detached general contract review run (one engine dispatch, ADR-052); retry key per caller
     };
 
     /// <summary>

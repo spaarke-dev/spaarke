@@ -4,7 +4,7 @@
     <title>General contract review with SIDE_MISMATCH</title>
     <phase>3 Functions</phase>
     <gate>after wave 2</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api</rigor-reason>
     <model-tier>sonnet</model-tier>

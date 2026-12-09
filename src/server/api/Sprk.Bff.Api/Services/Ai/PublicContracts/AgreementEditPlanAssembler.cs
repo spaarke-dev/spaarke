@@ -148,13 +148,19 @@ internal static class AgreementEditPlanAssembler
 
         // The rewrite path (ReplanRefusedEditsAsync) rewrites against the pinned NDA standard. A positions refusal on an nda.* topic would be
         // rewritten to the Spaarke baseline instead of the attorney's position, so positions refusals carry no content and CanRewrite is false
-        // for them. A positions replan is its own method (task 020).
+        // for them. The content is kept apart, on a type the NDA rewrite does not accept (AgreementPositionRefusedEdit), for the positions
+        // rewrite (ReplanRefusedPositionEditsAsync, task 020).
+        var replannable = plan.RefusedEdits
+            .Where(r => r.Content is not null)
+            .Select(r => new AgreementPositionRefusedEdit(r.Index, r.Code, r.TopicId, r.Content!))
+            .ToList();
         plan = plan with { RefusedEdits = plan.RefusedEdits.Select(r => r with { Content = null }).ToList() };
 
         return new AgreementPositionPlan
         {
             Plan = plan,
             PositionOutcomes = ReadOutcomes(RequireObject(output, "$"), request.Positions, plan),
+            RefusedForReplan = replannable,
         };
     }
 
@@ -364,10 +370,19 @@ internal static class AgreementEditPlanAssembler
     /// </summary>
     /// <param name="refused">Every refused edit of the request (those <see cref="CanRewrite"/> refuses are returned untouched).</param>
     public static AgreementReplanResult AssembleReplan(
-        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused)
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused) =>
+        AssembleReplan(output, segmentation, keptPlan, refused, PinnedNdaStandard.TopicIds);
+
+    /// <summary>
+    /// The same rewrite assembly against any topic set: the pinned NDA standard's (the overload above), or a positions review's own
+    /// (<see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/>). A refused edit is rewritable when it kept its content and names a topic of
+    /// <paramref name="topicIds"/>; a rewrite must keep the topic of the edit it replaces and belong to <paramref name="topicIds"/> too.
+    /// </summary>
+    internal static AgreementReplanResult AssembleReplan(
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused, IReadOnlySet<string> topicIds)
     {
         var root = RequireObject(output, "$");
-        var rewritable = refused.Where(CanRewrite).ToDictionary(r => r.Index);
+        var rewritable = refused.Where(r => r.Content is not null && topicIds.Contains(r.TopicId)).ToDictionary(r => r.Index);
 
         // The first rewrite of an index wins; a second one for it, or one for an index that was not asked for, is dropped.
         var byIndex = new SortedDictionary<int, JsonElement>();
@@ -403,7 +418,7 @@ internal static class AgreementEditPlanAssembler
             }
 
             // The same per-edit rules; a rewrite must keep the topic of the edit it replaces.
-            var e = ReadEdit(item, $"$.edits[{original.Index}]", PinnedNdaStandard.TopicIds, out _);
+            var e = ReadEdit(item, $"$.edits[{original.Index}]", topicIds, out _);
             var code = e is null || !string.Equals(e.Topic, original.TopicId, StringComparison.Ordinal)
                 ? AgreementRefusalCodes.EditInvalid
                 : builder.TryAdd(e);

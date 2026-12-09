@@ -276,66 +276,9 @@ public sealed partial class AgreementAi : IAgreementAi
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.SegmentationJson);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.ContractType);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.PartySide);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.ProfileVersion);
-        ArgumentNullException.ThrowIfNull(request.Positions);
-        if (!Enum.IsDefined(request.ModelTier))
-        {
-            throw new ArgumentException("The model tier is not a defined tier.", nameof(request));
-        }
-
         const string consumerType = ConsumerTypes.AgreementPositionPlan;
-        var side = request.PartySide.Trim();
-        if (!AgentProfiles.AgentProfileCompiler.Sides.Contains(side))
-        {
-            throw new ArgumentException("The party side is not one of the position sides.", nameof(request));
-        }
-
-        // Both reach the plan's provenance line and review_basis, which the engine writes into the document: no free text.
-        if (!ContractTypePattern().IsMatch(request.ContractType.Trim()))
-        {
-            throw new ArgumentException("The contract type is not a contract type key.", nameof(request));
-        }
-
-        if (!ProfileVersionPattern().IsMatch(request.ProfileVersion.Trim()))
-        {
-            throw new ArgumentException("The profile version is not a compiled profile's version hash.", nameof(request));
-        }
-
-        // Caller bugs first (ArgumentException, no content), then what a type cannot say (InputIncomplete). All before any Action is resolved.
-        // The compiler's own patterns, so a position this facade accepts is one the compiler could have produced.
-        var topics = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var position in request.Positions)
-        {
-            if (position is null || string.IsNullOrWhiteSpace(position.TopicId) || !AgentProfiles.AgentProfileCompiler.TopicIdPattern().IsMatch(position.TopicId))
-            {
-                throw new ArgumentException("A position has no well-formed topic id.", nameof(request));
-            }
-
-            // A position with no text would be judged against nothing and most likely reported as met.
-            if (string.IsNullOrWhiteSpace(position.Text) || !AgentProfiles.AgentProfileCompiler.TextPattern().IsMatch(position.Text))
-            {
-                throw new ArgumentException("A position has no well-formed text.", nameof(request));
-            }
-
-            if (!topics.Add(position.TopicId))
-            {
-                throw new ArgumentException("Two positions share a topic id.", nameof(request));
-            }
-        }
-
-        if (request.Positions.Count == 0)
-        {
-            throw Fail(AgreementAiException.InputIncomplete, consumerType, request.SubjectId, innerException: null,
-                "The positions review carries no positions.");
-        }
-
-        if (request.Positions.Any(p => !string.Equals(p.OnBehalfOf, side, StringComparison.Ordinal)))
-        {
-            throw Fail(AgreementAiException.InputIncomplete, consumerType, request.SubjectId, innerException: null,
-                "A position is held for a side other than the review's side.");
-        }
+        var side = ValidatePositionReview(
+            request.ContractType, request.PartySide, request.ProfileVersion, request.Positions, request.ModelTier, consumerType, request.SubjectId);
 
         var segmentation = AgreementSegmentation.Parse(request.SegmentationJson);
 
@@ -378,6 +321,167 @@ public sealed partial class AgreementAi : IAgreementAi
             counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesEdited), counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesRefused),
             counts.GetValueOrDefault(AgreementPositionOutcomeCodes.DeviatesUnplaceable));
         return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
+        AgreementPositionReplanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SegmentationJson);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.KeptPlanJson);
+        ArgumentNullException.ThrowIfNull(request.RefusedEdits);
+
+        // The same caller-bug and incompleteness rules as the plan the edits came from: the rewrite is against those positions or none.
+        const string consumerType = ConsumerTypes.AgreementEditReplan;
+        var side = ValidatePositionReview(
+            request.ContractType, request.PartySide, request.ProfileVersion, request.Positions, request.ModelTier, consumerType, request.SubjectId);
+
+        var segmentation = AgreementSegmentation.Parse(request.SegmentationJson);
+        var keptPlan = AgreementEditPlanAssembler.ParseKeptPlan(request.KeptPlanJson, segmentation);
+        if (request.RefusedEdits.Any(r => r is null) || request.RefusedEdits.Select(r => r.Index).Distinct().Count() != request.RefusedEdits.Count)
+        {
+            throw new ArgumentException("Two refused edits have the same index.", nameof(request));
+        }
+
+        var topicIds = request.Positions.Select(p => p.TopicId).ToHashSet(StringComparer.Ordinal);
+        var refused = request.RefusedEdits
+            .Select(r => new AgreementRefusedEdit(r.Index, r.Code, r.TopicId) { Content = r.Content })
+            .ToList();
+        var toRewrite = refused.Where(r => r.Content is not null && topicIds.Contains(r.TopicId)).ToList();
+
+        // StillRefused never carries content: a positions refusal must not be fed to the NDA rewrite (see AgreementPositionRefusedEdit).
+        static AgreementReplanResult WithoutContent(AgreementReplanResult r) =>
+            r with { StillRefused = r.StillRefused.Select(s => s with { Content = null }).ToList() };
+
+        if (toRewrite.Count == 0)
+        {
+            var unchanged = AgreementEditPlanAssembler.AssembleReplan(
+                JsonSerializer.SerializeToElement(new { edits = Array.Empty<object>() }), segmentation, keptPlan, refused, topicIds);
+            _logger.LogInformation(
+                "Agreement position refused edits not rewritten: subjectId={SubjectId} refused={RefusedCount} sent=0", request.SubjectId, refused.Count);
+            return WithoutContent(unchanged);
+        }
+
+        var action = await ResolveAsync(consumerType, request.SubjectId, cancellationToken).ConfigureAwait(false);
+
+        // FR-03: the profile's tier on this run too. The Action row's tier is never used for a positions review.
+        action = action with { ModelTier = request.ModelTier };
+
+        var rewriteTopics = toRewrite.Select(r => r.TopicId).ToHashSet(StringComparer.Ordinal);
+        var input = ToElement(new
+        {
+            has_tracked_changes = segmentation.HasTrackedChanges,
+            has_comments = segmentation.HasComments,
+            has_hidden_text = segmentation.HasHiddenText,
+            sections = segmentation.Sections.Select(s => new { index = s.Index, number = s.Number, heading = s.Heading, para_key = s.ParaKey, text = s.Text }),
+            standard = new
+            {
+                name = AgreementPositionPlanRequest.StandardName,
+                version = request.ProfileVersion.Trim(),
+                scope = $"{request.ContractType.Trim()} ({side})",
+            },
+            topics = request.Positions.Where(p => rewriteTopics.Contains(p.TopicId)).Select(p => new { id = p.TopicId, position = p.Text }),
+            kept_edits = AgreementEditPlanAssembler.KeptEditsForPrompt(keptPlan),
+            refused_edits = toRewrite.Select(r => new
+            {
+                refused_index = r.Index,
+                topic = r.TopicId,
+                reason = r.Code,
+                original = ReadContent(r.Content!),
+            }),
+        });
+
+        // ONE model call, as in ReplanRefusedEditsAsync: a failure is classified and thrown, a refused rewrite is reported.
+        var output = await RunAsync(action, consumerType, input, request.TenantId, request.SubjectId, cancellationToken)
+            .ConfigureAwait(false);
+
+        AgreementReplanResult result;
+        try
+        {
+            result = AgreementEditPlanAssembler.AssembleReplan(output, segmentation, keptPlan, refused, topicIds);
+        }
+        catch (AgreementOutputRefusal ex)
+        {
+            throw Fail(ex.ReasonCode, consumerType, request.SubjectId, innerException: null,
+                $"The rewrite of the refused position edits for consumer type '{consumerType}' was refused at '{ex.Path}'.", ex.Path);
+        }
+
+        _logger.LogInformation(
+            "Agreement position refused edits rewritten: subjectId={SubjectId} refused={RefusedCount} sent={SentCount} modelTier={ModelTier} replaced={ReplacedCount} stillRefused={StillRefusedCount}",
+            request.SubjectId, refused.Count, toRewrite.Count, request.ModelTier, result.Replacements.Count, result.StillRefused.Count);
+        return WithoutContent(result);
+    }
+
+    /// <summary>
+    /// The caller-bug and incompleteness rules of a positions review (the plan and its rewrite): ArgumentException for what no well-formed caller sends
+    /// (no content in the message), <see cref="AgreementAiException.InputIncomplete"/> for what a type cannot say (no positions, a position for another
+    /// side). All before any Action is resolved. Returns the trimmed side.
+    /// </summary>
+    private string ValidatePositionReview(
+        string contractType, string partySide, string profileVersion, IReadOnlyList<AgentProfiles.AgentPosition> positions, AiModelTier modelTier, string consumerType, Guid? subjectId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(contractType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(partySide);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileVersion);
+        ArgumentNullException.ThrowIfNull(positions);
+        if (!Enum.IsDefined(modelTier))
+        {
+            throw new ArgumentException("The model tier is not a defined tier.", "request");
+        }
+
+        var side = partySide.Trim();
+        if (!AgentProfiles.AgentProfileCompiler.Sides.Contains(side))
+        {
+            throw new ArgumentException("The party side is not one of the position sides.", "request");
+        }
+
+        // Both reach the plan's provenance line and review_basis, which the engine writes into the document: no free text.
+        if (!ContractTypePattern().IsMatch(contractType.Trim()))
+        {
+            throw new ArgumentException("The contract type is not a contract type key.", "request");
+        }
+
+        if (!ProfileVersionPattern().IsMatch(profileVersion.Trim()))
+        {
+            throw new ArgumentException("The profile version is not a compiled profile's version hash.", "request");
+        }
+
+        // The compiler's own patterns, so a position this facade accepts is one the compiler could have produced.
+        var topics = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var position in positions)
+        {
+            if (position is null || string.IsNullOrWhiteSpace(position.TopicId) || !AgentProfiles.AgentProfileCompiler.TopicIdPattern().IsMatch(position.TopicId))
+            {
+                throw new ArgumentException("A position has no well-formed topic id.", "request");
+            }
+
+            // A position with no text would be judged against nothing and most likely reported as met.
+            if (string.IsNullOrWhiteSpace(position.Text) || !AgentProfiles.AgentProfileCompiler.TextPattern().IsMatch(position.Text))
+            {
+                throw new ArgumentException("A position has no well-formed text.", "request");
+            }
+
+            if (!topics.Add(position.TopicId))
+            {
+                throw new ArgumentException("Two positions share a topic id.", "request");
+            }
+        }
+
+        if (positions.Count == 0)
+        {
+            throw Fail(AgreementAiException.InputIncomplete, consumerType, subjectId, innerException: null,
+                "The positions review carries no positions.");
+        }
+
+        if (positions.Any(p => !string.Equals(p.OnBehalfOf, side, StringComparison.Ordinal)))
+        {
+            throw Fail(AgreementAiException.InputIncomplete, consumerType, subjectId, innerException: null,
+                "A position is held for a side other than the review's side.");
+        }
+
+        return side;
     }
 
     /// <summary>A contract type key, as <c>sprk_agreementtype</c> keys are (<c>nda</c>, <c>msa</c>, <c>dpa</c>); <c>\z</c> so a trailing newline fails.</summary>

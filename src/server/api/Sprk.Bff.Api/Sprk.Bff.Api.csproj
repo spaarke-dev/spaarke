@@ -343,6 +343,14 @@
                       Link="Infrastructure\Dataverse\secure-record-owner-role.json" />
   </ItemGroup>
 
+  <!-- specialist-legal-agents-contracts-r2 task 020: the practice to agreement-type map (infra/dataverse/agreement-practice-map.json, task 002),
+       LINKED (not copied) so a general contract review reads the one file the data model documents. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\infra\dataverse\agreement-practice-map.json"
+                      LogicalName="Sprk.Bff.Api.AgreementPracticeMap.json"
+                      Link="Services\Ai\ContractEngine\agreement-practice-map.json" />
+  </ItemGroup>
+
   <!-- Exclude template config from publish - all config comes from Azure App Settings -->
   <ItemGroup>
     <Content Update="appsettings.template.json" CopyToPublishDirectory="Never" />
