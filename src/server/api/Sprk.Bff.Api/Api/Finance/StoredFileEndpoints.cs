@@ -877,6 +877,15 @@ public sealed class StoredFileAccessFilter : IEndpointFilter
             return StoredFileDownloadDecision.NotFound;
         }
 
+        // A rules release bundle or a rules simulation report is not a finance file: this eBilling route never serves it, whoever
+        // holds Read on its rule set or simulation row (spaarke-rules-engine-r1 task 210, ebilling-r1 review; the same refusal as the
+        // onboarding report). A rules file is read only by the rules module's own routes (the release import and the simulation
+        // report routes), behind the Docketing administrator capability; none is built yet and none is served from here.
+        if (row.Purpose is StoredFilePurpose.RulesReleaseBundle or StoredFilePurpose.RulesSimulationReport)
+        {
+            return StoredFileDownloadDecision.NotFound;
+        }
+
         // A copy whose source is a communication but no document has no source this rule can check (design v5.5 retired that
         // shape): refused, never served on the parent's Read alone.
         if (row.SourceCommunicationId is not null && row.SourceDocumentId is null)

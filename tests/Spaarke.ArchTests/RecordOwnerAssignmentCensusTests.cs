@@ -327,6 +327,12 @@ public class RecordOwnerAssignmentCensusTests
             + "the set with its one core-record lookup and record scope (RecordRuleSet.RequireOneHome), asks the row's own question "
             + "(ForChild: the core record is its one parent; the firm is no ownership parent) with the caller as RequestedBy, refuses before any "
             + "write when no team is resolved, and writes the answer with ApplyTo."),
+        // spaarke-rules-engine-r1 task 210 (FR-13): the rules release import writes the release's Official-scope manifest row.
+        new CensusEntry("ReleaseImporter.cs", "sprk_ruleset", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 210: CreateRowAsync is the one release-row create (POST /api/rules/releases, SystemAdmin). The row is an Official "
+            + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
+            + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
+            + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "

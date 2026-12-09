@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 210">Register an IReleaseImportedHandler to learn a release was applied (same seam as 301).</constraint>
     <constraint source="task 303">Scope: change sets. Use sprk_rulesimulation.sprk_kind = Recalculation (100000004) for recalculation change sets (working decision Q-303-1).</constraint>
     <constraint source="wave 3b review K2">Scope: idempotent claims for derived field writes (wave 3b review known limit K2). A self-referential derivation (e.g. expiry := expiry + P10Y) re-evaluated after its write applied gives a different value under the same IntentId. The claim on an IntentId must never re-apply a changed payload: a claimed intent whose payload differs is reported, not applied.</constraint>
     <constraint source="task 109">Scope: recalculation of cycle Tasks. An open renewal period is re-planned under the same IntentId key (period number in the member key), so a recalculation updates the open period&apos;s Task rather than creating a second one.</constraint>

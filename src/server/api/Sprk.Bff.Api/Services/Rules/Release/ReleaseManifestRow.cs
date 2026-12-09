@@ -53,6 +53,36 @@ public static class ReleaseManifestRow
     /// release would otherwise get two rows).</exception>
     public static Guid RuleSetIdFor(int domain, string releaseId)
     {
+        RequireReleaseId(releaseId);
+        return DerivedId($"rules-release-{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{releaseId}");
+    }
+
+    /// <summary>
+    /// The deterministic <c>sprk_storedfile</c> id of the release bundle of <paramref name="releaseId"/> in <paramref name="domain"/>
+    /// (task 210): the same rules-engine namespace as <see cref="RuleSetIdFor"/> and a different name, so a retried import meets the
+    /// row and blob its first attempt left, and the reader opens the bundle by id without a query.
+    /// </summary>
+    /// <exception cref="ArgumentException">As <see cref="RuleSetIdFor"/>.</exception>
+    public static Guid BundleFileIdFor(int domain, string releaseId)
+    {
+        RequireReleaseId(releaseId);
+        return DerivedId($"rules-release-bundle-{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{releaseId}");
+    }
+
+    /// <summary>
+    /// The deterministic <c>sprk_storedfile</c> id of the release manifest of <paramref name="releaseId"/> in <paramref name="domain"/>
+    /// (task 210). The manifest is stored beside its bundle so that every load can run <c>ReleaseManifest.FindBundleMismatch</c> again
+    /// (task 201: on import AND on every load), not only the hash check against the row.
+    /// </summary>
+    /// <exception cref="ArgumentException">As <see cref="RuleSetIdFor"/>.</exception>
+    public static Guid ManifestFileIdFor(int domain, string releaseId)
+    {
+        RequireReleaseId(releaseId);
+        return DerivedId($"rules-release-manifest-{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{releaseId}");
+    }
+
+    private static void RequireReleaseId(string releaseId)
+    {
         if (string.IsNullOrWhiteSpace(releaseId) || releaseId.Trim().Length != releaseId.Length)
         {
             throw new ArgumentException("A release id is required and has no surrounding white space.", nameof(releaseId));
@@ -62,8 +92,6 @@ public static class ReleaseManifestRow
         {
             throw new ArgumentException($"A release id is at most {ReleaseIdMaxLength} characters.", nameof(releaseId));
         }
-
-        return DerivedId($"rules-release-{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{releaseId}");
     }
 
     /// <summary>True only when the row carries a well-formed content hash (<see cref="ContentHash.IsWellFormed"/>). A null read (no

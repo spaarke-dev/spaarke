@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 210">Register an IReleaseImportedHandler in RulesModule.Catalog.cs to rebuild the catalog when a release is applied (seam added by 210; see notes/task-210-release-import.md).</constraint>
     <constraint source="project">Scope: the sync. Codes are immutable once created. The sync updates labels and outcomes but never codes, and it never deletes (it deactivates).</constraint>
     <constraint source="project">Scope: the schema script. Additive and idempotent, with `-WhatIf` and an environment URL parameter. This task changes no live environment; the live apply is task 700.</constraint>
     <constraint source="bff-extensions.md">Scope: this task's PR and every file it creates or edits under `src/server/api/Sprk.Bff.Api/**`. Follow `.claude/constraints/bff-extensions.md` (root section 10). Restate the Placement Justification in the PR and task notes. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB total is a hard stop (total must stay &lt;= 60 MB). No new HIGH CVE (`dotnet list package --vulnerable`). Run `/conflict-check` before the PR.</constraint>

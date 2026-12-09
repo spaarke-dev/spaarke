@@ -4,7 +4,7 @@
     <title>Release import, rule store adapter, compiled index, and module/endpoint skeleton</title>
     <phase>1 Phase 1 build</phase>
     <gate>/conflict-check; Placement Justification</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds BFF services, DI registrations and endpoints with more than 6 steps and a hot-path module skeleton (task-create Step 3.5.5, "create service" and BFF triggers).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -133,7 +133,9 @@
     <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
   </acceptance-criteria>
 
-  <notes>Placement: in the BFF (design 16.3). Import needs Dataverse, file storage and the auth stack; the pure compile stays in Spaarke.Rules. Task 301 hooks catalog sync after import through an `IReleaseImportedHandler` seam: declare that hook here so 301 need not edit `RulesModule.Store.cs`.</notes>
+  <notes>Placement: in the BFF (design 16.3). Import needs Dataverse, file storage and the auth stack; the pure compile stays in Spaarke.Rules. Task 301 hooks catalog sync after import through an `IReleaseImportedHandler` seam: declare that hook here so 301 need not edit `RulesModule.Store.cs`.
+Completed 2026-12-09. Release import, rule store, compiled index cache and the 30-area module and endpoint skeleton (slots are Register{Area}Routes, called qualified, because the route-authorization guard's scanner needs it); POST /api/rules/releases and GET /api/rules/releases/current behind SystemAdmin; two Stored Files per release (bundle and manifest), canonical bytes stored (the committed bundle.json is pretty-printed: defect to file against task 212's files and .prettierignore); apply only after read-back; a re-post never rewrites good files. ebilling-reviewed Stored File extension (purposes 100000005/6, parents sprk_ruleset/sprk_rulesimulation, rules-files container, content route refuses both purposes). Publish delta +0.035 MB (42.731 MB vs 42.696 MB branch base; fresh master 42.212 MB); no package change, no new CVE. 96 new tests pass; Rules filter 1680 pass; ArchTests 3108 pass. Detail, deviations, known limits and hand-offs (301, 413, 414, 418, 700/701 incl. run 303's schema script before this BFF, 702): notes/task-210-release-import.md. Not committed here.
+rework: none task 210</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

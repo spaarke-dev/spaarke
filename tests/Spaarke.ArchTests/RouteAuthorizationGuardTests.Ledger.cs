@@ -40,6 +40,11 @@ public partial class RouteAuthorizationGuardTests
             + "and into Api/Ontology/OntologyAdminAuthoringEndpoints.cs by OntologyAdminAuthoringEndpoints.MapOntologyAdminAuthoringEndpoints"
             + "(group) (task 101), and calls app.MapOntologyAdminClassificationEndpoints() for Api/Ontology/OntologyAdminClassificationEndpoints.cs "
             + "(task 103), which declares its own group under the same URL prefix; it also registers GET /capabilities itself (task 104)."),
+        new Aggregator("Api/Rules/RulesEndpoints.cs",
+            "/api/rules + RequireAuthorization (RulesEndpoints.cs, spaarke-rules-engine-r1 task 210, FR-13), bound into the Rules{Area}Endpoints files "
+            + "by RulesEndpoints.Register{Area}Routes(group) (qualified, because the slots are partial methods in other files). Pure aggregator: it registers "
+            + "no route itself, so it is not a census file; the area files with no route yet are empty stubs. Each area's file joins GovernedFiles "
+            + "when its task registers a route."),
         new Aggregator("Api/ExternalAccess/ExternalAccessEndpoints.cs",
             "externalGroup /api/v1/external + RequireAuthorization(ExternalCollaboration) + CallerPrincipal (:54-57) and "
             + "adminGroup /api/v1/external-access + RequireAuthorization + AddDelegationRuleFilter (:123-126), bound into "
@@ -181,6 +186,8 @@ public partial class RouteAuthorizationGuardTests
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
+        new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
+            "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13)."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1382,7 +1389,11 @@ public partial class RouteAuthorizationGuardTests
     // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
     // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
     // chat session). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 162;
+    // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
+    // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
+    // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
+    // files are empty stubs (no route) and join the census only when their task registers one.
+    private const int ExpectedEndpointFileCount = 163;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1991,6 +2002,15 @@ public partial class RouteAuthorizationGuardTests
             {
                 "GET /api/admin/membership/discovered/{entityType}",
                 "POST /api/admin/membership/refresh-metadata",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesStoreEndpoints.cs", SystemAdminPolicy,
+            "Docketing rules release import and the applied release's manifest row: an operator control plane behind SystemAdmin (spaarke-rules-engine-r1 task 210, FR-13; "
+            + "task 418 later adds the docketing-admin marker). The import verifies the bundle against its manifest before it writes anything; responses carry ids "
+            + "and the content hash only. 401/403 proven by tests/integration/auth/Rules/ReleaseImportAuthTests.cs.",
+            new[]
+            {
+                "POST /api/rules/releases",
+                "GET /api/rules/releases/current",
             }),
         new AdminOnlyGroup("Api/Platform/KeylessProofEndpoints.cs", KeylessProofRole,
             "PROVISIONING AUTOMATION behind the Provisioning.KeylessProof application role (no user acts): L2's acceptance gate "

@@ -64,7 +64,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 207 | US pack: trademarks and Madrid into the US | 1 | ✅ [done] | 108, 109, 203, 204 | W06b | true | opus / high | FULL | migration, testing | FR-07, FR-12 | IP OQ-3 (expiry writer) noted |
 | 208 | US pack: designs and Hague into the US | 1 | ✅ [done] | 107, 203, 204 | W05c | true | opus / high | FULL | migration, testing | FR-12 | startable after deps |
 | 209 | US signal map and catalog curation with fixtures | 1 | ✅ [done] | 012, 115, 205, 207, 208 | W07b | true | sonnet / xhigh | FULL | migration, testing | FR-06, FR-29 | startable after deps |
-| 210 | Release import, rule store adapter, compiled index (+ module/endpoint skeleton) | 1 | 🔲 [open] | 107, 201, 302 | W07a | true | sonnet / xhigh | FULL | bff-api, dataverse, di | FR-13 | `/conflict-check`; Placement Justification |
+| 210 | Release import, rule store adapter, compiled index (+ module/endpoint skeleton) | 1 | ✅ [done] | 107, 201, 302 | W07a | true | sonnet / xhigh | FULL | bff-api, dataverse, di | FR-13 | `/conflict-check`; Placement Justification |
 | 211 | Differential test against historical US dockets | 1 | 🔲 [open] | 205 | blocked | true | sonnet / high | STANDARD | testing | FR-12 | **blocked**: historical dockets (U-13) |
 | 212 | First US draft release bundle (2027.Q1-draft) | 1 | ✅ [done] | 110, 111, 202, 205, 206, 207, 208, 209 | W08b | true | sonnet / high | STANDARD | testing, ci-cd | FR-10, FR-12 | startable after deps |
 | 300 | `sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5) | 1 | ✅ [done] | 010 | W02c | true | sonnet / high | STANDARD | dataverse, fields | FR-14 | script only; live apply in 700 |

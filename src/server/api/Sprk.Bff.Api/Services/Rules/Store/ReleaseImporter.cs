@@ -1,0 +1,503 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Release;
+using Sprk.Bff.Api.Services.Signals;
+
+namespace Sprk.Bff.Api.Services.Rules.Store;
+
+/// <summary>A release import: the two files as uploaded, the optional effective date, and who approves it.</summary>
+/// <param name="Bundle">The release bundle (<c>bundle.json</c>) as uploaded; it is canonicalised (RFC 8785) before anything is checked, so a reformatted file of the same content is the same bundle.</param>
+/// <param name="Manifest">The release manifest (<c>manifest.json</c>) as uploaded.</param>
+/// <param name="EffectiveFrom">The release's effective date, <c>uuuu-MM-dd</c>; null leaves <c>sprk_effectivefrom</c> empty (the manifest carries none, task 212).</param>
+/// <param name="ActingSystemUserId">The approving administrator's systemuser: the acting user of the stored files and the row's <c>sprk_appliedby</c> (an app-only file create is refused).</param>
+/// <param name="CallerObjectId">The approving administrator's Entra object id (the owner question of the release row).</param>
+public sealed record ReleaseImportRequest(
+    ReadOnlyMemory<byte> Bundle, ReadOnlyMemory<byte> Manifest, string? EffectiveFrom, Guid ActingSystemUserId, Guid? CallerObjectId);
+
+/// <summary>How an import ended.</summary>
+public enum ReleaseImportOutcome
+{
+    /// <summary>The release was imported and is now the applied one.</summary>
+    Applied,
+
+    /// <summary>The same release (same id and content hash) was already the applied one: nothing was written.</summary>
+    AlreadyApplied,
+
+    /// <summary>The release is stored but its files have not finished the malware scan, so it is not applied yet: post the same bundle again later (it resumes).</summary>
+    PendingScan,
+
+    /// <summary>Nothing was applied: see <see cref="ReleaseImportResult.ErrorCode"/>.</summary>
+    Refused,
+}
+
+/// <summary>The stable <c>errorCode</c> of every refusal of <see cref="ReleaseImporter.ImportAsync"/> (ADR-019).</summary>
+public static class ReleaseImportErrors
+{
+    public const string BundleTooLarge = "rules.release.bundle_too_large";
+    public const string ManifestInvalid = "rules.release.manifest_invalid";
+    public const string EffectiveFromInvalid = "rules.release.effective_from_invalid";
+    public const string BundleUnreadable = "rules.release.bundle_unreadable";
+    public const string BundleMismatch = "rules.release.bundle_mismatch";
+    public const string ContentInvalid = "rules.release.content_invalid";
+    public const string ContentConflict = "rules.release.content_conflict";
+    public const string Retired = "rules.release.retired";
+    public const string Superseded = "rules.release.superseded";
+    public const string OwnerUnresolved = "rules.release.owner_unresolved";
+    public const string StoreUnavailable = "rules.release.store_unavailable";
+    public const string FileStoreNotConfigured = "rules.release.file_store_not_configured";
+    public const string FileRefused = "rules.release.file_refused";
+    public const string BundleQuarantined = "rules.release.bundle_quarantined";
+    public const string StoredBundleInvalid = "rules.release.stored_bundle_invalid";
+}
+
+/// <summary>The answer of an import.</summary>
+public sealed record ReleaseImportResult
+{
+    public required ReleaseImportOutcome Outcome { get; init; }
+
+    public string? ReleaseId { get; init; }
+
+    public string? VersionLabel { get; init; }
+
+    public string? ContentHash { get; init; }
+
+    public Guid? RuleSetId { get; init; }
+
+    public Guid? BundleFileId { get; init; }
+
+    public DateTime? AppliedOn { get; init; }
+
+    /// <summary>How many <see cref="IReleaseImportedHandler"/>s failed after the apply (the release is applied regardless; post the same bundle again to retry them).</summary>
+    public int HandlerFailures { get; init; }
+
+    /// <summary>The refusal's stable code (<see cref="ReleaseImportErrors"/>); null unless <see cref="ReleaseImportOutcome.Refused"/>.</summary>
+    public string? ErrorCode { get; init; }
+
+    /// <summary>The refusal's reason, safe to show an administrator (a manifest or content problem; never rule text beyond a file path and pointer).</summary>
+    public string? Detail { get; init; }
+
+    /// <summary>Set with <see cref="ReleaseImportErrors.OwnerUnresolved"/> when the release row's owner resolver refused.</summary>
+    public RecordOwnerResolution? OwnerRefusal { get; init; }
+
+    public static ReleaseImportResult Refused(string errorCode, string? detail = null, RecordOwnerResolution? owner = null) =>
+        new() { Outcome = ReleaseImportOutcome.Refused, ErrorCode = errorCode, Detail = detail, OwnerRefusal = owner };
+}
+
+/// <summary>
+/// Imports a rules release (spaarke-rules-engine-r1 task 210, FR-13): checks the bundle against its manifest, stores both files in the
+/// file store, writes the release's <c>sprk_ruleset</c> row (scope Official, domain Docketing, release id, version label, content hash,
+/// schema version) and marks the release applied for the environment.
+/// </summary>
+/// <remarks>
+/// <para><b>Integrity.</b> The bundle is unsigned, so the RFC 8785 content hash is the only integrity check (K-4a-1): the uploaded bundle
+/// is canonicalised and <c>ReleaseManifest.FindBundleMismatch</c> (size, hash, and the manifest's claims about the bundle) must accept
+/// the canonical bytes, else 422 and nothing is written. Canonicalising first makes a reformatted copy of the same content (a pretty-printed
+/// file, as a formatter leaves a committed bundle) the same bundle; the stored bytes are the canonical ones, so the load checks the same
+/// way. The manifest's calendar list is never read: calendars come from the bundle.</para>
+/// <para><b>Idempotent and resumable.</b> Ids are deterministic (<see cref="ReleaseManifestRow"/>). Order: the row (Draft), the two files,
+/// a read-back through <see cref="RuleStore.ReadVerifiedBundleAsync"/> (the load check), then the apply (Published, <c>sprk_appliedon</c>,
+/// <c>sprk_appliedby</c>). A release is applied only once it is loadable, so a file still in its malware scan leaves the row Draft
+/// (<see cref="ReleaseImportOutcome.PendingScan"/>) and the same request resumes it. The same release again writes nothing; the same
+/// release id with other content is refused (409): a release's content never changes.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>RateCardImportService</c> imports one workbook into
+/// Dataverse rows; none stores a verified bundle. (2) Extension: the stored files go through <c>StoredFileService</c> (extended with the
+/// two purposes and parents) and the row through the Official scope of task 302; the verification and apply are new. (3) Cost of doing
+/// nothing: no rules release can reach the engine (FR-13).</para>
+/// </remarks>
+public sealed class ReleaseImporter
+{
+    /// <summary>The largest bundle an import accepts (the committed bundle is about 0.4 MB).</summary>
+    public const int MaxBundleBytes = 32 * 1024 * 1024;
+
+    /// <summary>The largest manifest an import accepts.</summary>
+    public const int MaxManifestBytes = 1024 * 1024;
+
+    /// <summary>The longest schema version the <c>sprk_schemaversion</c> column holds (Text 20); the manifest validator has no cap of its own.</summary>
+    private const int MaxSchemaVersionLength = 20;
+
+    private const string ContentTypeJson = "application/json";
+
+    private readonly IGenericEntityService _entities;
+    private readonly RuleStore _store;
+    private readonly StoredFileService _files;
+    private readonly IRecordOwnershipResolver _owners;
+    private readonly IEnumerable<IReleaseImportedHandler> _handlers;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ReleaseImporter> _logger;
+
+    public ReleaseImporter(
+        IGenericEntityService entities,
+        RuleStore store,
+        StoredFileService files,
+        IRecordOwnershipResolver owners,
+        IEnumerable<IReleaseImportedHandler> handlers,
+        TimeProvider time,
+        ILogger<ReleaseImporter> logger)
+    {
+        _entities = entities;
+        _store = store;
+        _files = files;
+        _owners = owners;
+        _handlers = handlers;
+        _time = time;
+        _logger = logger;
+    }
+
+    public async Task<ReleaseImportResult> ImportAsync(ReleaseImportRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Bundle.Length == 0 || request.Bundle.Length > MaxBundleBytes)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.BundleTooLarge, $"The bundle must be 1 to {MaxBundleBytes} bytes.");
+        }
+
+        if (request.Manifest.Length == 0 || request.Manifest.Length > MaxManifestBytes)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ManifestInvalid, $"The manifest must be 1 to {MaxManifestBytes} bytes.");
+        }
+
+        // The manifest first: the identity and the hash everything else is checked against.
+        ReleaseManifest manifest;
+        try
+        {
+            manifest = ReleaseManifest.Parse(request.Manifest);
+        }
+        catch (ReleaseManifestException ex)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ManifestInvalid, (ex.Pointer + " " + ex.Detail).Trim());
+        }
+
+        if (manifest.SchemaVersion is not { Length: > 0 and <= MaxSchemaVersionLength })
+        {
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.ManifestInvalid, "The manifest's schemaVersion is 1 to " + MaxSchemaVersionLength + " characters (the sprk_schemaversion column).");
+        }
+
+        if (!TryReadEffectiveFrom(request.EffectiveFrom, out var effectiveFrom))
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.EffectiveFromInvalid, "The effective date is an ISO date, uuuu-MM-dd.");
+        }
+
+        // The integrity check: canonical bytes, then the one check the manifest owns (task 201). Nothing is written before it passes.
+        byte[] canonical;
+        try
+        {
+            canonical = CanonicalJson.Canonicalize(request.Bundle);
+        }
+        catch (Exception ex) when (ex is CanonicalJsonException or JsonException)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.BundleUnreadable, "The bundle is not canonicalisable JSON (" + ex.GetType().Name + ").");
+        }
+
+        if (manifest.FindBundleMismatch(canonical) is { } mismatch)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: the bundle does not match its manifest; nothing was written", manifest.ReleaseId);
+            return ReleaseImportResult.Refused(ReleaseImportErrors.BundleMismatch, mismatch);
+        }
+
+        var load = ReleaseBundleReader.Read(canonical);
+        if (load.Content is not { } content)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: the bundle does not load ({Problems} problems); nothing was written", manifest.ReleaseId, load.Problems.Count);
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", load.Problems));
+        }
+
+        var domain = RuleDomains.PolicyDomainDocketing;
+        var ruleSetId = ReleaseManifestRow.RuleSetIdFor(domain, manifest.ReleaseId);
+        var bundleFileId = ReleaseManifestRow.BundleFileIdFor(domain, manifest.ReleaseId);
+        var manifestFileId = ReleaseManifestRow.ManifestFileIdFor(domain, manifest.ReleaseId);
+
+        var existing = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            if (existing.ContentHash is null)
+            {
+                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's content hash cannot be read; nothing was changed.");
+            }
+
+            if (!string.Equals(existing.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
+            {
+                return ReleaseImportResult.Refused(
+                    ReleaseImportErrors.ContentConflict, "This release id was imported with other content; a release's content never changes. Build a new release id.");
+            }
+
+            if (existing.IsRetired)
+            {
+                return ReleaseImportResult.Refused(ReleaseImportErrors.Retired, "This release was retired and is never loaded again.");
+            }
+        }
+
+        var result = new ReleaseImportResult
+        {
+            Outcome = ReleaseImportOutcome.Applied,
+            ReleaseId = manifest.ReleaseId,
+            VersionLabel = manifest.VersionLabel,
+            ContentHash = manifest.BundleHash,
+            RuleSetId = ruleSetId,
+            BundleFileId = bundleFileId,
+        };
+
+        var alreadyPublished = existing is { IsPublished: true };
+        if (alreadyPublished)
+        {
+            // Applied before. It must still be THE applied release: importing never re-applies an older one (a rollback is task 413's).
+            var current = await _store.ReadAppliedReleaseAsync(ct).ConfigureAwait(false);
+            if (current.State != AppliedReleaseState.Found)
+            {
+                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The applied release cannot be read; nothing was changed.");
+            }
+
+            if (current.Release!.RuleSetId != ruleSetId)
+            {
+                return ReleaseImportResult.Refused(
+                    ReleaseImportErrors.Superseded, "This release was applied before and a later release has been applied since; importing does not re-apply it.");
+            }
+        }
+
+        // The effective date comes from the request or stays empty, and once a release carries one it never changes. A staged release with
+        // none takes the request's at apply; an applied one does not (its date is part of what was applied).
+        if (existing is not null && effectiveFrom is { } requested)
+        {
+            var carried = existing.EffectiveFrom?.Date;
+            if (carried != requested.Date && !(carried is null && !alreadyPublished))
+            {
+                return ReleaseImportResult.Refused(
+                    ReleaseImportErrors.ContentConflict,
+                    carried is null
+                        ? "This release was applied without an effective date; it is not changed by a later import."
+                        : "This release carries the effective date " + carried.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "; it is not changed by a later import.");
+            }
+        }
+
+        // What is already stored for this release decides what is written. A re-post never rewrites files that are in order: with the malware
+        // scan on, a rewrite restarts the scan and the release could then never become loadable.
+        VerifiedBundle? verified = null;
+        if (existing is not null)
+        {
+            var onStore = await _store.ReadVerifiedBundleAsync(existing, ct).ConfigureAwait(false);
+            switch (onStore.Outcome)
+            {
+                case VerifiedBundleOutcome.Ok:
+                    verified = onStore;
+                    break;
+                case VerifiedBundleOutcome.Missing:
+                    break; // a row without (all of) its files: they are stored below; the row is not written again
+                default:
+                    var refused = Unverified(onStore, ruleSetId, result);
+                    if (refused is not null)
+                    {
+                        return refused;
+                    }
+
+                    break;
+            }
+        }
+
+        if (verified is null)
+        {
+            // Before the first write: a store that cannot stage (not configured, or not this environment's) leaves no row behind.
+            if (!await _files.CanStageAsync(ct).ConfigureAwait(false))
+            {
+                return ReleaseImportResult.Refused(ReleaseImportErrors.FileStoreNotConfigured, "The file store is not configured in this environment.");
+            }
+
+            if (existing is null)
+            {
+                var created = await CreateRowAsync(ruleSetId, manifest, effectiveFrom, request, ct).ConfigureAwait(false);
+                if (created is not null)
+                {
+                    return created;
+                }
+            }
+
+            var stored = await StoreFileAsync(ruleSetId, bundleFileId, "bundle.json", canonical, request.ActingSystemUserId, ct).ConfigureAwait(false)
+                ?? await StoreFileAsync(ruleSetId, manifestFileId, "manifest.json", request.Manifest.ToArray(), request.ActingSystemUserId, ct).ConfigureAwait(false);
+            if (stored is not null)
+            {
+                return stored;
+            }
+
+            // The load check, on what was stored: a release is applied only when it is loadable.
+            var row = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+            if (row is null)
+            {
+                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row could not be read back; nothing was applied.");
+            }
+
+            var afterStore = await _store.ReadVerifiedBundleAsync(row, ct).ConfigureAwait(false);
+            if (afterStore.Outcome != VerifiedBundleOutcome.Ok)
+            {
+                return Unverified(afterStore, ruleSetId, result)
+                    ?? ReleaseImportResult.Refused(ReleaseImportErrors.StoredBundleInvalid, afterStore.Detail);
+            }
+
+            verified = afterStore;
+        }
+
+        if (alreadyPublished)
+        {
+            // Applied before, and its files are in order (or were just put back): nothing is applied twice. The handlers still run (they are
+            // idempotent), so one that failed last time is retried.
+            var failures = await RunHandlersAsync(ruleSetId, manifest, verified.Content!, ct).ConfigureAwait(false);
+            return result with { Outcome = ReleaseImportOutcome.AlreadyApplied, AppliedOn = existing!.AppliedOn, HandlerFailures = failures };
+        }
+
+        var appliedOn = _time.GetUtcNow().UtcDateTime;
+        var apply = new Dictionary<string, object>
+        {
+            ["statecode"] = new OptionSetValue(0),
+            ["statuscode"] = new OptionSetValue(RuleSetService.RuleSetPublished),
+            [ReleaseManifestRow.AppliedOnColumn] = appliedOn,
+            [ReleaseManifestRow.AppliedByColumn] = new EntityReference("systemuser", request.ActingSystemUserId),
+        };
+        if (existing is not null && existing.EffectiveFrom is null && effectiveFrom is { } adopted)
+        {
+            apply[RuleStore.EffectiveFromColumn] = adopted; // a resumed import: the row was staged without a date
+        }
+
+        await _entities.UpdateAsync("sprk_ruleset", ruleSetId, apply, ct).ConfigureAwait(false);
+        _logger.LogInformation("Rules release {RuleSetId} applied", ruleSetId);
+
+        var handlerFailures = await RunHandlersAsync(ruleSetId, manifest, verified.Content!, ct).ConfigureAwait(false);
+        return result with { AppliedOn = appliedOn, HandlerFailures = handlerFailures };
+    }
+
+    /// <summary>The answer for a stored release whose files are not (yet) verified: pending scan, quarantined, or not loadable. Null for Ok and Missing.</summary>
+    private ReleaseImportResult? Unverified(VerifiedBundle verified, Guid ruleSetId, ReleaseImportResult result)
+    {
+        switch (verified.Outcome)
+        {
+            case VerifiedBundleOutcome.Ok:
+            case VerifiedBundleOutcome.Missing:
+                return null;
+            case VerifiedBundleOutcome.Pending:
+                _logger.LogInformation("Rules release {RuleSetId} is stored; its files have not finished the malware scan, so it is not applied yet", ruleSetId);
+                return result with { Outcome = ReleaseImportOutcome.PendingScan };
+            case VerifiedBundleOutcome.Quarantined:
+                return ReleaseImportResult.Refused(ReleaseImportErrors.BundleQuarantined, verified.Detail);
+            default:
+                return ReleaseImportResult.Refused(ReleaseImportErrors.StoredBundleInvalid, verified.Detail);
+        }
+    }
+
+    /// <summary>Writes the release row, Draft. Null when it is written (or another request wrote the same one); otherwise the refusal.</summary>
+    private async Task<ReleaseImportResult?> CreateRowAsync(
+        Guid ruleSetId, ReleaseManifest manifest, DateTime? effectiveFrom, ReleaseImportRequest request, CancellationToken ct)
+    {
+        // A hard-deny row: the owner question is the row's own (ForRow names sprk_ruleset), asked as every rule set the BFF creates is.
+        var owner = await _owners.ResolveOwnerAsync(RuleSetService.ContentOwnerContext("sprk_ruleset", request.CallerObjectId), ct).ConfigureAwait(false);
+        if (!owner.IsOwned)
+        {
+            _logger.LogWarning("Rules release {RuleSetId}: no owner resolved ({OwnerCode}); nothing was written", ruleSetId, owner.RefusalCode);
+            return ReleaseImportResult.Refused(ReleaseImportErrors.OwnerUnresolved, owner.Reason, owner);
+        }
+
+        // sprk_visibletofirms is not written: its column default is No (fail closed), and a rules release is never visible to a firm.
+        var row = new Entity("sprk_ruleset", ruleSetId)
+        {
+            ["sprk_name"] = "Docketing " + manifest.VersionLabel, // the label is at most 50 characters: the name column holds 200
+            [RuleDomains.PolicyDomainColumn] = new OptionSetValue(RuleDomains.PolicyDomainDocketing),
+            ["sprk_scope"] = new OptionSetValue(ReleaseManifestRow.ScopeOfficial),
+            [ReleaseManifestRow.ReleaseIdColumn] = manifest.ReleaseId,
+            [ReleaseManifestRow.VersionLabelColumn] = manifest.VersionLabel,
+            [ReleaseManifestRow.ContentHashColumn] = manifest.BundleHash,
+            [ReleaseManifestRow.SchemaVersionColumn] = manifest.SchemaVersion,
+            ["statecode"] = new OptionSetValue(0),
+            ["statuscode"] = new OptionSetValue(RuleSetService.RuleSetDraft),
+        };
+        if (effectiveFrom is { } date)
+        {
+            row[RuleStore.EffectiveFromColumn] = date;
+        }
+
+        owner.ApplyTo(row);
+        try
+        {
+            await _entities.CreateAsync(row, ct).ConfigureAwait(false);
+        }
+        catch (Exception createFault) when (createFault is not OperationCanceledException)
+        {
+            // A retry (or a second administrator) of a deterministic id meets the row the first attempt wrote: that is not a failure.
+            var again = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+            if (again is null || !string.Equals(again.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
+            {
+                throw;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Stores one file under the release row through <see cref="StoredFileService"/> (acting user: the approver). Null when stored.</summary>
+    private async Task<ReleaseImportResult?> StoreFileAsync(
+        Guid ruleSetId, Guid fileId, string name, byte[] bytes, Guid actingSystemUserId, CancellationToken ct)
+    {
+        var spec = new StoredFileRowSpec
+        {
+            FileId = fileId,
+            Purpose = StoredFilePurpose.RulesReleaseBundle,
+            Parent = new StoredFileParent(StoredFileParentKind.RuleSet, ruleSetId),
+            Name = name,
+            ContentType = ContentTypeJson,
+        };
+        await using var content = new MemoryStream(bytes, writable: false);
+        var created = await _files.CreateForAppAsync(spec, content, actingSystemUserId, ct).ConfigureAwait(false);
+        if (created.IsCreated)
+        {
+            return null;
+        }
+
+        _logger.LogWarning("Rules release {RuleSetId}: the file {FileId} was refused ({Code})", ruleSetId, fileId, created.RefusalCode);
+        return created.RefusalCode switch
+        {
+            StoredFileRefusal.NotConfigured => ReleaseImportResult.Refused(ReleaseImportErrors.FileStoreNotConfigured, "The file store is not configured in this environment."),
+            StoredFileRefusal.OwnerUnresolved => ReleaseImportResult.Refused(
+                ReleaseImportErrors.OwnerUnresolved, "The release file could not be given an owner.", RecordOwnerResolution.Refused(created.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved, "no owner could be resolved for the release file")),
+            _ => ReleaseImportResult.Refused(ReleaseImportErrors.FileRefused, "The file store refused the release file (" + created.RefusalCode + ")."),
+        };
+    }
+
+    private async Task<int> RunHandlersAsync(Guid ruleSetId, ReleaseManifest manifest, ReleaseBundleContent content, CancellationToken ct)
+    {
+        var context = new ReleaseImportedContext(ruleSetId, manifest.ReleaseId, manifest.VersionLabel, manifest.BundleHash, content);
+        var failures = 0;
+        foreach (var handler in _handlers)
+        {
+            try
+            {
+                await handler.HandleAsync(context, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                failures++;
+                _logger.LogError(ex, "Rules release {RuleSetId}: handler {Handler} failed after the apply ({ExceptionType})", ruleSetId, handler.GetType().Name, ex.GetType().Name);
+            }
+        }
+
+        return failures;
+    }
+
+    private static bool TryReadEffectiveFrom(string? text, out DateTime? date)
+    {
+        date = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            return false;
+        }
+
+        date = new DateTime(parsed.Year, parsed.Month, parsed.Day, 0, 0, 0, DateTimeKind.Utc);
+        return true;
+    }
+}
