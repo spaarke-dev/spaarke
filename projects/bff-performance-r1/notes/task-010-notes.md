@@ -218,3 +218,17 @@ Method as in task 021: `dotnet publish -c Release` of a `git archive` of each co
   55 MB review line.
 - **Why the branch base is also measured:** master holds none of the project's earlier tasks, so it alone cannot isolate this
   task's delta.
+
+## uac-r2 review (2026-12-09)
+
+**OK.** The request cache lives in `HttpContext.Items` and is null on an ended request; `ForJobRun()` is a new instance per
+delivery, so nothing outlives its request or run. Only found answers are kept (one secure business unit, an owned default team
+with a non-empty id, a secure owner team with no refusal); not-found, ambiguous, refused and faulted answers are read again.
+Using the request rule for `ForJobRun` instead of the plain constructor is the right call. Keys are configuration only; no access
+decision reads the cache. `OwnerConfigurationReads` is internal, init-only and not bindable from a body. The guard allows
+`ForRequest` in the send route and `ForJobRun` only in the post-send handler. The planned follow-up (request cache into the
+three inline-fallback steps) is approved under the same rule; send uac-r2 that diff when it lands.
+
+Merged onto work/bff-performance-r1 as d68b6cd449 + 01a31b675c (one test-file conflict with the 021 review fixes: both sides'
+new tests kept). After the merge: build 0 errors; CommunicationPostSend / RecordOwnerLookupCache / RouteCallBudget /
+CommunicationSendContract tests 111/111; ArchTests 3129/3129.

@@ -75,3 +75,9 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
   queued `.eml` archive) each decide their own row's access, and the Document Profile writer cannot change access. Project's
   secure-setup hold-back stays; other secure parents fail closed server-side if the client gets ahead. Detail:
   `notes/task-033-notes.md` § uac-r2 review.
+
+## 2026-12-09 — Owner-configuration reads cached per send and per job run, approved by the access gate {#owner-cache-ok}
+- **Who:** uac-r2 (access gate review of task 010). **Binds:** FR-06, task 010.
+- The existing `RecordOwnerLookupCache` is reused per email-send request (`ForRequest`) and per post-send job delivery
+  (`ForJobRun`, request rule: only found answers kept). Configuration keys only; never read by an access decision. Detail:
+  `notes/task-010-notes.md` § uac-r2 review.
