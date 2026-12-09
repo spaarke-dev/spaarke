@@ -13,6 +13,12 @@ internal static class RunDiagnostics
     /// <summary>A run-level kind: the right's facts could not be read (not found, or not readable by the background identity).</summary>
     public const string FactsUnavailableKind = "FactsUnavailable";
 
+    /// <summary>
+    /// A run-level kind: the facts came from the development-only synthetic IP portfolio (<c>Rules:Facts:SyntheticPortfolio</c>), not from real
+    /// rights. A review item, so such a run is never a plain Completed and nobody takes its output for real data.
+    /// </summary>
+    public const string SyntheticFactsKind = Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio.DiagnosticCode;
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -66,6 +72,9 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of facts that could not be read.</summary>
     public static RunDiagnostic FactsUnavailable() => new(FactsUnavailableKind, RunDiagnosticSeverity.Review);
+
+    /// <summary>The run-level diagnostic of a run that read the synthetic portfolio (<see cref="SyntheticFactsKind"/>).</summary>
+    public static RunDiagnostic SyntheticFacts() => new(SyntheticFactsKind, RunDiagnosticSeverity.Review);
 
     /// <summary>
     /// The status a finished run gets: <see cref="RulesRunStatus.CompletedWithDiagnostics"/> when any diagnostic asks for review,

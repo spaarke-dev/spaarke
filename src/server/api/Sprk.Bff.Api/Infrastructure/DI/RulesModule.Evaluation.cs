@@ -20,6 +20,11 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 // job types are untouched. Rules:Facts:FixtureDirectory is set in every Development/Testing configuration that evaluates (content/ is
 // not in the publish).
 //
+// SYNTHETIC PORTFOLIO (DEV vertical slice before IP 061; notes/dev-synthetic-portfolio.md). With the IP flag off, the selector serves the
+// embedded synthetic portfolio only when Rules:Facts:SyntheticPortfolio:Enabled=true AND this BFF's Dataverse:ServiceUrl (and
+// Dataverse:EnvironmentUrl when set) is on Rules:Facts:SyntheticPortfolio:AllowedEnvironmentUrls. Anything else is the behaviour above.
+// Singleton: the decision is made once from configuration. Remove with the portfolio when IP 061 lands.
+//
 // EXECUTOR. NullPlanExecutor is added with TryAdd; task 402's RulesModule.Executor.cs adds its IPlanExecutor afterwards (AddExecutor runs
 // after AddEvaluation) and the last registration is the one resolved.
 public static partial class RulesModule
@@ -32,6 +37,7 @@ public static partial class RulesModule
         services.AddOptions<FactResolverOptions>().BindConfiguration(FactResolverOptions.SectionName);
         services.TryAddSingleton<IIpFactSource, UnavailableIpFactSource>();
         services.AddSingleton<FixtureFactResolver>();
+        services.AddSingleton<SyntheticPortfolio>();
         services.AddScoped<IpFactResolver>();
         services.AddScoped<IFactResolver, FactResolverSelector>();
 

@@ -266,6 +266,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, "rules.facts.not_configured", retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
+        // The development-only synthetic portfolio (Rules:Facts:SyntheticPortfolio): every run it answers says so, first and as a review
+        // item, so the output is never taken for real data (the diagnostics cap and the size trim keep review items first, in order). Set
+        // before the read, so a run that fails reading the portfolio says which source failed.
+        var syntheticSource = resolver is FactResolverSelector { Source: FactSource.Synthetic };
+        if (syntheticSource)
+        {
+            state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
+        }
+
         FactResolution facts;
         try
         {
@@ -289,10 +298,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, "rules.facts.fault", retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
+        var synthetic = syntheticSource || facts.Snapshot?.Source == FactSource.Synthetic;
         if (facts.Snapshot is null)
         {
             // Not found and not readable are one answer (no existence signal): the run says its facts were unavailable and decides nothing.
-            state.Diagnostics = [RunDiagnostics.FactsUnavailable()];
+            state.Diagnostics = synthetic
+                ? [RunDiagnostics.SyntheticFacts(), RunDiagnostics.FactsUnavailable()]
+                : [RunDiagnostics.FactsUnavailable()];
             state.Status = RulesRunStatus.CompletedWithDiagnostics;
             if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
             {
@@ -307,6 +319,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.FactSource = snapshot.Source.ToString();
         state.FactContractVersion = snapshot.ContractVersion;
         state.UnknownFacts = snapshot.UnknownFacts.ToList() is { Count: > 0 } unknown ? unknown : null;
+        if (synthetic)
+        {
+            // Stored on a later failure of this delivery too: a run that failed after reading synthetic facts still read them.
+            state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
+        }
 
         // 4. The compiled index of the applied release.
         var settingsVersion = SettingsVersionOf();
@@ -367,6 +384,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var diagnostics = RunDiagnostics.From(plan);
+        if (synthetic)
+        {
+            diagnostics = [RunDiagnostics.SyntheticFacts(), .. diagnostics];
+        }
         state.PlanHash = hash;
         state.PlanStored = true;
         using (var planDocument = JsonDocument.Parse(canonical))

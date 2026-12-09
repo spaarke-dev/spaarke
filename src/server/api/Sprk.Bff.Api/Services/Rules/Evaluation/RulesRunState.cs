@@ -128,7 +128,7 @@ public sealed class RulesRunState
     /// <summary>The engine version that produced the plan.</summary>
     public string? EngineVersion { get; set; }
 
-    /// <summary>Where the facts came from (<c>Fixture</c>, <c>Ip</c>).</summary>
+    /// <summary>Where the facts came from (<c>Fixture</c>, <c>Ip</c>, <c>Synthetic</c>: the development-only synthetic portfolio).</summary>
     public string? FactSource { get; set; }
 
     /// <summary>The fact contract version of the source document.</summary>

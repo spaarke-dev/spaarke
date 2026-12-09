@@ -19,6 +19,7 @@ The official docketing rule library, kept as canonical JSON in this repository s
 | `drafts/` | Machine-assembled drafts not yet in `rules/`: `spike/` (migration spike), `{JUR}/` (full migration), `_deferred/` (areas awaiting an owner decision) | as for `rules/` | 004, 203 |
 | `migration/reports/` | Migration reports — aggregates, codes and ids only, never a raw legacy row | — | 003–006, 203 |
 | `settings/` | Default docketing settings (`default-settings.json`), seeded by task 418 as version 1 of the `DK-SETTINGS` policy. Tenant configuration, not release content | `schema/settings.schema.json` (303) | 303 |
+| `synthetic/dev-portfolio/` | The development-only synthetic IP portfolio (IP fact contract 1.3.0, the `golden/facts/` format; every name `SYNTHETIC-*`): embedded in the BFF and served only behind `Rules:Facts:SyntheticPortfolio` (switch AND this BFF's Dataverse environment on the allowlist). Removed when IP 061 lands | as for `golden/facts/` | DEV slice, `projects/spaarke-rules-engine-r1/notes/dev-synthetic-portfolio.md` |
 
 ## Layout and the CLI
 
@@ -37,6 +38,7 @@ The folders on disk, and which of them the content CLI (`src/server/tools/Spaark
 | `drafts/` | not read: drafts are not release content | — |
 | `settings/*.json` | not read by the CLI and not in a release bundle: default tenant settings. Ajv checks them against `schema/settings.schema.json` in CI | — |
 | `migration/` | not read: migration reports | — |
+| `synthetic/` | not read by the CLI and not in a release bundle: the BFF embeds `synthetic/dev-portfolio/*.json` (development-only synthetic IP facts); `Spaarke.Rules.Cli.Tests` evaluates them against the full-draft release | — |
 
 Each area has its own catalog and signal-map file (`catalog/US-PAT.json`, `signal-map/US-PAT.json`), so content tasks never edit the same file. Only `catalog/GENERIC.json` is shared: it holds the system Actions the engine emits (today `SYS.TASK.MISSED`) and the asset-date milestones every area uses (`ASSET.FILING.RECORDED`, `ASSET.NATIONAL_PHASE_ENTRY.RECORDED`, `ASSET.REGISTRATION.RECORDED`). An area catalog must not define a code that `GENERIC.json` defines (`CATALOG-DUPLICATE-CODE`). The seed folders are empty and kept by a `.gitkeep`.
 

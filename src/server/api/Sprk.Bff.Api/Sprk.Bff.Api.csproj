@@ -345,6 +345,16 @@
                       Link="Infrastructure\Dataverse\secure-record-owner-role.json" />
   </ItemGroup>
 
+  <!-- spaarke-rules-engine-r1 (DEV vertical slice before IP task 061): the development-only synthetic IP portfolio, one IP fact document
+       per file, LINKED (not copied) from content/docketing/synthetic/dev-portfolio/ and embedded so it travels with the publish
+       (content/ is not in the publish). Served only when Rules:Facts:SyntheticPortfolio is enabled AND this BFF's Dataverse environment
+       is on its allowlist (SyntheticPortfolio.cs). Remove with the portfolio when IP 061 lands (notes/dev-synthetic-portfolio.md). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\content\docketing\synthetic\dev-portfolio\*.json"
+                      LogicalName="Sprk.Bff.Api.Rules.SyntheticPortfolio.%(Filename)%(Extension)"
+                      Link="Services\Rules\Facts\SyntheticPortfolio\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Exclude template config from publish - all config comes from Azure App Settings -->
   <ItemGroup>
     <Content Update="appsettings.template.json" CopyToPublishDirectory="Never" />

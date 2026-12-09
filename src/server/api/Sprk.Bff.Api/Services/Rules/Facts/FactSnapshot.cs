@@ -11,6 +11,12 @@ public enum FactSource
 
     /// <summary>The IP module's facts service (IP task 061).</summary>
     Ip,
+
+    /// <summary>
+    /// The development-only synthetic IP portfolio embedded in the BFF (<see cref="SyntheticPortfolio"/>): plainly fake rights, served only
+    /// where <c>Rules:Facts:SyntheticPortfolio</c> is enabled and allowlists this BFF's Dataverse environment. Never real data.
+    /// </summary>
+    Synthetic,
 }
 
 /// <summary>
