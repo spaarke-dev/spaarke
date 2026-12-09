@@ -1049,3 +1049,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - K7: allow-list a small top-level type, not CommunicationService.
   - F1: attachment file names reach flagged-external readers in thread reads. Fix in LoadAttachmentsAsync (it also covers the pre-existing email case); the minimum is a neutral sprk_name.
   - Accepted: rule (b) reads request addressees; SPE container membership.
+- **2026-12-09 — bff-performance task 010 (owner-lookup cache in the send path, 61ade39cdc + 9d26187b26): OK.** The cache is per request (HttpContext.Items) or per job delivery, keeps found answers only, and is keyed on configuration only; no access decision reads it. The inline-fallback follow-up gets a scoped look.
