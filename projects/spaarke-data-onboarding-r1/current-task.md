@@ -1,23 +1,20 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-09 (task 048: F1(A) committed as 3aa55ff0b8, at uac-r2's gate)
+> **Last Updated**: 2026-12-09 (task 048 closed; no task in progress)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | 048 BFF batch create + trigger-policy request routes (`tasks/048-batch-create-trigger-policy-request.poml`). FULL, opus/high, directional. Owner: "Start 048". |
-| **Commits** | Local, not pushed: 0393f05620, 3045c5cb5c, 07c32a4f10, 49b573dba2 (F1(B), withdrawn by uac-r2), d830227c23, **3aa55ff0b8 (F1(A) fix)**. |
-| **State** | Blocked on (1) uac-r2's re-check of 3aa55ff0b8, which covers the fix diff and its callers, and (2) the owner's OK for the DEV schema run that adds `sprk_triggerpolicyrequestedby`. Until that column exists on an environment, this branch's BFF cannot create batches there: the create writes the column. |
-| **F1(A) as built** | `sprk_triggerpolicyrequestedby` (field-secured lookup → systemuser, audited) is written only by the create and by each stored PUT (= caller), never by a stage start. The PUT no longer writes `sprk_stagedby`, so 042 is its only writer (042's POML is amended). Four-eyes bars the column; an unknown author is STAGER_UNKNOWN. The Decision Record carries a `policyRequestedBy` fact outside the key and hash. K2: the writer refuses an unknown or barred creator or request author. Tests: the required must-fire with a simulated validate start, test (ii) and the direct refusal are mutation-checked. |
-| **Results** | BFF filter 1466/1466; ArchTests 3149/3149; job 149 passed, 42 skipped; schema Pester 74/74; BFF and job build with `-warnaserror`. |
-| **K3 (owner + uac-r2; not ours to change live)** | "Spaarke Office Add In User" holds Basic Write, Delete and Share on `sprk_processingjob`. Stage runs are approver-team-owned, and Basic covers team-owned rows (MS Learn), so an approver who holds the add-in role can delete or retarget their run and drop out of four-eyes. Fix: drop Write, Delete and Share from that role on DEV (owner OK), then export. |
-| **Next** | uac-r2 has the commit and K3. The owner has the 🔔 for the schema run and the role change. Once the gate passes, close 048: POML status, TASK-INDEX ✅, drift check, devops sync, push. |
+| **Task** | None in progress. Task 048 is ✅ (0393f05620..3aa55ff0b8; uac-r2's gate ACCEPTED F1(A)). Pick the next task from `tasks/TASK-INDEX.md` on the owner's word. |
+| **Owner decisions open** | 1. The DEV schema run for `sprk_triggerpolicyrequestedby` (`Setup-OnboardingBatchSchema.ps1 -DryRun`, then live), then the SpaarkeMaster export. No environment gets this branch's BFF before that; the create writes the column. <br>2. `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV. <br>3. Merging PR #3963. <br>4. The master PR for this branch. It must say that pre-column batches get 409 STAGER_UNKNOWN at approval with four-eyes on; a backfill needs its own OK. |
+| **Owned elsewhere** | K3 (the add-in role's Write, Delete and Share on `sprk_processingjob`) is owned by uac-r2: its script, run on the owner's go. Do not change the role here; uac-r2 says when it is live. |
+| **Waiting on peers** | ip-module-r1 has our provisional DEF-18 answer for task 070: our writer calls their allocator with the named number, and no system-principal path (`notes/coordination-log.md`). |
 
 ## Decisions in force
 
-- uac-r2 accepted: Draft creator-only; no PUT on Validated or later (stale job columns stay inert); server-only person; the run query; `createdBy` outside the key and hash; census Waived (Permanent); the four known limits.
+- Four-eyes bars: the creator, the request author (`sprk_triggerpolicyrequestedby`), the current stager, and every type-8 run's person. Any unknown person fails closed.
 - K1: task 034 needs a binding test for its Staged→Validated row-version guard (tracked in 034's POML).
 
 ## Standing (unchanged)

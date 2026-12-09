@@ -159,7 +159,7 @@ public static class OnboardingAdminEndpoints
     /// <summary>A repeat of a create with other fields (409).</summary>
     public const string BatchExistsCode = "ONBOARDING_BATCH_EXISTS";
 
-    /// <summary>A Draft batch's trigger policy request changed by someone other than its creator (409; nothing written; uac-r2 F1(B)).</summary>
+    /// <summary>A Draft batch's trigger policy request changed by someone other than its creator (409; nothing written; uac-r2 F1(B) condition 5, kept under F1(A)).</summary>
     public const string PolicyChangeCreatorOnlyCode = "ONBOARDING_POLICY_CHANGE_CREATOR_ONLY";
 
     /// <summary>No usable approver team owns the batch (409; nothing written).</summary>

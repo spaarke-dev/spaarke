@@ -47,7 +47,7 @@ Only the structure is checked here (D-ON-23 §1); column names are checked by th
 
 - (a) Resolver table rule: **agreed** as built. It asked for a must-fire test (no team configured: refused, nothing written). That is covered by `ImportBatchDecisionOwnerTests.ANewBatchRow_Unconfigured_Refuses` and `OnboardingBatchCreateServiceTests.Create_OwnerRefused_CreatesNothing`.
 - (b) OperateBatch, the stricter rule: **agreed**. A batch reassigned elsewhere fails closed. Re-alignment is filed in the POMLs: 061 (drops `OperatorTeamName`, reuses 048's capability and filter overload), 062 (the 404 shape) and 042 (by id, batch owned by that team).
-- (c) A policy change on a Validated batch re-stages it and the changer becomes the stager: **agreed**.
+- (c) A policy change on a Validated batch re-stages it and the changer becomes the stager: **agreed**, then replaced by the F1 rulings below (Validated and later now refuse a PUT, and the author is recorded in `sprk_triggerpolicyrequestedby`).
 - (d) **Fix the code, not the doc.** The create writes content the approval covers (the trigger policy request, the source system), so the creator shaped it. `OnboardingApprovalService` four-eyes now also bars the batch's own `sprk_createdbyperson`; an unknown creator fails closed (409 STAGER_UNKNOWN), as an unknown stager does. Tests: `FourEyesOn_TheCreator_IsRefused`, `FourEyesOff_TheCreatorMayApprove`, and `no-creator` in `FourEyesOn_AnUnknownPerson_IsStagerUnknown`.
 - The data-model doc now states the batch owner (D-ON-24) and that the PUT on a Validated batch also moves it to Staged. Its old "never with a status move" wording contradicted the POML.
 
@@ -105,18 +105,26 @@ uac-r2 first ruled (B): a PUT on a Staged batch writes the caller into `sprk_sta
 - **Tests.** uac-r2's required must-fire runs through the real store and approval with a simulated validate start: a Staged → Staged move with Carol as the acting person, which overwrites `sprk_stagedby` the way 042 will. The test is `FourEyesOn_TheRequestAuthor_IsBarred_AfterAValidateStart`: Bob, Alice and Carol are refused, Dave approves, and the record states `policyRequestedBy`. Test (ii) is kept with the validate start. Mutation check: with the request-author bar removed, the required test, test (ii) and the direct test all fail.
 - **Accepted by uac-r2 from 49b573dba2 and unchanged:** Draft creator-only; no PUT on Validated or later (stale job columns stay inert, nothing is cleared); the server-only person; the run query; `createdBy` outside the key and hash.
 
-## K3 (reported to uac-r2 and the owner, not fixed here)
+## K3 (reported to uac-r2 and the owner; uac-r2 owns the fix)
 
 - "Spaarke Office Add In User" is the only role XML with Write, Delete or Share on `sprk_processingjob`, all at Basic (User) depth.
 - Stage-run rows are owned by the approver TEAM (`OnboardingStageRunCreator` uses the resolver's owner).
 - Per Microsoft Learn ("How access to a record is determined"), User-level access covers records owned by a team the user is a member of.
 - So an approver-team member who also holds the add-in role can delete their own stage run. They can also rewrite its unsecured `sprk_jobtype` or `sprk_importbatch` (only `sprk_createdbyperson` is field-secured) and drop out of the run-person bar. This weakens 036c's existing check as well.
 - No client code writes or deletes `sprk_processingjob`: the add-in only reads job status.
-- **Proposed fix (owner OK; a live DEV role change, then export):** drop Write, Delete and Share on `sprk_processingjob` from the add-in role, keeping Read.
+- **Fix:** owned by uac-r2 (see the gate section below): drop Write, Delete and Share on `sprk_processingjob` from the add-in role, keeping Read.
+
+## uac-r2 gate: ACCEPTED (3aa55ff0b8, 2026-12-09)
+
+uac-r2 re-checked the fix diff and its callers and accepted it. No third adversarial pass was run: the approach change was re-checked by uac-r2's security gate, and a mutation check showed the must-fire tests bind (§8.5).
+
+- **K3** is fix-now and **owned by uac-r2**. It also affects rules-engine's run rows. uac-r2 will remove Write, Delete and Share on `sprk_processingjob` from "Spaarke Office Add In User" (keeping Read), add a role-source guard, and ship a live removal script (dry run, then `-Apply`, then `-Verify`) to run on the owner's go. Do NOT change the role from this project; uac-r2 will say when it is live on DEV.
+- **For the master PR (state it there):** a batch created before `sprk_triggerpolicyrequestedby` existed has no request author. With four-eyes on, approving it returns 409 `ONBOARDING_STAGER_UNKNOWN`. That is correct fail-closed behaviour. Backfilling creator → requestedby for a DEV batch already in flight needs its own owner OK and is never done silently.
+- **Deploy edge:** no environment gets this BFF before the owner-approved schema run and the SpaarkeMaster export. uac-r2 applies that rule to any deploy candidate.
 
 ## Live steps (owner)
 
 - Run `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV: `sprk_importbatch` is now in its table list (check only; 011 created the column under the same profile pair).
 - Deploy the BFF only through uac-r2. The ACME hold still applies.
 - Run `Setup-OnboardingBatchSchema.ps1` on DEV for `sprk_triggerpolicyrequestedby`: `-DryRun` first, then live with the owner's OK. Then export it to SpaarkeMaster. The BFF with this commit must not reach an environment without the column, since the create writes it.
-- K3 role change on DEV (owner OK), then export.
+- K3 role change: uac-r2 owns it (its script, run on the owner's go). Not from this project.
