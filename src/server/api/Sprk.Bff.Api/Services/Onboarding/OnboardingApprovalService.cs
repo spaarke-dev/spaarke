@@ -59,9 +59,10 @@ public sealed record OnboardingApprovalResult(
 /// <remarks>
 /// <para><b>Order</b> (the route's filter has already admitted a member of the approver team):</para>
 /// <list type="number">
-/// <item>Read the batch app-only, then the caller's own Read on it (their token). No batch, or no Read: ONE answer, 404 (item e).</item>
-/// <item>State: Validated goes on. Approved with the same approved inputs, approved by this caller, is the idempotent repeat (200, nothing
-/// written). Anything else is 409 WRONG_STATE.</item>
+/// <item>The caller's own Read on the batch (their token), then the batch app-only. No Read, or no batch: ONE answer, 404 (item e); the
+/// log says when the 404 came from the Read probe (a role without Read on <c>sprk_importbatch</c>, deployment guide §7.6).</item>
+/// <item>State: Validated goes on, with its validation time (<c>sprk_statuschangedon</c>, the cycle the record's key names). Approved with
+/// the same approved inputs, approved by this caller, is the idempotent repeat (200, nothing written). Anything else is 409 WRONG_STATE.</item>
 /// <item>The request's report hash and mapping version equal the batch's, and its policy hash equals the hash of the stored policy
 /// (<see cref="ImportBatchStateMachine.PolicyHashOf"/>), else 409 CHANGED.</item>
 /// <item>Four-eyes (switch on): the approver against <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the
@@ -69,14 +70,19 @@ public sealed record OnboardingApprovalResult(
 /// <item>The staged report: size capped before the read, SHA-256 compared with <c>sprk_reporthash</c> before anything is copied, and the
 /// policy hash it states compared with the request. A mismatch: 409 CHANGED, nothing copied.</item>
 /// <item>Copy the report as a Servable <c>sprk_storedfile</c> under the batch (deterministic id from the batch and the report hash).</item>
-/// <item>Write the approval's Decision Record (keyed, derived id; a retry finds it).</item>
+/// <item>Write the approval's Decision Record (keyed by the batch, the approved values, the approver and the validation cycle; derived id;
+/// a retry by the same approver in the same cycle finds it).</item>
 /// <item>Move the batch Validated to Approved, conditioned on the row version read in step 1, writing the approved hash, version, policy hash
 /// and the link to the record in the SAME update (the store requires the link to be an approval of this batch, item l).</item>
+/// <item>A move that did not apply (a lost race) is read again: Approved with THIS record as its link is the repeat's 200 (a concurrent
+/// request of the same approval won); anything else keeps its 409.</item>
 /// </list>
 /// <para><b>Retry.</b> Every write before the transition is idempotent (the file's id and the record's key are deterministic), so a
 /// retry after any step converges: it finds the file and the record and makes the transition. The record is written BEFORE the transition
 /// because the store reads it to accept the link. Known limit: a transition that then loses (the batch was re-staged meanwhile) leaves a
-/// Decision Record of an approval that never took effect; it is append-only and names the report it covered.</para>
+/// Decision Record of an approval that never took effect; it is append-only and names the report it covered. Such a record never blocks a
+/// later approval (another approver or a later cycle has another key) and never approves the batch by itself: the store accepts only the
+/// record named in the transition, and a request names only the record of its own key.</para>
 /// <para><b>Persons.</b> The approver is the caller the filter resolved from their own token (item g); no person comes from the request.
 /// The Approved move records no person column on the batch (the store's contract): the approver is the record's <c>sprk_confirmedby</c>.</para>
 /// </remarks>
@@ -151,6 +157,11 @@ public class OnboardingApprovalService
         // two take the same time; nothing is read app-only for a batch the caller cannot read.
         if (!await CallerMayReadAsync(callerBearerToken, batchId, ct).ConfigureAwait(false))
         {
+            // Operator-facing only (ids, no content; the HTTP answer is the same 404 as a missing batch): an approver team whose role
+            // grants no Read on sprk_importbatch gets this for every batch (deployment guide §7.6, approver-role prerequisites).
+            _logger.LogInformation(
+                "Import batch {BatchId}: 404 from the caller's own Read probe: approver {ApproverId} has no Read on this sprk_importbatch, or it does not exist",
+                batchId, approverSystemUserId);
             return NotFound();
         }
 
@@ -169,6 +180,14 @@ public class OnboardingApprovalService
         if (batch.Status != ImportBatchStatus.Validated)
         {
             return WrongState("The batch can be approved only while it is Validated.");
+        }
+
+        // The validation cycle the approval names (the Decision Record key): the time the batch entered Validated. Every move stamps it,
+        // so a row without it was not written by the batch store; it is refused rather than approved under a key no cycle owns.
+        if (batch.StatusChangedOn is not { } validatedOn || validatedOn == default)
+        {
+            _logger.LogWarning("Import batch {BatchId}: Validated with no sprk_statuschangedon; not approved", batchId);
+            return WrongState("The batch's validation time is not recorded, so it cannot be approved.");
         }
 
         // (3) The request names exactly what the batch holds.
@@ -233,17 +252,18 @@ public class OnboardingApprovalService
             return Unavailable("The validation report could not be stored.");
         }
 
-        // (7) The approval's Decision Record.
+        // (7) The approval's Decision Record, keyed by this approver and this validation cycle (validatedOn, checked in step 2): a retry
+        // of this attempt converges on it; another approver, or a later cycle, writes its own (review pass 1, F1).
         DecisionRecordWriteResult record;
         try
         {
             record = await _decisions.WriteImportBatchDecisionAsync(new ImportBatchDecisionRecordRequest(
                 batchId, approverSystemUserId, batch.ReportHash!, batch.MappingVersion!.Value, input.TriggerPolicyHash.Trim().ToLowerInvariant(),
-                batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId), ct).ConfigureAwait(false);
+                batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn), ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex) when (ex.IsOtherContent)
         {
-            return WrongState("This report is already recorded as approved by someone else.");
+            return WrongState("Your approval of this validation is already recorded with other stagers or another four-eyes setting.");
         }
         catch (DecisionRecordRefusedException ex)
         {
@@ -261,14 +281,42 @@ public class OnboardingApprovalService
                 [ImportBatchStore.ApprovalColumn] = new EntityReference("sprk_decisionrecord", record.RecordId),
             }, ct).ConfigureAwait(false);
 
-        return transition.Outcome switch
+        switch (transition.Outcome)
         {
-            ImportBatchTransitionOutcome.Applied or ImportBatchTransitionOutcome.NoOp => new OnboardingApprovalResult(
-                OnboardingApprovalOutcome.Approved, null, "Approved.", record.RecordId, fileId),
-            ImportBatchTransitionOutcome.NotFound => NotFound(),
-            ImportBatchTransitionOutcome.Changed => Changed("The batch changed during the approval; read it again."),
-            _ => WrongState("The batch can no longer be approved with these inputs."),
-        };
+            case ImportBatchTransitionOutcome.Applied or ImportBatchTransitionOutcome.NoOp:
+                return new OnboardingApprovalResult(OnboardingApprovalOutcome.Approved, null, "Approved.", record.RecordId, fileId);
+            case ImportBatchTransitionOutcome.NotFound:
+                return NotFound();
+        }
+
+        // (9) A lost race (review pass 1, F1): a concurrent request of this same approval (the same derived record) may have made the
+        // move. Then this approval DID take effect, and the answer is the repeat's 200, not a failure.
+        if (await ApprovedWithAsync(batchId, record.RecordId, fileId, ct).ConfigureAwait(false) is { } won)
+        {
+            return won;
+        }
+
+        return transition.Outcome == ImportBatchTransitionOutcome.Changed
+            ? Changed("The batch changed during the approval; read it again.")
+            : WrongState("The batch can no longer be approved with these inputs.");
+    }
+
+    /// <summary>
+    /// After a transition that did not apply: the batch read again, and the repeat's answer when it is now Approved with EXACTLY this
+    /// request's record as its approval (a concurrent request of the same approver in the same cycle won the race); null otherwise.
+    /// </summary>
+    private async Task<OnboardingApprovalResult?> ApprovedWithAsync(Guid batchId, Guid recordId, Guid fileId, CancellationToken ct)
+    {
+        var now = await _store.ReadAsync(batchId, extraColumns: null, ct).ConfigureAwait(false);
+        if (now is not { Status: ImportBatchStatus.Approved, ApprovalId: { } approval } || approval != recordId)
+        {
+            return null;
+        }
+
+        _logger.LogInformation(
+            "Import batch {BatchId}: the transition lost a race to a request of the same approval (Decision Record {RecordId}); answered as a repeat",
+            batchId, recordId);
+        return new OnboardingApprovalResult(OnboardingApprovalOutcome.AlreadyApproved, null, "Already approved.", recordId, fileId);
     }
 
     /// <summary>An Approved batch: a repeat only when the approved inputs equal the request and the recorded approver is this caller.</summary>

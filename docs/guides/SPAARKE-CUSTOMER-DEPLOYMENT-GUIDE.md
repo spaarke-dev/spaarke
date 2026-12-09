@@ -1853,6 +1853,20 @@ nothing is written.
 
 Whoever can change the approver team's membership holds the approval privilege; restrict team administration accordingly.
 
+**Approver-role prerequisites.** Team membership alone does not let a member approve: the BFF asks each approver's OWN rights
+with their token, and reads the rest app-only. The security role that approvers hold (directly or through the approver team)
+must grant:
+
+| Table | Privilege | Why |
+|---|---|---|
+| `sprk_importbatch` | **Read**, at a depth that reaches the batches they approve (User/Business Unit if the approver team owns the batch rows, deeper otherwise; the batch row's owner is open item (f), task 048) | The approval asks the caller's own Read on the batch first. Without it every approval answers **404 `ONBOARDING_BATCH_NOT_FOUND`**, the same answer as a missing batch, and writes nothing. The BFF log then says the 404 came from the caller's Read probe (ids only). |
+| `sprk_storedfile` | **Read** (Business Unit is enough: the approver team owns the report file) | To open the approved validation report through Dataverse. |
+| `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
+| `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
+
+No role in the SpaarkeMaster solution grants Read on `sprk_importbatch` or `sprk_storedfile` today. Adding one is a role
+change: owner approval, made on DEV, then exported into the solution.
+
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
 - ~~God-class ratchet~~ — retired 2026-08-20 (root CLAUDE.md §11.5: complexity is judged at review, with a non-blocking `scripts/report-large-server-files.ps1` observation report)

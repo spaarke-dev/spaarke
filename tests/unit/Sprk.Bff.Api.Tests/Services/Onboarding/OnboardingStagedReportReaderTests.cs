@@ -4,6 +4,7 @@ using Azure.Core;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Infrastructure.Storage;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Xunit;
@@ -76,6 +77,20 @@ public sealed class OnboardingStagedReportReaderTests
         var (reader, _) = Reader(cap: Report.Length);
 
         (await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.Verified);
+    }
+
+    [Fact(DisplayName = "036c review K3: the read buffer is sized by the report's measured length, not by the cap")]
+    public async Task TheReadBuffer_IsSizedByTheReport_NotByTheCap()
+    {
+        var inner = new InMemoryBlobGateway();
+        inner.Seed(Container, $"{Batch:D}/reports/validation.json", Report);
+        var gateway = new BufferRecordingGateway(inner);
+        var reader = new OnboardingStagedReportReader(gateway, Container, 1024 * 1024, NullLogger.Instance);
+
+        var result = await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None);
+
+        result.Status.Should().Be(OnboardingStagedReportStatus.Verified);
+        gateway.FirstReadBufferLength.Should().Be(Report.Length + 1, "one byte past the measured length, never the 1 MB cap");
     }
 
     [Fact(DisplayName = "036c: a report that changed after the size check is not read")]
@@ -162,6 +177,74 @@ public sealed class OnboardingStagedReportReaderTests
         };
 
         new OnboardingAdminOptionsValidator().Validate(null, options).Failed.Should().BeTrue();
+    }
+
+    /// <summary>Delegates to <see cref="InMemoryBlobGateway"/> and records the buffer length of the first read of an opened stream.</summary>
+    private sealed class BufferRecordingGateway(InMemoryBlobGateway inner) : BlobGateway
+    {
+        public int? FirstReadBufferLength { get; private set; }
+
+        public override Task UploadAsync(string container, string blobName, BinaryData content, string? contentType, CancellationToken cancellationToken) =>
+            inner.UploadAsync(container, blobName, content, contentType, cancellationToken);
+
+        public override Task<BlobCreateResult> CreateIfNotExistsAsync(string container, string blobName, Stream content, string? contentType,
+            IReadOnlyDictionary<string, string> metadata, CancellationToken cancellationToken) =>
+            inner.CreateIfNotExistsAsync(container, blobName, content, contentType, metadata, cancellationToken);
+
+        public override Task<BlobOverwriteResult> OverwriteIfMatchAsync(string container, string blobName, Stream content, string? contentType,
+            IReadOnlyDictionary<string, string> metadata, Azure.ETag ifMatch, CancellationToken cancellationToken) =>
+            inner.OverwriteIfMatchAsync(container, blobName, content, contentType, metadata, ifMatch, cancellationToken);
+
+        public override Task<(BinaryData Content, string? ContentType)?> DownloadContentAsync(string container, string blobName, CancellationToken cancellationToken) =>
+            inner.DownloadContentAsync(container, blobName, cancellationToken);
+
+        public override async Task<Stream?> OpenReadAsync(string container, string blobName, Azure.ETag? ifMatch, CancellationToken cancellationToken) =>
+            await inner.OpenReadAsync(container, blobName, ifMatch, cancellationToken).ConfigureAwait(false) is { } stream
+                ? new RecordingStream(stream, length => FirstReadBufferLength ??= length)
+                : null;
+
+        public override Task<BlobPropertiesInfo?> GetPropertiesAsync(string container, string blobName, CancellationToken cancellationToken) =>
+            inner.GetPropertiesAsync(container, blobName, cancellationToken);
+
+        public override Task<IReadOnlyDictionary<string, string>?> GetTagsAsync(string container, string blobName, CancellationToken cancellationToken) =>
+            inner.GetTagsAsync(container, blobName, cancellationToken);
+
+        public override IAsyncEnumerable<BlobListingItem> ListAsync(string container, string prefix, bool includeMetadata, CancellationToken cancellationToken) =>
+            inner.ListAsync(container, prefix, includeMetadata, cancellationToken);
+
+        public override Task<bool> DeleteIfExistsAsync(string container, string blobName, Azure.ETag? ifMatch, CancellationToken cancellationToken) =>
+            inner.DeleteIfExistsAsync(container, blobName, ifMatch, cancellationToken);
+
+        private sealed class RecordingStream(Stream inner, Action<int> onRead) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                onRead(count);
+                return inner.Read(buffer, offset, count);
+            }
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                onRead(buffer.Length);
+                return inner.ReadAsync(buffer, cancellationToken);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) inner.Dispose();
+                base.Dispose(disposing);
+            }
+        }
     }
 
     private sealed class StubCredential : TokenCredential

@@ -27,11 +27,12 @@ public sealed partial class DecisionRecordWriterTests
     private static readonly Guid IbApproverTeam = Guid.Parse("0036c000-0000-4000-8000-0000000000e1");
     private const string IbReportHash = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
     private const string IbPolicyHash = "1111111111111111111111111111111111111111111111111111111111111111";
+    private static readonly DateTime IbValidatedOn = new(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc);
 
     private static ImportBatchDecisionRecordRequest Approval(
-        Guid? approver = null, bool fourEyes = true, Guid? stagedBy = null, IReadOnlyList<Guid?>? runPersons = null) => new(
+        Guid? approver = null, bool fourEyes = true, Guid? stagedBy = null, IReadOnlyList<Guid?>? runPersons = null, DateTime? validatedOn = null) => new(
         IbBatch, approver ?? IbApprover, IbReportHash, 3, IbPolicyHash,
-        stagedBy ?? IbStager, runPersons ?? [IbStager, IbValidator], fourEyes, IbFile);
+        stagedBy ?? IbStager, runPersons ?? [IbStager, IbValidator], fourEyes, IbFile, validatedOn ?? IbValidatedOn);
 
     private static Harness ImportBatchHarness() => WithBillingLookups(new Harness());
 
@@ -85,29 +86,73 @@ public sealed partial class DecisionRecordWriterTests
         again.ConfirmedByUserId.Should().Be(IbApprover);
     }
 
-    [Fact(DisplayName = "036c: another approver of the same report is refused as other content; nothing is written")]
-    public async Task ImportBatch_AnotherApprover_OfTheSameReport_IsRefused()
+    [Fact(DisplayName = "036c review F1: another approver of the same report and cycle writes their OWN record (another key), never refused by the first")]
+    public async Task ImportBatch_AnotherApprover_OfTheSameReport_WritesTheirOwnRecord()
+    {
+        var h = ImportBatchHarness();
+        var first = await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        var second = await h.Writer.WriteImportBatchDecisionAsync(Approval(approver: IbOtherApprover));
+
+        second.AlreadyRecorded.Should().BeFalse();
+        second.RecordId.Should().NotBe(first.RecordId);
+        h.Created.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName = "036c review F1: the same approver in a later validation cycle writes a new record")]
+    public async Task ImportBatch_TheSameApprover_InALaterCycle_WritesANewRecord()
+    {
+        var h = ImportBatchHarness();
+        var first = await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        var second = await h.Writer.WriteImportBatchDecisionAsync(Approval(validatedOn: IbValidatedOn.AddHours(2)));
+
+        second.AlreadyRecorded.Should().BeFalse();
+        second.RecordId.Should().NotBe(first.RecordId);
+        h.Created.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName = "036c: the same approver in the same cycle with other content (four-eyes toggled) is refused as other content; nothing is written")]
+    public async Task ImportBatch_TheSameKey_WithOtherContent_IsRefused()
     {
         var h = ImportBatchHarness();
         await h.Writer.WriteImportBatchDecisionAsync(Approval());
 
-        var ex = (await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval(approver: IbOtherApprover)))
+        var ex = (await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval(fourEyes: false)))
             .Should().ThrowAsync<DecisionRecordRefusedException>()).Which;
 
         ex.IsOtherContent.Should().BeTrue();
         h.Created.Should().ContainSingle();
     }
 
-    [Fact(DisplayName = "036c: another report hash is another approval with another key")]
-    public void ImportBatch_TheKey_CoversTheReportVersionAndPolicy()
+    [Fact(DisplayName = "036c review F1 must-fire: an approval with no validation cycle is refused; nothing is written")]
+    public async Task ImportBatch_NoValidationCycle_IsRefused()
     {
-        var key = ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 3, IbPolicyHash);
+        var h = ImportBatchHarness();
 
-        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash.ToLowerInvariant(), 3, IbPolicyHash).Should().Be(key, "hash casing is not part of the key");
-        ImportBatchDecisionKey.IdOf(IbBatch, "00" + IbReportHash[2..], 3, IbPolicyHash).Should().NotBe(key);
-        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 4, IbPolicyHash).Should().NotBe(key);
-        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 3, "22" + IbPolicyHash[2..]).Should().NotBe(key);
-        ImportBatchDecisionKey.Of(IbBatch, IbReportHash, 3, IbPolicyHash).Should().StartWith("onboarding-dr-");
+        var ex = (await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval() with { ValidatedOn = default }))
+            .Should().ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "036c review F1: the key names the report, version, policy, approver and validation cycle; the batch prefix holds")]
+    public void ImportBatch_TheKey_CoversTheApprovalAttempt()
+    {
+        Guid Key(string report = IbReportHash, int version = 3, string policy = IbPolicyHash, Guid? approver = null, DateTime? cycle = null) =>
+            ImportBatchDecisionKey.IdOf(IbBatch, report, version, policy, approver ?? IbApprover, cycle ?? IbValidatedOn);
+        var key = Key();
+
+        Key(report: IbReportHash.ToLowerInvariant()).Should().Be(key, "hash casing is not part of the key");
+        Key().Should().Be(key, "a retry of the same attempt converges");
+        Key(report: "00" + IbReportHash[2..]).Should().NotBe(key);
+        Key(version: 4).Should().NotBe(key);
+        Key(policy: "22" + IbPolicyHash[2..]).Should().NotBe(key);
+        Key(approver: IbOtherApprover).Should().NotBe(key, "another approver is another attempt");
+        Key(cycle: IbValidatedOn.AddSeconds(1)).Should().NotBe(key, "a re-validation is another cycle");
+        ImportBatchDecisionKey.Of(IbBatch, IbReportHash, 3, IbPolicyHash, IbApprover, IbValidatedOn)
+            .Should().StartWith($"onboarding-dr-sprk_importbatch-{IbBatch:D}-");
     }
 
     [Theory(DisplayName = "036c must-fire: with four-eyes on, the writer refuses an approver who staged or validated the batch, or an unknown stager")]

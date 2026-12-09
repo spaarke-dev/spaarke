@@ -125,8 +125,10 @@ public class OnboardingStagedReportReader
             return new OnboardingStagedReport(OnboardingStagedReportStatus.Missing);
         }
 
-        // At most one byte past the cap is read: a blob that grew past the cap after the size check is refused, never read whole.
-        var buffer = new byte[_maxBytes + 1];
+        // At most one byte past the measured size (itself within the cap) is read, so the buffer is sized by the report, not by the cap
+        // (review pass 1, K3). A blob that grew after the size check is never read whole: the bytes read are not the measured report, so
+        // the cap check below or the hash check refuses it.
+        var buffer = new byte[Math.Min(Math.Max(properties.ContentLength, 0), _maxBytes) + 1];
         var total = 0;
         int read;
         while (total < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct).ConfigureAwait(false)) > 0)

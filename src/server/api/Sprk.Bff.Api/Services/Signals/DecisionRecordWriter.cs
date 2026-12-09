@@ -338,27 +338,35 @@ public sealed record RecordProcedureDecisionRecordRequest(
     DateTimeOffset? DecidedOn = null);
 
 /// <summary>
-/// spaarke-data-onboarding-r1 task 036c (FR-03): the ONE idempotency key of an import batch approval's Decision Record, deterministic from
-/// the batch and exactly what was approved (the validation report hash, the mapping version and the trigger policy hash). Stored as the
-/// record's review id in <c>sprk_steps</c>, as <see cref="RecordProcedureDecisionKey"/> is; its prefix (<c>onboarding-dr-</c>) differs from
-/// every other key's. A re-validated batch (another report, version or policy) is another approval with another key; the approver is not in
-/// the key, so a second person approving the same report finds the first person's record (and is refused: other content).
+/// spaarke-data-onboarding-r1 task 036c (FR-03): the ONE idempotency key of an import batch approval's Decision Record. It names ONE approval
+/// attempt within ONE validation cycle: the batch, exactly what was approved (the validation report hash, the mapping version and the
+/// trigger policy hash), the approver, and the cycle (<c>sprk_statuschangedon</c> as read while the batch is Validated; every move into
+/// Validated stamps it anew). Stored as the record's review id in <c>sprk_steps</c>, as <see cref="RecordProcedureDecisionKey"/> is; its
+/// prefix (<c>onboarding-dr-sprk_importbatch-{batchId}-</c>) differs from every other key's. A retry by the same approver in the same cycle
+/// converges on the same key (and the same derived record id); another approver, or the same inputs re-validated (a new cycle), is another
+/// key, so an earlier attempt's record (one whose transition did not take effect) never blocks a later approval (review pass 1, F1).
 /// </summary>
 public static class ImportBatchDecisionKey
 {
-    /// <summary>The key as the log carries it: <c>onboarding-dr-sprk_importbatch-{batchId}-{reportHash}-{mappingVersion}-{policyHash}</c>
-    /// (hashes in lower case, so the key does not depend on the caller's casing).</summary>
-    public static string Of(Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash)
+    /// <summary>The key as the log carries it:
+    /// <c>onboarding-dr-sprk_importbatch-{batchId}-{reportHash}-{mappingVersion}-{policyHash}-{approver}-{validatedOn}</c> (hashes in lower
+    /// case, so the key does not depend on the caller's casing; the cycle as UTC <c>yyyyMMddTHHmmss.fffffffZ</c>).</summary>
+    public static string Of(
+        Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash, Guid approverSystemUserId, DateTime validatedOn)
     {
         ArgumentNullException.ThrowIfNull(reportHash);
         ArgumentNullException.ThrowIfNull(triggerPolicyHash);
+        var cycle = (validatedOn.Kind == DateTimeKind.Local ? validatedOn.ToUniversalTime() : validatedOn)
+            .ToString("yyyyMMdd'T'HHmmss'.'fffffff'Z'", CultureInfo.InvariantCulture);
         return string.Create(CultureInfo.InvariantCulture,
-            $"onboarding-dr-sprk_importbatch-{batchId:D}-{reportHash.ToLowerInvariant()}-{mappingVersion}-{triggerPolicyHash.ToLowerInvariant()}");
+            $"onboarding-dr-sprk_importbatch-{batchId:D}-{reportHash.ToLowerInvariant()}-{mappingVersion}-{triggerPolicyHash.ToLowerInvariant()}-{approverSystemUserId:D}-{cycle}");
     }
 
     /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
-    public static Guid IdOf(Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash) =>
-        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(batchId, reportHash, mappingVersion, triggerPolicyHash))).AsSpan(0, 16));
+    public static Guid IdOf(
+        Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash, Guid approverSystemUserId, DateTime validatedOn) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(
+            Of(batchId, reportHash, mappingVersion, triggerPolicyHash, approverSystemUserId, validatedOn))).AsSpan(0, 16));
 }
 
 /// <summary>
@@ -376,6 +384,8 @@ public static class ImportBatchDecisionKey
 /// with four-eyes off).</param>
 /// <param name="FourEyesRequired">Whether the four-eyes switch (<c>OnboardingAdmin:RequireFourEyes</c>) was on at approval.</param>
 /// <param name="ReportFileId">The <c>sprk_storedfile</c> the validation report was copied to.</param>
+/// <param name="ValidatedOn">The validation cycle approved: the batch's <c>sprk_statuschangedon</c> as read while it is Validated (part of
+/// <see cref="ImportBatchDecisionKey"/>); never default.</param>
 /// <param name="DecidedOn">When decided; the writer's clock when null.</param>
 public sealed record ImportBatchDecisionRecordRequest(
     Guid BatchId,
@@ -387,6 +397,7 @@ public sealed record ImportBatchDecisionRecordRequest(
     IReadOnlyList<Guid?> StageRunPersons,
     bool FourEyesRequired,
     Guid ReportFileId,
+    DateTime ValidatedOn,
     DateTimeOffset? DecidedOn = null);
 
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
@@ -2378,10 +2389,11 @@ public sealed class DecisionRecordWriter
     private static readonly object[] ImportBatchLookupCodes =
         [.. DecisionActionCatalog.OnboardingActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
 
-    /// <summary>The <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> message when the approval is already recorded with other, readable
-    /// content (another approver, another set of stagers): the request is not a repeat of the recorded approval.</summary>
+    /// <summary>The <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> message when this approver's approval of this validation cycle is
+    /// already recorded with other, readable content (other stagers, another four-eyes setting or report file): the request is not a repeat
+    /// of the recorded approval. The key names the approver and the cycle, so another approver or a re-validation never meets it.</summary>
     internal const string ImportBatchOtherContentRefusal =
-        "This batch's report, mapping version and trigger policy are already recorded as approved with other content (another approver); nothing was written.";
+        "This approver's approval of this validation of the batch is already recorded with other content (other stagers or another four-eyes setting); nothing was written.";
 
     /// <summary>The <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> message when the recorded approval's content hash cannot be read.</summary>
     internal const string ImportBatchContentUnreadableRefusal =
@@ -2389,9 +2401,10 @@ public sealed class DecisionRecordWriter
 
     /// <summary>
     /// spaarke-data-onboarding-r1 task 036c (FR-03): writes the ONE Decision Record of an import batch approval, filed under the batch and
-    /// keyed by <see cref="ImportBatchDecisionKey"/> (batch, report hash, mapping version, policy hash), with a derived record id
-    /// (<see cref="DecisionRecordIdOf"/>), so a retry or a concurrent attempt finds the first record and writes nothing. A record under the
-    /// key with other content (another approver) is refused (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, other content). An
+    /// keyed by <see cref="ImportBatchDecisionKey"/> (batch, report hash, mapping version, policy hash, approver, validation cycle), with a
+    /// derived record id (<see cref="DecisionRecordIdOf"/>), so a retry or a concurrent attempt by the same approver in the same cycle finds the
+    /// first record and writes nothing. A record under the key with other content (other stagers or four-eyes setting) is refused
+    /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, other content). An
     /// additive entry point beside the Procedure entry (D-100 shape): below the request it is the SAME code: <see cref="Content"/>,
     /// <see cref="FiledAndOwnedAsync"/> (the batch filed through the shared regarding builder's Decision Record map, uac-r2's owner answer:
     /// the configured approver team) and the one <see cref="CreateAsync"/>.
@@ -2413,7 +2426,9 @@ public sealed class DecisionRecordWriter
         {
             var plan = ValidateImportBatch(request);
             var subject = new DecisionRecordRef(ImportBatchSubjectEntity, request.BatchId);
-            var key = ImportBatchDecisionKey.IdOf(request.BatchId, request.ReportHash, request.MappingVersion, request.TriggerPolicyHash);
+            var key = ImportBatchDecisionKey.IdOf(
+                request.BatchId, request.ReportHash, request.MappingVersion, request.TriggerPolicyHash, request.ApproverSystemUserId,
+                request.ValidatedOn);
             var recorded = await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false);
             const string otherCodeRefusal = "This batch's approval key is already recorded with another onboarding decision; nothing was written.";
             var (existing, hash) = AlreadyRecordedOrRefuse(
@@ -2477,8 +2492,8 @@ public sealed class DecisionRecordWriter
 
     /// <summary>
     /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
-    /// the batch, the approver, the report hash, the mapping version, the policy hash, the stager, every stage run's person (ordered), the
-    /// four-eyes state and the report file. Not covered: the decision time (an honest retry has another).
+    /// the batch, the approver, the report hash, the mapping version, the policy hash, the validation cycle, the stager, every stage run's
+    /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another).
     /// </summary>
     internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
     {
@@ -2491,6 +2506,7 @@ public sealed class DecisionRecordWriter
             reportHash = r.ReportHash.ToLowerInvariant(),
             mappingVersion = r.MappingVersion,
             policyHash = r.TriggerPolicyHash.ToLowerInvariant(),
+            validatedOn = ImportBatchDecisionCycle(r.ValidatedOn),
             stagedBy = r.StagedBy,
             stageRunPersons = (r.StageRunPersons ?? []).Select(p => p?.ToString("D", CultureInfo.InvariantCulture) ?? string.Empty)
                 .Order(StringComparer.Ordinal).ToArray(),
@@ -2499,6 +2515,11 @@ public sealed class DecisionRecordWriter
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
     }
+
+    /// <summary>The validation cycle as the content hash and the facts state it: UTC, round-trip text.</summary>
+    private static string ImportBatchDecisionCycle(DateTime validatedOn) =>
+        (validatedOn.Kind == DateTimeKind.Local ? validatedOn.ToUniversalTime() : DateTime.SpecifyKind(validatedOn, DateTimeKind.Utc))
+            .ToString("O", CultureInfo.InvariantCulture);
 
     /// <summary>The batch approval's facts (<c>sprk_factsnapshot</c>): ids, hashes, the version and the four-eyes state; never content.</summary>
     internal static IReadOnlyDictionary<string, object?> ImportBatchFactsOf(ImportBatchDecisionRecordRequest r) =>
@@ -2509,6 +2530,7 @@ public sealed class DecisionRecordWriter
             ["reportHash"] = r.ReportHash.ToLowerInvariant(),
             ["mappingVersion"] = r.MappingVersion,
             ["triggerPolicyHash"] = r.TriggerPolicyHash.ToLowerInvariant(),
+            ["validatedOn"] = ImportBatchDecisionCycle(r.ValidatedOn),
             ["stagedBy"] = r.StagedBy,
             ["stageRunPersons"] = (r.StageRunPersons ?? []).ToArray(),
             ["fourEyes"] = r.FourEyesRequired ? "on" : "off",
@@ -2552,6 +2574,7 @@ public sealed class DecisionRecordWriter
             throw Invalid("TriggerPolicyHash is required (at most 128 characters).");
         if (r.MappingVersion < 0) throw Invalid("MappingVersion cannot be negative.");
         if (r.ReportFileId == Guid.Empty) throw Invalid("ReportFileId is required: the approval names the report it covers.");
+        if (r.ValidatedOn == default) throw Invalid("ValidatedOn is required: the approval names the validation cycle it covers.");
         if (r.StageRunPersons is null) throw Invalid("StageRunPersons is required (empty when the batch has no stage run).");
         if (r.FourEyesRequired
             && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)))

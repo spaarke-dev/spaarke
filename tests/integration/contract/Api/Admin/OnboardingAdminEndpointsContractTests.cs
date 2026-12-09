@@ -218,6 +218,10 @@ public sealed class OnboardingAdminEndpointsContractTests : IClassFixture<Onboar
         "{\"reportHash\":\"" + new string('a', 64) + "\",\"triggerPolicyHash\":\"" + new string('b', 64) + "\"}",
         "{\"reportHash\":\"" + new string('a', 64) + "\",\"mappingVersion\":3}",
         "{\"reportHash\":\"" + new string('a', 200) + "\",\"mappingVersion\":3,\"triggerPolicyHash\":\"" + new string('b', 64) + "\"}",
+        // Review pass 1 (finding 5): a value of the wrong type is the route's own 400, not the framework's.
+        "{\"mappingVersion\":\"x\"}",
+        "{\"reportHash\":7,\"mappingVersion\":3,\"triggerPolicyHash\":\"" + new string('b', 64) + "\"}",
+        "not json",
     };
 
     [Theory(DisplayName = "036c must-fire: a malformed body is 400 and the approval never runs")]
@@ -230,10 +234,8 @@ public sealed class OnboardingAdminEndpointsContractTests : IClassFixture<Onboar
         var (status, body) = await PostAsync(client, raw);
 
         status.Should().Be(HttpStatusCode.BadRequest);
-        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("errorCode", out var code))
-        {
-            code.GetString().Should().Be(OnboardingApprovalService.InvalidRequestCode);
-        }
+        body.GetProperty("errorCode").GetString().Should().Be(OnboardingApprovalService.InvalidRequestCode);
+        body.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
 
         _fixture.Calls.Should().BeEmpty();
     }

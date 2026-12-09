@@ -4,6 +4,7 @@ using System.ServiceModel;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -39,6 +40,9 @@ public sealed class OnboardingApprovalServiceTests
     private const string Token = "caller-token";
     private static readonly string PolicyHash = ImportBatchStateMachine.PolicyHashOf(Policy);
 
+    /// <summary>When the batch entered Validated (<c>sprk_statuschangedon</c>): the validation cycle the approval's key names.</summary>
+    private static readonly DateTime ValidatedAt = new(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc);
+
     /// <summary>The world: one batch row, its stage runs, the staging container, the stores and the writer.</summary>
     private sealed class World
     {
@@ -57,6 +61,8 @@ public sealed class OnboardingApprovalServiceTests
         public string ReportHash { get; private set; } = string.Empty;
         public bool StagingConfigured { get; set; } = true;
         public int MaxReportBytes { get; set; } = OnboardingAdminOptions.DefaultMaxReportBytes;
+        public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 9, 9, 0, 0, TimeSpan.Zero));
+        public CapturingLogger Log { get; } = new();
         private int _version = 7001;
 
         public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false)
@@ -83,10 +89,17 @@ public sealed class OnboardingApprovalServiceTests
 
                     foreach (var (column, value) in fields)
                     {
-                        BatchRow[column] = value;
+                        if (value is DBNull)
+                        {
+                            BatchRow.Attributes.Remove(column);
+                        }
+                        else
+                        {
+                            BatchRow[column] = value;
+                        }
                     }
 
-                    BatchRow.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    BumpVersion();
                     return Task.CompletedTask;
                 });
             // The approval's Decision Record, as the writer stored it (the store reads its regarding, code and outcome; a repeat reads
@@ -125,6 +138,7 @@ public sealed class OnboardingApprovalServiceTests
         {
             var row = new Entity("sprk_importbatch", Batch) { RowVersion = _version.ToString(System.Globalization.CultureInfo.InvariantCulture) };
             row["sprk_batchstatus"] = new OptionSetValue((int)status);
+            row["sprk_statuschangedon"] = ValidatedAt;
             row["sprk_mappingversion"] = 3;
             row["sprk_reporthash"] = ReportHash;
             row["sprk_triggerpolicy"] = Policy;
@@ -147,14 +161,30 @@ public sealed class OnboardingApprovalServiceTests
             return run;
         }
 
+        /// <summary>The real batch store over this world's row, on this world's clock.</summary>
+        public ImportBatchStore Store() => new(Entities.Object, Time, NullLogger<ImportBatchStore>.Instance);
+
         public OnboardingApprovalService Service()
         {
-            var store = new ImportBatchStore(Entities.Object, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 9, 0, 0, TimeSpan.Zero)),
-                NullLogger<ImportBatchStore>.Instance);
             var reader = new OnboardingStagedReportReader(StagingConfigured ? Staging : null, StagingContainer, MaxReportBytes, NullLogger.Instance);
-            return new OnboardingApprovalService(store, Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
-                Microsoft.Extensions.Options.Options.Create(Options), NullLogger<OnboardingApprovalService>.Instance);
+            return new OnboardingApprovalService(Store(), Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
+                Microsoft.Extensions.Options.Options.Create(Options), Log);
         }
+
+        /// <summary>A concurrent request's write, applied before this request's conditional update: the batch Approved with
+        /// <paramref name="recordId"/> as its approval, at a new row version.</summary>
+        public void ApplyConcurrentApproval(Guid recordId)
+        {
+            BatchRow["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Approved);
+            BatchRow["sprk_approvedmappingversion"] = 3;
+            BatchRow["sprk_approvedreporthash"] = ReportHash;
+            BatchRow["sprk_triggerpolicyhash"] = PolicyHash;
+            BatchRow["sprk_approval"] = new EntityReference("sprk_decisionrecord", recordId);
+            BumpVersion();
+        }
+
+        private void BumpVersion() =>
+            BatchRow.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         public OnboardingApprovalInput Input(string? reportHash = null, int mappingVersion = 3, string? policyHash = null) =>
             new(reportHash ?? ReportHash, mappingVersion, policyHash ?? PolicyHash);
@@ -523,5 +553,165 @@ public sealed class OnboardingApprovalServiceTests
 
         world.Staging.Calls.Should().OnlyContain(c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation.json", StringComparison.Ordinal));
         OnboardingStagedReportReader.PathOf(Batch).Should().Be($"{Batch:D}/reports/validation.json");
+    }
+
+    // ── Review pass 1, F1: one approval attempt within one validation cycle ─────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c review F1 (A): A's record is written and A's transition fails; B then approves, and A's orphan record is not linked")]
+    public async Task AFailedAttempt_DoesNotBlockAnotherApprover()
+    {
+        var world = new World();
+        var faults = 1;
+        world.UpdateFault = () => faults-- > 0 ? new DBConcurrencyException("row changed") : null;
+        var a = await world.ApproveAsync(approver: Approver);
+        a.Code.Should().Be(ImportBatchStore.ChangedCode, "A's transition lost");
+        var orphan = world.Decisions.Created.Should().ContainSingle().Which.Id;
+
+        var b = await world.ApproveAsync(approver: OtherApprover);
+
+        b.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, b.Detail);
+        b.DecisionRecordId.Should().NotBe(orphan, "B's approval is B's own record (another key)");
+        world.Decisions.Created.Should().HaveCount(2);
+        world.BatchRow.GetAttributeValue<EntityReference>("sprk_approval").Id.Should().Be(b.DecisionRecordId!.Value).And.NotBe(orphan);
+        world.Decisions.Created.Single(r => r.Id == b.DecisionRecordId).GetAttributeValue<EntityReference>("sprk_confirmedby").Id
+            .Should().Be(OtherApprover);
+    }
+
+    [Fact(DisplayName = "036c review F1 (B): approve, re-map, re-validate with the same report hash and version, approve again: Approved with a NEW record")]
+    public async Task AReValidatedBatch_IsApprovedAgain_WithANewRecord()
+    {
+        var world = new World();
+        var first = await world.ApproveAsync();
+        first.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, first.Detail);
+        var store = world.Store();
+        world.Time.Advance(TimeSpan.FromHours(1));
+        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Stager, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "a re-map voids the approval");
+        world.Time.Advance(TimeSpan.FromHours(1));
+        (await store.TransitionAsync(Batch, ImportBatchStatus.Validated, null, new Dictionary<string, object>
+        {
+            ["sprk_mappingversion"] = 3,
+            ["sprk_reporthash"] = world.ReportHash,
+            ["sprk_triggerpolicy"] = Policy,
+        }, CancellationToken.None)).Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "re-validated with the same deterministic report");
+        world.BatchRow.Contains("sprk_approval").Should().BeFalse("the re-map cleared the approval link");
+
+        var second = await world.ApproveAsync();
+
+        second.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, second.Detail);
+        second.DecisionRecordId.Should().NotBe(first.DecisionRecordId!.Value, "a new validation cycle is a new approval");
+        world.Decisions.Created.Should().HaveCount(2);
+        world.BatchRow.GetAttributeValue<EntityReference>("sprk_approval").Id.Should().Be(second.DecisionRecordId!.Value);
+    }
+
+    [Fact(DisplayName = "036c review F1 must-not-fire: the same approver retrying in the same cycle converges on the same record; nothing is duplicated")]
+    public async Task TheSameApprover_RetryingInOneCycle_ConvergesOnOneRecord()
+    {
+        var world = new World();
+        var faults = 1;
+        world.UpdateFault = () => faults-- > 0 ? new DBConcurrencyException("row changed") : null;
+        var first = await world.ApproveAsync();
+        first.Code.Should().Be(ImportBatchStore.ChangedCode);
+        var record = world.Decisions.Created.Should().ContainSingle().Which.Id;
+
+        var retry = await world.ApproveAsync();
+
+        retry.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, retry.Detail);
+        retry.DecisionRecordId.Should().Be(record);
+        world.Decisions.Created.Should().ContainSingle("the retry found the first attempt's record");
+        world.Files.Dataverse.Rows.Should().ContainSingle();
+        world.BatchRow.GetAttributeValue<EntityReference>("sprk_approval").Id.Should().Be(record);
+    }
+
+    [Fact(DisplayName = "036c review F1 must-fire: a Validated batch with no validation time is the wrong state; nothing is written")]
+    public async Task AValidatedBatch_WithNoValidationTime_IsWrongState()
+    {
+        var world = new World();
+        world.BatchRow.Attributes.Remove("sprk_statuschangedon");
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStateMachine.WrongStateCode);
+        world.NothingWritten();
+    }
+
+    // ── Review pass 1, F1: a double submit ───────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c review F1 must-fire: a lost race won by a request of this SAME approval answers the repeat's 200, not 409")]
+    public async Task ALostRace_WonByThisSameApproval_IsSuccess()
+    {
+        var world = new World();
+        var raced = false;
+        world.UpdateFault = () =>
+        {
+            if (raced) return null;
+            raced = true;
+            // The concurrent request of the same approver in the same cycle wrote the same derived record and linked it first.
+            world.ApplyConcurrentApproval(world.Decisions.Created.Single().Id);
+            return new DBConcurrencyException("row changed");
+        };
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.AlreadyApproved, result.Detail);
+        result.Code.Should().BeNull();
+        result.DecisionRecordId.Should().Be(world.Decisions.Created.Single().Id);
+        result.ReportFileId.Should().Be(OnboardingApprovalService.ReportFileIdOf(Batch, world.ReportHash));
+        world.Updates.Should().ContainSingle("this request's own update lost; nothing more is written");
+    }
+
+    [Fact(DisplayName = "036c review F1 must-not-fire: a lost race to ANOTHER approval is still 409 CHANGED")]
+    public async Task ALostRace_ToAnotherApproval_IsStillChanged()
+    {
+        var world = new World();
+        var raced = false;
+        world.UpdateFault = () =>
+        {
+            if (raced) return null;
+            raced = true;
+            world.ApplyConcurrentApproval(Guid.NewGuid());
+            return new DBConcurrencyException("row changed");
+        };
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+    }
+
+    // ── Review pass 1, finding 3 (F4): the Read probe's 404 is diagnosable ──────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c review finding 3 (F4): a 404 from the caller's Read probe is logged (ids only) so a role without Read can be diagnosed")]
+    public async Task A404FromTheReadProbe_IsLogged()
+    {
+        var unreadable = new World();
+        unreadable.Probe.Rights.Clear();
+        var missing = new World { BatchExists = false };
+
+        var a = await unreadable.ApproveAsync();
+        var b = await missing.ApproveAsync();
+
+        a.Should().BeEquivalentTo(b, "the HTTP answer is the same");
+        unreadable.Log.Entries.Should().ContainSingle(e => e.Message.Contains("Read probe", StringComparison.Ordinal))
+            .Which.Message.Should().Contain(Batch.ToString()).And.Contain(Approver.ToString());
+        missing.Log.Entries.Should().NotContain(e => e.Message.Contains("Read probe", StringComparison.Ordinal),
+            "a batch the caller may read but that does not exist is not the probe's 404");
+    }
+
+    /// <summary>Records every log entry the service writes (level and formatted message).</summary>
+    private sealed class CapturingLogger : ILogger<OnboardingApprovalService>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Entries)
+            {
+                Entries.Add((logLevel, formatter(state, exception)));
+            }
+        }
     }
 }

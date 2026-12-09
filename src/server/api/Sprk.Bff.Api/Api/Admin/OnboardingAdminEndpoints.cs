@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Auth;
@@ -39,6 +39,7 @@ public static class OnboardingAdminEndpoints
 
         group.MapPost("/batches/{batchId:guid}/approve", ApproveBatchAsync)
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch)
+            .Accepts<OnboardingApproveBatchRequest>("application/json")
             .WithName("AdminOnboardingBatchApprove")
             .WithSummary("Approve a validated import batch")
             .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team (403 ONBOARDING_CAPABILITY_REQUIRED otherwise). The batch must exist and be readable by the caller (404 ONBOARDING_BATCH_NOT_FOUND, one answer for both), be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). With four-eyes on, an approver who staged or validated the batch is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and an unknown stager refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
@@ -57,7 +58,6 @@ public static class OnboardingAdminEndpoints
         Guid batchId,
         HttpContext http,
         OnboardingApprovalService approvals,
-        [FromBody] OnboardingApproveBatchRequest? request,
         CancellationToken cancellationToken)
     {
         // The approver is the caller the filter resolved from their own token (036c item g); no person is read from the request.
@@ -66,6 +66,9 @@ public static class OnboardingAdminEndpoints
             return ImportBatchAuthorizationFilter.Refusal(http);
         }
 
+        // The body is read here, not bound by the framework, so EVERY unreadable body (not JSON, malformed, a value of the wrong type such
+        // as {"mappingVersion":"x"}) gets this route's own 400 with errorCode and correlationId (ADR-019; review pass 1, F4).
+        var request = await ReadBodyAsync(http, cancellationToken).ConfigureAwait(false);
         if (request is null
             || !IsHash(request.ReportHash) || !IsHash(request.TriggerPolicyHash)
             || request.MappingVersion is not { } mappingVersion || mappingVersion < 0)
@@ -91,6 +94,24 @@ public static class OnboardingAdminEndpoints
             OnboardingApprovalOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode, result.Detail),
             _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", OnboardingApprovalService.UnavailableCode, result.Detail),
         };
+    }
+
+    /// <summary>The approve body, or null when it is not JSON, is malformed, or holds a value of the wrong type.</summary>
+    private static async Task<OnboardingApproveBatchRequest?> ReadBodyAsync(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            return null;
+        }
+
+        try
+        {
+            return await http.Request.ReadFromJsonAsync<OnboardingApproveBatchRequest>(ct).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static bool IsHash(string? value) =>

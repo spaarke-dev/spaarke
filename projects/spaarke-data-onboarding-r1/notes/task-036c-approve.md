@@ -24,18 +24,19 @@ Built at FULL rigor. Not committed: the session that launched this task commits.
 ## The order (`OnboardingApprovalService`)
 
 1. Filter: approver-team member, else one 403 `ONBOARDING_CAPABILITY_REQUIRED` (401 with no token).
-2. The caller's own Read first (their token, `GetCallerRightsForAuthorizationGateAsync`, which answers missing and unreadable on one schedule), then the batch app-only: missing or unreadable is one 404 `ONBOARDING_BATCH_NOT_FOUND` (item e). An unreadable batch is never read app-only.
-3. State: Validated continues. Approved with the same approved values, approved by this caller, is the repeat (200, nothing written). Anything else is 409 `ONBOARDING_BATCH_WRONG_STATE`.
+2. The caller's own Read first (their token, `GetCallerRightsForAuthorizationGateAsync`, which answers missing and unreadable on one schedule), then the batch app-only: missing or unreadable is one 404 `ONBOARDING_BATCH_NOT_FOUND` (item e). An unreadable batch is never read app-only. A 404 from the Read probe is logged (batch and approver ids only) so a role without Read can be diagnosed.
+3. State: Validated continues, with its validation time (`sprk_statuschangedon`; none: 409 WRONG_STATE). Approved with the same approved values, approved by this caller, is the repeat (200, nothing written). Anything else is 409 `ONBOARDING_BATCH_WRONG_STATE`.
 4. Request vs batch: report hash, mapping version, `PolicyHashOf(sprk_triggerpolicy)` (case-insensitive hex). Mismatch: 409 `ONBOARDING_BATCH_CHANGED`.
 5. Four-eyes (switch on): `sprk_stagedby` and `sprk_createdbyperson` of every type-8 run of the batch (at most 500; more fails closed). Unknown person or no run: 409 `ONBOARDING_STAGER_UNKNOWN`. Approver among them: 403 `ONBOARDING_FOUR_EYES_REQUIRED`. Switch off: both recorded, the record says `fourEyes: off`.
 6. Staged report: path from the batch id, size cap before the read (properties, then a read pinned to the ETag and capped at cap+1 bytes), SHA-256 vs `sprk_reporthash` before anything is returned, then the report's top-level `triggerPolicyHash` vs the request. Any mismatch: 409 CHANGED, nothing copied. No staging configured: 503 `ONBOARDING_APPROVAL_UNAVAILABLE`.
 7. Copy: `StoredFileService.CreateForAppAsync` (purpose ImportReport, parent the batch, container `onboarding-reports`, deterministic id from batch + report hash, requestedBy the approver). Refused: 503.
-8. Decision Record: `WriteImportBatchDecisionAsync` (key over batch, report hash, mapping version, policy hash; derived record id). Another approver's record under the key: 409 WRONG_STATE. Other refusal: 503.
-9. `TransitionAsync(Validated → Approved)` on the row version read in step 2, writing `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash` and `sprk_approval` in the one update. Applied or NoOp: 200. Row-version race: 409 CHANGED.
+8. Decision Record: `WriteImportBatchDecisionAsync` (key over batch, report hash, mapping version, policy hash, approver and validation cycle; derived record id). The same key with other content (the four-eyes switch toggled between attempts of one approver in one cycle): 409 WRONG_STATE. Other refusal: 503.
+9. `TransitionAsync(Validated → Approved)` on the row version read in step 2, writing `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash` and `sprk_approval` in the one update. Applied or NoOp: 200.
+10. Not applied (row-version race or wrong state): the batch is read again. Approved with THIS request's record as `sprk_approval` (a concurrent request of the same approval won): 200 with `alreadyApproved: true`, the repeat's body. Otherwise 409 CHANGED (race) or WRONG_STATE.
 
 ## Decisions and deviations
 
-- **D-036c-1: the Decision Record is written BEFORE the transition, not last.** `036-BLOCKED.md` step 6 says "DR written LAST". The 036b store (and item l) accepts Validated → Approved only when the linked record already exists, regards the batch and is an Authorized approval, so the record must exist first. Line 182 of the same file already points this way (the derived id lets the link go into the transition). Known limit: if the transition then loses (the batch is re-staged in between), an append-only approval record exists for an approval that did not take effect. It names the exact report, version and policy it covered, and a retry converges through the key and the derived id. **Reviewer (uac-r2) to confirm.**
+- **D-036c-1: the Decision Record is written BEFORE the transition, not last.** `036-BLOCKED.md` step 6 says "DR written LAST". The 036b store (and item l) accepts Validated → Approved only when the linked record already exists, regards the batch and is an Authorized approval, so the record must exist first. Line 182 of the same file already points this way (the derived id lets the link go into the transition). Known limit: if the transition then loses (the batch is re-staged in between), an append-only approval record exists for an approval that did not take effect. It names the exact report, version and policy it covered, and a retry by the same approver in the same validation cycle converges through the key and the derived id. After review pass 1 it never blocks a later approval (another approver or a later cycle has another key) and never approves the batch by itself (the store accepts only the record named in the transition, and each request names only its own key's record). **Reviewer (uac-r2) to confirm.**
 - **D-036c-2: report name.** The POML and `036-BLOCKED.md` (b) name `report/summary.json`; the job's only path rule (`StagingPaths`) has `{batch}/reports/{name}.json` with no `summary` name. The BFF reads `StagingPaths.Report(batch, StagingReportName.Validation)` = `{batch}/reports/validation.json`, pinned by `tests/Spaarke.ArchTests/OnboardingStagedReportPathTests.cs`. **Task 034 must write the validation summary under `StagingReportName.Validation`** (or change both sides with the pin), with the policy hash as the top-level string property `triggerPolicyHash`, and set `sprk_reporthash` to the SHA-256 of exactly those bytes.
 - **D-036c-3: task 040 must reuse or replace `ImportBatchStateMachine.PolicyHashOf`** (lowercase hex SHA-256 of the stored UTF-8 policy). It must not add a second policy hash: the approval compares the request, the stored policy and the report through this one function.
 - **D-036c-4: the repeat is the same approver only.** An Approved batch with equal approved values answers 200 `alreadyApproved` only when the record's `sprk_confirmedby` is the caller; anyone else gets 409 WRONG_STATE. Nothing is written in either case.
@@ -51,7 +52,7 @@ No code in this repo creates `sprk_importbatch` (task 048 is the create route), 
 - **Option A: the approver team.** The uac-r2 trigger-policy note and the 036a rule ("every row filed under a batch is the approver team's") read naturally this way. 048's create route would set `ownerid` to the resolved approver team.
 - **Option B: the migration (onboarding) identity.** `task-036a-platform.md` and the `RecordOwnershipResolver` comment (~:5170) say the batch row stays with the onboarding application user; the approver team owns only what is filed under it.
 
-Recommendation: A. Then a batch's own Read for approvers comes from team ownership, not from a role depth. Nothing in 036c depends on the answer: the approval reads the batch app-only and asks the caller's Read. The resolver comment should be made to match whichever is chosen, in task 048.
+Recommendation: A. Then a batch's own Read for approvers comes from team ownership, not from a role depth. **036c does depend on the answer (corrected after review pass 1, finding 3):** the approval asks the caller's OWN Read on the batch before anything else, so the depth at which the approver role must grant `prvReadsprk_importbatch` follows from who owns the row (A: User/Business Unit through the team; B: a depth that reaches the onboarding identity's rows, typically Organization). With no Read, every approval is a 404. The prerequisite is in the deployment guide §7.6 ("Approver-role prerequisites"); no role in the repo grants it today. The resolver comment should be made to match whichever is chosen, in task 048.
 
 ## Items (b) and (j): role findings (report only; no XML edited, D-242)
 
@@ -75,7 +76,21 @@ Recommendation: A. Then a batch's own Read for approvers comes from team ownersh
 
 ## Placement justification (BFF hygiene)
 
-The approval runs in the BFF because the approver's identity, resolved from their own token, goes into the Decision Record and four-eyes, and the BFF is the only writer of the report's `sprk_storedfile` and of the approval statuses (task 011 writer split). No background work. No new package (`Azure.Storage.Blobs` is already referenced). `dotnet list package --vulnerable --include-transitive` (2026-12-09): no vulnerable packages. No `*Publish*Size*` script exists in `scripts/`, so publish size was not measured; the change is source only.
+The approval runs in the BFF because the approver's identity, resolved from their own token, goes into the Decision Record and four-eyes, and the BFF is the only writer of the report's `sprk_storedfile` and of the approval statuses (task 011 writer split). No background work. No new package (`Azure.Storage.Blobs` is already referenced). `dotnet list package --vulnerable --include-transitive` (2026-12-09): no vulnerable packages. Publish size (BFF Hygiene §10 + NFR-01, `.claude/constraints/azure-deployment.md` per-task rule; measured 2026-12-09 after review pass 1):
+
+| Field | Value |
+|---|---|
+| Command | `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, each side from a fresh short-path worktree (`C:\tmp\bffm`, `C:\tmp\bffb`), both removed afterwards with `Remove-WorktreeSafe.ps1` |
+| RID / deployment mode | framework-dependent linux-x64 (the csproj's RID) |
+| Configuration | Release |
+| Compression | PowerShell `Compress-Archive -CompressionLevel Optimal` over `deploy/api-publish/*` |
+| PDBs | included (4 PDBs on each side) |
+| File count | 186 = 186 (both publishes complete) |
+| Master | `origin/master` @ `905dd6309f`: **42.21 MB** (44,262,560 bytes) |
+| Branch | `cba70cac21` + the review-pass-1 source fixes: **42.33 MB** (44,386,204 bytes) |
+| Delta | **+0.12 MB** (+123,644 bytes): the whole branch against master, not 036c alone; master also has 5 commits the branch lacks. Far below the +5 MB escalation; 42.33 MB is below the 55 MB review and 60 MB ceiling. |
+
+No new package, so no new HIGH CVE.
 
 ## Tests
 
@@ -109,6 +124,37 @@ Defence in depth seen while seeding: with the filter's refusal disabled, the con
 again when no granted decision is present; the filter's own test (`OnboardingApproveAuthTests`) is the one that fails. The writer's
 four-eyes backstop turns a disabled service check into 503 (and a stored report), which the service tests catch as the wrong code and
 "something was written".
+
+## Adversarial review pass 1 (2026-12-09): findings and fixes
+
+| # | Class | Finding | Fix |
+|---|---|---|---|
+| 1 | F1 | A batch could become permanently unapprovable: the record key covered batch, report hash, mapping version and policy hash, but the content hash also covered the approver, stagers, run persons, four-eyes and the file, so a later approval of the same inputs with other content met `IsOtherContent` (409 for ever): (A) A's record written, A's transition failed, B refused; (B) approve, re-map, re-validate with the same deterministic hash and version, nobody can approve; (C) four-eyes toggled between attempts | `ImportBatchDecisionKey.Of/IdOf` now also take the approver and the validation cycle; `ImportBatchDecisionRecordRequest.ValidatedOn` (required; in the content hash and the facts); the service passes the batch's `sprk_statuschangedon` and refuses a Validated row without one (409 WRONG_STATE) |
+| 2 | F1 | A double submit reported failure for an approval that succeeded: the loser of the row-version race returned 409 CHANGED | On Changed or WrongState from the transition the service reads the batch again; Approved with `sprk_approval` equal to this request's record is the repeat's 200 (`alreadyApproved: true`, same record and file ids). A race lost to another approval stays 409 |
+| 3 | F4 | Approvers need Read on the batch; no SpaarkeMaster role grants it, and the 404 gave no clue | Deployment guide §7.6 "Approver-role prerequisites" (Read on `sprk_importbatch`, Read on `sprk_storedfile`, Read on `sprk_processingjob`, no Create/Write/Delete/Assign on `sprk_processingjob`); item (f) above corrected (036c does depend on it); an Information log line (batch and approver ids only) when the 404 comes from the caller's Read probe. The HTTP answer is unchanged. No role XML edited |
+| 4 | F4 | Publish-size delta not measured | Measured (table above) |
+| 5 | F4 (low) | A wrong-type body (`{"mappingVersion":"x"}`) got the framework's 400 with no `errorCode` | The route reads the body itself (`HasJsonContentType` + `ReadFromJsonAsync` in try/catch `JsonException`); every unreadable body, a non-JSON content type included, is the route's own 400 `ONBOARDING_INVALID_REQUEST` with `errorCode` and `correlationId`. `.Accepts<OnboardingApproveBatchRequest>("application/json")` keeps the OpenAPI body. The contract test's `errorCode` assertion is now unconditional |
+| 6 | K3 + comments | The report buffer was allocated at `MaxReportBytes + 1`; the arch-test comments said "four admin mechanisms" | Buffer `min(ContentLength, cap) + 1`, the cap check kept (a blob that grew is refused by the cap or the hash). `RouteAuthorizationGuardTests.cs` comments and its violation message (and the must-fire test that matches it) say seven |
+
+**Why the cycle marker is `sprk_statuschangedon`, not the stage-run ids.** The store stamps `sprk_statuschangedon` on EVERY status write (`BuildWrite`), in the same conditional update as the status, so each entry into Validated has its own value, and a retry reads the same value for as long as the batch stays Validated. Stage runs are not guaranteed to change between cycles: re-validating after a re-map need not create a new type-8 run (the job, task 034, owns that), so (B) would collide again; and a 500-row run list is a worse key input than one column the approval already reads. Known limit: Dataverse keeps the column to the second, so two entries into Validated within the same second would share a cycle; a re-map plus a job re-validation cannot happen that fast. A Validated row with no value was not written by the store and is refused (409), not approved under a key no cycle owns.
+
+**Invariants re-checked.** The derived-id prefix holds: `onboarding-dr-sprk_importbatch-{batchId:D}-…` (pinned in `ImportBatch_TheKey_CoversTheApprovalAttempt`). Item (l) is unchanged: the store accepts Validated → Approved only for the record named in the transition, regarding this batch, code `onboarding.batch.approve`, outcome Authorized. Each request names only the record of ITS key, so an orphan from a failed attempt is linked only by a retry of that same attempt (same approver, same cycle, same content): it never approves the batch for anyone else and never blocks another approver or a later cycle. Still refused: the same approver in the same cycle with other content (the four-eyes switch toggled between that person's attempts), 409; another approver or a re-validation clears it.
+
+**Tests added or changed.**
+
+| Test | File | Proves |
+|---|---|---|
+| (i) `AFailedAttempt_DoesNotBlockAnotherApprover` | `OnboardingApprovalServiceTests.cs` | A's record written, A's transition fails, B approves; A's orphan not linked |
+| (ii) `AReValidatedBatch_IsApprovedAgain_WithANewRecord` | same | Approve, Approved → Staged → Validated through the real store with the same hash and version, approve again: a NEW record |
+| (iii) `TheSameApprover_RetryingInOneCycle_ConvergesOnOneRecord` | same | Control: the same record, nothing duplicated |
+| `AValidatedBatch_WithNoValidationTime_IsWrongState` | same | The cycle guard |
+| `ALostRace_WonByThisSameApproval_IsSuccess` / `ALostRace_ToAnotherApproval_IsStillChanged` | same | Finding 2, must-fire and control |
+| `A404FromTheReadProbe_IsLogged` | same | Finding 3: logged with ids for the probe's 404, not for a readable missing batch; the answers are equal |
+| Writer: another approver writes their own record; a later cycle writes a new record; same key with other content refused; no cycle refused; key coverage and prefix | `DecisionRecordWriterTests.ImportBatch.cs` | Finding 1 at the writer (replaces "another approver is refused") |
+| Bad bodies `{"mappingVersion":"x"}`, `{"reportHash":7,…}`, `not json`; `errorCode` and `correlationId` asserted always | `OnboardingAdminEndpointsContractTests.cs` | Finding 5 |
+| `TheReadBuffer_IsSizedByTheReport_NotByTheCap` | `OnboardingStagedReportReaderTests.cs` | K3 (records the first read's buffer length) |
+
+**Seeding (review pass 1).** One scripted run disabled every fix at once: the key call given `Guid.Empty`/`default` for approver and cycle (the pre-fix key), the lost-race re-read made never to match, the probe log line removed, the cycle guard made never-true, the 036c commit's route file copied back (framework `[FromBody]` binding), and the cap-sized buffer restored. Rebuilt; `Onboarding|ImportBatch` suites: **11 failed / 798 passed (809)**, exactly the new must-fire tests (finding 1: service (A), (B), no-cycle guard, writer other-approver and later-cycle; finding 2: lost race won by this approval; finding 3: probe log; finding 5: the three bad bodies; K3: buffer). Controls (iii), lost race to another approval, and same-key-other-content passed both ways, as intended. The four files were copied back, touched, and matched their pre-seed MD5s; no disable marker remains.
 
 ## Out of scope
 
