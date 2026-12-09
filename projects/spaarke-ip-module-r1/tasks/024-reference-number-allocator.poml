@@ -4,7 +4,7 @@
     <title>Reference-number allocator for families and rights (FR-15, NFR-01)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the BFF numbered create (.cs); concurrency-sensitive with unit and integration tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
