@@ -100,6 +100,13 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">The ethical-wall checks build on task 030's secure-root plumbing (uac-r2 §3a, notes/engine-identity-uac-r2-conditions-2026-12.md); this task adds no IP table to the secure lists and changes none of 030's entries without uac-r2 review.</criterion>
+    <!-- Entry conditions from uac-r2 review of 030, 2026-12-09 (fix branch ip-r1/task-030-fix, notes/task-030-fix-notes.md).
+         This task does not start until each one below is closed and recorded in the task notes. -->
+    <criterion testable="true">Entry conditions from uac-r2 review of 030, 2026-12-09 (K1, verify): a right's sprk_issecure, sprk_accesspermission and sprk_securitybu are refused in a caller's create, never mapped and refused on every generic update (RecordTableRules.Ip, task 030 fix); re-run IpWritePathFoundationTests ARightsAccessColumn_* and confirm the wall writer is the only BFF path that sets them.</criterion>
+    <criterion testable="true">Entry conditions from uac-r2 review of 030, 2026-12-09 (K2, document): moving a right between families keeps task 030's existing after-re-file window (ReparentAsync decides the owner, then the one SecureChildReconciler.AfterRefileAsync step and the restamper's one-hop re-stamp); the notes state the window, what a reader can see inside it, and that this task's walls do not widen it.</criterion>
+    <criterion testable="true">Entry conditions from uac-r2 review of 030, 2026-12-09 (DEF-12): field security is applied to the family's and the right's access columns (sprk_issecure, sprk_accesspermission, sprk_securitybu) in dev, through the uac-r2-agreed lock-script extension, and verified (-Verify) before any wall writes them.</criterion>
+    <criterion testable="true">Entry conditions from uac-r2 review of 030, 2026-12-09 (DEF-15): a right's family copy (sprk_regardingipfamily) written outside the BFF is re-derived (reconciliation), and sprk_familyid is form-locked; a test shows a hand-edited copy is corrected.</criterion>
+    <criterion testable="true">Entry conditions from uac-r2 review of 030, 2026-12-09 (census): after task 046, the access census moves sprk_ipfamily from kind: root to GuardedPrivileges, agreed with uac-r2; the census ArchTest passes with the new entry.</criterion>
   </acceptance-criteria>
 
   <execution>
