@@ -38,7 +38,7 @@ using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFi
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 
-public sealed class EmailArchiveLinkFilingHandoverTests
+public sealed partial class EmailArchiveLinkFilingHandoverTests
 {
     private const string Rfc = "<archive-155d@example.test>";
 
