@@ -261,6 +261,8 @@ public class PreparedCommunicationContainerParityTests
 
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Securable);
+        // #3980: the resolver asks which securable tables carry the container column; here every one does.
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Securable);
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, Securable, Known));
 

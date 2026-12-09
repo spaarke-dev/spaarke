@@ -710,8 +710,10 @@ public class MessageAttachmentSecureSourceRuleTests
     private static ISecurableEntityRegistry SecurableRegistry()
     {
         var registry = new Mock<ISecurableEntityRegistry>();
-        registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" });
+        var securable = new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" };
+        registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(securable);
+        // #3980: every securable root here carries the container column.
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(securable);
         return registry.Object;
     }
 

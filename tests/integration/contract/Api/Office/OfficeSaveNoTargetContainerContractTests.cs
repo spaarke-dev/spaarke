@@ -847,6 +847,9 @@ public class OfficeSaveNoTargetContainerContractTests
                         .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                         .ReturnsAsync(securable);
                     registry
+                        .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(securable);
+                    registry
                         .Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, securable, known));
                     services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
