@@ -167,6 +167,7 @@
       <RootComponent type="1" schemaName="sprk_fieldmappingrule" behavior="0" />
       <RootComponent type="1" schemaName="sprk_fileversion" behavior="0" />
       <RootComponent type="1" schemaName="sprk_gridconfiguration" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_importbatch" behavior="0" />
       <RootComponent type="1" schemaName="sprk_invoice" behavior="0" />
       <RootComponent type="1" schemaName="sprk_invoiceapproval" behavior="0" />
       <RootComponent type="1" schemaName="sprk_invoicecorrection" behavior="0" />

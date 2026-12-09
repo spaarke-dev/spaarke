@@ -69,3 +69,17 @@ Before-notice sent to ebilling-r1 (owner of `sprk_storedfile`) before the apply.
 - The Ontology Service role's `prvAppendTosprk_ImportBatch` is a role change: it needs the owner's OK.
 
 **Edge-column probe (separate PR, branch `fix/bff-deploy-edge-column-probe`):** the read-only `-ProbeOnly` run against spaarkedev1 with a master build found all 162 edge columns on 35 tables present (exit 0).
+
+## Step 6.5 — SpaarkeMaster export (2026-12-08, owner OK "Yes, do all three")
+- Exported SpaarkeMaster 1.3.7.0 from spaarkedev1 to a scratch folder. The repo was NOT overwritten: the export differs in 602 files, mostly other teams' DEV drift. Only the import-batch components were copied into source:
+  - `Entities/sprk_importbatch/**`;
+  - the three lookups;
+  - processingjob job type 8 and storedfile purpose 100000004;
+  - the batch's system and person relationships;
+  - 10 FieldPermission entries;
+  - the RootComponent line;
+  - `prvAppendTosprk_importbatch` on Spaarke Ontology Service.
+  The four `PLACEHOLDER-DEV-EXPORT` files are replaced.
+- `prvAppendTosprk_importbatch` granted at Global to the root role Spaarke Ontology Service on DEV, read back Global.
+- Option values 100000004 and 8 do not collide on origin/master.
+- **Open (audit):** DEV has IsAuditEnabled = 0 on all 9 new lookups. The table and its scalar columns are 1. Source mirrors DEV, as D-206 requires. The schema script's `Add-Lookup` never turns auditing on. Decide whether the person lookups and approval lookups should be audited: if yes, change the script, apply on DEV (owner OK) and re-export these blocks.

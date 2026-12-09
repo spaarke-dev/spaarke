@@ -56,6 +56,7 @@
   <EntityRelationship Name="business_unit_sprk_fieldmappingrule" />
   <EntityRelationship Name="business_unit_sprk_fileversion" />
   <EntityRelationship Name="business_unit_sprk_gridconfiguration" />
+  <EntityRelationship Name="business_unit_sprk_importbatch" />
   <EntityRelationship Name="business_unit_sprk_invoice" />
   <EntityRelationship Name="business_unit_sprk_invoiceapproval" />
   <EntityRelationship Name="business_unit_sprk_invoicecorrection" />
@@ -255,6 +256,8 @@
   <EntityRelationship Name="lk_sprk_fileversion_modifiedby" />
   <EntityRelationship Name="lk_sprk_gridconfiguration_createdby" />
   <EntityRelationship Name="lk_sprk_gridconfiguration_modifiedby" />
+  <EntityRelationship Name="lk_sprk_importbatch_createdby" />
+  <EntityRelationship Name="lk_sprk_importbatch_modifiedby" />
   <EntityRelationship Name="lk_sprk_invoice_createdby" />
   <EntityRelationship Name="lk_sprk_invoice_modifiedby" />
   <EntityRelationship Name="lk_sprk_invoiceapproval_createdby" />
@@ -470,6 +473,7 @@
   <EntityRelationship Name="owner_sprk_fieldmappingrule" />
   <EntityRelationship Name="owner_sprk_fileversion" />
   <EntityRelationship Name="owner_sprk_gridconfiguration" />
+  <EntityRelationship Name="owner_sprk_importbatch" />
   <EntityRelationship Name="owner_sprk_invoice" />
   <EntityRelationship Name="owner_sprk_invoiceapproval" />
   <EntityRelationship Name="owner_sprk_invoicecorrection" />
@@ -655,7 +659,6 @@
   <EntityRelationship Name="sprk_decisionrecord_regcomm" />
   <EntityRelationship Name="sprk_decisionrecord_regdocument" />
   <EntityRelationship Name="sprk_decisionrecord_regevent" />
-  <!-- PLACEHOLDER-DEV-EXPORT: hand-written; replace with the DEV export before any PR to master (ontology D-242) -->
   <EntityRelationship Name="sprk_decisionrecord_regimportbatch" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoice" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoiceline" />
@@ -749,6 +752,8 @@
   <EntityRelationship Name="sprk_fileversion_CheckedInBy_n1" />
   <EntityRelationship Name="sprk_fileversion_CheckedOutBy_n1" />
   <EntityRelationship Name="sprk_fileversion_Document_sprk_document" />
+  <EntityRelationship Name="sprk_importbatch_approval_decisionrecord" />
+  <EntityRelationship Name="sprk_importbatch_crosswalksignoff_decisionrecord" />
   <EntityRelationship Name="sprk_invoice_AssignedTo1_contact" />
   <EntityRelationship Name="sprk_invoice_AssignedTo2_contact" />
   <EntityRelationship Name="sprk_invoice_AssignedToAttorney1_contact" />
@@ -870,6 +875,7 @@
   <EntityRelationship Name="sprk_procedureversion_previousversion_procedureversion" />
   <EntityRelationship Name="sprk_procedureversion_procedure_procedure" />
   <EntityRelationship Name="sprk_processingjob_Document_1n" />
+  <EntityRelationship Name="sprk_processingjob_importbatch_importbatch" />
   <EntityRelationship Name="sprk_processingjob_InitiatedBy_1n" />
   <EntityRelationship Name="sprk_processingjob_servicerequest_currentrun" />
   <EntityRelationship Name="sprk_project_AssignedAttorney1_contact_n1" />
@@ -1010,6 +1016,7 @@
   <EntityRelationship Name="sprk_sprk_workassignment_sprk_invoice_sprk_regardingworkassignment" />
   <EntityRelationship Name="sprk_sprk_workassignment_sprk_todo_RegardingWorkAssignment" />
   <EntityRelationship Name="sprk_storedfile_billingexport_billingexport" />
+  <EntityRelationship Name="sprk_storedfile_importbatch_importbatch" />
   <EntityRelationship Name="sprk_storedfile_invoice_invoice" />
   <EntityRelationship Name="sprk_storedfile_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_storedfile_sourcecommunication_communication" />
@@ -1038,6 +1045,10 @@
   <EntityRelationship Name="sprk_systemuser_sprk_externalidentifier_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_externalrecordaccess_pairedsystemuser" />
   <EntityRelationship Name="sprk_systemuser_sprk_fileversion_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_importbatch_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_importbatch_releasedby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_importbatch_rolledbackby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_importbatch_stagedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoice_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoiceapproval_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoicecorrection_createdbyperson" />
@@ -1157,6 +1168,7 @@
   <EntityRelationship Name="team_sprk_fieldmappingrule" />
   <EntityRelationship Name="team_sprk_fileversion" />
   <EntityRelationship Name="team_sprk_gridconfiguration" />
+  <EntityRelationship Name="team_sprk_importbatch" />
   <EntityRelationship Name="team_sprk_invoice" />
   <EntityRelationship Name="team_sprk_invoiceapproval" />
   <EntityRelationship Name="team_sprk_invoicecorrection" />
@@ -1264,6 +1276,7 @@
   <EntityRelationship Name="user_sprk_fieldmappingrule" />
   <EntityRelationship Name="user_sprk_fileversion" />
   <EntityRelationship Name="user_sprk_gridconfiguration" />
+  <EntityRelationship Name="user_sprk_importbatch" />
   <EntityRelationship Name="user_sprk_invoice" />
   <EntityRelationship Name="user_sprk_invoiceapproval" />
   <EntityRelationship Name="user_sprk_invoicecorrection" />
