@@ -42,12 +42,14 @@
                          -AllowPendingCollateral is given.
       -Apply -WhatIf   The same refusals (read-only GETs) and "What if:" lines for every write; nothing is written.
       -Verify      READ-ONLY. Exit 0 only when both published forms are in the target shape; exit 1 otherwise.
+      -UpdateSource  No Dataverse call: applies the same placement to the SpaarkeMaster form source (each form and its _managed
+                   copy), so other environments get it through a SpaarkeMaster import. Only the <form> element changes.
 
     IDEMPOTENT. The target shape is built deterministically (fixed cell and control ids), so a placed form rebuilds to the same
     text: a second -Apply writes nothing. A run stopped between the edit and the publish is re-run to continue (the pending text
     equals this run's text: a resume, not foreign work).
 
-    ROLLBACK. Before the first PATCH the published formxml of each edited form is saved next to the run log (path printed); PATCH it
+    ROLLBACK. Before the first PATCH the published formxml of each edited form is saved to -BackupDirectory (path printed); PATCH it
     back and publish the table to undo.
 
     Web API calls: reads and edits through EbillingSchema.psm1 (Consistency: Strong, #2833); the pending-collateral reads and
@@ -64,12 +66,15 @@
     owner agrees.
 .PARAMETER BackupDirectory
     Where -Apply saves the published formxml of each edited form before the PATCH. Default: the system temp folder.
+.PARAMETER UpdateSource
+    Update the SpaarkeMaster form source files instead of Dataverse.
 
 .EXAMPLE
     pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1
     pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1 -Apply -WhatIf
     pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1 -Apply
     pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1 -Verify
+    pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1 -UpdateSource
 
 .NOTES
     Project: ebilling-r1, task 200 (owner's go for the dev placement, 2026-12-09). Exit codes: 0 = done / report / verified,
@@ -85,7 +90,8 @@ param(
     [switch]$Apply,
     [switch]$Verify,
     [switch]$AllowPendingCollateral,
-    [string]$BackupDirectory = [System.IO.Path]::GetTempPath()
+    [string]$BackupDirectory = [System.IO.Path]::GetTempPath(),
+    [switch]$UpdateSource
 )
 
 $ErrorActionPreference = 'Stop'
@@ -116,10 +122,10 @@ $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'
 
 # The two forms, pinned by id and type. CellId / ControlUid are fixed so the target shape is deterministic (idempotent rebuild).
 $ExpectedForms = @(
-    @{ Table = 'sprk_matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Name = 'Matter main form'; Type = 2
+    @{ Table = 'sprk_matter'; SourceFolder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Name = 'Matter main form'; Type = 2
         BoundField = 'sprk_matternumber'; Subgrids = 'subgrid_invoice,subgrid_budgets'
         CellId = '{bac54d78-ff10-460e-9e2b-168317d437ac}'; ControlUid = '{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}' }
-    @{ Table = 'sprk_project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Name = 'Project main form'; Type = 2
+    @{ Table = 'sprk_project'; SourceFolder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Name = 'Project main form'; Type = 2
         BoundField = 'sprk_projectnumber'; Subgrids = 'Subgrid_invoices,Subgrid_budgets'
         CellId = '{69ce54fd-185d-44f1-911c-09a78436a75c}'; ControlUid = '{b44ea4cf-cc31-42b8-af32-21151aeed414}' }
 )
@@ -177,6 +183,13 @@ function Get-RowsXml($Spec) {
         '</cell></row></rows>'
 }
 
+# Removes a node and the indentation in front of it (a whitespace node; there is none in the live text).
+function Remove-NodeWithIndent($Node) {
+    $parent = $Node.ParentNode
+    if ($Node.PreviousSibling -is [System.Xml.XmlWhitespace]) { [void]$parent.RemoveChild($Node.PreviousSibling) }
+    [void]$parent.RemoveChild($Node)
+}
+
 function Import-Fragment($Doc, [string]$Xml) {
     $frag = [xml]$Xml
     return $Doc.ImportNode($frag.DocumentElement, $true)
@@ -199,7 +212,8 @@ function Remove-OwnedParts($Doc, $Spec) {
 function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     $changes = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
-    try { $doc = [xml]$FormXml }
+    # Whitespace is kept, so the same transform also serves the pretty-printed SpaarkeMaster form source (the live text has none).
+    try { $doc = [System.Xml.XmlDocument]::new(); $doc.PreserveWhitespace = $true; $doc.LoadXml($FormXml) }
     catch { return [pscustomobject]@{ Xml = $FormXml; Changes = @(); Problems = @("the form xml does not parse: $($_.Exception.Message)") } }
     if ($doc.DocumentElement.LocalName -ne 'form') { $problems.Add("the form xml root is <$($doc.DocumentElement.LocalName)>, not <form>") }
     $sections = @($doc.SelectNodes("//section[@name='$SectionName']"))
@@ -212,11 +226,12 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     # What the section holds today: only the nine finance fields, this control, or empty cells may go.
     foreach ($cell in @($sec.SelectNodes('rows/row/cell'))) {
         $ctl = $cell.SelectSingleNode('control')
+        $isOurs = $ctl -and ($ctl.GetAttribute('uniqueid') -eq $Spec.ControlUid) -and ($ctl.GetAttribute('datafieldname') -eq $Spec.BoundField)
+        # Any handler in a cell that goes (with or without a control) would be lost silently: refuse.
+        if (-not $isOurs -and $cell.SelectSingleNode('.//Handler')) { $problems.Add("a cell in the section ($($cell.GetAttribute('id'))) carries event handlers: edit it by hand") }
         if (-not $ctl) { continue }
         $field = $ctl.GetAttribute('datafieldname'); $uid = $ctl.GetAttribute('uniqueid')
-        $isOurs = ($uid -eq $Spec.ControlUid) -and ($field -eq $Spec.BoundField)
         if (-not $isOurs -and $field -notin $FinanceFields) { $problems.Add("the section holds control '$($ctl.GetAttribute('id'))' ($field), which is neither a finance field nor this control: edit it by hand") }
-        if (-not $isOurs -and $cell.SelectSingleNode('.//events//Handler')) { $problems.Add("the cell of control '$($ctl.GetAttribute('id'))' carries event handlers: edit it by hand") }
         if (-not $isOurs -and $uid -and $doc.SelectSingleNode("/form/controlDescriptions/controlDescription[@forControl='$uid']")) { $problems.Add("control '$($ctl.GetAttribute('id'))' has a control description: edit it by hand") }
         if (-not $isOurs) { $changes.Add("remove field control $field") }
     }
@@ -224,24 +239,34 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     if ($otherId.Count -gt 0) { $problems.Add("another control already uses the id '$(Get-ControlId $Spec)'") }
 
     # Rebuild the owned parts deterministically.
-    foreach ($r in @($sec.SelectNodes('rows'))) { [void]$sec.RemoveChild($r) }
+    # The new rows take the place of the first old <rows> (so the source keeps its indentation); any further <rows> go.
     $rows = Import-Fragment $doc (Get-RowsXml $Spec)
-    $labels = $sec.SelectSingleNode('labels')
-    if ($labels) { [void]$sec.InsertAfter($rows, $labels) } else { [void]$sec.PrependChild($rows) }
+    $oldRows = @($sec.SelectNodes('rows'))
+    if ($oldRows.Count -gt 0) { [void]$sec.ReplaceChild($rows, $oldRows[0]); foreach ($r in @($oldRows | Select-Object -Skip 1)) { Remove-NodeWithIndent $r } }
+    else {
+        $labels = $sec.SelectSingleNode('labels')
+        if ($labels) { [void]$sec.InsertAfter($rows, $labels) } else { [void]$sec.PrependChild($rows) }
+    }
     $sec.SetAttribute('showlabel', 'false'); $sec.SetAttribute('columns', '1')
 
     $cds = $doc.SelectSingleNode('/form/controlDescriptions')
     if (-not $cds) { $cds = $doc.DocumentElement.AppendChild($doc.CreateElement('controlDescriptions')) }
     $newCd = Import-Fragment $doc (Get-ControlDescriptionXml $Spec)
     $oldCd = $cds.SelectSingleNode("controlDescription[@forControl='$($Spec.ControlUid)']")
-    if ($oldCd) { [void]$cds.ReplaceChild($newCd, $oldCd) } else { [void]$cds.AppendChild($newCd) }
+    if ($oldCd) { [void]$cds.ReplaceChild($newCd, $oldCd) }
+    elseif ($cds.LastChild -is [System.Xml.XmlWhitespace]) {
+        # Pretty-printed source: indent the new element like its siblings, before the closing tag's indentation.
+        $end = $cds.LastChild
+        [void]$cds.InsertBefore($doc.CreateWhitespace($end.Value + '  '), $end); [void]$cds.InsertBefore($newCd, $end)
+    }
+    else { [void]$cds.AppendChild($newCd) }
 
     $handlers = @($doc.SelectNodes("/form/events/event/Handlers/Handler[@functionName='$RollupFunction']"))
-    foreach ($h in $handlers) { [void]$h.ParentNode.RemoveChild($h); $changes.Add("remove form handler $RollupFunction ($($h.GetAttribute('handlerUniqueId')))") }
+    foreach ($h in $handlers) { Remove-NodeWithIndent $h; $changes.Add("remove form handler $RollupFunction ($($h.GetAttribute('handlerUniqueId')))") }
     $stray = @($doc.SelectNodes("//Handler[@functionName='$RollupFunction']"))
     if ($stray.Count -gt 0) { $problems.Add("$($stray.Count) $RollupFunction handler(s) outside the form events: edit them by hand") }
     if (@($doc.SelectNodes("//Handler[@libraryName='$RollupLibrary']")).Count -eq 0) {
-        foreach ($l in @($doc.SelectNodes("/form/formLibraries/Library[@name='$RollupLibrary']"))) { [void]$l.ParentNode.RemoveChild($l); $changes.Add("remove form library $RollupLibrary") }
+        foreach ($l in @($doc.SelectNodes("/form/formLibraries/Library[@name='$RollupLibrary']"))) { Remove-NodeWithIndent $l; $changes.Add("remove form library $RollupLibrary") }
     }
     $xml = $doc.OuterXml
 
@@ -261,6 +286,28 @@ function Test-Placed([string]$FormXml, $Spec) {
     return (@($r.Problems).Count -eq 0) -and ((ConvertTo-CanonicalXml $FormXml) -ceq (ConvertTo-CanonicalXml $r.Xml))
 }
 
+# The SpaarkeMaster form source (solution packager layout: <forms><systemform><form>, pretty-printed, CRLF) with the same placement applied
+# to its <form> element. Only the text of that element changes; the rest of the file stays byte for byte. Returns Text and Problems.
+function ConvertTo-SourceFormWithFinancialsSection([string]$SourceText, $Spec) {
+    $lf = $SourceText -replace "`r`n", "`n"
+    $doc = [System.Xml.XmlDocument]::new(); $doc.PreserveWhitespace = $true
+    try { $doc.LoadXml($lf) } catch { return [pscustomobject]@{ Text = $SourceText; Problems = @("the source does not parse: $($_.Exception.Message)") } }
+    $form = $doc.SelectSingleNode('/forms/systemform/form')
+    if (-not $form) { return [pscustomobject]@{ Text = $SourceText; Problems = @('the source has no /forms/systemform/form element') } }
+    $old = $form.OuterXml
+    $opens = [regex]::Matches($lf, '<form(?=[\s/>])')
+    $start = if ($opens.Count -eq 1) { $opens[0].Index } else { -1 }
+    $end = $lf.LastIndexOf('</form>')
+    if ($start -lt 0 -or $end -lt $start -or $lf.Substring($start, $end + 7 - $start) -cne $old) {
+        return [pscustomobject]@{ Text = $SourceText; Problems = @('the <form> element text is not where the script expects it (one <form>, written as Dataverse serialises it)') }
+    }
+    $r = ConvertTo-FormWithFinancialsSection $old $Spec
+    if (@($r.Problems).Count -gt 0) { return [pscustomobject]@{ Text = $SourceText; Problems = $r.Problems } }
+    $new = $lf.Substring(0, $start) + $r.Xml + $lf.Substring($end + 7)
+    if ($SourceText.Contains("`r`n")) { $new = $new -replace "`n", "`r`n" }
+    return [pscustomobject]@{ Text = $new; Problems = @() }
+}
+
 # ---------------------------------------------------------------------------------------------------------------
 # Census (read-only)
 # ---------------------------------------------------------------------------------------------------------------
@@ -270,7 +317,7 @@ function ConvertTo-FormId([string]$Id) { return ([string]$Id).Trim('{', '}').ToL
 
 function Get-State {
     $forms = foreach ($e in $ExpectedForms) {
-        $rows = @((Read-Dv "systemforms?`$select=name,formid,type,formxml&`$filter=formid eq $($e.Id)").value | Where-Object { [int]$_.type -eq $e.Type })
+        $rows = @((Read-Dv "systemforms?`$select=name,formid,type,formxml&`$filter=formid eq $($e.Id)").value | Where-Object { (ConvertTo-FormId $_.formid) -eq $e.Id -and [int]$_.type -eq $e.Type })
         if ($rows.Count -ne 1) { [pscustomobject]@{ Spec = $e; Found = $false; Placed = $false; NewXml = $null; Changes = @(); Problems = @("form '$($e.Name)' ($($e.Id), type $($e.Type)) was not found") }; continue }
         $res = ConvertTo-FormWithFinancialsSection $rows[0].formxml $e
         [pscustomobject]@{
@@ -457,6 +504,32 @@ function Invoke-Placement([bool]$ApplyRequested, [bool]$VerifyRequested, [bool]$
     }
 }
 
+# -UpdateSource: the same placement on the SpaarkeMaster form source (each form and its _managed copy). No Dataverse call. A file
+# already placed is left as it is. Throws on a file it cannot place, before writing any file.
+function Get-SourceFormPaths($Spec, [string]$RepoRoot) {
+    $dir = Join-Path $RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Spec.SourceFolder 'FormXml' 'main'
+    return @("{$($Spec.Id)}.xml", "{$($Spec.Id)}_managed.xml" | ForEach-Object { Join-Path $dir $_ })
+}
+
+function Update-SourceForms([string]$RepoRoot) {
+    $planned = [System.Collections.Generic.List[object]]::new()
+    foreach ($e in $ExpectedForms) {
+        foreach ($path in Get-SourceFormPaths $e $RepoRoot) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "source form not found: $path" }
+            $text = [System.IO.File]::ReadAllText($path)
+            $r = ConvertTo-SourceFormWithFinancialsSection $text $e
+            if (@($r.Problems).Count -gt 0) { throw "cannot place the control in ${path}: $($r.Problems -join '; ')" }
+            if ($r.Text -ceq $text) { Write-Host "  unchanged $path" -ForegroundColor Yellow; continue }
+            $planned.Add([pscustomobject]@{ Path = $path; Text = $r.Text })
+        }
+    }
+    foreach ($p in $planned) {
+        # The source files are UTF-8 with a BOM.
+        [System.IO.File]::WriteAllText($p.Path, $p.Text, [System.Text.UTF8Encoding]::new($true))
+        Write-Host "  updated $($p.Path)" -ForegroundColor Green
+    }
+}
+
 function Get-ErrorTrailer {
     if ($script:WriteStarted) { return 'Steps already done stay done; re-run to continue (every step skips work already done).' }
     return 'Nothing was written (the error happened before the first write).'
@@ -468,11 +541,12 @@ function Get-ErrorTrailer {
 
 Write-Host ''
 Write-Host 'eBilling task 200 - place the Financials section control on the Matter and Project main forms' -ForegroundColor Cyan
-Write-Host "Environment: $EnvironmentUrl   Mode: $(if ($Apply -and $DryRun) { 'APPLY -WhatIf (no writes; read-only GETs still run)' } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } else { 'REPORT (read-only)' })"
+Write-Host "Environment: $EnvironmentUrl   Mode: $(if ($UpdateSource) { 'UPDATE SOURCE (SpaarkeMaster form files only; no Dataverse call)' } elseif ($Apply -and $DryRun) { 'APPLY -WhatIf (no writes; read-only GETs still run)' } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } else { 'REPORT (read-only)' })"
 Write-Host ''
 
 try {
-    Invoke-Placement ([bool]$Apply) ([bool]$Verify) $DryRun ([bool]$AllowPendingCollateral) $EnvironmentUrl
+    if ($UpdateSource) { Update-SourceForms (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path }
+    else { Invoke-Placement ([bool]$Apply) ([bool]$Verify) $DryRun ([bool]$AllowPendingCollateral) $EnvironmentUrl }
 }
 catch [EscalationException] {
     Write-Host ''
