@@ -42,7 +42,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490003,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row EP-PAT-DIV. Parent is an EP right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row EP-PAT-DIV. Parent is an EP right. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -152,7 +152,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490002,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-NP. Any PCT national office (PCT flag, office kind National); parent is the PCT application. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-NP. Any PCT national office (PCT flag, office kind National); parent is the PCT application. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490000
     },
@@ -174,7 +174,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-CON. Parent is a US non-provisional patent right; parent pending at filing is a rule of task 023, not data. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-CON. Parent is a US non-provisional patent right; parent pending at filing is a rule of task 023, not data. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -196,7 +196,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-DIV. Parent is a patent right at the same office. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Offices with divisionals: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release. US and EP have their own divisional types.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-DIV. Parent is a patent right at the same office. Cross-checked against a legacy filing-type vocabulary, draft seed. Offices with divisionals: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release. US and EP have their own divisional types.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -262,7 +262,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-TM-DIV. Classes or goods split out; parent is a US trademark right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-TM-DIV. Classes or goods split out; parent is a US trademark right. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -306,7 +306,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-RE. Same expiry as the original; parent is the granted US patent (granted is a stage rule, not data). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-RE. Same expiry as the original; parent is the granted US patent (granted is a stage rule, not data). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -416,7 +416,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": "REREG_SOURCE",
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-REREG. Offices that re-register a parent territory designs; link to the source right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Office list HK, SG is a draft, unverified; no seeded office qualifies yet, so the type is valid nowhere until such an office is seeded.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-REREG. Offices that re-register a parent territory designs; link to the source right. Cross-checked against a legacy filing-type vocabulary, draft seed. Office list HK, SG is a draft, unverified; no seeded office qualifies yet, so the type is valid nowhere until such an office is seeded.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -438,7 +438,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490008,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-MD. Any Madrid member (Madrid flag, office kind National) plus the regional offices BX, EM and OA named in the office list; a subsequent designation is the same type with a later designation date; US designation has basis 66(a). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Regional Madrid list is taken from the office seed flags.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-MD. Any Madrid member (Madrid flag, office kind National) plus the regional offices BX, EM and OA named in the office list; a subsequent designation is the same type with a later designation date; US designation has basis 66(a). Cross-checked against a legacy filing-type vocabulary, draft seed. Regional Madrid list is taken from the office seed flags.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490002
     },
@@ -460,7 +460,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-PROV. Lapses after 12 months; benefit claimed by a later filing link (US_PROVISIONAL_BENEFIT). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-PROV. Lapses after 12 months; benefit claimed by a later filing link (US_PROVISIONAL_BENEFIT). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -482,7 +482,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-CIP. Parent is a US non-provisional patent right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-CIP. Parent is a US non-provisional patent right. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -504,7 +504,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-DIV. Parent is a US non-provisional patent right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row US-PAT-DIV. Parent is a US non-provisional patent right. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490005
     },
@@ -570,7 +570,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": "MADRID_BASIC",
       "sprk_route": 659490007,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row WO-TM-IR. Basic-mark link required; five-year dependency (research note 3.2). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row WO-TM-IR. Basic-mark link required; five-year dependency (research note 3.2). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -636,7 +636,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": "REREG_SOURCE",
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-REREG. Offices that re-register a parent territory marks; link to the source right. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Office list HK, SG is a draft, unverified; no seeded office qualifies yet, so the type is valid nowhere until such an office is seeded.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-REREG. Offices that re-register a parent territory marks; link to the source right. Cross-checked against a legacy filing-type vocabulary, draft seed. Office list HK, SG is a draft, unverified; no seeded office qualifies yet, so the type is valid nowhere until such an office is seeded.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -680,7 +680,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490009,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row WO-DES-IR. Design items; renewal in 5-year terms, per design and per party. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row WO-DES-IR. Design items; renewal in 5-year terms, per design and per party. Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -702,7 +702,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490010,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-HD. Any Hague member (Hague flag, office kind National) plus the regional offices BX, EM and OA named in the office list; the US designation behaves as a design patent (no renewals). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Regional Hague list is taken from the office seed flags.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-HD. Any Hague member (Hague flag, office kind National) plus the regional offices BX, EM and OA named in the office list; the US designation behaves as a design patent (no renewals). Cross-checked against a legacy filing-type vocabulary, draft seed. Regional Hague list is taken from the office seed flags.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490003
     },
@@ -746,7 +746,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-APP. JP related designs are links to the principal design (RELATED-SUBJECT). Valid at any national office (office kind National; treaty group None with an empty list). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-APP. JP related designs are links to the principal design (RELATED-SUBJECT). Valid at any national office (office kind National; treaty group None with an empty list). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -768,7 +768,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-DIV. Parent is a design right at the same office. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Offices with division: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-DES-DIV. Parent is a design right at the same office. Cross-checked against a legacy filing-type vocabulary, draft seed. Offices with division: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -922,7 +922,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490006,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-VAL. One right per validated state; national renewals; parent is the granted EP right. Any EPC state (office kind National) plus the extension state (BA) and validation states (GE, KH, MA, MD, TN) named in the office list. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Extension and validation state list is draft, unverified.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-PAT-VAL. One right per validated state; national renewals; parent is the granted EP right. Any EPC state (office kind National) plus the extension state (BA) and validation states (GE, KH, MA, MD, TN) named in the office list. Cross-checked against a legacy filing-type vocabulary, draft seed. Extension and validation state list is draft, unverified.",
       "sprk_subtype": 659490000,
       "sprk_treatygroup": 659490001
     },
@@ -1010,7 +1010,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490011,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row EM-TM-EUTM. Seniority claims are links (SENIORITY). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row EM-TM-EUTM. Seniority claims are links (SENIORITY). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -1054,7 +1054,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-APP. Priority claims are links (PRIORITY). Valid at any national office (office kind National; treaty group None with an empty list). Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-APP. Priority claims are links (PRIORITY). Valid at any national office (office kind National; treaty group None with an empty list). Cross-checked against a legacy filing-type vocabulary, draft seed.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
@@ -1076,7 +1076,7 @@
       "sprk_requiredfacts": null,
       "sprk_requiredlinktypes": null,
       "sprk_route": 659490000,
-      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-DIV. Parent is a trademark right at the same office. Cross-checked against the Helios filing-type vocabulary (Righthub PlatformSubType), draft seed. Offices with division: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release.",
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.4 row XX-TM-DIV. Parent is a trademark right at the same office. Cross-checked against a legacy filing-type vocabulary, draft seed. Offices with division: Offices listed here are a draft working list of the top-10 filing offices (rules engine D-DK-07) where the route exists; unverified, extend by reference-data release.",
       "sprk_subtype": null,
       "sprk_treatygroup": 659490005
     },
