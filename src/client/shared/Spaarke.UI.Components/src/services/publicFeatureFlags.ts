@@ -39,8 +39,8 @@ const cache = new Map<string, Promise<ILoadResult>>();
 /** Host → time (ms) its last read failed; present only while the cached read is a failure. */
 const failedAt = new Map<string, number>();
 
-/** Trim whitespace and trailing slashes, and a trailing `/api` (the BFF base URL is host-only). */
-function normalizeHost(bffBaseUrl: string): string {
+/** Trim whitespace and trailing slashes, and a trailing `/api` (the BFF base URL is host-only). Undefined reads as ''. */
+function normalizeHost(bffBaseUrl: string | undefined): string {
   return (bffBaseUrl ?? '')
     .trim()
     .replace(/\/+$/, '')
@@ -104,7 +104,7 @@ export function fetchPublicFeatureFlags(bffBaseUrl: string): Promise<Record<stri
  * `name` changed, is ignored.
  */
 export function usePublicFeatureFlag(bffBaseUrl: string | undefined, name: string): boolean {
-  const host = normalizeHost(bffBaseUrl ?? '');
+  const host = normalizeHost(bffBaseUrl);
   const [state, setState] = React.useState<{ host: string; name: string; value: boolean }>({
     host: '',
     name: '',

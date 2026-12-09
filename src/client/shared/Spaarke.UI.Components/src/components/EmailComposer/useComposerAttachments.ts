@@ -69,8 +69,10 @@ export interface IUseComposerAttachmentsOptions {
 
 export interface IUseComposerAttachmentsResult {
   /**
-   * Attach to the hidden `<input type="file">` the composer renders. Typed `RefObject<HTMLInputElement>` so it is a valid
-   * `ref` under both React 18 types (`LegacyRef`, the decisions widget and PCF hosts) and React 19 types; see the cast below.
+   * Attach to the hidden `<input type="file">` the composer renders, as its `ref` only. Typed `RefObject<HTMLInputElement>` so it
+   * is a valid `ref` under both React 18 types (`LegacyRef`: the decisions widget and PCF hosts) and React 19 types. Under
+   * React 19 types that reads as never null, which is not true before mount: open the picker with `openFilePicker`, never
+   * through this ref's `current`.
    */
   fileInputRef: React.RefObject<HTMLInputElement>;
   /** Ids of local files whose upload is still running. */
@@ -141,8 +143,10 @@ export function useComposerAttachments(options: IUseComposerAttachmentsOptions):
   const limitsRef = React.useRef(limits);
   limitsRef.current = limits;
 
-  // React 19 types return RefObject<T | null> here, React 18 types RefObject<T>; one cast keeps the result a valid ref in both.
-  const fileInputRef = React.useRef<HTMLInputElement>(null) as React.RefObject<HTMLInputElement>;
+  // Nullable inside the hook (the input is absent before mount). React 19 types return RefObject<T | null> here and
+  // React 18 types RefObject<T>; the exported `fileInputRef` is cast once so it is a valid `ref` prop in both.
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const fileInputRef = inputRef as React.RefObject<HTMLInputElement>;
   const [pickErrors, setPickErrors] = React.useState<string[]>([]);
   const [resolvingIds, setResolvingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [uploadError, setUploadError] = React.useState<string | undefined>();
@@ -243,7 +247,7 @@ export function useComposerAttachments(options: IUseComposerAttachmentsOptions):
     [addAttachment]
   );
 
-  const openFilePicker = React.useCallback(() => fileInputRef.current?.click(), []);
+  const openFilePicker = React.useCallback(() => inputRef.current?.click(), []);
 
   const addPickedDocument = React.useCallback(
     (picked: IPickedRecord): boolean => {

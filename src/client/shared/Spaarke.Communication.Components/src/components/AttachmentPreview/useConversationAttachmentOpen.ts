@@ -67,7 +67,7 @@ export function useConversationAttachmentOpen(
     (attachment: IConversationAttachment, message: IConversationAttachmentMessage): void => {
       if (!attachment.documentId) return;
       // Browse list = this message's attachments that resolve to a document (the chips that have an Open button).
-      const documented = (message.attachments ?? []).filter(a => !!a.documentId).map(toAttachmentItem);
+      const documented = message.attachments.filter(a => !!a.documentId).map(toAttachmentItem);
       const clicked = toAttachmentItem(attachment);
       // Keep the clicked attachment in the list even if the message object does not list it (defensive).
       const list = documented.some(i => i.documentId === clicked.documentId) ? documented : [...documented, clicked];

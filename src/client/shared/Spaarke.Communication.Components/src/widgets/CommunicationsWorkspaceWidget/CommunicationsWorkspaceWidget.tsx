@@ -101,7 +101,7 @@ import { getCommunicationArrivalsSubscribe } from './communicationArrivalsSeam';
  */
 function resolveHostBffBaseUrl(): string {
   try {
-    return getAuthProvider().getConfig().bffBaseUrl ?? '';
+    return getAuthProvider().getConfig().bffBaseUrl;
   } catch {
     return '';
   }

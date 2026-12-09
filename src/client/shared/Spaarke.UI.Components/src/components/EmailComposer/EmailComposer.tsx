@@ -798,6 +798,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // still running when the user removed it or abandoned the draft has its document deleted when the upload arrives.
   const {
     fileInputRef,
+    openFilePicker,
     resolvingIds,
     uploadError,
     pickErrors,
@@ -1035,7 +1036,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
         </MenuTrigger>
         <MenuPopover>
           <MenuList>
-            {canAddLocal && <MenuItem onClick={() => fileInputRef.current?.click()}>Add files</MenuItem>}
+            {canAddLocal && <MenuItem onClick={openFilePicker}>Add files</MenuItem>}
             {canLinkDocument && <MenuItem onClick={runDocumentLink}>Link documents</MenuItem>}
           </MenuList>
         </MenuPopover>
