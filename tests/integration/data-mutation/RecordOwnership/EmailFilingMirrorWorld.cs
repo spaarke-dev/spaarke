@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -135,20 +136,37 @@ internal sealed class EmailFilingMirrorWorld
         // As the host composes it: the mirror is scoped and resolved by the resolver from a scope of its own (R2-S8 N1).
         RecordOwnershipResolver? resolver = null;
         var services = new ServiceCollection();
+        // Task 158 round 5b (item 6): the create-time helper mirrors a secure record's sharees onto a document it created filed,
+        // through the REAL synchronizer over the same share world and table the reconciler uses.
         services.AddScoped(_ => new EmailDocumentFilingMirror(
-            resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object));
+            resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object,
+            SecureChildShareWorld.SynchronizerOver(() => Shares, ShareTable, noAccessGuard)));
         var provider = services.BuildServiceProvider();
+        Scopes = provider.GetRequiredService<IServiceScopeFactory>();
         resolver = new RecordOwnershipResolver(
             AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
-            scopes: provider.GetRequiredService<IServiceScopeFactory>());
+            scopes: Scopes);
         Resolver = resolver;
     }
+
+    /// <summary>Task 158: the scope factory the host composes the Scoped mirror through (a plain writer resolves it from here).</summary>
+    public IServiceScopeFactory Scopes { get; }
+
+    /// <summary>Task 158: the mirror as a Scoped plain writer is given it (a scope of its own).</summary>
+    public EmailDocumentFilingMirror NewMirror() =>
+        Scopes.CreateScope().ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
 
     /// <summary>The email communication, owned like its ordinary matter, with <paramref name="columns"/>. The same row is in
     /// <see cref="Stamps"/> (its Access Permission is <see cref="Standard"/> until a test sets another).</summary>
     public EmailFilingMirrorWorld EmailCommunication(params (string Column, object Value)[] columns)
     {
-        var extra = new Dictionary<string, object> { ["sprk_communicationtype"] = new OptionSetValue(100000000) };
+        // Task 158 ruling 1: only a Resolved filing is confirmed, so the default row is Resolved (a test that needs another
+        // status, or none, passes its own sprk_associationstatus).
+        var extra = new Dictionary<string, object>
+        {
+            ["sprk_communicationtype"] = new OptionSetValue(100000000),
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+        };
         foreach (var (column, value) in columns)
             extra[column] = value;
         Directory.WithRecord("sprk_communication", CommunicationId, OwnershipDirectory.ChildBu,
@@ -192,6 +210,7 @@ internal sealed class EmailFilingMirrorWorld
         EmlArchive(("sprk_matter", MatterRef(OldMatter)));
         Document(Attachment,
             ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            EmailAttachmentSource,
             ("sprk_matter", MatterRef(OldMatter)));
         Document(SavedAttachment,
             ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
@@ -199,6 +218,11 @@ internal sealed class EmailFilingMirrorWorld
         Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
         return this;
     }
+
+    /// <summary>Task 158 (owner ruling 2026-12-06): the source type every inbound and outbound attachment carries (Email Attachment),
+    /// which tells it from a document hand-linked to the communication.</summary>
+    public static (string Column, object Value) EmailAttachmentSource =>
+        ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment));
 
     public static EntityReference MatterRef(Guid id) => new("sprk_matter", id);
 

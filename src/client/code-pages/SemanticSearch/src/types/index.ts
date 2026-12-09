@@ -393,6 +393,11 @@ export interface RecordSearchMetadata {
   searchTime: number;
   /** The hybrid search mode that was executed. */
   hybridMode: string;
+  /**
+   * Warnings from the search, same codes as the document search (`ACCESS_CHECK_UNAVAILABLE`, `PARTIAL_RESULTS`; #3528).
+   * Absent until the server adds them: read defensively.
+   */
+  warnings?: SearchWarning[];
 }
 
 // =============================================

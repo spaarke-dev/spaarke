@@ -111,7 +111,7 @@ public sealed class EmailDocumentFilingMirrorRoutesTests
         // follows it — not even the attachments whose old matter sits in its related column (a shape an alignment would fix).
         _world.EmlArchive(("sprk_relatedmatter", MatterRef(OldMatter)));
         _world.Document(Attachment,
-            ("sprk_relatedcommunication", new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", CommunicationId)),
+            EmailAttachmentSource, ("sprk_relatedcommunication", new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", CommunicationId)),
             ("sprk_relatedmatter", MatterRef(OldMatter)));
         _user.PatchStatus = StatusCodes.Status403Forbidden;
 

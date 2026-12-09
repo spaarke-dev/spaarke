@@ -75,7 +75,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         _world.EmailCommunication(("sprk_regardingproject", ProjectRef(Project)));
         var communication = new EntityReference("sprk_communication", CommunicationId);
         _world.EmlArchive(("sprk_project", ProjectRef(Project)));
-        _world.Document(Attachment, ("sprk_relatedcommunication", communication), ("sprk_project", ProjectRef(Project)));
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", communication), ("sprk_project", ProjectRef(Project)));
         _world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), ("sprk_project", ProjectRef(Project)));
         _world.Stamps
             .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(Standard)))

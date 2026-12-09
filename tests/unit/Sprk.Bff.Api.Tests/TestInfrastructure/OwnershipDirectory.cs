@@ -292,6 +292,21 @@ internal sealed class OwnershipDirectory
         // Pass 2 (K2): and its type and stamped pair, read the way the writers read them.
         foreach (var (column, value) in RecordReparent.UnfileRuleColumnsWrittenIn(entity, payload))
             changes[column] = value;
+        // spaarkeai-word-add-in-r1 task 158 part 3b: a communication's association status lands too (an option value, or null),
+        // so the mirror re-reads C confirmed (or not) after a status-only PATCH.
+        foreach (var (column, value) in payload)
+        {
+            if (!string.Equals(column, "sprk_associationstatus", StringComparison.Ordinal))
+                continue;
+            changes[column] = value switch
+            {
+                System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } n => new OptionSetValue(n.GetInt32()),
+                int v => new OptionSetValue(v),
+                OptionSetValue o => o,
+                _ => null,
+            };
+        }
+
         Write(entity, id, changes);
     }
 

@@ -15,23 +15,18 @@
  *   (e) Unknown section ID (not in SECTION_METADATA_CATALOG)  → NO warn
  *   (f) SectionInstance-shaped entry (object with `id`)       → same guard applies
  *
- * NOTE — deferred test-runner setup: `src/solutions/LegalWorkspace/` does NOT
- * yet have jest configured. This file is scaffolded to follow the same pattern
- * as `src/solutions/WorkspaceLayoutWizard/src/__tests__/rowHeight.test.tsx`
- * (task 011 / task 013 precedent) so it runs unchanged once a runner is wired.
- * The POML's output path `WorkspaceShell/__tests__/widthPreferenceGuard.test.ts`
- * is not viable because the guard code lives in LegalWorkspace, not the shared
- * lib — the test is placed adjacent to the code it tests instead. Documented
- * as a minor POML-deviation in the task 015 completion report.
+ * RUNNER — LegalWorkspace has no Jest config of its own; it is bundled into the
+ * Console (this solution), so its tests live here and import across (GitHub
+ * #3868 — this file previously sat in LegalWorkspace and was never run).
  *
- * @see ../sectionRegistry.ts — warnOnWidthPreferenceViolations (unit under test)
+ * @see ../../../../../LegalWorkspace/src/sectionRegistry.ts — warnOnWidthPreferenceViolations (unit under test)
  * @see docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md § FR-04
  */
 
 import {
   warnOnWidthPreferenceViolations,
   type LayoutJsonLike,
-} from '../sectionRegistry';
+} from '../../../../../LegalWorkspace/src/sectionRegistry';
 
 // ---------------------------------------------------------------------------
 // Fixtures — 'documents' (widthPreference: 'full') + 'get-started' (no pref)

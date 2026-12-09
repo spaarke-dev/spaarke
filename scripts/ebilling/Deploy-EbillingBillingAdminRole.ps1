@@ -83,6 +83,9 @@
 
 .NOTES
     Project: ebilling-r1, tasks 120 and 121. Dataverse helpers: EbillingSchema.psm1; solution membership: scripts/common/DataverseSolutionMembership.ps1.
+    The grants (role id, name, description, depths, Procedure and O-6 grants, the D-185 strip, the placement tables, the platform
+    defaults) are read from config/billing-admin-role-grants.json; a missing, unparsable or incomplete file stops the run (exit 1)
+    before anything is read from Dataverse. BillingAdminRoleGrantsFileGuardTests pins the file to the role source.
     Exit codes: 0 = done / no drift, 1 = error or drift (-Verify), 2 = escalation (a refused guard; nothing further changed).
 #>
 
@@ -109,38 +112,83 @@ if ($WhatIfPreference -and $EnvironmentUrl -ne 'https://spaarkedev1.crm.dynamics
 }
 . (Join-Path $PSScriptRoot '..' 'common' 'DataverseSolutionMembership.ps1')
 
-$RoleId = '810926e0-a97c-44ea-9891-e80dadef73f0'
-$RoleName = 'Spaarke Billing Administrator'
-$RoleDescription = 'Spaarke billing administrator (ebilling-r1 D-76, D-108, D-185): reviews, edits, drafts and publishes billing rule sets; the only Spaarke role that reads rule sets. Assign it to users directly, never to a team.'
-# logical name -> schema name as the live privilege names spell it (BillingAdminAuthorization).
-$AdminTables = [ordered]@{ sprk_ruleset = 'sprk_ruleset'; sprk_policy = 'sprk_Policy'; sprk_policyversion = 'sprk_PolicyVersion' }
-$AdminVerbs = 'Create', 'Read', 'Write', 'Append', 'AppendTo'
-# The depth of each, the same on all three tables (uac-r2: the markers are held at Basic; owner EB-D-162: Read is Deep, not Global).
-$AdminDepth = @{ Create = 'Basic'; Read = 'Deep'; Write = 'Basic'; Append = 'Basic'; AppendTo = 'Basic' }
 $Rank = @{ Basic = 0; Local = 1; Deep = 2; Global = 3 }
 $Verbs = 'Create', 'Read', 'Write', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share'
-$ProcedureTables = 'sprk_procedure', 'sprk_procedureversion', 'sprk_procedureassignment'
-$PlatformDefaults = 'prvReadPluginAssembly', 'prvReadPluginType', 'prvReadSdkMessage', 'prvReadSdkMessageProcessingStep',
-'prvReadSdkMessageProcessingStepImage', 'prvCreateSharePointData', 'prvReadSharePointData', 'prvWriteSharePointData', 'prvReadSharePointDocument'
-$StripRoles = 'Spaarke Core User', 'Spaarke Basic User'
-$StripPrivilegeName = 'prvReadsprk_ruleset'
-$StripSourceDepth = 'Deep'   # the depth the role source showed before task 120
 $PolicyWatchRoles = 'Spaarke Core User', 'Spaarke Basic User', 'Spaarke Console User'
-# Task 121 (uac-r2 e876f5b6ff, clarified ca894866e3). The Billing Administrator's grants on the Procedure tables (the whole list) ...
-$AdminProcedureGrants = @(
-    [pscustomobject]@{ Table = 'sprk_procedure'; Verb = 'Create'; Depth = 'Global' },
-    [pscustomobject]@{ Table = 'sprk_procedure'; Verb = 'Read'; Depth = 'Global' },
-    [pscustomobject]@{ Table = 'sprk_procedure'; Verb = 'Write'; Depth = 'Global' },
-    [pscustomobject]@{ Table = 'sprk_procedureversion'; Verb = 'Read'; Depth = 'Global' },
-    [pscustomobject]@{ Table = 'sprk_procedureassignment'; Verb = 'Read'; Depth = 'Deep' }
-)
-# ... and Spaarke Core User's (O-6).
-$CoreUserName = 'Spaarke Core User'
-$CoreProcedureGrants = @(
-    [pscustomobject]@{ Table = 'sprk_procedure'; Verb = 'Read'; Depth = 'Global' },
-    [pscustomobject]@{ Table = 'sprk_procedureversion'; Verb = 'Read'; Depth = 'Global' }
-)
 $DepthNames = @{ 1 = 'Basic'; 2 = 'Local'; 4 = 'Deep'; 8 = 'Global' }
+
+# The grants are data: config/billing-admin-role-grants.json is their one source (this script, the ArchTests that pin the role
+# source, and provisioning read it). Fails closed (exit 1, nothing read from Dataverse) when the file is missing, unparsable or
+# lacks a field.
+$GrantsFile = Join-Path $PSScriptRoot '..' '..' 'config' 'billing-admin-role-grants.json'
+# One required field of the grants file (a missing, null, blank or empty value throws).
+function Get-GrantsValue($Object, [string]$Name) {
+    $v = if ($null -ne $Object -and $Object.PSObject.Properties[$Name]) { $Object.$Name } else { $null }
+    if ($null -eq $v -or ($v -is [string] -and -not $v.Trim()) -or ($v -is [array] -and $v.Count -eq 0)) { throw "required field '$Name' is missing or empty" }
+    return $v
+}
+# { table, verb, depth } rows of the grants file as the { Table, Verb, Depth } objects the steps below use.
+function Get-GrantsRows($Rows, [string]$Where) {
+    return @(foreach ($r in @($Rows)) {
+            $t = [string](Get-GrantsValue $r 'table'); $v = [string](Get-GrantsValue $r 'verb'); $d = [string](Get-GrantsValue $r 'depth')
+            if ($Verbs -cnotcontains $v) { throw "$Where has verb '$v', not one of $($Verbs -join ', ')" }
+            if (@($Rank.Keys) -cnotcontains $d) { throw "$Where has depth '$d', not one of Basic, Local, Deep, Global" }
+            [pscustomobject]@{ Table = $t; Verb = $v; Depth = $d }
+        })
+}
+# { Table, Verb, Depth } rows as "Read Global on sprk_procedure, ..." for the step headings and messages (built from the file, never typed).
+function Format-GrantsRows($Rows) {
+    return (@($Rows) | ForEach-Object { "$($_.Verb) $($_.Depth) on $($_.Table)" }) -join ', '
+}
+try {
+    if (-not (Test-Path -LiteralPath $GrantsFile -PathType Leaf)) { throw "the file does not exist" }
+    $Grants = Get-Content -LiteralPath $GrantsFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    $role = Get-GrantsValue $Grants 'role'
+    $RoleId = ([string](Get-GrantsValue $role 'id')).ToLower()
+    $parsedRoleId = [guid]::Empty
+    if (-not [guid]::TryParse($RoleId, [ref]$parsedRoleId)) { throw "role.id '$RoleId' is not a GUID" }
+    $RoleName = [string](Get-GrantsValue $role 'name')
+    $RoleDescription = [string](Get-GrantsValue $role 'description')
+    # logical name -> schema name as the live privilege names spell it (BillingAdminAuthorization).
+    $AdminTables = [ordered]@{}
+    foreach ($t in @(Get-GrantsValue $Grants 'adminTables')) { $AdminTables[[string](Get-GrantsValue $t 'logicalName')] = [string](Get-GrantsValue $t 'schemaName') }
+    # The depth of each verb, the same on all three tables (uac-r2: the markers are held at Basic; owner EB-D-162: Read is Deep, not Global).
+    $AdminVerbs = @()
+    $AdminDepth = @{}
+    foreach ($a in @(Get-GrantsValue $Grants 'adminVerbs')) {
+        $v = [string](Get-GrantsValue $a 'verb'); $d = [string](Get-GrantsValue $a 'depth')
+        if ($Verbs -cnotcontains $v) { throw "adminVerbs has verb '$v', not one of $($Verbs -join ', ')" }
+        if (@($Rank.Keys) -cnotcontains $d) { throw "adminVerbs has depth '$d', not one of Basic, Local, Deep, Global" }
+        $AdminVerbs += $v; $AdminDepth[$v] = $d
+    }
+    # Task 121 (uac-r2 e876f5b6ff, clarified ca894866e3). The Billing Administrator's grants on the Procedure tables (the whole list) ...
+    $AdminProcedureGrants = Get-GrantsRows (Get-GrantsValue $Grants 'procedureGrants') 'procedureGrants'
+    # ... and Spaarke Core User's (O-6): applied per environment by this script, never by the role source.
+    $coreUserSection = Get-GrantsValue $Grants 'coreUser'
+    $CoreUserName = [string](Get-GrantsValue $coreUserSection 'roleName')
+    $CoreProcedureGrants = Get-GrantsRows (Get-GrantsValue $coreUserSection 'grants') 'coreUser.grants'
+    $strip = Get-GrantsValue $Grants 'ruleSetReadStrip'
+    $StripRoles = @(foreach ($s in @(Get-GrantsValue $strip 'roles')) { [string]$s })
+    $StripPrivilegeName = [string](Get-GrantsValue $strip 'privilegeName')
+    $StripSourceDepth = [string](Get-GrantsValue $strip 'sourceDepth')   # the depth the role source showed before task 120
+    $placementRows = @(Get-GrantsValue $Grants 'placementCheckTables')
+    $ProcedureTables = @(foreach ($p in $placementRows) { if ((Get-GrantsValue $p 'kind') -ceq 'procedure') { [string](Get-GrantsValue $p 'logicalName') } })
+    $storedFileRows = @(foreach ($p in $placementRows) { if ((Get-GrantsValue $p 'kind') -ceq 'storedFile') { [string](Get-GrantsValue $p 'logicalName') } })
+    if ($ProcedureTables.Count -eq 0) { throw "placementCheckTables names no 'procedure' table" }
+    if ($storedFileRows.Count -ne 1) { throw "placementCheckTables must name exactly one 'storedFile' table, names $($storedFileRows.Count)" }
+    if ($ProcedureTables.Count + 1 -ne $placementRows.Count) { throw "placementCheckTables has a row whose kind is neither 'procedure' nor 'storedFile'" }
+    $StoredFileTable = $storedFileRows[0]
+    $PlatformDefaults = @(foreach ($p in @(Get-GrantsValue $Grants 'platformDefaults')) { [string]$p })
+    # The grants as text, for the step headings and the refusal messages (so they cannot drift from the file).
+    $AdminVerbsText = ($AdminVerbs | ForEach-Object { "$_ $($AdminDepth[$_])" }) -join ' / '
+    $AdminNeverVerbsText = ($Verbs | Where-Object { $AdminVerbs -notcontains $_ }) -join ' / '
+    $AdminProcedureGrantsText = Format-GrantsRows $AdminProcedureGrants
+    $CoreProcedureGrantsText = Format-GrantsRows $CoreProcedureGrants
+}
+catch {
+    Write-Host "ERROR: cannot read the grants file $GrantsFile ($($_.Exception.Message)). Nothing was read or changed." -ForegroundColor Red
+    exit 1
+}
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$ReadOnly
 $script:Changed = $State.Changed
@@ -324,7 +372,7 @@ try {
             if (-not $p.($g.Depth)) { throw [EscalationException]::new("$($p.Name) cannot be held at $($g.Depth). Nothing was changed.") }
             [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth }
         })
-    $storedFile = Get-TableInfo 'sprk_storedfile'
+    $storedFile = Get-TableInfo $StoredFileTable
     $storedFilePrivs = @((Get-TablePrivileges $storedFile).Values)
     $coreForbidden = @(foreach ($t in $ProcedureTables) { $privs[$t].Values | Where-Object { @($coreWanted.Id) -notcontains $_.Id } }) + $storedFilePrivs
     $forbiddenForAdmin = @(foreach ($t in $AdminTables.Keys) { foreach ($v in $Verbs) { if ($AdminVerbs -notcontains $v) { $privs[$t][$v] } } }) +
@@ -343,7 +391,7 @@ try {
     # --- P. Placement pre-check (task 121, uac-r2 condition 6, option A) ----------------------------------------------
     Write-Host ""
     Write-Host "P. Flagged-external users' roles hold neither granted role and nothing on the Procedure tables or the Stored File" -ForegroundColor Cyan
-    $placement = Test-FlaggedUserPlacement -Tables ($ProcedureTables + 'sprk_storedfile') -GrantedRoleNames @($RoleName, $CoreUserName) -Confirmed ([bool]$FlaggedUserPlacementConfirmed)
+    $placement = Test-FlaggedUserPlacement -Tables ($ProcedureTables + $StoredFileTable) -GrantedRoleNames @($RoleName, $CoreUserName) -Confirmed ([bool]$FlaggedUserPlacementConfirmed)
     foreach ($p in $placement) { $Gaps.Add("placement: $p"); Write-Host "  GAP  $p" -ForegroundColor Red }
     if ($placement.Count -and -not $ReadOnly) {
         throw [EscalationException]::new("The placement pre-check failed ($($placement.Count) problem(s), listed above). STOP: nothing was written (uac-r2 condition 6).")
@@ -417,11 +465,11 @@ try {
 
     # --- 3. The role's privileges --------------------------------------------------------------------------------------
     Write-Host ""
-    Write-Host "3. $RoleName privileges (Read Deep; Create / Write / Append / AppendTo Basic; Create / Read / Write Global on sprk_procedure, Read Global on sprk_procedureversion, Read Deep on sprk_procedureassignment)" -ForegroundColor Cyan
+    Write-Host "3. $RoleName privileges ($AdminVerbsText on $(@($AdminTables.Keys) -join ', '); $AdminProcedureGrantsText)" -ForegroundColor Cyan
     $have = if ($roleExists) { Get-RolePrivilegeMap $RoleId } else { @{} }
     $forbidden = @($forbiddenForAdmin | Where-Object { $have.ContainsKey($_.Id) })
     if ($forbidden.Count) {
-        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no Delete / Assign / Share on the rule-set and policy tables, and on the Procedure tables only Create / Read / Write on sprk_procedure, Read on sprk_procedureversion and Read on sprk_procedureassignment (D-76, uac-r2 081, 084f, 121)."
+        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no $AdminNeverVerbsText on $(@($AdminTables.Keys) -join ', '), and on the Procedure tables only $AdminProcedureGrantsText (D-76, uac-r2 081, 084f, 121)."
         if ($Verify) { $Gaps.Add($msg) } else { throw [EscalationException]::new("$msg STOP: this script removes nothing from the role. Nothing further was changed.") }
     }
     # The one lowering (owner EB-D-162): a Read still held at Global, the task 120 depth, goes to Deep. RemovePrivilegeRole first,
@@ -550,19 +598,19 @@ try {
 
     # --- 4b. Core User reads Procedures and Procedure Versions (task 121, O-6; uac-r2 condition 1) -------------------
     Write-Host ""
-    Write-Host "4b. $CoreUserName - Read Global on sprk_procedure and sprk_procedureversion (O-6)" -ForegroundColor Cyan
+    Write-Host "4b. $CoreUserName - $CoreProcedureGrantsText (O-6)" -ForegroundColor Cyan
     $core = Get-RootRole $CoreUserName
     if (-not $core) { throw [EscalationException]::new("Role '$CoreUserName' was not found as a single root role in $EnvironmentUrl. Nothing further was changed.") }
     if ($core.BusinessUnitId -ne $rootBu) { throw [EscalationException]::new("Root role '$CoreUserName' is not in the root business unit. Nothing further was changed.") }
     $coreHave = Get-RolePrivilegeMap $core.Id
-    foreach ($t in $ProcedureTables + 'sprk_storedfile') {
-        $tp = if ($t -eq 'sprk_storedfile') { $storedFilePrivs } else { @($privs[$t].Values) }
+    foreach ($t in $ProcedureTables + $StoredFileTable) {
+        $tp = if ($t -eq $StoredFileTable) { $storedFilePrivs } else { @($privs[$t].Values) }
         Write-Host ("    {0,-26} {1}" -f $t, (Format-Held $coreHave $tp))
     }
     # Anything else on the three Procedure tables or the Stored File stops the run: 121 grants nothing else (uac-r2 conditions 3, 4).
     $coreBad = @($coreForbidden | Where-Object { $coreHave.ContainsKey($_.Id) })
     if ($coreBad.Count) {
-        $msg = "$CoreUserName holds $(($coreBad | ForEach-Object { "$($_.Name) ($($coreHave[$_.Id].Depth))" }) -join ', '): on the Procedure tables and the Stored File it holds only Read Global on sprk_procedure and sprk_procedureversion (task 121, uac-r2 e876f5b6ff)."
+        $msg = "$CoreUserName holds $(($coreBad | ForEach-Object { "$($_.Name) ($($coreHave[$_.Id].Depth))" }) -join ', '): on the Procedure tables and the Stored File it holds only $CoreProcedureGrantsText (task 121, uac-r2 e876f5b6ff)."
         if ($Verify) { $Gaps.Add($msg) } else { throw [EscalationException]::new("$msg STOP: this script removes nothing from the role. Nothing further was changed.") }
     }
     $coreAdd = @($coreWanted | Where-Object { -not $coreHave.ContainsKey($_.Id) -or $coreHave[$_.Id].Depth -ne $_.Depth })

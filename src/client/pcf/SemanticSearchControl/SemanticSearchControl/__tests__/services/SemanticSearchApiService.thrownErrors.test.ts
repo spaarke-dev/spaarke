@@ -99,6 +99,18 @@ describe('SemanticSearchApiService.search() — errors authenticatedFetch throws
     );
   });
 
+  it('503 ACCESS_CHECK_UNAVAILABLE → the thrown error carries the ProblemDetails code (#3528)', async () => {
+    const problem = {
+      title: 'Service Unavailable',
+      status: 503,
+      code: 'ACCESS_CHECK_UNAVAILABLE',
+      detail: 'Dataverse request timed out.',
+    };
+    const err = await failWith(new ApiError('Service Unavailable', 503, problem));
+    expect(err.code).toBe('ACCESS_CHECK_UNAVAILABLE');
+    expect(err.retryable).toBe(true);
+  });
+
   it('429 → rate limited, retryable', async () => {
     const err = await failWith(new ApiError('HTTP 429', 429, null));
     expect(err).toEqual({

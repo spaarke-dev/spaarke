@@ -39,6 +39,11 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// persistence (complex; tokens expire).
 /// </para>
 /// <para>
+/// **Since task 171** (unified-access-control-r2, 2026-10-06) <see cref="IFileIndexingService.IndexFileAsync"/>
+/// reads app-only whenever the request names a <c>sprk_document</c>, so the identity limit above applies only to
+/// drive items no record stands behind. The history is kept for context.
+/// </para>
+/// <para>
 /// **Lifetime**: <b>Scoped</b> (changed from Singleton in Phase 1). Required because
 /// <see cref="IFileIndexingService"/> is scoped — it depends on per-request services.
 /// </para>
@@ -315,8 +320,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         }
 
         // Dispatch via Service Bus — non-fatal try/catch.
-        // This is the Phase 1 pattern. MUST only be called for MI-written files
-        // (Office Add-in finalize, Email-to-Document, post-analysis re-index, external SPA upload — task 063).
+        // Callers: files a sprk_document stands behind (the handler reads app-only after the document-pointer
+        // check, task 171) and files the BFF wrote itself. See IPostUploadIndexingEnqueuer and auth.md.
         try
         {
             // Task 029: a version of an already-indexed item. Its key is per-save (the item-keyed one was marked
