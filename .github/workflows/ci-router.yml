@@ -419,7 +419,12 @@ jobs:
       run-format: ${{ github.event_name != 'push' && 'true' || 'false' }}
       # dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
       run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
-      run-adr-compliance: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      # ONE full arch-test run per PR (2026-12-09, owner-approved; bff-test-host-sharing-r1 design §13, R4): Tier 1
+      # `arch-tests` runs the full Spaarke.ArchTests suite BLOCKING on every run where Tier 2 runs (same `if:`), so Tier 2's
+      # `adr-compliance` ran the same 3,126 tests a second time, advisory (continue-on-error), at ~6-13 runner-minutes a
+      # PR, and could never fail a build. Its row in the Tier 2 report now points at Tier 1. The job stays in
+      # ci-tier2-advisory.yml for a manual or other caller that sets this input to 'true'.
+      run-adr-compliance: ${{ 'false' }}
       run-markdown: ${{ github.event_name != 'push' && 'true' || 'false' }}
       run-last-reviewed: ${{ github.event_name != 'push' && 'true' || 'false' }}
       run-plugin-size: ${{ github.event_name != 'push' && needs.classify.outputs.bff == 'true' && 'true' || 'false' }}
