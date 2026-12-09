@@ -7,18 +7,16 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Task 011 step 6.5 done (owner OK "Yes, do all three"): role privilege granted on DEV; import-batch components exported into SpaarkeMaster source. uac-r2 A–E fixes committed. Waiting on uac-r2's scoped re-check of cace161fe5. |
-| **Status** | in-progress (waiting on peer review) |
-| **Branch head** | 5c25417088: merge of origin/master (1.3.8.0, #3966), pushed. Before it: cace161fe5 (A–E), 8ed25693fa (SpaarkeMaster export components), 5df5be8f72 (gate fixes 1–6). |
+| **Task** | Task 011 close-out. Owner decisions 2026-12-08: "Yes, do all three" (done) and "Yes, audit them" (the 9 lookups: script change committed 92b70b0001, applied on DEV, verify OK). **uac-r2 APPROVED 036a+036b** after the A–E re-check (all pass). |
+| **Status** | in-progress, paused for a machine restart (2026-12-08) |
+| **Branch head** | ef35e9e724, pushed. Today: 92b70b0001 (lookup auditing script), fb6986bac4 (spelling), 5c25417088 (master merge, 1.3.8.0), cace161fe5 (A–E), 8ed25693fa (SpaarkeMaster export components). |
 | **Uncommitted** | none except this file. |
-| **Next Action** | 1) When uac-r2 answers on cace161fe5: fix any findings, then send the fix diff. 2) Then 011 completion: TASK-INDEX ✅, POML status, data-model doc Draft→Current. 3) Owner questions below. 4) 036c (items a–k in `tasks/036-BLOCKED.md`), then tasks 040–048. |
+| **Next Action** | 1) **Audit flags into source:** DEV now has IsAuditEnabled = 1 on the 9 lookups, and the re-export is done at `C:\tmp\smx2`. In `src/dataverse/solutions/SpaarkeMaster`, set IsAuditEnabled to 1 on these 9 attribute blocks: sprk_importbatch's approval, crosswalksignoff, createdbyperson, stagedby, releasedby and rolledbackby (Entities/sprk_importbatch/Entity.xml); sprk_ProcessingJob sprk_importbatch; sprk_StoredFile sprk_importbatch; sprk_DecisionRecord sprk_regardingimportbatch. Confirm each block then equals the export's (`git diff --no-index` per file, our blocks only). Keep BOM and line endings. Run ArchTests. Commit, push. Then update `notes/011-batch-schema.md` (the audit item is closed). 2) 011 completion: TASK-INDEX ✅, POML status, data-model doc Draft→Current. 3) Tell uac-r2 and ontology-r1 that the audit flip is in. 4) 036c (items a–l in `tasks/036-BLOCKED.md`; (l) approval-outcome check is new from uac-r2), then 040–048. |
 
 ### Verification after the merge (5c25417088)
 - ArchTests 3147/3147.
 - Affected unit tests 6440/6442. The 2 failures, in DataverseEntitySchemaTests (ModifiedByPersonId), are on master too; PR #3962 (quality-alert triage) fixes them.
-
-### Open items from step 6.5
-- **Audit:** all 9 new lookups have IsAuditEnabled = 0 on DEV, and source mirrors DEV. Question: should the person lookups and approval lookups be audited? If yes: change the script, apply on DEV (owner OK), re-export (`notes/011-batch-schema.md`).
+- Pester (Setup-OnboardingBatchSchema) 73/73 after the audit change.
 ### Open with the owner
 - **Merge PR #3963** (the edge-column probe): uac-r2 APPROVED at 4e8ca365e5; waits on the owner's OK.
 - **Q-O8:** the duplicate check on a resubmitted historical invoice (ebilling's change).
