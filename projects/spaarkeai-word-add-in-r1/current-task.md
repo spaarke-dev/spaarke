@@ -42,7 +42,7 @@
    - Code pages: EmailPage, CommunicationReconciliation, SpaarkeAi (LegalWorkspace inside).
    - Dev backfill of ~66 docs: the owner runs the dry run, then `-Apply`.
 2. **#3879 (DI-062, OURS, agreed with field-mapping-r1):** the Office-save `Services/Office/ReconciledEmailFiling.cs` files the email's documents through `EmailDocumentFilingMirror.CreateFiling`, not only to the pane's record. Run it as a new task through task-execute. Send field-mapping-r1 the PR link.
-3. **#3880:** a new "Message Attachment" source type, so message attachments follow their message. It needs the owner's go on dev (schema/option value) before the classifier treats it as a follower.
+3. **#3880:** a new "Message Attachment" source type, so message attachments follow their message. It needs the owner's go on dev (schema/option value) before the classifier treats it as a follower. **Owner 2026-12-09 (relayed by messaging-r4):** messaging-r4's 002-005 PR merges FIRST (branch work/messaging-communication-app-r4, #3924 compensation at 6f115e2d96); #3880 rebases onto it. On rebase: route the document create through `CreateFiling.CreateAsync` INSIDE their try block (compensation row-then-bytes), and keep their staged own-narrowing pair (`StageEmbeddedAttachmentNarrowing`: value + `sprk_accessinheritance` record) on the entity before the call so the max() keeps it; pinned by `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs` (rule c). Attach button hidden until #3880 is live.
 
 ## Other open items
 - **#3136:** live on dev; waits for owner's live check of Generate Profile in Word (action list item 14).
