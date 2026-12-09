@@ -1032,3 +1032,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - K-b: the record's facts are bound on Validated→Approved, with 9 refusal tests.
   - K-d: warning when four-eyes is off.
   - K-c is pinned in 042/045; its ArchTest gets checked when those tasks arrive.
+- **word-add-in PR #3987 (task 155, head 2249ffa0fd), 2026-12-09: APPROVED with conditions** (Opus).
+  - C1 (F5): a decided Access Permission with no record returns AccessUndecided in DecideAccessOnlyAsync. Don't drop it (it would land Standard, i.e. wider) and don't relax the task-189 stager. Add a test.
+  - C2: the F2 container resolves through C's own ancestry (ResolveForRecordAsync on the communication), or refuses a secure owner with a non-secure container; test it. The pre-existing pick-path gap (194b R4-2) gets filed as an issue.
+  - Q2–Q5 accepted. Notes §7 line 140 gets corrected.
