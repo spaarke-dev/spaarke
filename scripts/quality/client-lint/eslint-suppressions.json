@@ -1927,7 +1927,7 @@
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 3
+      "count": 2
     }
   },
   "src/solutions/DocumentUploadWizard/src/components/AssociateToStep.tsx": {
@@ -1998,10 +1998,7 @@
   },
   "src/solutions/DocumentUploadWizard/src/services/uploadOrchestrator.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 9
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 8
     }
   },
   "src/solutions/InvoiceReview/src/components/InvoiceReviewPage.tsx": {
