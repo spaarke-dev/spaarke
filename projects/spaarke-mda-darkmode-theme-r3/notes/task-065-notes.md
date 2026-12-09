@@ -27,3 +27,14 @@ Adversarial review (opus, one full pass), all F fixed:
 Re-check (fix scope): offline test against the spike's Matter form XML (add, one-host index, parse check + must-fire, exact restore on remove, maker cell kept) 8/8 PASS; dry run on dev: 12 forms, 11 tables, no other pending changes.
 
 Known limits to check live (step 8): K4 required name column whose only other control is hidden (Analysis, Invoice): test a New-record save; K4 first tab `expanded="false"` (Analysis, both Event forms, Report Card): confirm the host starts; K4 EventFormController on Event Assign Work may hide sections per type; K2 404-only catch now narrowed; K4 no FORM_CHANGED check between read and PATCH (window is seconds).
+
+## uac-r2 gate (2026-12-09)
+Access OK for all four steps in order (access side only, not the owner's go). Item 3: theme-r3 uploads only `sprk_/scripts/secure_child_ribbon.js` with `Deploy-WebResourceInline.ps1` (type 3, publish); never `Deploy-SecureChildNewCommands.ps1 -Apply` (ribbon XML unchanged; a re-import brings the ribbon cache lag). Re-check live = pre-061 before uploading. No pending uac-r2 work on the 11 tables. Smoke check owed to uac-r2 after steps 3 and 4: subgrid New of a child (Event or Work Assignment) on a SECURE Matter/Project through the in-app host → record created, stamped secure, owned by the Secure Record Owners team (same as navigateTo); a non-secure parent → normal create. Report record ids only.
+
+## Deploy log
+| Go | Owner words | Write |
+|---|---|---|
+| 2026-12-09T20:31Z | "Go, import them" | PCF import: SpaarkeFormWizardHost 1.0.0, VisualHostSolution 1.4.44 (Import-SolutionScoped.ps1) |
+| 20:32Z | (same go) | RESULT: Dataverse refused BOTH imports ("another [EntityCustomization] running"; solution history 20:32:14 and 20:32:26, result False). Nothing imported; dev still VisualHost 1.4.42, no SpaarkeFormWizardHost. The 20:32:37 scoped publish of VisualHost's 2 web resources changed nothing (no pending draft). |
+
+**Defect found and fixed (scripts/lib/Publish-SolutionComponents.ps1):** `pac solution import` exits 0 on a refused import, and `Invoke-ScopedSolutionImport` trusted it: VisualHost was reported "Imported and scoped-published" (exit 0), FormWizardHost "IS imported … publish failed". New `Assert-SolutionImported` (after pac, before any publish) requires the solution at the ZIP's version, else throws "NOT imported" with the solution-history reason. Token renewal moved to before it (still once). Tests: 4 new (must-not-fire, two must-fire, refused import publishes nothing and never says "IS imported"); Pester 5.7.1 suite 107/107. Known limit (K4): re-importing the SAME version that is already installed cannot be told apart from a refusal by version; the import job is the evidence there.
