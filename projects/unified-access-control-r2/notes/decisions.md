@@ -1126,3 +1126,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **F1:** external thread reads keep only Visible attachment refs, with one batched narrowing per read; every failure path fails closed.
   - **#3924:** compensation census entries accurate.
   - The 002–005 PR may open (owner: no longer waits on #3880).
+- **2026-12-09 ~20:35Z: candidate 70 (b929f9c416) dev deploy started on the owner's go in this session.**
+  - BEFORE notices sent.
+  - **Expected in gate reads until candidate 71 is live:** 400 `INTAKE_IDEMPOTENCY_KEY_REQUIRED` on POST /api/intake/requests. The #4008 Console bundle auto-publishes on merge, ahead of its BFF half; intake-r1 confirmed this.
+  - #4008 and #4004 ride candidate 71; tell intake-r1 when 71 is LIVE.
