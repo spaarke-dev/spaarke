@@ -8,7 +8,7 @@
  *   3. Download: GET /api/documents/{id}/download → browser download
  *   4. Delete: confirm → DELETE /api/documents/{id}
  *   5. Email a Link: GET open-links → compose mailto:
- *   6. Send to Index: POST /api/documents/{id}/analyze
+ *   6. Send to Index: POST /api/ai/rag/send-to-index (index only: it queues no Document Profile run)
  *
  * Originally lived in `src/client/code-pages/SemanticSearch/src/hooks/useDocumentActions.ts`.
  * Moved verbatim into a shared document-operations package by task 031 (spaarkeai-compose-r1)
@@ -25,12 +25,14 @@
  *
  * @see ADR-013: All document operations go through BFF API
  * @see FileAccessEndpoints.cs — open-links endpoint
- * @see DocumentOperationsEndpoints.cs — analyze, delete endpoints
+ * @see DocumentOperationsEndpoints.cs — delete endpoint
+ * @see RagEndpoints.cs — send-to-index endpoint (per-document Write check, per-document results)
  */
 
 import { useState, useCallback } from 'react';
 import { authenticatedFetch, isApiError, isAuthFailure, problemOf } from '@spaarke/auth';
 import { openInDesktopApp, saveBlobAsFile } from '../utils/openInDesktopApp';
+import { cleanGuid } from '../utils/guid';
 
 // =============================================
 // Types
@@ -50,6 +52,25 @@ export interface UseDocumentActionsOptions {
    * `getBffBaseUrl()` cached after `resolveRuntimeConfig()`).
    */
   bffBaseUrl: string;
+  /**
+   * Resolves the Azure AD tenant id Send to Index posts as `TenantId` (the BFF compares it with the caller's
+   * token and refuses a mismatch). Callers supply it from their resolved runtime config — e.g. `resolveTenantIdSync`
+   * from `@spaarke/auth` — and it runs at click time. Only `sendToIndex` uses it; a caller that never sends to the
+   * index can leave it out. An empty result stops the send with a message.
+   */
+  getTenantId?: () => string | null | undefined;
+}
+
+/** One document's outcome in the send-to-index response (RagEndpoints.cs `SendToIndexDocumentResult`). */
+interface SendToIndexDocumentResult {
+  documentId?: string;
+  success?: boolean;
+  chunksIndexed?: number;
+  errorMessage?: string | null;
+}
+
+interface SendToIndexResponse {
+  results?: SendToIndexDocumentResult[] | null;
 }
 
 export interface UseDocumentActionsResult {
@@ -123,10 +144,46 @@ async function deleteDocument(bffBaseUrl: string, documentId: string): Promise<v
   await authenticatedFetch(`${bffBaseUrl}/api/documents/${documentId}`, { method: 'DELETE' });
 }
 
-async function analyzeDocument(bffBaseUrl: string, documentId: string): Promise<void> {
-  await authenticatedFetch(`${bffBaseUrl}/api/documents/${documentId}/analyze`, {
+/**
+ * One POST for all the ids. `authenticatedFetch` throws on a non-2xx (a 403 when the caller may write none of
+ * the documents), so a returned body is a 200 whose per-document results say what was indexed.
+ */
+async function postSendToIndex(
+  bffBaseUrl: string,
+  documentIds: string[],
+  tenantId: string
+): Promise<SendToIndexResponse> {
+  const response = await authenticatedFetch(`${bffBaseUrl}/api/ai/rag/send-to-index`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    // ADR-044: canonicalize to bare-lowercase before the ids cross the boundary.
+    body: JSON.stringify({ DocumentIds: documentIds.map(cleanGuid), TenantId: tenantId }),
   });
+  return (await response.json()) as SendToIndexResponse;
+}
+
+/**
+ * The sentence for a 200 that did not index everything, or null when every document was indexed.
+ * indexing-pipeline.md: Success = false and ChunksIndexed = 0 are both failures — a document that produced no
+ * chunks is not searchable. A requested document the response does not mention counts as not indexed.
+ */
+function notIndexedMessage(requestedCount: number, response: SendToIndexResponse): string | null {
+  const results = Array.isArray(response.results) ? response.results : [];
+  const failed = results.filter(r => !r.success || !((r.chunksIndexed ?? 0) > 0));
+  const unreported = Math.max(0, requestedCount - results.length);
+  const notIndexed = failed.length + unreported;
+  if (notIndexed === 0) return null;
+
+  const reason =
+    failed.map(r => (typeof r.errorMessage === 'string' ? r.errorMessage.trim() : '')).find(m => m.length > 0) ??
+    (failed.length > 0 ? 'No searchable content was produced.' : 'The server did not report a result.');
+  const subject =
+    notIndexed === requestedCount
+      ? requestedCount === 1
+        ? 'The document was'
+        : `All ${requestedCount} documents were`
+      : `${notIndexed} of ${requestedCount} documents were`;
+  return `${subject} not indexed: ${reason}`;
 }
 
 // =============================================
@@ -134,7 +191,7 @@ async function analyzeDocument(bffBaseUrl: string, documentId: string): Promise<
 // =============================================
 
 export function useDocumentActions(options: UseDocumentActionsOptions): UseDocumentActionsResult {
-  const { bffBaseUrl } = options;
+  const { bffBaseUrl, getTenantId } = options;
   const [isActing, setIsActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -234,17 +291,26 @@ export function useDocumentActions(options: UseDocumentActionsOptions): UseDocum
 
   const sendToIndex = useCallback(
     async (documentIds: string[]) => {
+      if (documentIds.length === 0) return;
       setIsActing(true);
       setActionError(null);
       try {
-        await Promise.all(documentIds.map(id => analyzeDocument(bffBaseUrl, id)));
+        const tenantId = getTenantId?.();
+        if (!tenantId) {
+          setActionError(
+            `Couldn't send ${documentsPhrase(documentIds.length)} to the index: Could not determine your tenant. Refresh the page and try again.`
+          );
+          return;
+        }
+        const response = await postSendToIndex(bffBaseUrl, documentIds, tenantId);
+        setActionError(notIndexedMessage(documentIds.length, response));
       } catch (err) {
         setActionError(failureMessage(`Couldn't send ${documentsPhrase(documentIds.length)} to the index`, err));
       } finally {
         setIsActing(false);
       }
     },
-    [bffBaseUrl]
+    [bffBaseUrl, getTenantId]
   );
 
   return {

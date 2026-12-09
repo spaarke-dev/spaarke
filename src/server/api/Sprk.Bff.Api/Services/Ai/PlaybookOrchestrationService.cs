@@ -893,6 +893,16 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     #endregion
 
+    /// <summary>
+    /// FR-04 (spaarke-ai-platform-consolidation-r1 task 013, #3658): whether the run's starter has cancelled it, from any instance
+    /// (<see cref="PlaybookRuns.PlaybookRunRecordStore.IsCancelRequestedAsync"/>). Only a person's run with a caller context can be
+    /// cancelled by its starter (the cancel checks the starter first); an app-only run never is. Never throws.
+    /// </summary>
+    private Task<bool> StarterCancelledAsync(PlaybookRunContext context) =>
+        context.HttpContext is { } http && context.StartedBy == PlaybookRunStartedBy.Person
+            ? PlaybookRuns.PlaybookRunRecordStore.IsCancelRequestedAsync(http, context.RunId, _logger)
+            : Task.FromResult(false);
+
     #region Private Methods - Cleanup
 
     private void ScheduleCleanup(Guid runId)
@@ -1046,6 +1056,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
         // Execute batches sequentially (nodes within batch execute in parallel)
         var batchNumber = 0;
+        var stoppedByStarter = false;
         foreach (var batch in batches)
         {
             batchNumber++;
@@ -1055,6 +1066,14 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 _logger.LogInformation(
                     "Playbook execution cancelled before batch {BatchNumber}",
                     batchNumber);
+                break;
+            }
+
+            // FR-04 (task 013, #3658): the starter's cancel, recorded in shared state from any instance, is read between steps. The
+            // batch in flight has finished; no further node starts.
+            if (await StarterCancelledAsync(context).ConfigureAwait(false))
+            {
+                stoppedByStarter = true;
                 break;
             }
 
@@ -1073,6 +1092,13 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 DateTimeOffset nodeStartedAt;
                 try
                 {
+                    // FR-04 (task 013, #3658): a node queued behind the throttle reads the starter's stop once it holds a slot, so a
+                    // batch wider than the throttle starts no further node after a cancel (null = not started; no node row).
+                    if (await StarterCancelledAsync(context).ConfigureAwait(false))
+                    {
+                        return (NodeOutput?)null;
+                    }
+
                     context.CurrentNodeId = node.Id;
                     nodeSequence = context.NextNodeSequence();
                     nodeStartedAt = DateTimeOffset.UtcNow;
@@ -1085,14 +1111,16 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
                 // FR-13 (task 005): one durable row per node the run reached. Never throws.
                 await PersistNodeRunAsync(context, node, output, nodeSequence, nodeStartedAt, DateTimeOffset.UtcNow);
-                return output;
+                return (NodeOutput?)output;
             });
 
             // Wait for all nodes in batch to complete
             var results = await Task.WhenAll(batchTasks);
 
-            // Check for failures in this batch
+            // Check for failures in this batch (a node the starter's stop kept from starting is not a failure)
             var failedNode = batch.Zip(results, (node, result) => new { node, result })
+                .Where(x => x.result is not null)
+                .Select(x => new { x.node, result = x.result! })
                 .FirstOrDefault(x => !x.result.Success);
 
             if (failedNode != null)
@@ -1114,10 +1142,20 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
                 return;
             }
+
+            // FR-04: the stop kept a queued node of this batch from starting; no later batch starts either.
+            if (results.Any(r => r is null))
+            {
+                stoppedByStarter = true;
+                break;
+            }
         }
 
-        // Check final state
-        if (context.CancellationToken.IsCancellationRequested)
+        // Check final state. FR-04: a cancel that arrived during the last batch drops that batch's result (no Completed, so the
+        // run's output is not delivered or saved).
+        if (stoppedByStarter
+            || context.CancellationToken.IsCancellationRequested
+            || await StarterCancelledAsync(context).ConfigureAwait(false))
         {
             context.MarkCancelled();
             await writer.WriteAsync(PlaybookStreamEvent.RunCancelled(

@@ -4,7 +4,7 @@
     <title>Secure-source copy rule in the Message pre-flight (FR-09) and NFR-01 access tests</title>
     <phase>1 BFF attachment foundations</phase>
     <gate>after 004; uac-r2 signs off the refusal wording before merge</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and security; new access logic in production .cs.</rigor-reason>
     <model-tier>opus</model-tier>

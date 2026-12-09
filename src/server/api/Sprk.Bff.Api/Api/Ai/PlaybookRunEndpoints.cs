@@ -1,8 +1,10 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -88,7 +90,7 @@ public static class PlaybookRunEndpoints
         runsGroup.MapPost("/{runId:guid}/cancel", CancelRun)
             .WithName("CancelPlaybookRun")
             .WithSummary("Cancel a running playbook execution")
-            .WithDescription("Requests cancellation of an active playbook execution.")
+            .WithDescription("Requests cancellation of an active playbook execution the caller started; it stops between steps.")
             .Produces<CancelRunResult>()
             .ProducesProblem(401)
             .ProducesProblem(404);
@@ -362,9 +364,17 @@ public static class PlaybookRunEndpoints
     /// Cancel a running playbook execution.
     /// POST /api/ai/playbooks/runs/{runId}/cancel
     /// </summary>
+    /// <remarks>
+    /// spaarke-ai-platform-consolidation-r1 task 013 (FR-04, #3658): through <see cref="IPlaybookRunAi.CancelAsCallerAsync"/>, from any
+    /// instance and for any run the caller started (a REST streaming run or a detached run). The owner check is the facade's (ADR-008):
+    /// a run the caller did not start, or an unknown id, is the same 404. The run stops between steps. The engine's own
+    /// <see cref="IPlaybookOrchestrationService.CancelAsync"/> is not called here: its run map is per request scope, so it never held a
+    /// run another request started.
+    /// </remarks>
     private static async Task<IResult> CancelRun(
         Guid runId,
-        IPlaybookOrchestrationService orchestrationService,
+        [FromServices] IPlaybookRunAi runs,
+        HttpContext context,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -372,26 +382,23 @@ public static class PlaybookRunEndpoints
 
         try
         {
-            var cancelled = await orchestrationService.CancelAsync(runId, cancellationToken);
-
-            if (!cancelled)
+            var cancel = await runs.CancelAsCallerAsync(context, runId, cancellationToken);
+            if (cancel is null)
             {
-                // Check if run exists
-                var status = await orchestrationService.GetRunStatusAsync(runId, cancellationToken);
-                if (status == null)
-                {
-                    return ProblemDetailsHelper.FromLegacyError(StatusCodes.Status404NotFound, $"Run {runId} not found");
-                }
+                return ProblemDetailsHelper.FromLegacyError(StatusCodes.Status404NotFound, $"Run {runId} not found");
+            }
 
-                // Run exists but wasn't cancelled (already complete)
+            if (!cancel.Cancelled)
+            {
+                // The run exists but has already finished.
                 return Results.Ok(new CancelRunResult
                 {
                     Cancelled = false,
-                    Message = $"Run is not active (current state: {status.State})"
+                    Message = $"Run is not active (current state: {cancel.Run.Phase})"
                 });
             }
 
-            logger.LogInformation("Cancelled run {RunId}", runId);
+            logger.LogInformation("Cancel requested for run {RunId}", runId);
             return Results.Ok(new CancelRunResult
             {
                 Cancelled = true,

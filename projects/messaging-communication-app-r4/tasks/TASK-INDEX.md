@@ -11,8 +11,8 @@
 | 001 | Characterize the Message send and the email attachment read (tests first) | 1 | ✅ [done] | none | Group A | STANDARD | sonnet / high |
 | 002 | Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync | 1 | ✅ [done] | 001 | — | FULL | opus / high |
 | 003 | Communication attachment allow-list: policy split, client + server lists, parity guard (FR-12) | 1 | ✅ [done] | none | Group A | FULL | sonnet / high |
-| 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — MERGE GATE #3880 | 1 | ✅ [done] | 001, 002, 003 | — | FULL | opus / xhigh |
-| 005 | Secure-source copy rule (FR-09) and NFR-01 access tests | 1 | 🔲 [open] | 004 | Group B | FULL | opus / xhigh |
+| 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — merges before #3880 (owner, 2026-12-09) | 1 | ✅ [done] | 001, 002, 003 | — | FULL | opus / xhigh |
+| 005 | Secure-source copy rule (FR-09) and NFR-01 access tests | 1 | ✅ [done] | 004 | Group B | FULL | opus / xhigh |
 | 010 | ConversationComposeBar attach menu reusing the email composer's pieces | 2 | ✅ [done] | 003, 004 | Group B | FULL | sonnet / high |
 | 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
 | 012 | PCF ConversationModal: upload, picker, open attachment (zip for the owner) | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |

@@ -4,7 +4,7 @@
     <title>One theme rule statement; align patterns, ADR-021 table and docs</title>
     <phase>5 Guards, rules and records</phase>
     <gate>blocked: needs 020, 022, 040</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation in .claude/ constraints, patterns and a concise ADR (explicit constraints and ADRs); no code files</rigor-reason>
     <model-tier>sonnet</model-tier>

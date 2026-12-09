@@ -32,6 +32,7 @@ interface IRibbon {
   WIZARDS: Record<string, { page: string }>;
   CREATE_THEN_OPEN: Record<string, unknown>;
   NATIVE_NEW_REDIRECTED: Record<string, boolean>;
+  IN_APP_WIZARDS: Record<string, boolean>;
   hostOf(primaryControl: unknown): { entity: string; id: string } | null;
   createChild(
     table: string,
@@ -45,6 +46,8 @@ interface IHarness {
   reads: string[];
   alerts: Array<{ title: string; text: string }>;
   pages: Array<{ name: string; data: string }>;
+  /** Every navigateTo call's two arguments, as passed (task 061). */
+  navigations: Array<{ pageInput: unknown; options: unknown }>;
   forms: Array<{ entityName: string; entityId: string }>;
   posts: Array<{ url: string; body: Record<string, unknown> }>;
   metadataUrls: string[];
@@ -59,12 +62,15 @@ function harness(options: {
   bffBody?: unknown;
   /** The ManyToOneRelationships read answers 200 with an empty list (what a wrong-case logical name gets). */
   noRelationships?: boolean;
+  /** Task 061: `window.top` as the script sees it. */
+  top?: unknown;
 }): IHarness {
   const h: IHarness = {
     ribbon: undefined as unknown as IRibbon,
     reads: [],
     alerts: [],
     pages: [],
+    navigations: [],
     forms: [],
     posts: [],
     metadataUrls: [],
@@ -98,8 +104,9 @@ function harness(options: {
           h.alerts.push(a);
           return Promise.resolve();
         },
-        navigateTo: (page: { webresourceName: string; data: string }) => {
+        navigateTo: (page: { webresourceName: string; data: string }, navOptions?: unknown) => {
           h.pages.push({ name: page.webresourceName, data: page.data });
+          h.navigations.push({ pageInput: page, options: navOptions });
           return Promise.resolve();
         },
         openForm: (f: { entityName: string; entityId: string }) => {
@@ -163,6 +170,8 @@ function harness(options: {
     BffAuth: { getToken: () => Promise.resolve('token') },
     AssignedAccess: { getApiBaseUrl: () => Promise.resolve('https://bff.example') },
   };
+  // Task 061: the top window the script reads the form-level host's opener from (no `window` at all when not given).
+  if ('top' in options) context.window = { top: options.top };
   vm.createContext(context);
   vm.runInContext(SCRIPT, context);
   h.ribbon = (context.Spaarke as { SecureChild: { Ribbon: IRibbon } }).SecureChild.Ribbon;
@@ -546,5 +555,210 @@ describe('sprk_secure_child_ribbon.js — createChild creates through the BFF on
     expect(created).toBeNull();
     expect(h.posts).toEqual([]);
     expect(h.alerts[0].text).toContain('Nothing was created.');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// spaarke-mda-darkmode-theme-r3 task 061 (FR-20; ADR-006 revision 2.4): the wizard "New <thing>" commands offer the launch
+// to the form-level wizard host's published opener (window.top.__sprkInAppWizardOpener, task 060) first; navigateTo is the
+// fallback. The email page and the create-then-open tables are never offered.
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('sprk_secure_child_ribbon.js - in-app hand-off to the form-level host (task 061)', () => {
+  type OpenStatus = 'closed' | 'busy' | 'not-handled';
+
+  function openerOf(status: OpenStatus | (() => unknown)) {
+    return {
+      version: 1,
+      isAlive: () => true,
+      open: jest.fn((..._args: unknown[]) => (typeof status === 'function' ? status() : Promise.resolve(status))),
+    };
+  }
+  const topWith = (opener: unknown) => ({ __sprkInAppWizardOpener: opener });
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await flush();
+  };
+  const hostForm = () => formOf('sprk_matter', HOST_ID, 'Acme & Co');
+  const grid = () => ({ refresh: jest.fn() });
+
+  /** The served tables whose create surface is an in-scope wizard, and the web resource it opens. */
+  const WIZARD_TABLES: Array<[string, string]> = [
+    ['sprk_todo', 'sprk_createtodowizard'],
+    ['sprk_event', 'sprk_createeventwizard'],
+    ['sprk_invoice', 'sprk_createinvoicewizard'],
+    ['sprk_reportcard', 'sprk_createreportcardwizard'],
+    ['sprk_document', 'sprk_documentuploadwizard'],
+  ];
+
+  /** What "New <thing>" passes navigateTo with no host on the form (today's call). */
+  async function navigateToCallOf(table: string) {
+    const h = harness({ flag: true });
+    h.ribbon.newChild(hostForm(), grid(), table);
+    await settle();
+    expect(h.navigations).toHaveLength(1);
+    return h.navigations[0] as {
+      pageInput: { webresourceName: string; data: string };
+      options: Record<string, unknown>;
+    };
+  }
+
+  it.each(WIZARD_TABLES)(
+    '%s: the opener gets %s with the same data navigateTo would get, navigateTo is not called, the subgrid refreshes after',
+    async (table, page) => {
+      const today = await navigateToCallOf(table);
+      const opener = openerOf('closed');
+      const h = harness({ flag: true, top: topWith(opener) });
+      const subgrid = grid();
+
+      h.ribbon.newChild(hostForm(), subgrid, table);
+      await settle();
+
+      expect(today.pageInput.webresourceName).toBe(page);
+      expect(opener.open).toHaveBeenCalledTimes(1);
+      expect(opener.open).toHaveBeenCalledWith(page, today.pageInput.data);
+      expect(opener.open.mock.calls[0]).toHaveLength(2);
+      expect(today.pageInput.data).not.toMatch(/token|bearer|authorization/i);
+      expect(h.navigations).toEqual([]);
+      expect(subgrid.refresh).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('with no subgrid, the form refreshes after an in-app wizard closes (as after the dialog)', async () => {
+    const form = { data: { ...formOf('sprk_matter').data, refresh: jest.fn() } };
+    const h = harness({ flag: true, top: topWith(openerOf('closed')) });
+    h.ribbon.newChild(form, null, 'sprk_event');
+    await settle();
+    expect(form.data.refresh).toHaveBeenCalledWith(false);
+    expect(h.navigations).toEqual([]); // the refresh came from the in-app close, not a dialog
+  });
+
+  it('busy: opens nothing more (no navigateTo), refreshes nothing and shows no error', async () => {
+    const opener = openerOf('busy');
+    const h = harness({ flag: true, top: topWith(opener) });
+    const subgrid = grid();
+    h.ribbon.newChild(hostForm(), subgrid, 'sprk_todo');
+    await settle();
+    expect(opener.open).toHaveBeenCalledTimes(1);
+    expect(h.navigations).toEqual([]);
+    expect(subgrid.refresh).not.toHaveBeenCalled();
+    expect(h.alerts).toEqual([]);
+  });
+
+  const FALLBACKS: Array<[string, (() => unknown) | 'no window']> = [
+    ['no window at all', 'no window'],
+    ['no window.top', () => undefined],
+    ['no opener on the top window', () => ({})],
+    ['an opener of another version', () => topWith({ ...openerOf('closed'), version: 2 })],
+    [
+      'a cross-origin top window (reading it throws)',
+      () =>
+        Object.defineProperty({}, '__sprkInAppWizardOpener', {
+          get: () => {
+            throw new Error('SecurityError: cross-origin');
+          },
+        }),
+    ],
+    ['an opener that reports not-handled', () => topWith(openerOf('not-handled'))],
+    [
+      'an opener whose open throws',
+      () =>
+        topWith(
+          openerOf(() => {
+            throw new Error('boom');
+          })
+        ),
+    ],
+    ['an opener whose open rejects', () => topWith(openerOf(() => Promise.reject(new Error('boom'))))],
+  ];
+
+  it.each(FALLBACKS)(
+    '%s: every wizard table opens with navigateTo exactly as today, then the subgrid refreshes; no error is shown',
+    async (_label, top) => {
+      for (const [table] of WIZARD_TABLES) {
+        const today = await navigateToCallOf(table);
+        const h = top === 'no window' ? harness({ flag: true }) : harness({ flag: true, top: top() });
+        const subgrid = grid();
+
+        h.ribbon.newChild(hostForm(), subgrid, table);
+        await settle();
+
+        expect(h.navigations).toEqual([today]);
+        expect(subgrid.refresh).toHaveBeenCalledTimes(1);
+        expect(h.alerts).toEqual([]);
+      }
+    }
+  );
+
+  it("with no host, the wizard launch keeps today's navigateTo call: page input and dialog options", async () => {
+    const h = harness({ flag: true });
+    h.ribbon.newChild(hostForm(), grid(), 'sprk_event');
+    await settle();
+    expect(h.navigations).toEqual([
+      {
+        pageInput: {
+          pageType: 'webresource',
+          webresourceName: 'sprk_createeventwizard',
+          data:
+            `entityType=sprk_matter&entityId=${HOST_ID}&recordName=Acme%20%26%20Co` +
+            `&bffBaseUrl=${encodeURIComponent('https://bff.example')}`,
+        },
+        options: {
+          target: 2,
+          width: { value: 60, unit: '%' },
+          height: { value: 70, unit: '%' },
+          title: 'Create New Event',
+        },
+      },
+    ]);
+  });
+
+  it("the email page is never offered to the host and keeps today's navigateTo call", async () => {
+    const today = await navigateToCallOf('sprk_communication');
+    const opener = openerOf('closed');
+    const h = harness({ flag: true, top: topWith(opener) });
+    h.ribbon.newChild(hostForm(), grid(), 'sprk_communication');
+    await settle();
+    expect(opener.open).not.toHaveBeenCalled();
+    expect(h.navigations).toEqual([today]);
+    expect(today.pageInput.webresourceName).toBe('sprk_emailpage');
+  });
+
+  it.each(['sprk_budget', 'sprk_kpiassessment'])(
+    '%s (create-then-open) is never offered to the host: it creates through the BFF and opens the new row as today',
+    async table => {
+      const opener = openerOf('closed');
+      const h = harness({ flag: true, top: topWith(opener) });
+      h.ribbon.newChild(hostForm(), grid(), table);
+      for (let i = 0; i < 10 && h.forms.length === 0; i++) await flush();
+      expect(opener.open).not.toHaveBeenCalled();
+      expect(h.navigations).toEqual([]);
+      expect(h.posts).toHaveLength(1);
+      expect(h.posts[0].url).toBe(`https://bff.example/api/v1/child-records/${table}`);
+      expect(h.forms).toEqual([{ entityName: table, entityId: NEW_ID }]);
+    }
+  );
+
+  it('the solution copy of the script is the source copy', () => {
+    const solutionCopy = fs.readFileSync(
+      path.join(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'dataverse',
+        'solutions',
+        'SpaarkeMaster',
+        'WebResources',
+        'sprk_',
+        'scripts',
+        'secure_child_ribbon.js'
+      ),
+      'utf8'
+    );
+    expect(solutionCopy.replace(/\r\n/g, '\n')).toBe(SCRIPT.replace(/\r\n/g, '\n'));
   });
 });

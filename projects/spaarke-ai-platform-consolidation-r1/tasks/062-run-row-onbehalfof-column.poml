@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="062" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>"On behalf of" column on the run row</title>
+    <phase>6 Durable</phase>
+    <gate>after 031 and 061; mcp-r2 agrees name</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; modifies .cs files and the sprk_playbookrun solution schema.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One column through one writer and one read seam, with 030's column change as the canonical reference.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares PlaybookRunRecordStore.cs with 030, 031 and 061</parallel-reason>
+    <deps>031,061</deps>
+    <tags>bff-api, dataverse, fields</tags>
+  </metadata>
+
+  <prompt>Add a server-set "on behalf of" lookup column to sprk_playbookrun, with the name agreed with mcp-r2, and write and read it through PlaybookRunRecordStore. The server sets it from a verified source; a caller never supplies it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution XML, the BFF run record and fail-safe persistence.</role>
+  <goal>The column exists in Entity.xml and Add-PlaybookRunColumns.ps1; PlaybookRunRecord carries it; person-started runs write the caller; the FR-15 read seam from 031 lets the on-behalf-of person read the row; tests pass.</goal>
+
+  <context>
+    <background>FR-24a, FR-15; notes/decisions.md#reuse: "on behalf of" is a server-set identity field, not an argument, beside "started by" (sprk_triggeredby, optional after 030). Verified sources: the caller for a person-started run (here); the schedule's owner (064) and the intake requester (063). It grants no token or data access (D5 / ADR-028 is intake's). 031 left a reader seam for it.</background>
+    <relevant-files>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml (sprk_triggeredby :1113 as the lookup model)</file>
+      <file role="modify">scripts/dataverse/Add-PlaybookRunColumns.ps1</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs (WriteRunAsync :114-151; TriggeredBy :624; read projections :258, :354, :397)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs (RunUserId :228)</file>
+      <file role="canonical-reference">tests/integration/data-mutation/PlaybookRuns/PlaybookRunPersistenceTests.cs</file>
+      <file role="new">tests/integration/data-mutation/PlaybookRuns/PlaybookRunOnBehalfOfTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">FR-15 read rule with an on-behalf-of seam</dependency>
+      <dependency task="061" status="pending">Run arguments; on-behalf-of refused as an argument</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the value. Only server code sets the column, from the verified sources above; no endpoint, MCP tool or argument path can set it (FR-24a).</constraint>
+    <constraint source="project">Scope: writes. Through PlaybookRunRecordStore.WriteRunAsync only; a failed write never fails the run (FR-14).</constraint>
+    <constraint source="project">Scope: coordination (CLAUDE.md §4). mcp-r2 agrees the column's name before the PR opens (it owns sprk_playbookrun columns); record it in the PR and log the notice in coordination/coordination-map.md.</constraint>
+    <constraint source="project">Scope: environments. This task changes the solution XML and script only; creating the column on dev needs the owner's go (task 068).</constraint>
+    <constraint source="ADR-028">Scope: identity. The column carries no token and authorizes nothing beyond FR-15 row reads; logs carry identifiers only (ADR-015).</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: column (mcp-r2 agreed 2026-12-08). Name sprk_onbehalfofuser, display "On Behalf Of User", a lookup to systemuser, RequiredLevel none, modelled on sprk_triggeredby. Not sprk_onbehalfof (confused with the platform's CreatedOnBehalfBy / ModifiedOnBehalfBy).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+    </files>
+    <patterns>
+      <pattern name="Lookup column write" location="src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs">sprk_triggeredby: EntityReference to systemuser, written only when known</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Get mcp-r2's agreement on the column name; if absent, stop (escalation).</step>
+    <step order="2">Add the lookup (to systemuser, RequiredLevel none) to Entity.xml and Add-PlaybookRunColumns.ps1, modelled on sprk_triggeredby.</step>
+    <step order="3">Add OnBehalfOf (init-only) to PlaybookRunRecord; write it in WriteRunAsync when set; project it in the reads.</step>
+    <step order="4">Set it to the caller for person-started runs in DetachedPlaybookRunner; leave scheduled and intake sources to 064 and 063.</step>
+    <step order="5">Fill 031's on-behalf-of reader seam.</step>
+    <step order="6">Write PlaybookRunOnBehalfOfTests.</step>
+    <step order="7">Run tests: the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="8">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If mcp-r2 has not agreed the name, STOP; do not open the PR.</trigger>
+    <trigger>If the agreed name overlaps a specialist column or an existing sprk_playbookrun attribute, STOP and reconcile with mcp-r2.</trigger>
+    <trigger>If any caller-reachable path (REST body, MCP tool input, run argument) could set the column, STOP and escalate rather than adding a filter.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 5 (owner 2026-12-07: a separate server-set column). CAPABILITY-INDEX row 36 (PlaybookRunRecordStore). sprk_triggeredby records the starter only (Entity.xml :1113).</existing>
+    <extension>No for the column: sprk_triggeredby means "started by" and is empty for System runs; reusing it would merge two identities. The writer and reads are extended in place.</extension>
+    <cost-of-doing-nothing>A scheduled or intake run cannot record whose behalf it acts on, so that person cannot read its row (FR-15) and audits cannot tell the schedule owner from the app identity.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="schema">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml</output>
+    <output type="code">scripts/dataverse/Add-PlaybookRunColumns.ps1</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</output>
+    <output type="test">tests/integration/data-mutation/PlaybookRuns/PlaybookRunOnBehalfOfTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A person-started run writes the caller to the new column and to sprk_triggeredby.</criterion>
+    <criterion testable="true">A run record with no on-behalf-of value writes no lookup, and the row still writes.</criterion>
+    <criterion testable="true">When the write throws, the run completes with its own outcome.</criterion>
+    <criterion testable="true">The on-behalf-of person reads the run row; a user who is neither starter, on-behalf-of, admin nor document reader is denied.</criterion>
+    <criterion testable="true">Negative: a caller-supplied on-behalf-of value (argument or request body) does not reach the column.</criterion>
+    <criterion testable="true">Entity.xml shows the agreed column, RequiredLevel none, and Add-PlaybookRunColumns.ps1 creates it idempotently.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">spaarke_run_playbook ignores or refuses sprk_onbehalfofuser (or an on-behalf-of key) passed in parameters; only the server sets the column.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-24a, FR-15. Record the agreed name in notes/decisions.md. Not one of the specialist's six columns. Dev creation: 068.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
