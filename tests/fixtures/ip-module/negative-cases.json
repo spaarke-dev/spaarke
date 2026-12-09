@@ -779,6 +779,101 @@
       },
       "expect": "refused",
       "expectedErrorCode": "ip_family_missing"
+    },
+    {
+      "key": "neg-party-both-targets",
+      "rule": "partyTarget",
+      "fr": "FR-13",
+      "description": "Inventor link naming both a right and a family (task 026: IpPartyRules.CheckAsync). Party rows use input.row (table, lookups by stable key, values) or input.links (the set rule), not input.rights",
+      "input": {
+        "via": "party-core-check",
+        "row": {
+          "table": "sprk_ipinventorlink",
+          "lookups": { "sprk_inventorid": "inv-1", "sprk_familyid": "fam-1", "sprk_rightid": "right-1" },
+          "values": { "sprk_sortorder": 1 }
+        }
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_party_row_target_invalid"
+    },
+    {
+      "key": "neg-party-no-target",
+      "rule": "partyTarget",
+      "fr": "FR-13",
+      "description": "Ownership row naming neither a right nor a family",
+      "input": {
+        "via": "party-core-check",
+        "row": {
+          "table": "sprk_ipownership",
+          "lookups": { "sprk_organizationid": "org-1" },
+          "values": { "sprk_sharepercent": 100 }
+        }
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_party_row_target_invalid"
+    },
+    {
+      "key": "neg-inventor-order-duplicate",
+      "rule": "inventorOrder",
+      "fr": "FR-13",
+      "description": "Two inventors of one right with order 2 (task 026: IpPartyRules.CheckInventorOrders; a set rule)",
+      "input": {
+        "via": "party-set-check",
+        "links": [
+          { "key": "l1", "right": "right-1", "order": 1 },
+          { "key": "l2", "right": "right-1", "order": 2 },
+          { "key": "l3", "right": "right-1", "order": 2 }
+        ]
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_inventor_order_duplicate"
+    },
+    {
+      "key": "neg-share-over-100",
+      "rule": "share",
+      "fr": "FR-13",
+      "description": "Ownership share of 100.01",
+      "input": {
+        "via": "party-core-check",
+        "row": {
+          "table": "sprk_ipownership",
+          "lookups": { "sprk_familyid": "fam-1", "sprk_organizationid": "org-1" },
+          "values": { "sprk_sharepercent": 100.01 }
+        }
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_share_out_of_range"
+    },
+    {
+      "key": "neg-ownership-to-before-from",
+      "rule": "dateRange",
+      "fr": "FR-13",
+      "description": "Ownership row whose to-date (2024-12-31) is before its from-date (2025-01-01)",
+      "input": {
+        "via": "party-core-check",
+        "row": {
+          "table": "sprk_ipownership",
+          "lookups": { "sprk_familyid": "fam-1", "sprk_contactid": "contact-1" },
+          "values": { "sprk_fromdate": "2025-01-01", "sprk_todate": "2024-12-31" }
+        }
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_date_range_invalid"
+    },
+    {
+      "key": "pos-ownership-valid",
+      "rule": "partyTarget",
+      "fr": "FR-13",
+      "description": "Positive control: a family ownership row with one owner, a share of 50 and a valid period",
+      "input": {
+        "via": "party-core-check",
+        "row": {
+          "table": "sprk_ipownership",
+          "lookups": { "sprk_familyid": "fam-1", "sprk_organizationid": "org-1" },
+          "values": { "sprk_sharepercent": 50, "sprk_fromdate": "2025-01-01", "sprk_todate": "2025-01-01" }
+        }
+      },
+      "expect": "accepted"
     }
   ]
 }

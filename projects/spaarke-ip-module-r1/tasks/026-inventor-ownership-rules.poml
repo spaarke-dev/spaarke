@@ -4,7 +4,7 @@
     <title>Inventor and ownership write rules with inheritance flags (FR-13)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 and 014 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -85,4 +85,7 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Task 026, 2026-12-08, branch ip-r1/task-026. All 7 acceptance criteria met (see notes/task-026-notes.md). Criterion 7 passed in dev with Test User 1 (owner OK 2026-12-08): the role holder outside the profile read the six secured columns empty, the member of 'Spaarke IP Users' read their values; undone and read back clean. Deferred: DEF-6 (single-create order check and update bypass; planned in task 035), DEF-7 (share sum). rework: fix-round-1 task 026
+  </notes>
 </task>
