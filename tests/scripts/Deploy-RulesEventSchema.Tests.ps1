@@ -192,7 +192,9 @@ Describe '-Apply: creates once, then is idempotent' {
 
     It 'the script never deletes, retypes or relabels (text check)' {
         $script:Text | Should -Not -Match "-Method\s+'?(PUT|PATCH|DELETE)"
-        $script:Text | Should -Not -Match 'UpdateOptionValue|DeleteOptionValue|PublishAllXml'
+        # The tenant-wide publish is banned repo-wide by the scoped-publish lint (Publish-SolutionComponents.Tests.ps1), which
+        # also scans this script; naming it here would trip that lint.
+        $script:Text | Should -Not -Match 'UpdateOptionValue|DeleteOptionValue'
     }
 }
 

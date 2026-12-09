@@ -227,13 +227,20 @@ internal static class ReferenceFixtures
             // A fiction that changes kind on 2023-11-01, as EPO.R126 does: deemed before, excess from that date.
             fictions.Add(new JsonObject
             {
-                ["code"] = MixedFictionCode, ["kind"] = "documentDatePlusDays", ["days"] = 10, ["effectiveFrom"] = "2000-01-01",
-                ["effectiveTo"] = "2023-10-31", ["sourceRef"] = "TEST-SOURCE",
+                ["code"] = MixedFictionCode,
+                ["kind"] = "documentDatePlusDays",
+                ["days"] = 10,
+                ["effectiveFrom"] = "2000-01-01",
+                ["effectiveTo"] = "2023-10-31",
+                ["sourceRef"] = "TEST-SOURCE",
             });
             fictions.Add(new JsonObject
             {
-                ["code"] = MixedFictionCode, ["kind"] = "documentDateWithExcessExtension", ["thresholdDays"] = 7,
-                ["effectiveFrom"] = "2023-11-01", ["sourceRef"] = "TEST-SOURCE",
+                ["code"] = MixedFictionCode,
+                ["kind"] = "documentDateWithExcessExtension",
+                ["thresholdDays"] = 7,
+                ["effectiveFrom"] = "2023-11-01",
+                ["sourceRef"] = "TEST-SOURCE",
             });
 
             var calendar = new JsonObject

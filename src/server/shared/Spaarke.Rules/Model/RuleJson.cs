@@ -206,35 +206,35 @@ public static class RuleJson
             switch (path[i])
             {
                 case '.':
-                {
-                    var end = i + 1;
-                    while (end < path.Length && path[end] != '.' && path[end] != '[')
                     {
-                        end++;
+                        var end = i + 1;
+                        while (end < path.Length && path[end] != '.' && path[end] != '[')
+                        {
+                            end++;
+                        }
+
+                        pointer.Append('/').Append(EscapePointerToken(path[(i + 1)..end]));
+                        i = end;
+                        break;
                     }
 
-                    pointer.Append('/').Append(EscapePointerToken(path[(i + 1)..end]));
-                    i = end;
-                    break;
-                }
-
                 case '[' when i + 1 < path.Length && path[i + 1] == '\'':
-                {
-                    var end = path.IndexOf("']", i + 2, StringComparison.Ordinal);
-                    end = end < 0 ? path.Length : end;
-                    pointer.Append('/').Append(EscapePointerToken(path[(i + 2)..end]));
-                    i = Math.Min(end + 2, path.Length);
-                    break;
-                }
+                    {
+                        var end = path.IndexOf("']", i + 2, StringComparison.Ordinal);
+                        end = end < 0 ? path.Length : end;
+                        pointer.Append('/').Append(EscapePointerToken(path[(i + 2)..end]));
+                        i = Math.Min(end + 2, path.Length);
+                        break;
+                    }
 
                 case '[':
-                {
-                    var end = path.IndexOf(']', i + 1);
-                    end = end < 0 ? path.Length : end;
-                    pointer.Append('/').Append(path[(i + 1)..end]);
-                    i = Math.Min(end + 1, path.Length);
-                    break;
-                }
+                    {
+                        var end = path.IndexOf(']', i + 1);
+                        end = end < 0 ? path.Length : end;
+                        pointer.Append('/').Append(path[(i + 1)..end]);
+                        i = Math.Min(end + 1, path.Length);
+                        break;
+                    }
 
                 default:
                     i++;

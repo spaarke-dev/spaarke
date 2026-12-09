@@ -133,7 +133,11 @@ public class OutcomePlanValidationTests
     {
         var action = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with
         {
-            EventKind = PlanEventKind.SystemAction, TypeCode = "US.PAT.LAPSE", DueDate = null, ComputedDate = null, BaseDate = new LocalDate(2027, 6, 1),
+            EventKind = PlanEventKind.SystemAction,
+            TypeCode = "US.PAT.LAPSE",
+            DueDate = null,
+            ComputedDate = null,
+            BaseDate = new LocalDate(2027, 6, 1),
         };
 
         PlanSamples.Plan([action]).Validate();

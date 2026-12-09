@@ -97,12 +97,19 @@ internal static class CalendarTestData
         calendar["notificationFictions"] = new JsonArray(
             new JsonObject
             {
-                ["code"] = "EPO.R126", ["kind"] = "documentDatePlusDays", ["days"] = 10, ["effectiveFrom"] = "2008-01-01",
-                ["effectiveTo"] = "2023-10-31", ["sourceRef"] = "EPC-R126",
+                ["code"] = "EPO.R126",
+                ["kind"] = "documentDatePlusDays",
+                ["days"] = 10,
+                ["effectiveFrom"] = "2008-01-01",
+                ["effectiveTo"] = "2023-10-31",
+                ["sourceRef"] = "EPC-R126",
             },
             new JsonObject
             {
-                ["code"] = "EPO.R126", ["kind"] = "documentDateWithExcessExtension", ["thresholdDays"] = 7, ["effectiveFrom"] = "2023-11-01",
+                ["code"] = "EPO.R126",
+                ["kind"] = "documentDateWithExcessExtension",
+                ["thresholdDays"] = 7,
+                ["effectiveFrom"] = "2023-11-01",
                 ["sourceRef"] = "EPO-OJ-2022-A101",
             });
         return calendar;

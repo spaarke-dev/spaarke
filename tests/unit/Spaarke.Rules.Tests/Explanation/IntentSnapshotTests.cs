@@ -57,7 +57,8 @@ public class IntentSnapshotTests
             [
                 new PlanDiagnostic { Kind = PlanDiagnosticKind.MissingFact, Message = "Cannot evaluate: asset.filingDate is missing.", RuleKey = "US-PAT-ISSUE-FEE", MemberKey = "fee", MissingFacts = ["asset.filingDate"] },
                 new PlanDiagnostic { Kind = PlanDiagnosticKind.HitPolicyConflict, Message = "Two Unique rules matched the slot.", RuleKey = "US-PAT-OA-NONFINAL", MissingFacts = [] },
-            ]) with { Release = null, CalendarVersions = [] };
+            ]) with
+        { Release = null, CalendarVersions = [] };
 
         Snapshot.Assert("plan.only-diagnostics", RuleExplainer.ExplainPlan(plan, _ => null));
     }
@@ -82,9 +83,18 @@ public class IntentSnapshotTests
         var action = PlanSamples.Intent(IntentKind.CreateTask) as CreateTaskIntent ?? throw new InvalidOperationException();
         var systemAction = action with
         {
-            EventKind = PlanEventKind.SystemAction, TypeCode = "SYS.HAGUE.REFUSAL_PERIOD.LAPSED", DueDate = null, ComputedDate = null,
-            RollReason = null, FinalDueDate = null, BaseDate = new LocalDate(2027, 5, 3), BlockId = null, ClosureGroup = null,
-            TaskClass = null, CloseMode = null, Reminders = null,
+            EventKind = PlanEventKind.SystemAction,
+            TypeCode = "SYS.HAGUE.REFUSAL_PERIOD.LAPSED",
+            DueDate = null,
+            ComputedDate = null,
+            RollReason = null,
+            FinalDueDate = null,
+            BaseDate = new LocalDate(2027, 5, 3),
+            BlockId = null,
+            ClosureGroup = null,
+            TaskClass = null,
+            CloseMode = null,
+            Reminders = null,
         };
         var supersede = PlanSamples.Intent(IntentKind.CloseTask) as CloseTaskIntent ?? throw new InvalidOperationException();
         supersede = supersede with { Disposition = CloseDisposition.Supersede, Outcome = null };
