@@ -32,6 +32,7 @@
       <file role="modify">tests/integration/contract/Api/CatalogHealthMemoContractTests.cs</file>
       <file role="modify">tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs</file>
       <file role="modify">tests/integration/contract/Api/Communication/CommunicationSendContractBaselineTests.cs</file>
+      <file role="modify">tests/integration/contract/Api/Compose/ComposeIdentityKeyHealthCheckContractTests.cs</file>
       <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
       <file role="canonical-reference">tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveRevertTests.cs</file>
       <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>

@@ -70,6 +70,8 @@ task, keep its per-test constructor working for them.
   entry is its reason comment plus its row). Never remove the blank separator lines, never edit another task's entry,
   never add an entry. If the merge with another conversion PR conflicts in the baseline, resolve by keeping every
   removal from both sides; any other conflict there → escalate.
+  When a converted file keeps some per-test sites (keeps-own-host tests, FR-05), lower that entry's count to the sites
+  left instead of removing the entry, and update its reason line to name the kept tests (task 004 notes).
 - **`host-budget.json`**: do not edit. Write `projects/bff-test-host-sharing-r1/notes/host-budget/{task-id}.md` with one
   row per converted class: class FQN, hosts after (ledger), and each keeps-own-host test with its one-line reason. The
   phase close-out task applies these rows.

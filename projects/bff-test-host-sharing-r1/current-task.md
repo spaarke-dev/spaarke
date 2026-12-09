@@ -22,3 +22,10 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 **Gotchas:** in Bash heredocs a `\\n` inside python source became a real newline — use chr(92) or the Edit tool;
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
+
+## Parallel Execution (2026-12-09)
+Registered: Project #4018 under Epic #425 (README pointer committed). Wave 0-1 running: 001 (opus), 002 (sonnet), 004 (opus),
+each in sibling worktree C:/code_files/spaarke-worktrees/ths-p0-{001,002,004} on branch claude/ths-p0-{id} off the project branch.
+Agents commit there and do NOT touch TASK-INDEX/current-task. Next: merge the three branches into claude/test-host-sharing-bfdc65,
+build tests/unit/Sprk.Bff.Api.Tests + ArchTests, mark ✅ [done] in TASK-INDEX, then wave 0-2 (003, 006). Remove sibling worktrees only via
+scripts/worktree/Remove-WorktreeSafe.ps1.

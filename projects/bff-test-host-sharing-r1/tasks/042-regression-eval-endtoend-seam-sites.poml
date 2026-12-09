@@ -31,6 +31,8 @@
       <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Eval/PredictMatterCostEvalHarnessTests.cs</file>
       <file role="modify">tests/unit/Sprk.Bff.Api.Tests/EndToEnd/Phase1SmokeTest.cs</file>
       <file role="modify">tests/integration/seam/Signals/RecordProcedureRepairSeamTests.cs</file>
+      <file role="modify">tests/integration/regression/Issue2756_RateLimitRejectionLogTests.cs</file>
+      <file role="modify">tests/integration/regression/Mcp/McpSizeMeasurement.cs (measurement run by Mcp.Conformance.Host, not an xUnit test: convert only if the measurement stays identical; otherwise lower nothing and record the reason)</file>
       <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
       <file role="canonical-reference">tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveRevertTests.cs</file>
       <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>

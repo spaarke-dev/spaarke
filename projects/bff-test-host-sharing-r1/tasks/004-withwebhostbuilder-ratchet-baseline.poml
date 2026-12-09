@@ -4,7 +4,7 @@
     <title>WithWebHostBuilder ratchet with baseline</title>
     <phase>0 Building blocks and guards</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# fitness-function code under tests/Spaarke.ArchTests (KEEP path)</rigor-reason>
     <model-tier>opus</model-tier>

@@ -30,6 +30,8 @@
       <file role="modify">tests/integration/regression/Issue3232_BriefingAppliesSavedPreferencesTests.cs</file>
       <file role="modify">tests/integration/regression/Issue975_ProblemJsonContentTypeTests.cs</file>
       <file role="modify">tests/integration/regression/Issue2762_AuthFailureLogTests.cs</file>
+      <file role="modify">tests/integration/auth/ExternalAccess/LicensedFirstSignInHintTests.cs</file>
+      <file role="modify">tests/integration/regression/Issue3313_ExternalAccessLogHygieneTests.cs</file>
       <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
       <file role="canonical-reference">tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveRevertTests.cs</file>
       <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>

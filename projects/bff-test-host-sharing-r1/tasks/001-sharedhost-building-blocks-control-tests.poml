@@ -4,7 +4,7 @@
     <title>SharedHost building blocks with control tests</title>
     <phase>0 Building blocks and guards</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# test-infrastructure code under tests/** and new control tests (root CLAUDE.md section 8)</rigor-reason>
     <model-tier>opus</model-tier>
