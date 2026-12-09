@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08 (late, checkpoint before the owner's computer restart)
+> **Last Updated**: 2026-12-09 (checkpoint: waves 1–3 merged, 004 running)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
@@ -11,44 +11,40 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Waves 1–3 (coordinator session). Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
-| **Step** | Paused for a computer restart. All agents were stopped. Finished agent commits wait on their branches (they survive the restart). |
+| **Task** | Coordinator session. Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
+| **Step** | Agent **wave4-004** (sonnet) running task 004 (step timings as histograms on an existing Meter). uac-r2 has the task 010 follow-up diff (inline tail passes the request cache at six call sites) — reply expected; record it in `notes/task-010-notes.md`. |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | See "Resume steps" below, in order. |
-
-## Resume steps (in order)
-
-1. **Re-run the master merge** (the merge agent was stopped mid-run; its worktree may hold a half-done merge: ignore it, start fresh). Launch an `implementer` (opus, isolation worktree): reset to `work/bff-performance-r1`, `git merge --no-ff origin/master` (merge commit `--no-verify` per owner rule), known conflict `CommunicationService.cs` `ArchiveExistingAsync` → `ArchiveToSpeAsync(...)` from PR #3907: keep master's form + add the project's two attachment args; keep master's email filing AND the project's pinned-version job; build BFF; scoped tests `CommunicationPostSendTests|BudgetInquiryEmailFilingTests|OutboundAttachmentArchive|EmailDocumentFiling|RouteCallBudgetTests|RagIndexingJobHandlerTests|ChatToolMetadataReadsTests|TextExtractor` + ArchTests. Then fast-forward the work branch to its result (`git merge --ff-only <branch>` here).
-2. **Cherry-pick the held commits on top:** `f2cc2f6f59` (031 review fixes, branch `worktree-agent-a9b5a5c2f5cd68e63`) and `5a8391c808` (032, branch `worktree-agent-ad8fe574cead7c11e`). Then mark 031 ✅ in TASK-INDEX.
-3. **Re-launch the 032 independent review** (`adversarial-reviewer`, opus, read-only, `git show 5a8391c808`): order preservation, cap, same-name sequencing, cleanup once, consumers zipping arrays by index, tests prove it. The first run was stopped before reporting.
-4. **uac-r2 review of 032** was requested by SendMessage to `uac-r2` (2026-12-08 late): concurrent document creates/attaches (cap 3) under one parent — asks (a) must post-create steps under a secure parent be serialised, (b) is cap 3 OK. Await reply; 032 does not go to master without it. If no reply arrived after restart, re-send.
-5. **Launch 021** (defer interactive send tail, opus) after step 1: enqueue after the attachment rows, use the pinned-version payload (`SentAttachments`), lift the guard that rejects deferred sends with attachments, add the end-to-end test that a deferred send's payload carries the versions read; in-memory server attachments keep the tail inline.
-6. Then **034** (poll backoff, sonnet) and **010** (owner-lookup cache, opus → uac-r2 review) after 021; **033** (opus) after 032 + its uac-r2 OK → uac-r2 review; **004** after 010.
+| **Next Action** | On 004's report: cherry-pick, run one independent adversarial review (opus) of it, fix-round if needed, mark done. Then: push the work branch; 040 = ask the owner to name a master SHA in the uac-r2 session after a PR of this branch merges to master (DEV deploys go only through the uac-r2 gate); client consumer deploys need the owner's explicit OK. Then 041 (re-measure on dev, incl. the 034 dialog-selector UI check `timeline-pauses-under-wizard`), 090 wrap-up. |
 
 ## Task status (see tasks/TASK-INDEX.md)
 
-- ✅ 002, 003, 005, 011 (uac-r2 OK), 012 (reviewed clean), 020 (fixes `e75b66d027`, `ccd719c18e`), 030 (fixes `73b276c1be`).
-- 🔄 031 merged (`2c8e39c4ec`); review fixes `f2cc2f6f59` held (step 2).
-- 🔄 032 done on its branch (`5a8391c808`), held; needs independent review + uac-r2 OK.
-- 🟡 001 blocked on the owner: two Create Matter Finish runs on dev (with and without wizard files) — hand steps `notes/baseline-2026-12.md` §5; dev runs **candidate 69** (`87838be08e`), which changes the send path, so the baseline is on 69.
-- 🔲 021, 034, 010, 004, 033, 040, 041, 090.
+- ✅ 002, 003, 005, 010, 011, 012, 020, 021, 030, 031, 032, 033, 034 — all reviewed (one adversarial pass each), fix rounds merged; uac-r2 OK for 011, 032, 033, 010.
+- 🔄 004 running.
+- 🟡 001 blocked on the owner: two Create Matter Finish runs on dev (with and without wizard files) — hand steps `notes/baseline-2026-12.md` §5; dev runs candidate 69 (87838be08e). The before/after comparison (041) must use the same build line.
+- 🔲 040, 041, 090.
+- Work branch includes a merge of origin/master (ff1ff47690, 2026-12-09).
 
 ## Owner decisions (all in notes/decisions.md)
 
-- Task 005 key use approved (done). #archive-pin: job archives exactly the sent attachment versions; unreadable version → archive-failed bell. #upload-wizard: Document Upload wizard also drops index-file (spec FR-02 amended). #enqueue-fail (coordinator, R2): attach-time enqueue failure → immediate bell. Find Similar keeps its own index request (coordinator call, reported).
+#d005, #archive-pin, #upload-wizard, #enqueue-fail, #chains-ok, #d021 (keep "Archival skipped" when archive is off; contract test host has a queue double), #finish-overlap-ok, #owner-cache-ok. Coordinator calls reported: Find Similar keeps its own index request; Matter sends still wait for counsel.
 
 ## Known limits recorded (no action unless they change)
 
 - 012: first 3 s of polling ignore Retry-After (fine on S0 unless ~15+ analyses start together).
-- 031: documents filed under a contact/account are indexed with no parent (search does not authorize those parents today).
-- 032: `/analyze` burst after the chains is uncapped; a throwing progress callback now fails the whole upload call (no caller passes one).
-- Deploy order: client builds (031, 032) reach dev only after the BFF with task 030 is live (task 040).
+- 021: in a host whose queue does not answer, each interactive email waits 2 s then runs inline; partial job completion within the 2 s window can repeat enrichment/arrived; "Save to SharePoint" while the job is pending → #3986.
+- 031: documents filed under a contact/account are indexed with no parent.
+- 032/033: files over 10 MiB upload alone; same-name grouping uses lower-case comparison; per-user rate window on 20+ file batches.
+- 034: dialog detection uses `[role=dialog],[aria-modal=true]` around the focused iframe — confirm on dev in 041; worst case = keeps polling under the wizard.
+- 010: enrichment-created tasks and reply-into-existing-thread ask owner questions uncached (one read each).
+- Deploy order: client builds (031–034) reach dev only after the BFF with 030/021 is live (040).
 
-## Open items / owed
+## Issues filed
 
-- Issue #3977 filed (grid overview tool table-name check) — done, `b120a8440d`.
-- Full `tsc --noEmit` for the Document Upload wizard (031's ran on a partial install; Spaarke.UI.Components is now clean per 032).
-- Machine is very slow: git/gh/dotnet in the background. Never `python -` heredocs (Windows store stub spins).
+#3977 (ISS-001 grid overview table-name check), #3986 (ISS-002 Save to SharePoint .eml without attachments; pending-window comment added).
+
+## Machine notes
+
+Very slow: git/gh/dotnet in the background. Never `python -` heredocs. Agents' publish folders go to the recycle bin when done.
 
 ## Applicable ADRs
 ADR-004, ADR-007, ADR-009, ADR-010, ADR-012, ADR-021, ADR-028, ADR-038, ADR-052
