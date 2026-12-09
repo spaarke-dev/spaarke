@@ -10,6 +10,38 @@
 
 ## Open (in priority order)
 
+### ISS-081 — Tier 2 unit-test shards rest and api-seam run at their 40-minute limit
+
+| Field | Value |
+|---|---|
+| **Status** | Open (not this project's surface; reported to the owner for an owner) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | PR #3966 CI: both shards cancelled at 40 minutes, with no test result |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3972 |
+
+**Description**
+
+`Full Unit Tests (Debug) / rest` and `/ api-seam` take 27–40 minutes when they pass (`rest` 35–40). Their job limit is
+40 minutes, so on 2026-12-08 they were cancelled on about half the runs, master included (run 48170677512). Concrete
+failure: a cancelled shard reports no result, so a real test failure in those shards does not show on that run.
+
+**Entry-points**
+
+- `gh run view 48184295142 --repo spaarke-dev/spaarke` (the Tier 2 shard matrix; job annotation "exceeded the
+  maximum execution time of 40m0s")
+
+**Suggested fix**
+
+Split or narrow the two shards so each finishes well inside the limit (earlier owners preferred narrowing to raising
+the limit, #1504).
+
+**Estimated effort**: hours
+**Blockers**: none
+**Related**: #813, #1724, #2060
+
+---
+
 ### ISS-080 — BFF deploys through H9 and deploy-bff-api.yml skip the edge-column probe
 
 | Field | Value |
