@@ -1255,6 +1255,21 @@ public sealed class OfficeVersionSaveWorld
 
         /// <summary>Task 141 review (F5): the row's invoice-submission marker (<c>sprk_restrictedbysubmission</c>), written in the create.</summary>
         public bool RestrictedBySubmission { get; set; }
+
+        /// <summary>
+        /// Task 155e (F3): the row's other filing lookups, written in the create — a direct column other than
+        /// <c>sprk_matter</c> and every related column other than <c>sprk_relatedmatter</c> — by logical name.
+        /// </summary>
+        public Dictionary<string, Microsoft.Xrm.Sdk.EntityReference> OtherFilingLinks { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Task 155e (F3): the row's <c>ownerid</c> team, written in the create.</summary>
+        public Guid? OwningTeamId { get; set; }
+
+        /// <summary>Task 155e (F3): the row's <c>sprk_accesspermission</c>, written in the create.</summary>
+        public int? AccessPermission { get; set; }
+
+        /// <summary>Task 155e (F3): the row's <c>sprk_accessinheritance</c> record, written in the create.</summary>
+        public string? AccessInheritanceRecord { get; set; }
     }
 
     public sealed class SpeItem
@@ -1407,6 +1422,9 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>Task 143 (fix B): communications whose read throws. Empty by default.</summary>
     public HashSet<Guid> FaultingCommunicationReads { get; } = new();
 
+    /// <summary>Task 155e (F2): records whose app-only read faults, as an unreachable Dataverse does. Empty by default.</summary>
+    public HashSet<(string Entity, Guid Id)> FaultingRecordReads { get; } = new();
+
     /// <summary>
     /// Task 155b-1: what this world answers to the reads of an email's create-time filing decision — C as an app-only read sees it
     /// (<c>EmailDocumentFilingMirror.CurrentColumns</c>), the access walk's parent reads and the caller's rights per record. A
@@ -1498,6 +1516,9 @@ public sealed class OfficeVersionSaveWorld
 
     internal Microsoft.Xrm.Sdk.Entity? RetrieveRecord(string entity, Guid id)
     {
+        if (FaultingRecordReads.Contains((entity, id)))
+            throw new HttpRequestException("Test: Dataverse could not be reached.");
+
         var named = RecordNames.TryGetValue((entity, id), out var recordName)
                     && Spaarke.Dataverse.RegardingRecordType.GetPrimaryNameField(entity) is { } nameField
             ? (Field: nameField, Name: recordName)
@@ -1543,6 +1564,15 @@ public sealed class OfficeVersionSaveWorld
                         document["sprk_emailconversationindex"] = conversationIndex;
                     if (row.RestrictedBySubmission)
                         document["sprk_restrictedbysubmission"] = true;
+                    // Task 155e (F3): the rest of the row's filing as its create wrote it: an attachments add copies it.
+                    foreach (var (column, record) in row.OtherFilingLinks)
+                        document[column] = record;
+                    if (row.OwningTeamId is { } owningTeamId)
+                        document["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", owningTeamId);
+                    if (row.AccessPermission is { } accessPermission)
+                        document["sprk_accesspermission"] = new Microsoft.Xrm.Sdk.OptionSetValue(accessPermission);
+                    if (row.AccessInheritanceRecord is { } accessRecord)
+                        document["sprk_accessinheritance"] = accessRecord;
                     // Task 143 (owner A1): the name a content-duplicate save's answer reports. Unset rows omit it, as Dataverse does.
                     if (row.DocumentName is { } documentName)
                         document["sprk_documentname"] = documentName;
@@ -1619,6 +1649,23 @@ public sealed class OfficeVersionSaveWorld
             // (CreateDocumentRequest.Association), so the world files the row to its matter here, as Dataverse does.
             if (request.Association is { Field.LogicalName: "sprk_matter" } association)
                 Documents[id].MatterId = association.RecordId;
+            // Task 155e (F3): the rest of the filing the create writes, its owner and its Access Permission, as Dataverse
+            // stores them.
+            else if (request.Association is { } otherAssociation)
+                Documents[id].OtherFilingLinks[otherAssociation.Field.LogicalName] =
+                    new Microsoft.Xrm.Sdk.EntityReference(otherAssociation.Field.TargetEntityLogicalName, otherAssociation.RecordId);
+            foreach (var related in request.RelatedFiling ?? Array.Empty<DocumentAssociationBind>())
+            {
+                if (related.Field.LogicalName == "sprk_relatedmatter")
+                    Documents[id].RelatedMatterId = related.RecordId;
+                else
+                    Documents[id].OtherFilingLinks[related.Field.LogicalName] =
+                        new Microsoft.Xrm.Sdk.EntityReference(related.Field.TargetEntityLogicalName, related.RecordId);
+            }
+
+            Documents[id].OwningTeamId = request.OwningTeamId;
+            Documents[id].AccessPermission = request.AccessPermission;
+            Documents[id].AccessInheritanceRecord = request.AccessInheritanceRecord;
             // Task 030b: the SPE pointer moved into the CREATE too (CreateDocumentRequest.FilePointer).
             if (request.FilePointer is { } pointer)
             {

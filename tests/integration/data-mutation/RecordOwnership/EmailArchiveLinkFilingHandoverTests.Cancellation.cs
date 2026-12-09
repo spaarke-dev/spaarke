@@ -7,7 +7,11 @@
 
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
@@ -51,5 +55,43 @@ public sealed partial class EmailArchiveLinkFilingHandoverTests
         await act.Should().ThrowAsync<OperationCanceledException>();
         StoredMarker().Created.Keys.Should().BeEquivalentTo([Archive], "the loop stops after the first document");
         _linkLog.Entries.Should().NotContain(e => e.Level == LogLevel.Warning && e.Message.Contains("FR-C4"));
+    }
+
+    [Fact]
+    public async Task F6_CrossPathLink_TheArchiveQueryCancelled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var dataverse = new Mock<IGenericEntityService>();
+        dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var act = () => CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+            dataverse.Object, Rfc, CommunicationId, NullLogger.Instance, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("the caller's cancellation is never read as 'no archive'");
+    }
+
+    [Fact]
+    public async Task F6_CrossPathLink_TheLinkWriteCancelled_Propagates_AndNothingIsHandedOver()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var dataverse = new Mock<IGenericEntityService>();
+        dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("sprk_document", Archive), new Entity("sprk_document", Child)]));
+        dataverse
+            .Setup(d => d.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var act = () => CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+            dataverse.Object, Rfc, CommunicationId, NullLogger.Instance, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("the loop does not run on through the other archives");
+        dataverse.Verify(
+            d => d.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()),
+            Times.Once());
     }
 }

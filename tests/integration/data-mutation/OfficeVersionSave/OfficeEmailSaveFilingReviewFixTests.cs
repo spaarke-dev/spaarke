@@ -126,6 +126,46 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
         host.ShouldHaveWrittenNothing();
     }
 
+    [Fact]
+    public async Task F2_ResolvedOnlyToAServiceRequestWhoseContainerAnswerIsA5xx_IsRefusedBeforeAnyWrite_RetryableOffice014_NamingNoRecord()
+    {
+        // The service request's table is securable, but its row reads back without its secure flag: the resolver's 503
+        // (secure_flag_unreadable). A 5xx answer is a read fault, so the user may retry.
+        using var host = new EmailFilingSaveHost(existing: true);
+        host.World.EmailFiling.SeedCommunication(
+            host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
+        host.World.SecureRecords[("sprk_servicerequest", Guid.NewGuid())] = FiledContainer; // the table is securable
+        host.World.RecordNames[("sprk_servicerequest", ServiceRequest)] = "Request S (155e)"; // read back with no secure flag
+
+        var refused = await host.SaveAsync();
+
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("a 5xx answer is a read fault, not 'cannot be determined'");
+        body.ToJsonString().Should().NotContain(ServiceRequest.ToString()).And.NotContain("sprk_servicerequest").And.NotContain("Request S");
+        host.ShouldHaveWrittenNothing();
+    }
+
+    [Fact]
+    public async Task F2_ResolvedOnlyToAServiceRequestWhoseReadFaults_IsRefusedBeforeAnyWrite_RetryableOffice014_NamingNoRecord()
+    {
+        // The container resolver's read of the service request faults (Dataverse unreachable): a transient fault, so the user may
+        // retry.
+        using var host = new EmailFilingSaveHost(existing: true);
+        host.World.EmailFiling.SeedCommunication(
+            host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
+        host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = FiledContainer; // a known table, with a container
+        host.World.FaultingRecordReads.Add(("sprk_servicerequest", ServiceRequest));
+
+        var refused = await host.SaveAsync();
+
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("a read fault is transient, not 'cannot be determined'");
+        body.ToJsonString().Should().NotContain(ServiceRequest.ToString()).And.NotContain("sprk_servicerequest");
+        host.ShouldHaveWrittenNothing();
+    }
+
     // ── F4: an unanswered rights question is a retryable OFFICE_014 ─────────────────────────────────────────────────
 
     [Fact]

@@ -271,6 +271,20 @@ internal sealed class CarriedFilingWorker
                     Created.Add((request, id));
                 return id.ToString();
             });
+        // Task 155e (F3): an attachments-only message reads the .eml's children before and after its creates; they are the
+        // documents this worker created under it.
+        documents
+            .Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid parent, CancellationToken _) =>
+            {
+                lock (Created)
+                {
+                    return Created
+                        .Where(c => c.Request.ParentDocumentLookup == parent)
+                        .Select(c => new DocumentEntity { Id = c.Id.ToString("D"), Name = c.Request.Name, FileName = c.Request.Name })
+                        .ToList();
+                }
+            });
 
         var graphClientFactory = Mock.Of<IGraphClientFactory>();
         var spe = new Mock<SpeFileStore>(
@@ -316,6 +330,10 @@ internal sealed class CarriedFilingWorker
         services.AddScoped(_ => new AttachmentFilterService(
             Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
         services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
+        // Task 155e (F3): an attachments-only message's already-saved check, as UploadFinalizationAttachmentsOnlyTests composes it.
+        services.AddScoped(_ => new Sprk.Bff.Api.Services.Office.OfficeStorageUploader(
+            spe.Object, NullLogger<Sprk.Bff.Api.Services.Office.OfficeStorageUploader>.Instance));
+        services.AddScoped(_ => TestRecordContainerResolver.ForBusinessUnitContainers(_ => true));
         services.AddScoped(_ => new EmailDocumentFilingMirror(
             new RecordOwnershipResolverDouble(),
             SecureChildShareWorld.RestamperOver(() => shareWorld),

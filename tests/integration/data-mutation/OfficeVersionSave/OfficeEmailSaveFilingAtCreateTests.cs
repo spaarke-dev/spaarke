@@ -363,6 +363,9 @@ internal sealed class EmailFilingSaveHost : IDisposable
     internal Task<HttpResponseMessage> SaveAsync(Guid? pick = null) =>
         _factory.Value.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave(pick ?? Y));
 
+    /// <summary>Task 155e (F3): any request to the host (an email save with attachments, an attachments add).</summary>
+    internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage message) => _factory.Value.CreateClient().SendAsync(message);
+
     internal async Task<JsonNode> BodyAsync(HttpResponseMessage response) =>
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
 
