@@ -1153,3 +1153,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-09 20:53Z: ACME BFF moved to master e5c2fe84e9 (build 2026.12.09-256) by provisioning-r1 on its owner's go.**
   - Production hashes match. (b) unknown access permission is 0 in all seven tables; (d) both settings unset.
   - Rollback is 2026.12.05-159 on staging. Staging wasn't answering yet: S1 plan CPU 78–97% (U2-L03 sizing).
+- **2026-12-09 ~21:35Z: PR #4013 opened. It aligns the AI run and chat table privileges with app-only access.**
+  - Basic and Core User lose Read on sprk_playbookrun, sprk_playbooknoderun, sprk_aichatmessage and sprk_aichatsummary.
+  - Guard: `AppOnlyAiTableRoleGuardTests`.
+  - Live script: `Remove-AppOnlyAiTableEndUserPrivileges.ps1`.
+  - The completeness review found the chat pair; the premise was checked first (app-only access; per-user scoping via the session store's ownerOid).
+  - Two Opus passes; script findings fixed in 16908ae20c.
+  - Needs the owner's merge go, then a per-environment apply go (dev first). Details are in the private notes.
+- **2026-12-09 21:14Z: ACME staging (rollback build 159) answers /healthz 200.** provisioning-r1 is raising plan sizing (U2-L03) with the owner.
