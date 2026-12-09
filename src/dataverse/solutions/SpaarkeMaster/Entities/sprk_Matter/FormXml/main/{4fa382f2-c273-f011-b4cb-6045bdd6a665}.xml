@@ -629,11 +629,93 @@
           <columns>
             <column width="100%">
               <sections>
-                <section name="tab_billing_section_financials" id="d22197bb-3d93-4005-bd9e-bcbb74840e73" IsUserDefined="0" locklevel="0" showlabel="false" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
+                <section name="tab_billing_section_financials" id="d22197bb-3d93-4005-bd9e-bcbb74840e73" IsUserDefined="0" locklevel="0" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115">
                   <labels>
                     <label description="FINANCIALS" languagecode="1033" />
                   </labels>
-                  <rows><row><cell id="{bac54d78-ff10-460e-9e2b-168317d437ac}" locklevel="0" colspan="1" rowspan="1" showlabel="false"><labels><label description="Financials" languagecode="1033" /></labels><control id="sprk_matternumber_financials" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_matternumber" uniqueid="{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}" /></cell></row></rows>
+                  <rows>
+                    <row>
+                      <cell locklevel="0" id="{cd24737a-ed12-4b6f-b5f2-bfc6214e96e9}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                      </cell>
+                      <cell locklevel="0" id="{c5f32cbb-93ae-4432-93bd-6bf2f8d67dfc}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{4c472074-5eec-4d0e-8188-39fac4ccb4a7}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Total Spend to Date" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_totalspendtodate" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_totalspendtodate" disabled="false" />
+                      </cell>
+                      <cell id="{0abcf484-ff4b-47c1-8642-52206d85536b}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Invoice Count" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_invoicecount" classid="{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}" datafieldname="sprk_invoicecount" disabled="false" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{ff3d5be7-fc26-48b0-ae77-132578861704}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Monthly Spend Current" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_monthlyspendcurrent" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_monthlyspendcurrent" disabled="false" />
+                      </cell>
+                      <cell id="{ab285785-586b-4204-a6e7-116a52ba5f8b}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Total Budget" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_totalbudget" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_totalbudget" disabled="false" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{72d23a37-762a-47b5-89a1-9eeaaa24f774}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Month Over Month Velocity" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_monthovermonthvelocity" classid="{C3EFE0C3-0EC6-42BE-8349-CBD9079DFD8E}" datafieldname="sprk_monthovermonthvelocity" disabled="false" />
+                      </cell>
+                      <cell id="{e510ab48-f225-47b7-ba4a-625ab37e33cc}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Remaining Budget" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_remainingbudget" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_remainingbudget" disabled="false" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{29d89fe6-46ed-4cb7-bd29-c97ea616f595}" locklevel="0" colspan="1" rowspan="1" visible="false">
+                        <labels>
+                          <label description="Monthly Spend Timeline" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_monthlyspendtimeline" classid="{E0DECE4B-6FC8-4A8F-A065-082708572369}" datafieldname="sprk_monthlyspendtimeline" disabled="false" />
+                      </cell>
+                      <cell id="{65460091-3949-472e-a3c1-0bb9a2ca2d2f}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Budget Utilization Percent" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_budgetutilizationpercent" classid="{C3EFE0C3-0EC6-42BE-8349-CBD9079DFD8E}" datafieldname="sprk_budgetutilizationpercent" disabled="false" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{26aef851-bb23-459d-8007-603833a7a573}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Average Invoice Amount" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_averageinvoiceamount" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_averageinvoiceamount" disabled="false" />
+                      </cell>
+                      <cell locklevel="0" id="{c99b47be-c45e-4462-9658-fec59b5190c0}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                      </cell>
+                    </row>
+                  </rows>
                 </section>
                 <section name="tab_billing_section_invoices" id="e1ade0e6-a152-4631-86fb-c11daedaf80c" IsUserDefined="0" locklevel="0" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Left" columns="1" labelwidth="115">
                   <labels>
@@ -1273,7 +1355,6 @@
             </parameters>
           </customControl>
         </controlDescription>
-        <controlDescription forControl="{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}"><customControl id="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}"><parameters><datafieldname>sprk_matternumber</datafieldname></parameters></customControl><customControl name="sprk_Spaarke.Records.RecordSection" formFactor="0"><parameters><boundField type="SingleLine.Text">sprk_matternumber</boundField><title type="SingleLine.Text" static="true">FINANCIALS</title><layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}</layoutJson><collapsible type="TwoOptions" static="true">true</collapsible><initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed><sectionKey type="SingleLine.Text" static="true">financials</sectionKey><refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath><refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap><refreshOnSubgrids type="SingleLine.Text" static="true">subgrid_invoice,subgrid_budgets</refreshOnSubgrids></parameters></customControl><customControl name="sprk_Spaarke.Records.RecordSection" formFactor="2"><parameters><boundField type="SingleLine.Text">sprk_matternumber</boundField><title type="SingleLine.Text" static="true">FINANCIALS</title><layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}</layoutJson><collapsible type="TwoOptions" static="true">true</collapsible><initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed><sectionKey type="SingleLine.Text" static="true">financials</sectionKey><refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath><refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap><refreshOnSubgrids type="SingleLine.Text" static="true">subgrid_invoice,subgrid_budgets</refreshOnSubgrids></parameters></customControl><customControl name="sprk_Spaarke.Records.RecordSection" formFactor="1"><parameters><boundField type="SingleLine.Text">sprk_matternumber</boundField><title type="SingleLine.Text" static="true">FINANCIALS</title><layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}</layoutJson><collapsible type="TwoOptions" static="true">true</collapsible><initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed><sectionKey type="SingleLine.Text" static="true">financials</sectionKey><refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath><refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap><refreshOnSubgrids type="SingleLine.Text" static="true">subgrid_invoice,subgrid_budgets</refreshOnSubgrids></parameters></customControl></controlDescription>
       </controlDescriptions>
       <Navigation>
         <NavBar>
@@ -1391,6 +1472,7 @@
       </Navigation>
       <formLibraries>
         <Library name="sprk_matter_kpi_refresh.js" libraryUniqueId="{082ddb78-357e-4cdf-a854-1eb75b005444}" />
+        <Library name="sprk_subgrid_parent_rollup.js" libraryUniqueId="{a74aa027-89c9-44a8-ad9e-2b3cf560ca63}" />
         <Library name="sprk_matter_insight_onload.js" libraryUniqueId="{a1b1c1d1-0001-4000-8000-000000000001}" />
         <Library name="sprk_matter_insight_card_mount.js" libraryUniqueId="{a1b1c1d1-0001-4000-8000-000000000002}" />
         <Library name="sprk_/scripts/bff_auth.js" libraryUniqueId="{1e82d24f-3e75-20b8-37e0-05fe29864648}" />
@@ -1402,6 +1484,8 @@
         <event name="onload" application="false" active="false">
           <Handlers>
             <Handler functionName="Spaarke.MatterKpi.onLoad" libraryName="sprk_matter_kpi_refresh.js" handlerUniqueId="{6171046f-3769-45a2-a3ba-de048d05cef9}" enabled="true" parameters="" passExecutionContext="true" />
+            <Handler functionName="Spaarke.SubgridRollup.onLoad" libraryName="sprk_subgrid_parent_rollup.js" handlerUniqueId="{a0fac206-f596-4321-bfb2-8d762af147c6}" enabled="true" parameters="{&quot;subgridName&quot;:&quot;subgrid_invoice&quot;,&quot;apiPathTemplate&quot;:&quot;/api/finance/{entityPath}/{entityId}/recalculate&quot;,&quot;entityPathMap&quot;:{&quot;sprk_matter&quot;:&quot;matters&quot;,&quot;sprk_project&quot;:&quot;projects&quot;},&quot;refreshDelayMs&quot;:2000}" passExecutionContext="true" />
+            <Handler functionName="Spaarke.SubgridRollup.onLoad" libraryName="sprk_subgrid_parent_rollup.js" handlerUniqueId="{37f69c54-7c54-4036-951f-0bf417f33170}" enabled="true" parameters="{&quot;subgridName&quot;:&quot;subgrid_budgets&quot;,&quot;apiPathTemplate&quot;:&quot;/api/finance/{entityPath}/{entityId}/recalculate&quot;,&quot;entityPathMap&quot;:{&quot;sprk_matter&quot;:&quot;matters&quot;,&quot;sprk_project&quot;:&quot;projects&quot;},&quot;refreshDelayMs&quot;:2000}" passExecutionContext="true" />
             <Handler functionName="Spaarke.MatterInsight.onLoad" libraryName="sprk_matter_insight_onload.js" handlerUniqueId="{54d137d3-78e3-4b99-95bc-3e08d598d11a}" enabled="true" parameters="" passExecutionContext="true" />
             <Handler functionName="Spaarke.MatterInsightCard.onLoad" libraryName="sprk_matter_insight_card_mount.js" handlerUniqueId="{93e6f182-d942-47db-b5f6-513d6b55eb00}" enabled="true" parameters="" passExecutionContext="true" />
             <Handler functionName="Spaarke.AssignedAccess.onLoad" libraryName="sprk_/scripts/assignedaccess_postsave.js" handlerUniqueId="{a7ee2da3-cc6e-8224-b5d5-715307f272ad}" enabled="true" parameters="" passExecutionContext="true" />

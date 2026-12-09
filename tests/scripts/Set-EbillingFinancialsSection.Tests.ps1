@@ -19,13 +19,13 @@ BeforeAll {
     $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
-    $wantedVariables = 'DevHost', 'SectionName', 'ControlName', 'TextClassId', 'FinanceFields', 'RollupFunction', 'RollupLibrary', 'LayoutJson',
+    $wantedVariables = 'DevHost', 'SectionName', 'ControlName', 'TextClassId', 'PcfClassId', 'FinanceFields', 'RollupFunction', 'RollupLibrary', 'LayoutJson',
         'RefreshApiPath', 'RefreshEntityPathMap', 'ExpectedForms', 'Tables'
-    $wantedFunctions = 'Get-PreflightRefusals', 'ConvertTo-CanonicalXml', 'Get-ControlId', 'Get-ParameterXml', 'Get-ControlDescriptionXml', 'Get-RowsXml',
-        'Remove-NodeWithIndent', 'Import-Fragment', 'Remove-OwnedParts', 'ConvertTo-FormWithFinancialsSection', 'Test-Placed',
-        'ConvertTo-SourceFormWithFinancialsSection', 'Read-Dv', 'ConvertTo-FormId', 'Get-State', 'Write-State', 'Get-PublishContext',
+    $wantedFunctions = 'Get-PreflightRefusals', 'Set-SortedAttribute', 'ConvertTo-CanonicalXml', 'Get-ControlId', 'Get-ParameterXml', 'Get-ControlDescriptionXml', 'Get-RowsXml',
+        'Import-Fragment', 'Remove-OwnedParts', 'Test-OnlyOwnedPartsChanged', 'ConvertTo-FormWithFinancialsSection', 'Test-Placed',
+        'Read-Dv', 'ConvertTo-FormId', 'Get-State', 'Write-State', 'Get-PublishContext',
         'Get-CollateralItemId', 'Get-PendingReport', 'Write-PendingReport', 'Test-AllPlaced', 'Get-ApplyBlockers', 'Get-VerifyProblems',
-        'Save-Backup', 'Edit-Forms', 'Publish-Tables', 'Invoke-Placement', 'Get-SourceFormPaths', 'Get-ErrorTrailer'
+        'Save-Backup', 'Edit-Forms', 'Publish-Tables', 'Invoke-Placement', 'Get-ErrorTrailer'
 
     $pieces = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[string]]::new()
@@ -282,17 +282,34 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
         (ConvertTo-FormWithFinancialsSection $taken $script:MatterSpec).Problems -join ';' | Should -Match 'already uses the id'
     }
 
-    It 'places the control in the pretty-printed solution source and changes only the <form> element' {
-        $inner = ([xml]$script:MatterXml).DocumentElement.InnerXml
-        $src = "<?xml version=""1.0"" encoding=""utf-8""?>`r`n<forms xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance"">`r`n  <systemform>`r`n    <formid>{$($script:MatterId)}</formid>`r`n    <form>$inner</form>`r`n    <IsCustomizable>1</IsCustomizable>`r`n  </systemform>`r`n</forms>"
-        $r = ConvertTo-SourceFormWithFinancialsSection $src $script:MatterSpec
-        $r.Problems | Should -BeNullOrEmpty
-        $r.Text | Should -Match '<IsCustomizable>1</IsCustomizable>'
-        $r.Text.StartsWith("<?xml version=""1.0"" encoding=""utf-8""?>`r`n<forms") | Should -BeTrue
-        $placed = ([xml]$r.Text).SelectSingleNode('/forms/systemform/form').OuterXml
-        Test-Placed $placed $script:MatterSpec | Should -BeTrue
-        (ConvertTo-SourceFormWithFinancialsSection $r.Text $script:MatterSpec).Text | Should -BeExactly $r.Text
-        (ConvertTo-SourceFormWithFinancialsSection '<forms><systemform /></forms>' $script:MatterSpec).Problems | Should -Match 'no /forms/systemform/form'
+    It 'puts the control in a cell with the PCF classid, as the RecordHeader placement on the same forms does' {
+        $ctl = ([xml]$script:MatterPlaced).SelectSingleNode("//control[@uniqueid='$($script:MatterSpec.ControlUid)']")
+        $ctl.GetAttribute('classid') | Should -Be '{F9A8A302-114E-466A-B582-6771B2AE0D92}'
+    }
+
+    It 'refuses a removed field that has a form-level event (onchange handlers live at /form/events), but not one kept elsewhere on the form' {
+        $evt = '<event name="onchange" application="false" active="false" attribute="sprk_totalbudget"><Handlers><Handler functionName="f" libraryName="l" /></Handlers></event>'
+        $withEvent = $script:MatterXml -replace '</events>', "$evt</events>"
+        (ConvertTo-FormWithFinancialsSection $withEvent $script:MatterSpec).Problems -join ';' | Should -Match 'sprk_totalbudget has a form-level event'
+        $keptElsewhere = $withEvent -replace '<section name="invoices"><rows><row>', "<section name=""invoices""><rows><row>$(New-Cell 'sprk_totalbudget')"
+        (ConvertTo-FormWithFinancialsSection $keptElsewhere $script:MatterSpec).Problems | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a form without a controlDescriptions element' {
+        $none = $script:MatterXml -replace '<controlDescriptions>.*</controlDescriptions>', ''
+        (ConvertTo-FormWithFinancialsSection $none $script:MatterSpec).Problems -join ';' | Should -Match 'no controlDescriptions'
+    }
+
+    It 'refuses when the Financials control already sits outside the section (moved by hand)' {
+        $moved = $script:MatterPlaced -replace '<section name="invoices"><rows><row>', "<section name=""invoices""><rows><row><cell><control id=""sprk_matternumber_financials"" datafieldname=""sprk_matternumber"" uniqueid=""$($script:MatterSpec.ControlUid)"" /></cell>"
+        (ConvertTo-FormWithFinancialsSection $moved $script:MatterSpec).Problems -join ';' | Should -Match 'already sits outside the section'
+    }
+
+    It 'Test-OnlyOwnedPartsChanged: true when only the owned parts differ, false on any other difference (the guard behind refusal d)' {
+        Test-OnlyOwnedPartsChanged $script:MatterXml $script:MatterPlaced $script:MatterSpec | Should -BeTrue
+        Test-OnlyOwnedPartsChanged $script:MatterXml ($script:MatterPlaced -replace 'sprk_other', 'sprk_changed') $script:MatterSpec | Should -BeFalse
+        Test-OnlyOwnedPartsChanged $script:MatterXml ($script:MatterPlaced -replace 'sprk_matter_kpi_refresh.js" libraryUniqueId="\{l1\}"', 'x.js" libraryUniqueId="{l1}"') $script:MatterSpec | Should -BeFalse
+        Test-OnlyOwnedPartsChanged $script:MatterXml '<form><broken' $script:MatterSpec | Should -BeFalse
     }
 }
 
@@ -406,6 +423,20 @@ Describe '-Apply (T4)' {
         Test-Placed (Get-FormXml $script:MatterId) $script:MatterSpec | Should -BeTrue
     }
 
+    It 'resumes when the pending text is this run''s edit re-serialised by Dataverse (attribute order differs)' {
+        # The same placed form with its attributes in another order (a re-serialisation): not this run's text byte for byte, but its edit.
+        $script:Dev.Pending[$script:MatterId] = $script:MatterPlaced -replace '<section name="tab_billing_section_financials" id="sec1"', '<section id="sec1" name="tab_billing_section_financials"'
+        Invoke-Run $true | Out-Null
+        $script:Dev.Published.Count | Should -Be 1
+    }
+
+    It 'refuses a placed pending text that also changes something outside the owned parts (someone else''s edit on top)' {
+        $script:Dev.Pending[$script:MatterId] = $script:MatterPlaced -replace 'sprk_other', 'sprk_someoneelse'
+        $e = Get-Refusal { Invoke-Run $true | Out-Null }
+        $e | Should -BeOfType ([EscalationException])
+        $script:Dev.Writes.Count | Should -Be 0
+    }
+
     It 'refuses when another pending item of either table would go live, unless -AllowPendingCollateral' {
         $script:Dev.Collateral = @('sprk_project|savedqueries: Active Projects (v1)')
         $e = Get-Refusal { Invoke-Run $true | Out-Null }
@@ -468,16 +499,17 @@ Describe 'the script is read-only except behind Confirm-Write (T5)' {
     }
 }
 
-Describe 'the SpaarkeMaster form source (T6)' {
-    It 'each form and its _managed copy is in the placed shape' {
-        foreach ($spec in $ExpectedForms) {
-            foreach ($path in Get-SourceFormPaths $spec $script:RepoRoot) {
-                Test-Path -LiteralPath $path | Should -BeTrue -Because $path
-                $text = [System.IO.File]::ReadAllText($path)
-                $form = ([xml]$text).SelectSingleNode('/forms/systemform/form').OuterXml
-                Test-Placed $form $spec | Should -BeTrue -Because $path
-                (ConvertTo-SourceFormWithFinancialsSection $text $spec).Text | Should -BeExactly $text -Because $path
-            }
-        }
+Describe 'the SpaarkeMaster source (T6)' {
+    It 'names the RecordSection control in no form unless SpaarkeMaster contains the control (an import would fail otherwise)' {
+        $master = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster'
+        $hasControl = Test-Path -LiteralPath (Join-Path $master 'Controls' 'sprk_Spaarke.Records.RecordSection')
+        $naming = @(Get-ChildItem -Path (Join-Path $master 'Entities') -Recurse -Filter '*.xml' -File |
+            Where-Object { $_.FullName -match '[\\/]FormXml[\\/]' -and [System.IO.File]::ReadAllText($_.FullName).Contains('sprk_Spaarke.Records.RecordSection') })
+        if (-not $hasControl) { $naming | Should -BeNullOrEmpty -Because 'the next SpaarkeMaster assemble and export from dev brings the control and the forms together' }
+    }
+
+    It 'the script no longer edits the solution source' {
+        $text = Get-Content -LiteralPath $script:ScriptPath -Raw
+        $text | Should -Not -Match 'UpdateSource|SpaarkeMaster.+FormXml'
     }
 }
