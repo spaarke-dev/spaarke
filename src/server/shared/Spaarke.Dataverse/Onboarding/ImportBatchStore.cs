@@ -239,10 +239,10 @@ public class ImportBatchStore
     ];
 
     /// <summary>The table an approval (<see cref="ApprovalColumn"/>) points at.</summary>
-    public const string DecisionRecordEntityName = "sprk_decisionrecord";
+    internal const string DecisionRecordEntityName = "sprk_decisionrecord";
 
     /// <summary><c>sprk_regardingimportbatch</c>: the batch a Decision Record is regarding. An approval counts only for that batch.</summary>
-    public const string DecisionRecordRegardingBatchColumn = "sprk_regardingimportbatch";
+    internal const string DecisionRecordRegardingBatchColumn = "sprk_regardingimportbatch";
 
     /// <summary><c>sprk_createdbyperson</c>: the person who asked for the batch. Never accepted in <c>fields</c>; no status move writes it.</summary>
     public const string CreatedByPersonColumn = "sprk_createdbyperson";

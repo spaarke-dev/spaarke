@@ -136,7 +136,7 @@ public static class ImportBatchStateMachine
     /// True for the moves allowed only while the approval holds: Validated to Approved, Approved to Loading and Failed to Loading. The
     /// store also checks, for these, that the approval's Decision Record is regarding this batch.
     /// </summary>
-    public static bool NeedsApproval(ImportBatchStatus from, ImportBatchStatus to) => ApprovalConditionedMoves.Contains((from, to));
+    internal static bool NeedsApproval(ImportBatchStatus from, ImportBatchStatus to) => ApprovalConditionedMoves.Contains((from, to));
 
     /// <summary>
     /// True when the batch still carries the approval its mapping version, report hash and trigger policy were approved under: every
