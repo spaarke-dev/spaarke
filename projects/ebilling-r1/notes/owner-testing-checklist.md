@@ -375,13 +375,13 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
-## AN. "Invoice Pending" to-dos go to the invoice's approvers (task 202, PR #3942): LIVE on dev since 2026-12-08 18:16Z (candidate 67). The to-dos appear after the next to-do generation pass
+## AN. "Invoice Pending" to-dos go to the invoice's approvers (task 202, PR #3942) and close after review (202b, PR #3958): ALL LIVE on dev (202 since candidate 67; 202b since candidate 69, 87838be08e). The to-dos appear after the next to-do generation pass
 
 - [ ] Put an invoice In Review on a matter whose approver role names two people. After the next pass, each of them has an "Invoice Pending: {invoice name}" to-do on their to-do list, linked to the invoice. The matter's responsible person does not get one unless they are an approver.
 - [ ] Two invoices with the same name, both In Review: each gets its own to-dos.
 - [ ] Dismiss one of those to-dos: it does not come back on the next pass.
 - [ ] An invoice with no stored approvers: one to-do goes to the matter's default person, as before.
-- [ ] (task 202b, merged b67ce2a17a; test once uac-r2 says the BFF candidate carrying it is live) Approve one of those invoices. After the next pass, its approvers' "Invoice Pending" to-dos show as Completed. The same happens for Sent to AP, Paid, Rejected and Returned to Firm.
+- [ ] (task 202b, merged b67ce2a17a; LIVE on dev since 2026-12-09 with candidate 69, 87838be08e, gate passed) Approve one of those invoices. After the next pass, its approvers' "Invoice Pending" to-dos show as Completed. The same happens for Sent to AP, Paid, Rejected and Returned to Firm.
 - [ ] (202b) A to-do you created yourself for that invoice, in the Console or on the to-do form, stays open after approval.
 - [ ] (202b) A superseded invoice: its to-dos stay open (it can be reopened), as designed.
 
