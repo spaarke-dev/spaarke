@@ -1489,10 +1489,30 @@ public sealed class OfficeVersionSaveWorld
         return result;
     }
 
+    /// <summary>
+    /// Task 155b-2: record display names by LOGICAL name + id, read app-only under the table's primary name column
+    /// (<c>RegardingRecordType.GetPrimaryNameField</c>) — the name the email save reports in <c>SaveResponse.EmailFiledTo</c>.
+    /// Empty by default: every record reads with no name, as before.
+    /// </summary>
+    public Dictionary<(string Entity, Guid Id), string> RecordNames { get; } = new();
+
     internal Microsoft.Xrm.Sdk.Entity? RetrieveRecord(string entity, Guid id)
     {
+        var named = RecordNames.TryGetValue((entity, id), out var recordName)
+                    && Spaarke.Dataverse.RegardingRecordType.GetPrimaryNameField(entity) is { } nameField
+            ? (Field: nameField, Name: recordName)
+            : ((string Field, string Name)?)null;
+
         if (SecureRecords.TryGetValue((entity, id), out var container))
-            return new Microsoft.Xrm.Sdk.Entity(entity, id) { ["sprk_issecure"] = true, ["sprk_containerid"] = container };
+        {
+            var secure = new Microsoft.Xrm.Sdk.Entity(entity, id) { ["sprk_issecure"] = true, ["sprk_containerid"] = container };
+            if (named is { } secureName)
+                secure[secureName.Field] = secureName.Name;
+            return secure;
+        }
+
+        if (named is { } plainName)
+            return new Microsoft.Xrm.Sdk.Entity(entity, id) { [plainName.Field] = plainName.Name };
 
         if (entity == "systemuser" && id == PointerCreator)
             return new Microsoft.Xrm.Sdk.Entity("systemuser", id) { ["azureactivedirectoryobjectid"] = PointerCreatorObjectId };
