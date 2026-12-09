@@ -14,7 +14,7 @@
 | 011 | Route chat tool metadata reads through CallerMetadataReadMemo | 1 | ✅ [done] | none | Group A | opus / high |
 | 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | ✅ [done] | 005 | Group B | sonnet / high |
 | 020 | Post-send job parity for interactive sends | 2 | ✅ [done] | none | Group A | opus / high |
-| 021 | Defer the post-send tail for interactive sends | 2 | 🔄 [wip] | 020 | Group B | opus / high |
+| 021 | Defer the post-send tail for interactive sends | 2 | ✅ [done] | 020 | Group B | opus / high |
 | 030 | Attach endpoint enqueues app-only indexing; failure bell | 3 | ✅ [done] | none | Group A | opus / high |
 | 031 | Create wizards (and Document Upload wizard) stop calling index-file | 3 | ✅ [done] | 030 | Group B | sonnet / high |
 | 032 | Order-preserving concurrent file chains in EntityCreationService | 3 | ✅ [done] | 031 | Group C | opus / high |
