@@ -2,6 +2,8 @@
 
 > **Status: PARTIAL.** Candidate 66 is confirmed live on dev and the 7-day route baseline is recorded. **No Create Matter Finish has run on dev since the deploy**, so the Finish wall time, per-call server times, send stage breakdown and sender-creation count are **pending the owner's Finish runs** (hand steps in §5, ready-to-run queries in §6). Nothing here was measured against the pre-candidate-66 build.
 > Measured read-only from dev App Insights on 2026-12-08, 17:52Z. Behaviour and timings only.
+>
+> **Build update (2026-12-08, late):** uac-r2 deployed **candidate 69** (`87838be08e` = live `4db44d0870` + master `e5c2fe84e9`) to dev with GATE PASS. Compared with candidate 66 it changes the send path (`CommunicationService.cs` +122/−, the email filing mirror and alignment job) and `RecordCreationService.Mapping.cs`. The owner's Finish runs will therefore measure candidate 69; record that build in §5's results, and task 041 compares against the same build line. The 7-day route table below is unaffected.
 
 ## 1. Which build is live (read-only evidence)
 
