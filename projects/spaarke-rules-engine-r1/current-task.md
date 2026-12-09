@@ -2,6 +2,8 @@
 
 > State, not history. Last checkpoint: 2026-12-09, before an owner-requested computer restart. Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535. **Draft PR #3971** (owner said "Open draft PR"), bound to this session, **Auto-fix ON** (owner said "Turn on Auto-fix"): fix CI failures / conflicts / review comments on `<ci-monitor-event>` without asking; merge base in on conflicts (never rebase/force-push); never merge the PR. After the restart, re-check that the PR is still bound and Auto-fix is still on (`mcp__ccd_pr__get_status`).
 
+> **STOP - DO NOT PUSH TO `origin` (2026-12-09).** `spaarke-dev/spaarke` is PUBLIC again; this branch carries legacy-rules-derived drafts and Helios notes. Work moves to the PRIVATE repo `spaarke-dev/spaarke-rules-engine` (remote `private`). Push only to `private` once the owner confirms and the coordinator's initial push has landed. Ignore Auto-fix events for PR #3971 (they would push to the public repo). The coordinating session ("Slow computer with multiple Claude sessions") will, with the owner's OK, delete the public branch and close PR #3971.
+
 ## Quick recovery
 
 | Field | Value |
