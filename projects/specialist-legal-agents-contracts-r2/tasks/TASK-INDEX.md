@@ -16,7 +16,7 @@
 | 011 | Caller profile resolution (fail-closed) and per-caller MCP narrowing | 2 | ✅ [done] | 002, 003 | W2a | sonnet / xhigh | FULL |
 | 013 | Ratchet input to RiskTierResolver; grounding trim and caller-Read loading | 2 | 🔄 [wip] | 003 | W2a | opus / high | FULL |
 | 014 | Engine-job operations markup, library-grid, export-playbook (both sides) | 2 | 🔄 [wip] | none (intake-r1 agreement) | W2a | sonnet / high | FULL |
-| 012 | Run record, review id, route code and keyed header hashes | 2 | 🔄 [wip] | 002, 011 | W2b | opus / high | FULL |
+| 012 | Run record, review id, route code and header hashes | 2 | 🔄 [wip] | 002, 011 | W2b | opus / high | FULL |
 | 020 | General contract review with SIDE_MISMATCH (start-then-status) | 3 | 🔲 [open] | 002, 010, 011, 012, 013, 014 | W3a | sonnet / xhigh | FULL |
 | 021 | Redline summary through the markup operation (start-then-status) | 3 | 🔲 [open] | 010, 012, 014, 020 | W3b | sonnet / xhigh | FULL |
 | 022 | Key-term compare across agreements | 3 | 🔲 [open] | 012, 014, 020 | W3b | sonnet / high | FULL |
@@ -61,8 +61,7 @@
   - 041: the per-SHA deploy go, run through uac-r2;
   - 042: tenant upload or toggle, after the R4 row goes to consolidation;
   - 043: test-profile rows and the Word Run Review check;
-  - 044: the Legal for Cowork toggle;
-  - 012: Key Vault secret creation.
+  - 044: the Legal for Cowork toggle.
 - **Content from acclerator-r1:**
   - 024 needs the document-check engines on master;
   - 043 wants more golden cases per type.
@@ -71,5 +70,5 @@
 
 - **010:** the shared facade; NDA byte-identity.
 - **003, 013:** the ratchet and the single gate (security).
-- **012:** the hash key secret and the fail-closed run row.
+- **012:** the fail-closed run row.
 - **014:** the three-place engine allowlist, owned by intake.

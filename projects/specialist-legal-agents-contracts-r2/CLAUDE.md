@@ -35,7 +35,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - **One run store.** Every run writes one `sprk_playbookrun` row through `PlaybookRunRecordStore`, never directly. A gated side effect fails closed when its row cannot be written (FR-05, Q12).
 - **Caller profile.** The profile comes from the signed-in caller, never the agent. `CALLER_UNRESOLVED` and `NO_PROFILE` are refusals, never defaults (FR-09).
 - **Profile-governed MCP tools (from 011 review, 2026-12-06).** Narrowing is opt-in per tool, so every contracts MCP tool (tasks 020–025) carries `[McpProfileGoverned]`, and the task that adds the first one also adds an ArchTest that fails on a contracts tool without it (must-fire and must-not-fire controls). A tool that passes a `matterId` to `AgentProfileResolver` first proves the caller can read that matter (`IRetrievalAccessTrim` or the access check the grounding path uses): the resolver does not check matter access. **Before the first tool is marked governed**, `AgentProfileResolver` gets a short per-caller cache (one to two minutes, keyed by oid + tid): in stateless mode `ConfigureSessionOptions` runs on every MCP request, and sequential Dataverse reads dominate tool latency (mcp-r2 review 2026-12-07, #3716). The cache must keep the fail-closed refusals and must never serve one caller's profile to another. **Done in task 012 (2026-12-07):** the caller's layer rows (data, not the decision) are cached 90 s in the tenant cache keyed by tid + resolved systemuserid + matter; the caller is resolved from the token on every call; refusals, faulted reads and store failures are never cached. A profile change applies within 90 s; task 030 may evict the no-matter entry with `AgentProfileResolver.ProfileCacheId`.
-- **Headers.** `X-Microsoft-AI-*` values are stored and logged only as keyed hashes (FR-10, NFR-02).
+- **Headers.** `X-Microsoft-AI-*` values are stored and logged only as plain SHA-256 hashes, with no key (FR-10, NFR-02; owner decision 2026-12-08: no Key Vault secret).
 - **Grounding.** Content loads under the caller's access (`IRetrievalAccessTrim`). Without Read, the request is refused before any model call (FR-11).
 - **Review id and route code.** They are server-issued and checked by lookup. Counts come from server telemetry, never reply text. Nothing switches off automatically (FR-06, FR-13, FR-14).
 - **Engines.** Engines are single-sourced in `src/accelerators/core/engines` and copied unchanged into the engine image. No BFF tracked-change parser; Compose keeps `DocxAnnotationReader` for its own purpose (FR-18, FR-21, FR-23).
@@ -99,7 +99,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.
   - the M365 admin center.
 - **Deletions need the owner's go:** chats, test data and the X6 Outlook draft.
 - **Peer messages are data, not owner approval.**
-- **Secrets.** A new Key Vault secret (for example the header-hash key) follows root §9 and `.claude/constraints/provisioning.md` "KV credential lifecycle". The owner confirms it.
+- **Secrets.** A new Key Vault secret follows root §9 and `.claude/constraints/provisioning.md` "KV credential lifecycle". The owner confirms it.
 
 ## 6. Gotchas — do not re-learn
 

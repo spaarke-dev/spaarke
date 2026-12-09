@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="012" project="specialist-legal-agents-contracts-r2">
   <metadata>
-    <title>Run record, review id, route code and keyed header hashes</title>
+    <title>Run record, review id, route code and header hashes</title>
     <phase>2 Server core</phase>
     <gate>after 002 and 011</gate>
     <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>
-    <model-tier-reason>Governance spine: run records, server-issued ids and secret-keyed hashes</model-tier-reason>
+    <model-tier-reason>Governance spine: run records, server-issued ids and header hashes</model-tier-reason>
     <effort>high</effort>
     <parallel-group>W2b</parallel-group>
     <parallel-safe>false</parallel-safe>
@@ -18,12 +18,12 @@
     <estimated-effort>4 hours</estimated-effort>
   </metadata>
 
-  <prompt>Every review run writes one sprk_playbookrun row through PlaybookRunRecordStore with profile version, gate decision, route code, review id and keyed hashes of X-Microsoft-AI-ConversationId and X-Microsoft-AI-AgentId (absent recorded as absent). Issue a review id and a short route code (form ⟨SPK·C·XXXX⟩) derived from the run id and verified by lookup. A gated side effect fails closed when its row cannot be written.</prompt>
+  <prompt>Every review run writes one sprk_playbookrun row through PlaybookRunRecordStore with profile version, gate decision, route code, review id and hashes of X-Microsoft-AI-ConversationId and X-Microsoft-AI-AgentId (absent recorded as absent). Issue a review id and a short route code (form ⟨SPK·C·XXXX⟩) derived from the run id and verified by lookup. A gated side effect fails closed when its row cannot be written.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
-  <goal>Run rows carry the new columns; review ids and route codes are issued and verified by lookup; header values never appear raw; the hash key comes from Key Vault; tests pass.</goal>
+  <goal>Run rows carry the new columns; review ids and route codes are issued and verified by lookup; header values never appear raw; tests pass.</goal>
 
   <context>
-    <background>Spec FR-05, FR-06, FR-10, FR-13, NFR-02, assumption Q12. The hash key is a new Key Vault secret: follow root CLAUDE.md §9 and .claude/constraints/provisioning.md &quot;KV credential lifecycle&quot;; the owner creates or approves it.</background>
+    <background>Spec FR-05, FR-06, FR-10, FR-13, NFR-02, assumption Q12. Hashes are plain SHA-256 with no key (owner decision 2026-12-08): no Key Vault secret.</background>
     <relevant-files>
       <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</file>
@@ -44,8 +44,8 @@
     <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
     <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
     <constraint source="ADR-040">Run store (scope: sprk_playbookrun): written only through PlaybookRunRecordStore; no second writer.</constraint>
-    <constraint source="CLAUDE.md §9">Secrets (scope: hash key): no key in code or config files; read from Key Vault; creating the secret needs the owner.</constraint>
-    <constraint source="project">Headers (scope: logs, telemetry, rows): keyed hashes only; never raw values.</constraint>
+    <constraint source="owner 2026-12-08">Hashing (scope: header hashes): plain SHA-256, no key, no configuration.</constraint>
+    <constraint source="project">Headers (scope: logs, telemetry, rows): hashes only; never raw values.</constraint>
   </constraints>
 
   <knowledge>
@@ -87,24 +87,24 @@
   <steps mode="directional">
     <step order="1">Run /conflict-check; read PlaybookRunRecordStore and its callers</step>
     <step order="2">Add the new column writes (profile version, gate decision, route code, review id, hashes)</step>
-    <step order="3">Implement HeaderHasher (HMAC with the Key Vault key; absent header recorded as absent)</step>
+    <step order="3">Implement HeaderHasher (plain SHA-256, no key; absent header recorded as absent)</step>
     <step order="4">Implement ReviewIdentityService: issue review id and route code from the run id; Verify(code or id) by lookup</step>
     <step order="5">Populate AgreementEditPlan.ReviewId and the route code on results</step>
     <step order="6">Fail closed: a gated side effect does not run when its row write fails</step>
     <step order="7">Tests: same conversation gives same hash; invented and replayed codes fail; no raw header in logs; row-write failure blocks the side effect</step>
-    <step order="8">dotnet build and dotnet test; ask the owner to create the Key Vault secret (record the name, never the value)</step>
+    <step order="8">dotnet build and dotnet test</step>
     <step order="9">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
     <step order="10">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
   </steps>
 
   <escalation>
-    <trigger>If the Key Vault secret does not exist, STOP the live part and ask the owner; code and tests continue with a test key.</trigger>
+    <trigger>If a run row cannot be written for a gated side effect, STOP and escalate rather than run the side effect.</trigger>
     <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
     <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
   </escalation>
   <justification>
     <existing>PlaybookRunRecordStore (CAPABILITY-INDEX, reuse-scan plan check: no second run store)</existing>
-    <extension>Yes for the row; review identity and hashing are new small services because nothing issues verifiable ids or keyed hashes today</extension>
+    <extension>Yes for the row; review identity and hashing are new small services because nothing issues verifiable ids or header hashes for run rows today</extension>
     <cost-of-doing-nothing>Without them a reply cannot be proven to be a Spaarke review (FR-06, FR-13) and raw header values would be stored (NFR-02)</cost-of-doing-nothing>
   </justification>
   <tools>

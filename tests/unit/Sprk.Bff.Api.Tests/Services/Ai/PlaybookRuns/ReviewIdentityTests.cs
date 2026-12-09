@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -21,11 +22,11 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.PlaybookRuns;
 /// <see cref="PlaybookRunRecordStore"/> and a hand-written in-memory Dataverse (the store's IGenericEntityService seam, ADR-038). Data is
 /// synthetic.
 ///
-/// In scope: the same header value hashes identically across hasher instances (a restart) and differently under another key or another
-/// header; an absent header is absent; no key means no hash and never an unkeyed one; one review is one run row carrying the new columns;
-/// a row that cannot be written gives no identity and runs no gated side effect; a held gate decision runs nothing; an issued review id
-/// and route code verify, and an invented, replayed (other conversation, other caller), stale or forged one does not; no raw
-/// X-Microsoft-AI-* value reaches a row or a log.
+/// In scope: the same header value hashes identically across hasher instances (a restart) and differently under another header; the
+/// hash is the documented plain SHA-256 (no key, owner decision 2026-12-08); an absent header is absent; one review is one run row
+/// carrying the new columns; a row that cannot be written gives no identity and runs no gated side effect; a held gate decision runs
+/// nothing; an issued review id and route code verify, and an invented, replayed (other conversation, other caller), stale or forged one
+/// does not; no raw X-Microsoft-AI-* value reaches a row or a log.
 /// </summary>
 public class ReviewIdentityTests
 {
@@ -39,53 +40,44 @@ public class ReviewIdentityTests
     private static readonly Guid OtherOid = Guid.Parse("11000000-0000-4000-8000-0000000000b2");
     private static readonly Guid ProfileVersion = Guid.Parse("51000000-0000-4000-8000-000000000001");
     private static readonly string ProfileHash = "sha256:" + new string('a', 64);
-    private static readonly byte[] Key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
 
     // =========================================================================================
     // HeaderHasher
     // =========================================================================================
 
     [Fact]
-    public void Hash_SameValueAndKey_IsIdenticalAcrossInstances()
+    public void Hash_SameValue_IsIdenticalAcrossInstances()
     {
-        var first = new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance);
-        var afterRestart = new HeaderHasher(Key.ToArray(), NullLogger<HeaderHasher>.Instance);
-
-        var a = first.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
-        var b = afterRestart.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
+        var a = new HeaderHasher().Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
+        var afterRestart = new HeaderHasher().Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
 
         a.State.Should().Be(HeaderHashState.Hashed);
-        a.Should().Be(b);
+        a.Should().Be(afterRestart);
         a.Value.Should().MatchRegex("^h1:[0-9a-f]{64}$").And.NotContain(ConversationRaw);
     }
 
     [Fact]
-    public void Hash_FromConfiguration_MatchesTheSameKeyBytes()
+    public void Hash_IsPlainSha256OfTheLowercaseHeaderNameAndTrimmedValue()
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [HeaderHasher.KeyConfigKey] = Convert.ToBase64String(Key) })
-            .Build();
+        var expected = "h1:" + Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes("x-microsoft-ai-conversationid\n" + ConversationRaw)));
 
-        var fromConfig = new HeaderHasher(configuration, NullLogger<HeaderHasher>.Instance);
-
-        fromConfig.IsConfigured.Should().BeTrue();
-        fromConfig.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw)
-            .Should().Be(new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance).Hash(HeaderHasher.ConversationIdHeader, ConversationRaw));
+        new HeaderHasher().Hash(HeaderHasher.ConversationIdHeader, "  " + ConversationRaw + " ").Value.Should().Be(expected);
     }
 
     [Fact]
-    public void Hash_AnotherKey_GivesAnotherHash()
+    public void Hash_AnotherValue_GivesAnotherHash()
     {
-        var other = RandomNumberGenerator.GetBytes(32);
+        var hasher = new HeaderHasher();
 
-        new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance).Hash(HeaderHasher.ConversationIdHeader, ConversationRaw)
-            .Should().NotBe(new HeaderHasher(other, NullLogger<HeaderHasher>.Instance).Hash(HeaderHasher.ConversationIdHeader, ConversationRaw));
+        hasher.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw)
+            .Should().NotBe(hasher.Hash(HeaderHasher.ConversationIdHeader, OtherConversationRaw));
     }
 
     [Fact]
     public void Hash_SameValueInTheTwoHeaders_GivesDifferentHashes()
     {
-        var hasher = new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance);
+        var hasher = new HeaderHasher();
 
         hasher.Hash(HeaderHasher.ConversationIdHeader, "same-id").Value
             .Should().NotBe(hasher.Hash(HeaderHasher.AgentIdHeader, "same-id").Value);
@@ -97,25 +89,7 @@ public class ReviewIdentityTests
     [InlineData("   ")]
     public void Hash_AbsentValue_IsAbsent(string? raw)
     {
-        new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance).Hash(HeaderHasher.AgentIdHeader, raw).Should().Be(HeaderHash.Absent);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData(16)]
-    public void Hash_NoUsableKey_IsUnavailableNeverAnUnkeyedHash(int? keyLength)
-    {
-        var logs = new ListLogger<HeaderHasher>();
-        var hasher = new HeaderHasher(keyLength is { } n ? new byte[n] : null, logs);
-
-        var first = hasher.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
-        var second = hasher.Hash(HeaderHasher.ConversationIdHeader, ConversationRaw);
-
-        hasher.IsConfigured.Should().BeFalse();
-        first.Should().Be(HeaderHash.Unavailable);
-        second.Should().Be(HeaderHash.Unavailable);
-        logs.Messages.Should().ContainSingle(m => m.Contains("header_hash_key_missing"));
-        logs.Messages.Should().NotContain(m => m.Contains(ConversationRaw));
+        new HeaderHasher().Hash(HeaderHasher.AgentIdHeader, raw).Should().Be(HeaderHash.Absent);
     }
 
     [Fact]
@@ -123,12 +97,11 @@ public class ReviewIdentityTests
     {
         var headers = new HeaderDictionary { [HeaderHasher.ConversationIdHeader] = ConversationRaw };
 
-        var hashes = new HeaderHasher(Key, NullLogger<HeaderHasher>.Instance).HashRequest(headers);
+        var hashes = new HeaderHasher().HashRequest(headers);
 
         hashes.Conversation.State.Should().Be(HeaderHashState.Hashed);
         hashes.Agent.Should().Be(HeaderHash.Absent);
     }
-
     // =========================================================================================
     // Issue: one review is one row with the new columns
     // =========================================================================================
@@ -552,14 +525,10 @@ public class ReviewIdentityTests
     }
 
     [Fact]
-    public async Task IssueWithoutKey_RecordsTheUnavailableMarkerAndNeverVerifiesWithoutAHeader()
+    public async Task VerifyAsync_RunFromAChat_CheckedByARequestWithNoConversationHeader_IsAConversationMismatch()
     {
-        var rig = new Rig(noKey: true);
+        var rig = new Rig();
         var identity = (await rig.Service.IssueAsync(rig.Start(agent: AgentRaw), CancellationToken.None)).Identity!;
-
-        var row = rig.Data.Runs.Single();
-        row.GetAttributeValue<string>("sprk_conversationhash").Should().Be(HeaderHasher.UnavailableMarker);
-        row.GetAttributeValue<string>("sprk_agenthash").Should().Be(HeaderHasher.UnavailableMarker, "a sent header is not recorded as absent");
 
         var noHeader = await rig.Service.VerifyAsync(
             identity.RouteCode, new ReviewCheckContext(CallerOid.ToString("D"), HeaderHash.Absent, rig.Time.GetUtcNow()), CancellationToken.None);
@@ -595,16 +564,6 @@ public class ReviewIdentityTests
         (await rig.Service.VerifyAsync(presented, rig.Check(), CancellationToken.None)).FailureCode.Should().Be(ReviewIdentityCodes.Malformed);
     }
 
-    [Fact]
-    public async Task VerifyAsync_NoHashKeyForTheCurrentConversation_IsUnverifiable()
-    {
-        var rig = new Rig();
-        var identity = (await rig.Service.IssueAsync(rig.Start(), CancellationToken.None)).Identity!;
-
-        var result = await rig.Service.VerifyAsync(identity.RouteCode, rig.Check() with { Conversation = HeaderHash.Unavailable }, CancellationToken.None);
-
-        result.FailureCode.Should().Be(ReviewIdentityCodes.ConversationUnverifiable);
-    }
 
     [Fact]
     public async Task VerifyAsync_StoreFails_IsLookupFailedNotValid()
@@ -627,8 +586,7 @@ public class ReviewIdentityTests
     public async Task FullFlow_NoRawHeaderValueInAnyRowOrLog()
     {
         var logs = new ListLogger<ReviewIdentityService>();
-        var hasherLogs = new ListLogger<HeaderHasher>();
-        var rig = new Rig(logs, hasherLogs);
+        var rig = new Rig(logs);
 
         var identity = (await rig.Service.IssueAsync(rig.Start(agent: AgentRaw), CancellationToken.None)).Identity!;
         await rig.Service.RunGatedAsync(identity, GateOutcome.Execute, _ => Task.FromResult(0), CancellationToken.None);
@@ -641,7 +599,7 @@ public class ReviewIdentityTests
         foreach (var raw in new[] { ConversationRaw, AgentRaw })
         {
             rowText.Should().NotContain(raw);
-            logs.Messages.Concat(hasherLogs.Messages).Should().NotContain(m => m.Contains(raw));
+            logs.Messages.Should().NotContain(m => m.Contains(raw));
         }
     }
 
@@ -661,11 +619,11 @@ public class ReviewIdentityTests
 
     private sealed class Rig
     {
-        public Rig(ILogger<ReviewIdentityService>? logger = null, ILogger<HeaderHasher>? hasherLogger = null, bool noKey = false)
+        public Rig(ILogger<ReviewIdentityService>? logger = null)
         {
             Data.AddUser(CallerUser, CallerOid);
             Data.AddUser(OtherUser, OtherOid);
-            Hasher = new HeaderHasher(noKey ? null : Key, hasherLogger ?? NullLogger<HeaderHasher>.Instance);
+            Hasher = new HeaderHasher();
             Store = new PlaybookRunRecordStore(Data.Service);
             Service = new ReviewIdentityService(Store, logger ?? NullLogger<ReviewIdentityService>.Instance, Time);
         }

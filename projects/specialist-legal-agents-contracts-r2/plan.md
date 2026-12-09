@@ -103,7 +103,7 @@ There are four waves (design §7), then deploy and verify.
 
 ## 6. Testing strategy
 
-- **Unit:** compiler ratchet (raise-only, never loosen), fail-closed codes, keyed hashes, route-code lookup, `SIDE_MISMATCH`, NDA byte-identity without new inputs.
+- **Unit:** compiler ratchet (raise-only, never loosen), fail-closed codes, header hashes, route-code lookup, `SIDE_MISMATCH`, NDA byte-identity without new inputs.
 - **Contract:** each engine-job operation on both sides (`IntakeEngineContract` and `envelope.py`); unknown operations still refused.
 - **Accelerator:** engines tested in `src/accelerators/**/tests` (in CI per #3782).
 - **Acceptance (043, 044):** golden sets per type for two attorney profiles; ratchet probes; document-check seeded defects; the routing eval; the G6 re-run.

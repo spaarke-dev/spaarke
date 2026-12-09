@@ -35,7 +35,7 @@ The attorney reaches them through one contracts agent in the Spaarke plugin, or 
   - the ratchet floor as an escalate-only gate input;
   - per-caller MCP tool narrowing.
 - The profile Code Page (OD-5): compiled and per-layer view, diff against the firm layer, versions and rollback, person and matter layer edits through the BFF, import of `legal-profile.md`.
-- Run records in `sprk_playbookrun` through `PlaybookRunRecordStore`, with profile version, gate decision, keyed conversation and agent hashes, and route code.
+- Run records in `sprk_playbookrun` through `PlaybookRunRecordStore`, with profile version, gate decision, conversation and agent hashes, and route code.
 - Server-issued review id and route code, checked against the run record.
 - The engine-job operations `markup`, `library-grid`, `doc-checks` and `export-playbook` on both sides of the intake engine job.
 - The contracts area agent in the one Spaarke plugin, with its own MCP action, a starter per function, route-code and recommend-never-compose instructions.
@@ -78,12 +78,12 @@ The attorney reaches them through one contracts agent in the Spaarke plugin, or 
 2. **FR-02**: `IAgreementAi` is extended additively. Requests carry contract type, party side, the caller's resolved positions and the profile version. Results carry a review id and per-position outcomes. Existing members and NDA behaviour are unchanged when the new inputs are absent. - Acceptance: intake-r1 approves the facade diff; existing intake NDA tests pass unchanged; a request without positions reproduces today's NDA plan.
 3. **FR-03**: Every run passes the model tier from the compiled profile; there is no implicit default. - Acceptance: profile tier X gives tier X on the Action call; a missing tier refuses rather than defaulting.
 4. **FR-04**: Side effects go through the one existing confirmation gate, called explicitly by the facade. The ratchet is an escalate-only data input to `RiskTierResolver`. No user wording can lower a gate. - Acceptance: ratchet probes (RP-01 style) give 0 escapes; a lower layer can raise and never lower the tier; no second gate exists (`adr-check`).
-5. **FR-05**: Every run (interactive, system, scheduled) writes one `sprk_playbookrun` row through `PlaybookRunRecordStore`, never directly. The row records the profile version, gate decision, route code and keyed hashes. - Acceptance: review calls in telemetry equal run rows; no other writer to the table (ArchTest or grep guard).
+5. **FR-05**: Every run (interactive, system, scheduled) writes one `sprk_playbookrun` row through `PlaybookRunRecordStore`, never directly. The row records the profile version, gate decision, route code and header hashes. - Acceptance: review calls in telemetry equal run rows; no other writer to the table (ArchTest or grep guard).
 6. **FR-06**: Each review returns a server-issued review id. A reply is a Spaarke review only with a valid id. Reviews and skips are counted from server telemetry, never from reply text. - Acceptance: an invented id fails the check; counts match `Get-McpRouteReport.ps1`.
 7. **FR-07**: Every position in force gets an outcome, including "meets: clause absent". - Acceptance: outcomes equal the positions in force for every golden-set document of every type.
 8. **FR-08**: The positions schema stores positions as overrides on catalogue topic ids, with an explicit "on behalf of" and plain text per position. Intake, Copilot runs and the accelerator read the same positions. - Acceptance: it validates the accelerator `## House positions` files for nda, msa, svc, lic and dpa; unknown topic ids are reported; consolidation's D7-3 check passes.
 9. **FR-09**: The profile always comes from the signed-in caller, never the agent. No caller gives `CALLER_UNRESOLVED`; no profile gives `NO_PROFILE`; neither is ever a default. - Acceptance: two testers in one agent see 0 bleed; an unknown caller gets the fail-closed code.
-10. **FR-10**: Runs are keyed by `X-Microsoft-AI-ConversationId` and attributed to `X-Microsoft-AI-AgentId`, both stored as keyed hashes with a stable key. A missing AgentId (Cowork) is recorded as absent. - Acceptance: the same chat gives the same hash across restarts; no raw header value appears in logs or rows.
+10. **FR-10**: Runs are keyed by `X-Microsoft-AI-ConversationId` and attributed to `X-Microsoft-AI-AgentId`, both stored as plain SHA-256 hashes (no key; owner decision 2026-12-08). A missing AgentId (Cowork) is recorded as absent. - Acceptance: the same chat gives the same hash across restarts; no raw header value appears in logs or rows.
 11. **FR-11**: Grounding on the Action path is filtered by tenant and source. Attorney-layer knowledge is scoped by knowledge-source id from the caller's profile. Matter and document material goes through `IRetrievalAccessTrim`. A facade or tool that loads a document loads it under the caller's access. - Acceptance: no content from a document the caller cannot Read; without Read access the request is refused before any model call.
 12. **FR-12**: Seed positions state one thing each. - Acceptance: the seed lint finds no joined positions in any Phase 1 type.
 13. **FR-13**: Every function result carries a short server-issued route code (for example `⟨SPK·C·7F2K⟩`), derived from the run id and checked by lookup. The agent's instructions tell Copilot to end the reply with it. - Acceptance: an invented or replayed code fails; the share of replies keeping the code is measured; a stale answer from chat history shows as not Spaarke.
@@ -104,7 +104,7 @@ The attorney reaches them through one contracts agent in the Spaarke plugin, or 
 
 ### Non-Functional Requirements
 - **NFR-01**: Security fails closed everywhere. Every endpoint is authorised (ADR-008 filters). The profile, side and access checks refuse rather than default.
-- **NFR-02**: No raw `X-Microsoft-AI-*` header values in logs, telemetry or rows; keyed hashes only. A new Key Vault secret follows root CLAUDE.md §9 (KV lifecycle).
+- **NFR-02**: No raw `X-Microsoft-AI-*` header values in logs, telemetry or rows; hashes only. No key and no Key Vault secret (owner decision 2026-12-08: the hash is only compared for equality).
 - **NFR-03**: The BFF publish size is measured per BFF task against a fresh master build: ≥ +5 MB needs justification; the total stays ≤ 60 MB. No new HIGH CVE.
 - **NFR-04**: Latency. A synchronous review answers within the MCP 30 s budget or uses start-then-status. Engine-job operations report p50/p95 on dev.
 - **NFR-05**: The deterministic engines make no LLM or network calls.
@@ -183,7 +183,7 @@ The attorney reaches them through one contracts agent in the Spaarke plugin, or 
 | Ratchet floor input | `RiskTierResolver.cs:39`, `DecisionGateTier.cs:35`, `BindingRisk` | Yes: a data input; no new gate | A second gate, or no server ratchet |
 | Run-record columns | `PlaybookRunRecordStore.cs:40/:112` | Yes: through the store | No attribution or code check |
 | Route-code issuer and checker | Review id or run id; `TrackingTokenSigner.cs:34` | Yes: derive from the run id and check by lookup; no new signer unless a lookup is impossible | No-calls stay invisible (G5) |
-| Keyed hash of ConversationId and AgentId | `TrackingTokenSigner` key resolution; `McpIdempotency.cs:136` (unkeyed) | Yes: reuse the key-resolution pattern | No run key or agent attribution |
+| Hash of ConversationId and AgentId | `McpIdempotency.cs:136` (unkeyed SHA-256) | Yes: follow its unkeyed hash (owner decision 2026-12-08 dropped the key) | No run key or agent attribution |
 | Per-caller MCP narrowing | `McpModule.cs:63`, `McpToolCatalog.cs:125` | Yes: a pre-filter at that seam | Profiles cannot narrow functions (T-4) |
 | Contracts area agent in the one plugin | `CopilotPlugins/spaarke/appPackage/manifest.json` (skills only) | Yes: added to the one plugin (D4) | No front door with starters; D-A12 undelivered |
 | Profile Code Page | Design §3.14 components (`MyAssistantDialog`, `DiffCompareView`, `Wizard`, `RuleReview`); CAPABILITY-INDEX rows 20–22 | Composed from those shared components; a new page because no profile surface exists | OD-5 undelivered; attorneys cannot see or tune their positions |

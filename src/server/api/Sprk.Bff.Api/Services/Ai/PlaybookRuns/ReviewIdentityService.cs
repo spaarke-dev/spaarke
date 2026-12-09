@@ -133,7 +133,6 @@ public static class ReviewIdentityCodes
     public const string Malformed = "malformed";
     public const string NotFound = "not-found";
     public const string ConversationMismatch = "conversation-mismatch";
-    public const string ConversationUnverifiable = "conversation-unverifiable";
     public const string Stale = "stale";
     public const string LookupFailed = "lookup-failed";
 }
@@ -155,8 +154,7 @@ public static class ReviewIdentityCodes
 /// <para><b>Known limits.</b> (1) A run issued without a conversation header (a direct REST call) can be checked only by a request that also
 /// has none; such a code is bound to the caller and the time window, not to a chat. (2) An answer from chat history given within
 /// <see cref="ReviewCheckContext.MaxAge"/> of the run, with no newer review in the chat, cannot be told from the real reply by server data;
-/// the agent's instructions cover it. (3) A header sent while no hash key is configured is recorded as
-/// <see cref="HeaderHasher.UnavailableMarker"/>, so such a run never verifies.</para>
+/// the agent's instructions cover it.</para>
 /// <para><b>Fail closed (Q12).</b> <see cref="IssueAsync"/> returns an identity only after the row is written; <see cref="RunGatedAsync{T}"/>
 /// writes the gate decision first and runs the side effect only when that write succeeded and the decision is Execute or
 /// ExecuteWithUndo. <see cref="CompleteAsync"/> is fail-safe: the side effect has already run, so a failed final write is logged and
@@ -226,11 +224,6 @@ public sealed partial class ReviewIdentityService
             AgentHash = start.Headers.Agent.RecordedValue,
         };
 
-        if (start.Headers.Conversation.State == HeaderHashState.Unavailable || start.Headers.Agent.State == HeaderHashState.Unavailable)
-        {
-            _logger.LogWarning("ReviewIdentityService: {Outcome} for run {RunId}; the header hash is not recorded.", "header_hash_unavailable", runId);
-        }
-
         if (!await TryWriteAsync(record, "review_run_issue_failed", ct).ConfigureAwait(false))
         {
             return new ReviewIdentityIssue(null, ReviewIdentityCodes.RunRecordUnavailable);
@@ -296,11 +289,6 @@ public sealed partial class ReviewIdentityService
     public async Task<ReviewVerification> VerifyAsync(string? presented, ReviewCheckContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.Conversation.State == HeaderHashState.Unavailable)
-        {
-            return ReviewVerification.Invalid(ReviewIdentityCodes.ConversationUnverifiable);
-        }
-
         var reviewRunId = TryParseReviewRef(presented);
         var routeCode = reviewRunId is null ? TryNormalizeRouteCode(presented) : null;
         if (reviewRunId is null && routeCode is null)
