@@ -1,21 +1,32 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    uac-r2: align playbook run table privileges with app-only access. Removes, from the ROOT copy of Spaarke Basic User and
-    Spaarke Core User, exactly four Read privileges on sprk_playbookrun / sprk_playbooknoderun, verifies every inherited
-    business-unit copy by read-back, then checks the union of roles. Dry run by default; -WhatIf is supported.
+    uac-r2: align app-only AI table privileges with app-only access. Removes, from the ROOT copy of Spaarke Basic User and
+    Spaarke Core User, exactly eight Read privileges on sprk_playbookrun, sprk_playbooknoderun, sprk_AIChatMessage and
+    sprk_AIChatSummary, verifies every inherited business-unit copy by read-back, then checks the union of roles. Dry run by
+    default; -WhatIf is supported.
 
 .DESCRIPTION
-    WHY. The BFF reads and writes sprk_playbookrun and sprk_playbooknoderun as the app only
-    (src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs, through IGenericEntityService), and no
-    client code reads them. End-user roles therefore hold no privilege on them. The source-controlled role files carry the same
-    change; tests/Spaarke.ArchTests/PlaybookRunRoleGuardTests.cs keeps them that way.
+    WHY. These tables are written and read only by the app, so end users need no privilege on them.
+      - sprk_playbookrun, sprk_playbooknoderun: the BFF reads and writes them only as the app
+        (src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs, through IGenericEntityService); no
+        client code reads them.
+      - sprk_AIChatMessage, sprk_AIChatSummary: the BFF reads and writes them only as the app
+        (src/server/api/Sprk.Bff.Api/Services/Ai/Chat/ChatDataverseRepository.cs, through IGenericEntityService); no client
+        code reads them. Per-user scoping of chat sessions lives in the session store's ownerOid (SessionOwnershipFilter,
+        SessionPersistenceService), not in Dataverse.
+    sprk_AIChatContextMap is a configuration table and is out of scope. The source-controlled role files carry the same change;
+    tests/Spaarke.ArchTests/AppOnlyAiTableRoleGuardTests.cs keeps them that way.
 
-    THE FOUR REMOVALS (closed list; nothing else is ever removed or added):
-      Spaarke Basic User   prvReadsprk_playbooknoderun
-      Spaarke Basic User   prvReadsprk_playbookrun
-      Spaarke Core User    prvReadsprk_playbooknoderun
-      Spaarke Core User    prvReadsprk_playbookrun
+    THE EIGHT REMOVALS (closed list; nothing else is ever removed or added):
+      Spaarke Basic User   prvReadsprk_playbooknoderun   (Global)
+      Spaarke Basic User   prvReadsprk_playbookrun       (Global)
+      Spaarke Basic User   prvReadsprk_AIChatMessage     (Deep)
+      Spaarke Basic User   prvReadsprk_AIChatSummary     (Deep)
+      Spaarke Core User    prvReadsprk_playbooknoderun   (Global)
+      Spaarke Core User    prvReadsprk_playbookrun       (Global)
+      Spaarke Core User    prvReadsprk_AIChatMessage     (Deep)
+      Spaarke Core User    prvReadsprk_AIChatSummary     (Deep)
 
     METHOD (same as scripts/Remove-ConsoleSignalWriteAndDecisionRecordCreate.ps1; SpaarkeMaster is never imported in full)
       1. Enumerate EVERY business-unit copy of each role. Only the ROOT copy (no parent role) is edited. Child copies are
@@ -23,21 +34,21 @@
          (scripts/provisioning/Grant-ControlPlaneIdentity.ps1:451), and RetrieveRolePrivilegesRole on a child reports the
          root's set. The roleprivileges rows for these privileges exist only on the root copies.
       2. RetrieveRolePrivilegesRole on every copy BEFORE: count and the exact privileges.
-      3. RemovePrivilegeRole on the ROOT copy only: up to 4 calls (one per root role and privilege). A root that does not hold
+      3. RemovePrivilegeRole on the ROOT copy only: up to 8 calls (one per root role and privilege). A root that does not hold
          the privilege is skipped (this is what makes a re-run a no-op).
       4. RetrieveRolePrivilegesRole on every copy AFTER; diff. The run FAILS (exit 1) unless the removed set is exactly the
          planned set (on every copy, children included), nothing was added, and no depth changed. Every inherited copy is also
-         compared with its root for the four privileges by read-back only: a copy that still shows one the root no longer holds
-         is reported DIVERGENT and fails the run. The script never edits a copy and never repairs a diff.
-      5. Union check over every role in the environment: who holds ANY privilege on the two tables (Read, Write, Create, Delete,
-         Append, AppendTo, Assign, Share; a privilege the metadata does not define, such as Assign or Share on an
+         compared with its root for the eight privileges by read-back only: a copy that still shows one the root no longer
+         holds is reported DIVERGENT and fails the run. The script never edits a copy and never repairs a diff.
+      5. Union check over every role in the environment: who holds ANY privilege on the four tables (Read, Write, Create,
+         Delete, Append, AppendTo, Assign, Share; a privilege the metadata does not define, such as Assign or Share on an
          organization-owned table, is listed as not defined and skipped), with each holder's members (human / application
          users, teams). The projection keys on the ROOT removals and applies them to every copy of that root.
 
     ASSERTIONS (exit 1 if any fails)
-      U1  Every role holding any privilege on sprk_playbookrun or sprk_playbooknoderun is an admin role, or a role whose
-          members are only application users: no human user (enabled or disabled) directly, no human through a team, and no
-          Entra group team. Every other holder is printed with its member counts as a failure.
+      U1  Every role holding any privilege on the four tables is an admin role, or a role whose members are only application
+          users: no human user (enabled or disabled) directly, no human through a team, and no Entra group team. Every other
+          holder is printed with its member counts as a failure.
           - Platform roles do NOT pass by name: like any other role, one passes only with no human member, directly or through
             a team (the reference script's A1 condition; review fix F3).
           - Entra group teams (teamtype 2 security group, 3 Office group) list only members who have signed in, so their
@@ -47,7 +58,7 @@
             set (review fix K).
       U2  Every team membership of every holder was read. A team-membership read that fails fails the run (a membership that
           cannot be read is never counted as zero humans).
-      U3  Neither Spaarke Basic User nor Spaarke Core User holds any privilege on the two tables.
+      U3  Neither Spaarke Basic User nor Spaarke Core User holds any privilege on the four tables.
 
     MODES
       (default)        Dry run. Reads everything, prints the plan and the PROJECTED union (the live union with the planned
@@ -58,18 +69,18 @@
                        assertions.
 
     EVIDENCE. Every mode writes the run transcript plus the before/after privilege listings to -EvidencePath (default:
-    projects/unified-access-control-r2/notes/playbook-run-privileges-evidence-<mode>-<utc>.md). Everything from the apply loop
-    to the end of the run (removals, AFTER read, member reads, union check) is inside one try/catch/finally, so a run that fails
-    there still writes the file, listing the removals made before the failure, and exits 1. A failure BEFORE the apply loop
-    (the BEFORE read) happens before any write and writes no file. The transcript and the evidence hold no names or UPNs:
+    projects/unified-access-control-r2/notes/app-only-ai-table-privileges-evidence-<mode>-<utc>.md). Everything from the apply
+    loop to the end of the run (removals, AFTER read, member reads, union check) is inside one try/catch/finally, so a run that
+    fails there still writes the file, listing the removals made before the failure, and exits 1. A failure BEFORE the apply
+    loop (the BEFORE read) happens before any write and writes no file. The transcript and the evidence hold no names or UPNs:
     members appear as counts and systemuserids, teams as teamid and teamtype, admin roles included (review fix K).
 
     Auth: the operator's own az CLI identity (az account get-access-token). No secrets; no Key Vault is read.
 
 .EXAMPLE
-    pwsh -File scripts/Remove-PlaybookRunEndUserPrivileges.ps1 -WhatIf
-    pwsh -File scripts/Remove-PlaybookRunEndUserPrivileges.ps1 -Verify
-    pwsh -File scripts/Remove-PlaybookRunEndUserPrivileges.ps1 -Apply
+    pwsh -File scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1 -WhatIf
+    pwsh -File scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1 -Verify
+    pwsh -File scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1 -Apply
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -89,7 +100,7 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Mode = if ($Verify) { 'verify' } elseif ($Apply -and -not $WhatIfPreference) { 'apply' } elseif ($WhatIfPreference) { 'whatif' } else { 'dryrun' }
 $Stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 if (-not $EvidencePath) {
-    $EvidencePath = Join-Path $RepoRoot "projects/unified-access-control-r2/notes/playbook-run-privileges-evidence-$Mode-$Stamp.md"
+    $EvidencePath = Join-Path $RepoRoot "projects/unified-access-control-r2/notes/app-only-ai-table-privileges-evidence-$Mode-$Stamp.md"
 }
 elseif (-not [IO.Path]::IsPathRooted($EvidencePath)) {
     $EvidencePath = Join-Path $RepoRoot $EvidencePath   # absolute: [IO.File] resolves against the process directory otherwise
@@ -99,11 +110,15 @@ elseif (-not [IO.Path]::IsPathRooted($EvidencePath)) {
 $Removals = @(
     [pscustomobject]@{ Role = 'Spaarke Basic User'; Privilege = 'prvReadsprk_playbooknoderun' }
     [pscustomobject]@{ Role = 'Spaarke Basic User'; Privilege = 'prvReadsprk_playbookrun' }
+    [pscustomobject]@{ Role = 'Spaarke Basic User'; Privilege = 'prvReadsprk_AIChatMessage' }
+    [pscustomobject]@{ Role = 'Spaarke Basic User'; Privilege = 'prvReadsprk_AIChatSummary' }
     [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_playbooknoderun' }
     [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_playbookrun' }
+    [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_AIChatMessage' }
+    [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_AIChatSummary' }
 )
-# Every privilege the union check looks at: 8 verbs x 2 tables (the names the role files and the metadata use).
-$Tables = @('sprk_playbookrun', 'sprk_playbooknoderun')
+# Every privilege the union check looks at: 8 verbs x 4 tables (the schema-name casing the role files and the metadata use).
+$Tables = @('sprk_playbookrun', 'sprk_playbooknoderun', 'sprk_AIChatMessage', 'sprk_AIChatSummary')
 $Verbs = @('Read', 'Write', 'Create', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
 $UnionPrivileges = @(foreach ($t in $Tables) { foreach ($v in $Verbs) { "prv$v$t" } })
 $PlatformRoles = @('Service Writer', 'Service Deleter', 'Service Reader')   # held only by Microsoft first-party application identities
@@ -136,13 +151,13 @@ function Save-Evidence([object]$Sections) {
     if (-not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
     $fence = '```'
     $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine("# Playbook run table privileges evidence ($Mode)")
+    [void]$sb.AppendLine("# App-only AI table privileges evidence ($Mode)")
     [void]$sb.AppendLine()
     [void]$sb.AppendLine("- Environment: $BaseUrl (org '$script:OrgName')")
     [void]$sb.AppendLine("- Run (UTC): $Stamp")
     [void]$sb.AppendLine("- Operator systemuserid: $script:OperatorId")
     [void]$sb.AppendLine("- Mode: $Mode$(if ($Mode -ne 'apply' -and $Mode -ne 'verify') { ' - NOTHING WAS CHANGED IN DATAVERSE' })")
-    [void]$sb.AppendLine("- Script: scripts/Remove-PlaybookRunEndUserPrivileges.ps1")
+    [void]$sb.AppendLine("- Script: scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1")
     [void]$sb.AppendLine()
     [void]$sb.AppendLine('## Run transcript')
     [void]$sb.AppendLine()
@@ -477,9 +492,9 @@ try {
         Out-Line ("  {0} {1,-4} {2}{3}" -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Id, $Text, $(if (-not $Pass -and $Detail) { " -> $Detail" } else { '' })) $(if ($Pass) { 'Green' } else { 'Red' })
         if (-not $Pass) { $failures.Add("ASSERT $Id : $Text -> $Detail") }
     }
-    Test-Assert 'U1' 'Every holder of a privilege on sprk_playbookrun / sprk_playbooknoderun is a platform role, an admin role, or a role whose members are only application users' ($badHolders.Count -eq 0) ("other holders: [" + ($badHolders -join ' | ') + "]")
+    Test-Assert 'U1' 'Every holder of a privilege on the four app-only AI tables is a platform role, an admin role, or a role whose members are only application users' ($badHolders.Count -eq 0) ("other holders: [" + ($badHolders -join ' | ') + "]")
     Test-Assert 'U2' 'Every team membership of every holder was read' ($teamFailHolders.Count -eq 0) ("roles with an unreadable team membership: [" + ($teamFailHolders -join ', ') + "]")
-    Test-Assert 'U3' 'Spaarke Basic User and Spaarke Core User hold no privilege on the two tables' ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
+    Test-Assert 'U3' 'Spaarke Basic User and Spaarke Core User hold no privilege on the four tables' ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
     if ($Mode -eq 'apply' -and $failures.Count -gt 0) { Out-Line ''; Out-Line 'The after-diff, a divergent copy or an assertion failed: STOP, report, and decide whether to restore.' 'Red' }
 
     Out-Line ''
