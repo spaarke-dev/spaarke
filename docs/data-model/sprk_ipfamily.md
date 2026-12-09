@@ -38,8 +38,8 @@ Columns written only by the BFF are marked **BFF**. Required levels: only the pr
 | Earliest Priority Date | `sprk_earliestprioritydate` | Date | BFF / user | Earliest priority date across the family |
 | Client | `sprk_clientid` | Lookup to `sprk_organization` | User | Inherited by rights |
 | Matter | `sprk_matterid` | Lookup to `sprk_matter` | User | Optional; set by hand or by choosing an existing matter (FR-28). Never created automatically in R1 |
-| Reference Number | `sprk_referencenumber` | Text (100) | BFF | The firm's docket number as displayed (design 5.7). Never changes automatically |
-| Reference Number (Normalised) | `sprk_referencenumbernorm` | Text (100) | BFF | **Alternate key.** A slash in the printed number breaks key retrieval, so the key is on this copy |
+| Reference Number | `sprk_referencenumber` | Text (100) | BFF / user | The firm's docket number as displayed (design 5.7). A user may type it when creating the family (it must be unique); otherwise the BFF assigns it in the create write from the firm's pattern (`IpReferenceNumberAllocator`, `IpNumberPattern`; stored in the `sprk_IpFamilyNumbering` environment variable, default `{type}{yyyy}-{seq:4}`). Never changes automatically; no update may change it |
+| Reference Number (Normalised) | `sprk_referencenumbernorm` | Text (100) | BFF | **Alternate key.** A slash in the printed number breaks key retrieval, so the key is on this copy: letters and digits in upper case, each run of any other character one dash (`IpNumberPattern.Normalize`) |
 | Reference Number Alias | `sprk_referencenumberalias` | Text (500) | BFF | Earlier numbers kept after an audited renumber, for search and intake matching |
 | Renewal Scope | `sprk_renewalscope` | Choice (global `sprk_iprenewalscope`) | Administrator | Engine-managed, Monitor only, Off (rules engine administrator scope) |
 | Standing Renewal Instruction | `sprk_renewalinstruction` | Choice (global `sprk_iprenewalinstruction`) | User | Pay automatically, Ask each time, Do not renew, Paid by another channel. The family value is the default for its rights |

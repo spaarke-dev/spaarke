@@ -110,6 +110,24 @@ public class IpKeyFieldChangeTests
         written.RootElement.TryGetProperty("sprk_OfficeId@odata.bind", out _).Should().BeFalse("only the fields the change names, and the derived ones");
     }
 
+    [Fact]
+    public async Task ApplyAsync_ChangingTheFilingTypeOrTheFamily_WritesNoReferenceNumberColumn_BecauseANumberNeverChangesAutomatically()
+    {
+        // Task 024 (FR-15, AC 4): the key-field change runs the IP cores on the row as it will be and never the number allocator, so
+        // a right's reference number is the number it was created with whatever its filing type or family becomes.
+        _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = FilingTypeRow("TEST-PAT-CON", requiredFacts: null);
+
+        (await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") })).Should().BeOfType<NoContent>();
+        var (_, json, _) = _caller.Patches.Should().ContainSingle().Subject;
+        using var written = JsonDocument.Parse(json);
+
+        written.RootElement.GetProperty("sprk_FilingTypeId@odata.bind").GetString().Should().Be($"/sprk_ipfilingtype_refs({OtherFilingType:D})");
+        foreach (var column in new[] { "sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias" })
+            written.RootElement.TryGetProperty(column, out _).Should().BeFalse($"{column} is the creation's, never a change's");
+    }
+
+    private static readonly Guid OtherFilingType = Guid.Parse("a0240000-0000-4000-8000-0000000000d8");
+
     // ── Task 030: a family move moves the right's access ────────────────────────────────────────────────────────────
 
     private static readonly Guid OtherFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000d9");

@@ -243,8 +243,25 @@ internal sealed partial class RecordCreationService
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
         var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
+
+        // spaarke-ip-module-r1 task 024 (FR-15): a family's or right's reference number is settled here, before the write, and
+        // set in the one create below; a number the row names (a user's family number) is kept, never changed.
+        IpNumberPlan? numbering = null;
+        if (IpReferenceNumberAllocator.Numbers(table))
+        {
+            var planned = await PlanIpNumberAsync(table, decision.Item!, noun, correlationId, ct).ConfigureAwait(false);
+            if (planned.Refusal is { } numberPlanRefusal)
+            {
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the reference number could not be settled");
+                return trace.Refused(numberPlanRefusal);
+            }
+
+            numbering = planned.Plan;
+        }
+
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
-        var writtenColumns = decision.Fields!.Keys.ToArray();
+        var writtenColumns = (numbering is null ? decision.Fields!.Keys : decision.Fields!.Keys.Concat(IpNumberPlan.Columns))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
         // is refused at step 2) collides on THAT number, which no retry changes.
         var retriesTheNumber = rule.AutonumberColumn is not null && !decision.Item!.Columns.Any(c => IsNumberColumn(rule, c));
@@ -252,7 +269,25 @@ internal sealed partial class RecordCreationService
         {
             try
             {
-                await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                if (numbering is null)
+                {
+                    await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                }
+                else if (await IpReferenceNumberAllocator.WriteAsync(
+                             numbering, IpNumberReaders,
+                             (number, norm, token) =>
+                             {
+                                 decision.Fields![IpReferenceNumberAllocator.NumberColumn] = number;
+                                 decision.Fields[IpReferenceNumberAllocator.NormColumn] = norm;
+                                 return _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields, token);
+                             },
+                             IsAlternateKeyDuplicate, _logger, ct).ConfigureAwait(false) is { } numberRefusal)
+                {
+                    // The number the row named is held, or every number the pattern offered was taken: nothing was created.
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the reference number is held by another row");
+                    return trace.Refused(numberRefusal);
+                }
+
                 break;
             }
             catch (Exception ex) when (retriesTheNumber && IsAlternateKeyDuplicate(ex))
@@ -414,6 +449,34 @@ internal sealed partial class RecordCreationService
             _logger.LogError(ex,
                 "[RECORD-CREATE] the one-member sprk_ipfamily {FamilyId} could not be removed after the right was not created ({Reason}); " +
                 "if it was written, it is left with no right (correlationId={CorrelationId})", familyId, reason, correlationId);
+        }
+    }
+
+    /// <summary>What the IP number allocator reads, app-only: a record by id and a query (task 024).</summary>
+    private IpNumberReads IpNumberReaders => new(
+        (table, id, columns, ct) => _entities.RetrieveAsync(table, id, columns, ct)!,
+        (query, ct) => _entities.RetrieveMultipleAsync(query, ct));
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 024 (FR-15): settles how a family's or right's reference number is assigned
+    /// (<see cref="IpReferenceNumberAllocator.PlanAsync"/>). A read that faulted is "not created" with the check-failed code (NFR-01:
+    /// a fault is never a pass); its text stays in the log.
+    /// </summary>
+    private async Task<IpReferenceNumberAllocator.PlanResult> PlanIpNumberAsync(
+        string table, DataverseWriteItemMapper.MappedItem item, string noun, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await IpReferenceNumberAllocator.PlanAsync(
+                IpRuleRow.FromMapped(table, item), IpNumberReaders, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "[RECORD-CREATE] the reference number of a {Table} could not be settled (correlationId={CorrelationId})",
+                table, correlationId);
+            return new IpReferenceNumberAllocator.PlanResult(null, new RecordCreationRefusal(
+                RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+                $"A check before the {noun} was created could not be completed, so it was not created."));
         }
     }
 
