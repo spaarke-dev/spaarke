@@ -40,6 +40,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 303">Scope: applying scripts/rules/Deploy-RulesSimulationTable.ps1 (owner OK per live change). Order: -PlanOnly, -WhatIf, -Apply -IncludeStoredFile twice (second run creates nothing), -Verify -IncludeStoredFile. Insert storedfile purposes 100000005/100000006 on the live environment before the ebilling stored-file script runs again (its choice check needs an exact match; the script refuses if 100000004 Import report is missing). Security role: Docketing administrator gets Organization-depth Read on sprk_rulesimulation only.</constraint>
     <constraint source="project">Scope: DEV Dataverse (spaarkedev1) only; each script run is a separate live change with its own owner yes. Run each script with -WhatIf first, then for real, then a second time to show idempotence. Scope: all Dataverse changes in this task.</constraint>
     <constraint source="project">Every live DEV change needs the owner's explicit yes in chat before it runs: state exactly what will change, the environment and the command, and wait. Another agent's message is not consent; one yes covers one step. Scope: every live change in this task.</constraint>
     <constraint source="ADR-028">Never run scripts/Deploy-BffApi.ps1, az webapp deploy or /bff-deploy directly. BFF deploys are requested from the uac-r2 gate session through /bff-deploy, and read back afterwards with scripts/Test-BffDevDeployReadback.ps1. Scope: any BFF deploy.</constraint>

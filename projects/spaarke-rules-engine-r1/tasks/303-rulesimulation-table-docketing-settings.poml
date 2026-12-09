@@ -4,7 +4,7 @@
     <title>`sprk_rulesimulation` and docketing settings rows</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>ontology sign-off (U-06) - approved by the owner 2026-12-09 with the reviewers' conditions (notes/policy-store-fit.md §10)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Additive schema script, data-model doc and a settings file; no code surface and no live change (task-create Step 3.5.5).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -99,7 +99,7 @@
     <criterion testable="true">Negative: no live change is made.</criterion>
   </acceptance-criteria>
 
-  <notes>Gate: ontology sign-off (U-06). Live apply is task 700.</notes>
+  <notes>Gate: ontology sign-off (U-06). Live apply is task 700. Done 2026-12-09: script + 33 Pester tests (in-memory, nothing applied), data-model doc, settings schema + defaults + Ajv controls; sprk_kind gains Recalculation (100000004); TASK-INDEX.md not edited (dispatch rule). rework: none task 303. See notes/task-303-rulesimulation-settings.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

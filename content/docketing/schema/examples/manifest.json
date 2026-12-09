@@ -272,6 +272,44 @@
       "failingKeyword": "required",
       "failingPath": "",
       "reason": "sources is required"
+    },
+    {
+      "file": "settings.valid.tailored.json",
+      "schema": "settings",
+      "expect": "valid",
+      "reason": "every control in use: pinned rules release, applicability by all four scope kinds, client and record-type exclusions, a Never field, gate overrides, an expectation, severity overrides"
+    },
+    {
+      "file": "settings.invalid.unknown-key.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "additionalProperties",
+      "failingPath": "",
+      "reason": "an unknown top-level key is an error, never ignored"
+    },
+    {
+      "file": "settings.invalid.wrong-type.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "type",
+      "failingPath": "/projection/maxSteps",
+      "reason": "maxSteps must be an integer"
+    },
+    {
+      "file": "settings.invalid.manual-values-off.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "const",
+      "failingPath": "/manualValuesWin",
+      "reason": "manual values win cannot be turned off (FR-26)"
+    },
+    {
+      "file": "settings.invalid.scope-value-kind.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "pattern",
+      "failingPath": "/ruleApplicability/entries/0/values/0",
+      "reason": "a value must match its scopeKind (office code, GUID)"
     }
   ]
 }
