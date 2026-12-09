@@ -101,6 +101,11 @@ job's token, no redelivery completion), 6 of the 7 new tests failed — the main
 "QlJJRUYtQllURVM=" because the .eml is the record of what the recipient received` (the job archived the edited bytes). The
 old-payload test passed (compatibility, not a behaviour change). Restored, all pass.
 
+**Results:** BFF and test project build, 0 warnings. `CommunicationPostSendTests|BudgetInquiryEmailFilingTests|
+OutboundAttachmentArchive|SpeFileStore`: 128/128 pass. ArchTests: 3096/3096 pass. Publish size (`dotnet publish -c Release`
+of a `git archive` of each commit, zipped with Compress-Archive): starting tip 3f6e0b9706 43,098,942 bytes (186 files); fix
+commit 5f9e1dd362 43,104,901 bytes (186 files). Delta +5,959 bytes (source only; no package or file).
+
 **Left for 021:** the send-side recording becomes live when the guard is lifted; 021 adds the end-to-end test that a deferred
 send's payload carries the versions it read. The .eml's attachment file name is the file's current name (content pinned only).
 In-memory server attachments cannot be pinned (their sends keep the tail inline).
