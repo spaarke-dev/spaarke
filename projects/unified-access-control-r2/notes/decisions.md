@@ -1020,3 +1020,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **188 r4e entry re-confirmed at 1c97a7423d (specialist contracts-r2 task 020), 2026-12-09.** `UpdateIfUnchangedAsync` is still private.
   - New callers via `WriteIfRunningAsync` write only `sprk_status` / `sprk_completedon`, only while the run is Running, and only if the row is unchanged.
   - The condition stands.
+- **data-onboarding 036c (approve endpoint, 4367db0226..e34615009c), 2026-12-09: APPROVED with conditions** (Opus; items 1–5 pass). The 7th admin mechanism is accepted.
+  - Before the endpoint is live:
+    - K-a: approver team by immutable id only;
+    - K-b: the store binds the approval record to reportHash, mappingVersion, triggerPolicyHash and the cycle, with a must-fire test, plus role prerequisites in §7.6;
+    - K-d: a start-up warning when four-eyes is off.
+  - K-c: an ArchTest or POML rule in 042/045 that every path into Staged and every validation start creates a stage run.
+  - K-e and K-f are accepted.
