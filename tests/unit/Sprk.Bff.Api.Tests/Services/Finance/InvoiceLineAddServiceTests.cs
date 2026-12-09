@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Finance.Models;
 using Sprk.Bff.Api.Services.Finance.Resolution;
 using Sprk.Bff.Api.Services.Finance.Submission;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Jobs.Handlers;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Billing;
 using Sprk.Bff.Api.Tests.Services.Signals;
@@ -51,6 +52,9 @@ public sealed partial class InvoiceLineAddServiceTests
         public readonly Mock<IFieldMappingDataverseService> Records = new(MockBehavior.Strict);
         public readonly List<Dictionary<string, object?>> TotalsWrites = [];
         public Exception? TotalsFault;
+
+        /// <summary>Task 203: the job queue the service's follow-ups (the re-index and the parent roll-up) are submitted to.</summary>
+        public readonly IndexQueueDouble Queue = new();
 
         /// <summary>164a-4b: replaces the evaluator's result of a request (null: the real result), to shape a before/after difference.</summary>
         public Func<BillingEvaluationRequest, BillingEvaluationResult, BillingEvaluationResult>? Shape;
@@ -188,7 +192,7 @@ public sealed partial class InvoiceLineAddServiceTests
                 World.Entities.Object, codeSets, resolution.ResolveAsync, (_, _) => Task.FromResult(loaded),
                 (request, facts) => Shape is { } shape ? shape(request, evaluator.Evaluate(request, facts)) : evaluator.Evaluate(request, facts),
                 recorder, Locks.Object, World.Ownership.Object, totals.RecalculateAsync, World.WriteSignalAsync, World.CloseSignalAsync,
-                NullLogger<InvoiceLineAddService>.Instance, World.Time);
+                NullLogger<InvoiceLineAddService>.Instance, World.Time, Queue.Submitter);
         }
 
         public JsonObject Findings() => JsonNode.Parse(World.Submission!.GetAttributeValue<string>("sprk_findingsjson"))!.AsObject();
@@ -256,6 +260,23 @@ public sealed partial class InvoiceLineAddServiceTests
         findings["lineFindings"]!.AsArray().OfType<JsonObject>()
             .Should().Contain(e => e["line"]!.GetValue<int>() == 4 && e["code"]!.GetValue<string>() == InvoiceLineAddService.LineFindingReviewerAdded);
         add.DecisionRecords().Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "203: an added line queues the invoice's re-index and SCHEDULES its parent roll-up, both under the add's change key")]
+    public async Task AnAddedLine_QueuesTheReindex_AndSchedulesTheParentRollup()
+    {
+        var add = new AddLineWorld();
+        var before = DateTimeOffset.UtcNow;
+
+        var result = await add.Service().AddAsync(Expense(), CancellationToken.None);
+
+        result.Status.Should().Be(AddLineStatus.Applied, result.Detail);
+        var change = $"a{InvoiceLineAddService.DecisionIdFor(W.InvoiceId, RequestId):N}";
+        add.Queue.Sent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-index-{W.InvoiceId:N}-{change}");
+        var rollup = add.Queue.RollupSent.Should().ContainSingle().Subject;
+        rollup.IdempotencyKey.Should().Be($"invoice-rollup-{W.InvoiceId:N}-{change}");
+        add.Queue.RollupEnqueueAt.Single().Should().BeOnOrAfter(before + InvoiceParentRollupJobHandler.EnqueueDelay);
+        add.Queue.RollupSentImmediately.Should().BeEmpty("the roll-up is scheduled, never sent at once");
     }
 
     [Fact(DisplayName = "164a-3 open points 1 and 2: a Fee line keeps the typed codes as billed, the field confidence and the timekeeper reasons")]
