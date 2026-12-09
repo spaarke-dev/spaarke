@@ -98,3 +98,5 @@
 - 2026-12-09, acclerator-r1 notice 3 PR #4002 open: two git renames (renderer and its test into core/engines) plus the README listing; ArchTests 3126/3126 and our D7 guard (temporary copy from cffe602870) 9/9 on the branch. Checked by consolidation: no copy left in build/. Merge waits for the owner's go.
 
 - 2026-12-09, owner: #4002 merge go (it was already merged, 7c6dfc81f9); #3944 merge go, merged 7ec565ee5d (two office-scope shards cancelled at the 20-minute cap, as on master; required checks green). contracts-r2 told to rebase; our guards are still in unpushed local commits. 043: owner chose option 1 (profile completion queues a re-index); agent building it.
+
+- 2026-12-09, uac-r2 #4013 (AI run and chat tables app-only): end users get no Dataverse privilege on run tables, so task 031's read rule lives only in the BFF read path; no role grant for 031. uac-r2 will notify on merge and on the dev apply (separate owner go). Recorded as a constraint in 031. Also: contracts-r2 021 (74a6f419d1) checked OK against the widened guard note; one non-blocking nit (check the summary is committed before completing the run).
