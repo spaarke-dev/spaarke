@@ -42,7 +42,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// <see cref="SpeFileStore"/> facade's upload, the Dataverse writer (<see cref="IGenericEntityService"/>, stateful: a created row answers
 /// its reads), the thread resolver, the enrichment service, the job queue and the idempotency cache. The participant indexer is the real one.
 /// </remarks>
-public class CommunicationPostSendTests
+public partial class CommunicationPostSendTests
 {
     private const string ArchiveContainerId = "drive-archive";
     private const string SharedMailbox = "noreply@contoso.com";
@@ -1603,6 +1603,9 @@ public class CommunicationPostSendTests
         /// <summary>The cache the send path and the job use: <see cref="Idempotency"/>, or the REAL <see cref="IdempotencyService"/>.</summary>
         public required IIdempotencyService Cache { get; init; }
         public required Func<int> SendCount { get; init; }
+
+        /// <summary>Task 004: the telemetry the send and the job record their step timings on (null: none).</summary>
+        public Sprk.Bff.Api.Telemetry.CommunicationTelemetry? Telemetry { get; init; }
         public required ListLogger<CommunicationService> Log { get; init; }
         public required ScriptedProbe Probe { get; init; }
 
@@ -1695,7 +1698,7 @@ public class CommunicationPostSendTests
 
         public CountingHandler Handler() => new(
             Sut, Entities.Object, Enrichment.Object, Cache,
-            new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Probe, HandlerLog);
+            new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Probe, HandlerLog, Telemetry);
     }
 
     /// <summary>The access probe, answering the rights a test scripts (null: Dataverse did not answer).</summary>
@@ -1736,8 +1739,9 @@ public class CommunicationPostSendTests
     /// <summary>The handler with its arrived emit counted.</summary>
     private sealed class CountingHandler(
         CommunicationService communication, IGenericEntityService entities, ICommunicationEnrichmentService enrichment, IIdempotencyService idempotency,
-        NotificationService notifications, CallerRecordAccessProbe probe, ILogger<CommunicationPostSendJobHandler> logger)
-        : CommunicationPostSendJobHandler(communication, entities, enrichment, idempotency, notifications, probe, logger)
+        NotificationService notifications, CallerRecordAccessProbe probe, ILogger<CommunicationPostSendJobHandler> logger,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        : CommunicationPostSendJobHandler(communication, entities, enrichment, idempotency, notifications, probe, logger, telemetry: telemetry)
     {
         public int Arrived { get; private set; }
 
@@ -1832,7 +1836,7 @@ public class CommunicationPostSendTests
     /// but the archive (row, attachment rows, thread), so the job archives the very send the inline path would have.</param>
     private static Harness Build(
         Exception? sendFault = null, Func<CancellationToken, Task>? postSendSubmit = null, bool realCache = false, bool arrived = false,
-        bool archiveOptIn = true)
+        bool archiveOptIn = true, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
         var arrivedEmits = new List<Guid>();
         var options = new CommunicationOptions
@@ -2025,7 +2029,8 @@ public class CommunicationPostSendTests
             threadResolver: threads.Object,
             scopeFactory: ScopeFactory(spe.Object, cache),
             participantIndexer: indexer,
-            arrivedProducer: arrived ? ArrivedProducer(arrivedEmits) : null);
+            arrivedProducer: arrived ? ArrivedProducer(arrivedEmits) : null,
+            telemetry: telemetry);
 
         harness = new Harness
         {
@@ -2047,6 +2052,7 @@ public class CommunicationPostSendTests
             ParticipantOwnership = participantOwnership,
             Files = files,
             SendCount = () => sendCount,
+            Telemetry = telemetry,
             SenderSystemUserId = senderSystemUserId,
         };
         return harness;

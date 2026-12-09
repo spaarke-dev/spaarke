@@ -124,6 +124,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private readonly NotificationService _notifications;
     private readonly CallerRecordAccessProbe _probe;
     private readonly CommunicationArrivedProducer? _arrived;
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+
+    /// <summary>The <c>route</c> tag of the job's stage timings (bff-performance-r1 task 004, FR-08).</summary>
+    internal const string StageRoute = "communication-post-send";
     private readonly ILogger<CommunicationPostSendJobHandler> _logger;
 
     public CommunicationPostSendJobHandler(
@@ -134,7 +138,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
         NotificationService notifications,
         CallerRecordAccessProbe probe,
         ILogger<CommunicationPostSendJobHandler> logger,
-        CommunicationArrivedProducer? arrived = null)
+        CommunicationArrivedProducer? arrived = null,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
         _communication = communication ?? throw new ArgumentNullException(nameof(communication));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -144,6 +149,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _arrived = arrived;
+        _telemetry = telemetry;
     }
 
     public string JobType => JobTypeName;
@@ -291,7 +297,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         var threadStep = "skipped";
         if (row.GetAttributeValue<EntityReference>("sprk_communicationthread") is null)
         {
-            await _communication.ResolveOutboundThreadAsync(id, new SendCommunicationRequest
+            await TimeStage("thread", () => _communication.ResolveOutboundThreadAsync(id, new SendCommunicationRequest
             {
                 To = CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_to")),
                 Subject = row.GetAttributeValue<string>("sprk_subject") ?? string.Empty,
@@ -300,7 +306,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
                 ThreadId = payload.ThreadId,
-            }, job.CorrelationId, ct, ownerLookups).ConfigureAwait(false);
+            }, job.CorrelationId, ct, ownerLookups)).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
@@ -315,12 +321,12 @@ public class CommunicationPostSendJobHandler : IJobHandler
         {
             try
             {
-                var result = await _communication.ArchiveExistingAsync(
+                var result = await TimeStage("archive", () => _communication.ArchiveExistingAsync(
                     id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(objectId: payload.RequestedByObjectId),
                     archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture),
                     archiveSentAttachments: payload.ArchiveAttachments,
                     sentAttachments: payload.SentAttachments ?? [],
-                    ownerLookups: ownerLookups).ConfigureAwait(false);
+                    ownerLookups: ownerLookups)).ConfigureAwait(false);
                 archivedDocumentId = result.ArchiveDocumentId;
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
@@ -352,10 +358,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // 3. Enrichment, with the archive id. A failure that will be retried skips it (RAG indexing needs the document); a final or
         //    poisoned one runs it without a document, as the inline path does after a failed archive.
         var willRetryArchive = archiveFailure is { Status: JobStatus.Failed } && !job.IsFinalDelivery;
-        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await EnrichOnceAsync(job, id, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false)) : "not-requested";
+        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, id, archivedDocumentId, ownerLookups, ct)).ConfigureAwait(false)) : "not-requested";
 
         // 4. Participant index (idempotent per role and address).
-        await _communication.WriteParticipantIndexAsync(
+        await TimeStage("participant-index", () => _communication.WriteParticipantIndexAsync(
             id,
             row.GetAttributeValue<string>("sprk_from"),
             null,
@@ -363,14 +369,14 @@ public class CommunicationPostSendJobHandler : IJobHandler
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_cc")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_bcc")),
             ct,
-            ownerLookups).ConfigureAwait(false);
+            ownerLookups)).ConfigureAwait(false);
 
         // 5. communication-arrived, once.
         var arrivedKey = ArrivedKeyFor(id);
         var arrivedStep = "already-emitted";
         if (!await _idempotency.IsEventProcessedAsync(arrivedKey, ct).ConfigureAwait(false))
         {
-            await EmitArrivedAsync(id, ct).ConfigureAwait(false);
+            await TimeStage("arrived", () => EmitArrivedAsync(id, ct)).ConfigureAwait(false);
             await _idempotency.MarkEventAsProcessedAsync(arrivedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
             arrivedStep = "emitted";
         }
@@ -389,6 +395,15 @@ public class CommunicationPostSendJobHandler : IJobHandler
             "{EnrichStep}, arrived {ArrivedStep}.", job.JobId, id, threadStep, archiveStep, enrichStep, arrivedStep);
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
     }
+
+    /// <summary>Times one stage of the job (bff-performance-r1 task 004, FR-08): runs <paramref name="work"/> unchanged and records its
+    /// duration with route <see cref="StageRoute"/>; the result and exceptions are the work's own.</summary>
+    private Task<T> TimeStage<T>(string stage, Func<Task<T>> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, StageRoute, stage, work);
+
+    /// <inheritdoc cref="TimeStage{T}"/>
+    private Task TimeStage(string stage, Func<Task> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, StageRoute, stage, work);
 
     /// <summary>An archive fault a retry may fix: a Warning before the final delivery, the <see cref="CommunicationPostSendEvents.ArchiveFailedFinal"/>
     /// Error on it.</summary>

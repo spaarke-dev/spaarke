@@ -94,6 +94,7 @@ internal sealed partial class RecordCreationService
     private readonly IServiceScopeFactory _scopes;
     private readonly IMembershipEventPublisher _membership;
     private readonly ILogger<RecordCreationService> _logger;
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
 
     public RecordCreationService(
         IRecordOwnershipResolver ownership,
@@ -104,8 +105,10 @@ internal sealed partial class RecordCreationService
         SecureChildShareSynchronizer shares,
         IServiceScopeFactory scopes,
         IMembershipEventPublisher membership,
-        ILogger<RecordCreationService> logger)
+        ILogger<RecordCreationService> logger,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
+        _telemetry = telemetry;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -174,14 +177,16 @@ internal sealed partial class RecordCreationService
 
         var table = request.Table.Trim().ToLowerInvariant();
         var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
-        var trace = new StepTrace(table, correlationId, _logger);
+        var rule = TableRules(table);
+        // Task 004 (FR-08): the step-timing route is the table's name, from the closed set of tables with a rule ("other" for any
+        // other name, which is refused below before a step is recorded), so the tag never carries free text.
+        var trace = new StepTrace(table, correlationId, _logger, _telemetry, rule is null ? "other-create" : table + "-create");
         var noun = NounOf(table);
 
         // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
         // is refused here, with the words of a table this service does not create, before anything is read, mapped, checked or
         // written, whoever asks (the caller or the system principal). ebilling-r1 task 164a-1: and a table whose generic create
         // alone is refused (GenericCreateRefused covers both; an invoice line's update and delete are not refused).
-        var rule = TableRules(table);
         if (rule is null or { GenericCreateRefused: true })
         {
             return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Invalid,
@@ -2726,7 +2731,8 @@ internal sealed partial class RecordCreationService
     /// milliseconds since the previous step was recorded (the first: since the pipeline began), and the total so far — the
     /// split task 021 read from the gaps between these lines, now on the line itself.
     /// </summary>
-    private sealed class StepTrace(string table, string correlationId, ILogger logger)
+    private sealed class StepTrace(
+        string table, string correlationId, ILogger logger, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry, string route)
     {
         private readonly List<RecordCreationStepRecord> _steps = [];
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -2750,6 +2756,9 @@ internal sealed partial class RecordCreationService
             var now = _clock.Elapsed;
             var stepMs = (long)(now - _lastRecorded).TotalMilliseconds;
             _lastRecorded = now;
+            // Task 004 (FR-08): the same step time as the log line, as a histogram (route, step, outcome = the step's state).
+            // RecordStepDuration swallows a faulted listener: timing never changes the create.
+            telemetry?.RecordStepDuration(route, record.Step.ToString(), record.State.ToString(), stepMs);
             logger.Log(record.State is RecordCreationStepState.Refused or RecordCreationStepState.Failed ? LogLevel.Warning : LogLevel.Debug,
                 "[RECORD-CREATE] {Table} step {Step}: {State} {Note} (correlationId={CorrelationId}, stepMs={StepMs}, totalMs={TotalMs})",
                 table, record.Step, record.State, record.Note, correlationId, stepMs, (long)now.TotalMilliseconds);

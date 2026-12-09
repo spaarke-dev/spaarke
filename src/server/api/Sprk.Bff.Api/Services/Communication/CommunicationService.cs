@@ -68,6 +68,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private readonly ITrackingTokenSigner? _trackingTokenSigner;
     private readonly TrackingFooterGate? _trackingFooterGate;
     private readonly CommunicationOptions _options;
+
+    /// <summary>Step timings (bff-performance-r1 task 004, FR-08). Optional so existing unit constructions keep compiling; production DI supplies it.</summary>
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+
+    /// <summary>The <c>route</c> tag of the send's inline stage timings.</summary>
+    internal const string SendRoute = "communication-send";
     private readonly ILogger<CommunicationService> _logger;
 
     /// <param name="threadResolver">
@@ -128,11 +134,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         TrackingFooterGate? trackingFooterGate = null,
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
-        Access.DirectMessageOwnerStep? directMessageOwnerStep = null)
+        Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
         _directMessageOwnerStep = directMessageOwnerStep;
+        _telemetry = telemetry;
         _channelDispatcher = channelDispatcher;
         _senderValidator = senderValidator;
         _communicationService = communicationService;
@@ -2661,8 +2669,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
-            var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend);
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -2725,10 +2733,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // the email is sent. A refusal is a 409 and nothing is sent or created; a fault is the request's 5xx. Deciding
         // the owner after the send (in the best-effort record step) answered success for a delivered email that had no
         // record.
-        var preparedRecord = await BuildDataverseRecordAsync(
+        var preparedRecord = await TimeSendStage("prepare-record", () => BuildDataverseRecordAsync(
             request, senderResult,
             httpContext is null ? null : CallerResolution.ResolveObjectId(httpContext.User),
-            correlationId, cancellationToken, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+            correlationId, cancellationToken, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User)));
 
         // Step 2d (task 006, uac-r2): the reply-parent access check of an app-only threaded reply. The answer rides to the sender, which
         // refuses an unauthorized reply at its mailbox lookup with the same 404 as a parent missing from the mailbox.
@@ -2743,7 +2751,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // the original `request` is kept for the Dataverse record below.
             var sendRequest = await ApplyTrackingFooterAsync(request, correlationId, cancellationToken);
 
-            var sendResult = await _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
+            var sendResult = await TimeSendStage("graph-send", () => _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
                 new ChannelSendRequest
                 {
                     Communication = sendRequest,
@@ -2754,7 +2762,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CorrelationId = correlationId,
                     ReplyParentAuthorized = replyParentAuthorized
                 },
-                cancellationToken);
+                cancellationToken));
 
             // Task 243 fix round 1: the email has gone out, so its send count, its record and its Internet-Message-Id stamp are
             // written whatever the caller does now. The sender's Sent Items capture can wait a few seconds, long enough for a request
@@ -2782,7 +2790,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
+                communicationId = await TimeSendStage("create-record", () => CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt));
             }
             catch (Exception dvEx)
             {
@@ -2796,15 +2804,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // feeds W1 thread rung). Channel-agnostic Dataverse stamp; best-effort.
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
-                await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
+                await TimeSendStage("stamp-message-id", () => StampInternetMessageIdAsync(
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt));
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
             // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
             if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
             }
 
             // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
@@ -2820,14 +2828,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                     try
                     {
-                        await CreateAttachmentRecordsAsync(
+                        await TimeSendStage("attachment-rows", () => CreateAttachmentRecordsAsync(
                             communicationId.Value,
                             request.AttachmentDocumentIds,
                             attachmentNames,
                             correlationId,
                             afterSendCt,
                             Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
-                            request.OwnerConfigurationReads);
+                            request.OwnerConfigurationReads));
                     }
                     catch (Exception attEx)
                     {
@@ -2888,10 +2896,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
                 deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
-                    && await TryEnqueuePostSendAsync(
+                    && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
                         communicationId.Value, archive && archiveOutgoingOptIn, request,
                         CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
-                        correlationId, attachmentSources);
+                        correlationId, attachmentSources));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -2900,7 +2908,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred && !request.ResolveThreadInline)
                     {
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
                     }
                 }
             }
@@ -2928,11 +2936,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 try
                 {
                     // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
-                    archivedDocumentId = await ArchiveToSpeAsync(
+                    archivedDocumentId = await TimeSendStage("archive", () => ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
                         sentAttachments: fileAttachments ?? [],
-                        sentSources: attachmentSources ?? []);
+                        sentSources: attachmentSources ?? []));
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
                     await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
@@ -2953,10 +2961,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     try
                     {
-                        await ArchiveOutboundAttachmentsAsync(
+                        await TimeSendStage("archive-attachments", () => ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
                             correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
-                            ownerLookups: request.OwnerConfigurationReads);
+                            ownerLookups: request.OwnerConfigurationReads));
                     }
                     catch (Exception attArchEx)
                     {
@@ -2988,13 +2996,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await _enrichmentService.EnrichAsync(
+                    await TimeSendStage("enrichment", () => _enrichmentService.EnrichAsync(
                         communicationId.Value,
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, senderResult.Email!),
                         archivedDocumentId,
                         request.OwnerConfigurationReads,
-                        afterSendCt);
+                        afterSendCt));
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -3010,15 +3018,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // resolve via the shared email→contact resolver (no pre-resolved sender identity on this path).
             if (communicationId.HasValue && !deferred)
             {
-                await WriteParticipantIndexAsync(
+                await TimeSendStage("participant-index", () => WriteParticipantIndexAsync(
                     communicationId.Value, senderResult.Email, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads));
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
+                    await TimeSendStage("arrived", () => _arrivedProducer!.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt));
             }
 
             if (inlinePostSendOwner is not null)
@@ -3105,8 +3113,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
-            var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend);
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -3150,8 +3158,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // Step 2c (task 146 r1, verifier item 10): the record — its filing and OWNER — is prepared BEFORE the send: a
         // refusal is a 409 and nothing is sent or created; a fault is the request's 5xx.
-        var preparedRecord = await BuildDataverseRecordForUserAsync(
-            request, userEmail, senderSystemUserId, correlationId, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+        var preparedRecord = await TimeSendStage("prepare-record", () => BuildDataverseRecordForUserAsync(
+            request, userEmail, senderSystemUserId, correlationId, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId)));
 
         // Step 3+4: Send via the email channel seam in user (OBO) mode — dispatch by CommunicationType.
         // The sender resolves the OBO Graph client and sends as /me; provider failures surface as
@@ -3165,7 +3173,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // Task 151c-1a (D2 b): a server-only send carries a signed marker bound to its attachments (best effort: none without a key).
             var serverSendMarker = await SignServerSendMarkerAsync(request, correlationId, ct);
 
-            var sendResult = await _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
+            var sendResult = await TimeSendStage("graph-send", () => _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
                 new ChannelSendRequest
                 {
                     Communication = sendRequest,
@@ -3176,7 +3184,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CorrelationId = correlationId,
                     ServerSendMarker = serverSendMarker
                 },
-                ct);
+                ct));
 
             // Task 243 fix round 1: the email has gone out, so its record and its Internet-Message-Id stamp are written whatever the
             // caller does now (see the shared-mailbox path above).
@@ -3186,7 +3194,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
+                communicationId = await TimeSendStage("create-record", () => CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt));
             }
             catch (Exception dvEx)
             {
@@ -3200,15 +3208,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // feeds W1 thread rung). Channel-agnostic Dataverse stamp; best-effort.
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
-                await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
+                await TimeSendStage("stamp-message-id", () => StampInternetMessageIdAsync(
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt));
             }
 
             // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
             // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
             if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
             }
 
             // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
@@ -3225,14 +3233,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                     try
                     {
-                        await CreateAttachmentRecordsAsync(
+                        await TimeSendStage("attachment-rows", () => CreateAttachmentRecordsAsync(
                             communicationId.Value,
                             request.AttachmentDocumentIds,
                             attachmentNames,
                             correlationId,
                             afterSendCt,
                             Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
-                            request.OwnerConfigurationReads);
+                            request.OwnerConfigurationReads));
                     }
                     catch (Exception attEx)
                     {
@@ -3297,9 +3305,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
                 deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
-                    && await TryEnqueuePostSendAsync(
+                    && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
                         communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
-                        attachmentSources);
+                        attachmentSources));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -3308,7 +3316,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred && !request.ResolveThreadInline)
                     {
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
                     }
                 }
             }
@@ -3335,11 +3343,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 try
                 {
                     // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
-                    archivedDocumentId = await ArchiveToSpeAsync(
+                    archivedDocumentId = await TimeSendStage("archive", () => ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
                         sentAttachments: fileAttachments ?? [],
-                        sentSources: attachmentSources ?? []);
+                        sentSources: attachmentSources ?? []));
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
                     await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
@@ -3360,10 +3368,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     try
                     {
-                        await ArchiveOutboundAttachmentsAsync(
+                        await TimeSendStage("archive-attachments", () => ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
                             correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
-                            ownerLookups: request.OwnerConfigurationReads);
+                            ownerLookups: request.OwnerConfigurationReads));
                     }
                     catch (Exception attArchEx)
                     {
@@ -3395,13 +3403,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await _enrichmentService.EnrichAsync(
+                    await TimeSendStage("enrichment", () => _enrichmentService.EnrichAsync(
                         communicationId.Value,
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, userEmail),
                         archivedDocumentId,
                         request.OwnerConfigurationReads,
-                        afterSendCt);
+                        afterSendCt));
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -3418,15 +3426,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // record's sprk_sentby lookup; the junction is additive and back-fillable).
             if (communicationId.HasValue && !deferred)
             {
-                await WriteParticipantIndexAsync(
+                await TimeSendStage("participant-index", () => WriteParticipantIndexAsync(
                     communicationId.Value, userEmail, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads));
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
+                    await TimeSendStage("arrived", () => _arrivedProducer!.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt));
             }
 
             if (inlinePostSendOwner is not null)
@@ -4927,6 +4935,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ArchiveAttachments: request.ArchiveToSpe,
             ThreadId: request.ThreadId,
             SentAttachments: sentAttachments is { Count: > 0 } ? sentAttachments : null);
+
+    /// <summary>
+    /// Times one inline stage of the send (bff-performance-r1 task 004, FR-08): runs <paramref name="work"/> exactly as written and
+    /// records its duration on <c>bff.step.duration</c> with route <see cref="SendRoute"/>, the stage name and the outcome. The work's
+    /// result and exceptions are unchanged; with no telemetry it just runs.
+    /// </summary>
+    private Task<T> TimeSendStage<T>(string stage, Func<Task<T>> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, SendRoute, stage, work);
+
+    /// <inheritdoc cref="TimeSendStage{T}"/>
+    private Task TimeSendStage(string stage, Func<Task> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, SendRoute, stage, work);
 
     /// <summary>
     /// ISS-010 part E (#3184): queues the <c>CommunicationPostSend</c> job for a sent, persisted email
