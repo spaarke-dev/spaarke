@@ -14,13 +14,13 @@
 | **Task** | Coordinator session. Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
 | **Step** | All code tasks done (002–005, 010–012, 020–021, 030–034) and on the branch; each reviewed, fix rounds merged; uac-r2 OK for 011, 032, 033, 010. Issues filed: #3977, #3986, #3994. |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | Owner first: the two Create Matter Finish runs on dev for task 001 (BEFORE any deploy of this branch, so the baseline is the old code; hand steps `notes/baseline-2026-12.md` §5), then record them. Then 040: open a PR of `work/bff-performance-r1` to master (owner OK), merge, owner names the master SHA in the uac-r2 session for the DEV BFF deploy; client consumer deploys need the owner's OK. Then 041 re-measure (incl. 034 dialog-selector UI check), 090 wrap-up. |
+| **Next Action** | 001 done 2026-12-09 (baseline on candidate 69: Finish 43.8 s / 36.1 s, send 17.5 / 15.5 s, MAT-000122 / MAT-000123; notes/baseline-2026-12.md §8). Next: 040 — ask the owner to OK a PR of `work/bff-performance-r1` to master; after merge the owner names the master SHA in the uac-r2 session for the DEV BFF deploy; client consumer deploys need the owner's OK. Then 041 re-measure the same two runs (same steps, §8) incl. the 034 dialog-selector check, 090 wrap-up. |
 
 ## Task status (see tasks/TASK-INDEX.md)
 
 - ✅ 002, 003, 005, 010, 011, 012, 020, 021, 030, 031, 032, 033, 034 — all reviewed (one adversarial pass each), fix rounds merged; uac-r2 OK for 011, 032, 033, 010.
-- 🔄 004 running.
-- 🟡 001 blocked on the owner: two Create Matter Finish runs on dev (with and without wizard files) — hand steps `notes/baseline-2026-12.md` §5; dev runs candidate 69 (87838be08e). The before/after comparison (041) must use the same build line.
+- ✅ 004 done.
+- ✅ 001 done (baseline §8).
 - 🔲 040, 041, 090.
 - Work branch includes a merge of origin/master (ff1ff47690, 2026-12-09).
 

@@ -1,6 +1,6 @@
 # bff-performance-r1 — dev baseline after candidate 66 (2026-12)
 
-> **Status: PARTIAL.** Candidate 66 is confirmed live on dev and the 7-day route baseline is recorded. **No Create Matter Finish has run on dev since the deploy**, so the Finish wall time, per-call server times, send stage breakdown and sender-creation count are **pending the owner's Finish runs** (hand steps in §5, ready-to-run queries in §6). Nothing here was measured against the pre-candidate-66 build.
+> **Status: COMPLETE (2026-12-09, §8).** Was PARTIAL: Candidate 66 is confirmed live on dev and the 7-day route baseline is recorded. **No Create Matter Finish has run on dev since the deploy**, so the Finish wall time, per-call server times, send stage breakdown and sender-creation count are **pending the owner's Finish runs** (hand steps in §5, ready-to-run queries in §6). Nothing here was measured against the pre-candidate-66 build.
 > Measured read-only from dev App Insights on 2026-12-08, 17:52Z. Behaviour and timings only.
 >
 > **Build update (2026-12-08, late):** uac-r2 deployed **candidate 69** (`87838be08e` = live `4db44d0870` + master `e5c2fe84e9`) to dev with GATE PASS. Compared with candidate 66 it changes the send path (`CommunicationService.cs` +122/−, the email filing mirror and alignment job) and `RecordCreationService.Mapping.cs`. The owner's Finish runs will therefore measure candidate 69; record that build in §5's results, and task 041 compares against the same build line. The 7-day route table below is unaffected.
@@ -23,8 +23,8 @@ Gap: a read-only check of the assembly's version string is not available; the co
 
 | Run | Status |
 |---|---|
-| Create Matter Finish, two files + email, **without** wizard files attached to the email | **Pending: not run since the deploy.** Query §6.1–6.3 once the owner gives the timestamps. |
-| Create Matter Finish, two files + email **with** the wizard files attached | **Pending: owner to run** (hand steps §5). |
+| Create Matter Finish, two files + email, **without** wizard files attached to the email | **Done 2026-12-09 on candidate 69: 43.8 s (MAT-000122), §8.** |
+| Create Matter Finish, two files + email **with** the wizard files attached | **Done 2026-12-09 on candidate 69: 36.1 s (MAT-000123), §8.** |
 
 Requests since the deploy (03:01Z to 17:52Z, 2026-12-08) for the Finish routes `POST /api/v1/child-records/*`, `PUT /api/obo/records/*/files/*`, `POST /api/v1/documents/{id}/file`, `POST /api/ai/rag/index-file`, `POST /api/communications/send`: **none** (query Q4). Nothing was created on dev by this task.
 
@@ -102,3 +102,88 @@ Wall time is the interval from the first Finish request to the success view (own
 ## 7. Deltas against the assessment
 
 Only what is measured so far: the route table (§4) is within a few percent of the assessment; `by-regarding` stays the top route at about 195 server-min per 7 days. Create, send and index-file deltas wait for §2.
+
+## 8. Finish runs on dev, 2026-12-09 (candidate 69, run by the coordinator in the browser pane with the owner's OK)
+
+Both runs: Create Matter from the Matters list, no association, two small generated text PDFs (~1 KB each), AI pre-fill
+accepted, Matter Type Commercial / Practice Area Commercial Transactions, "Send Notification Email" from the Spaarke shared
+mailbox to the owner's own dev mailbox only. Times are client-side (wizard iframe Resource Timing, relative to the scripted
+Finish click). Test records: names start "TEST perf-baseline 2026-12-09"; deletable under the test-artifact rule.
+
+### Run A: wizard files NOT attached to the email — MAT-000122 (sprk_matter af689113-…)
+
+Click 2026-12-09T16:06:49.403Z; "Matter created!" at ~43.8 s (last response end 43,799 ms).
+
+| Start ms | End ms | Duration ms | Call |
+|---:|---:|---:|---|
+| 1 | 168 | 167 | Dataverse metadata (sprk_matter relationships) |
+| 170 | 4,148 | 3,979 | `POST /api/v1/child-records/sprk_matter` |
+| 4,150 | 6,105 | 1,955 | `PUT /api/obo/records/sprk_matter/{id}/files/…agreement.pdf` |
+| 6,106 | 7,282 | 1,176 | `PUT /api/obo/records/sprk_matter/{id}/files/…sow.pdf` |
+| 7,284 | 7,385 | 101 | Dataverse metadata (sprk_document relationships) |
+| 7,387 | 10,469 | 3,082 | `POST /api/v1/child-records/sprk_document` |
+| 10,470 | 13,421 | 2,951 | `POST /api/v1/documents/{id}/file` |
+| 13,422 | 15,701 | 2,279 | `POST /api/v1/child-records/sprk_document` |
+| 15,703 | 17,062 | 1,359 | `POST /api/v1/documents/{id}/file` |
+| 17,063 | 17,439 | 375 | `POST /api/documents/{id}/analyze` |
+| 17,440 | 17,789 | 349 | `POST /api/documents/{id}/analyze` |
+| 17,789 | 22,286 | 4,497 | `POST /api/ai/rag/index-file` |
+| 22,288 | 26,074 | 3,786 | `POST /api/ai/rag/index-file` |
+| 26,076 | 43,799 | 17,723 | `POST /api/communications/send` |
+
+Every call is sequential. Index-file 8.3 s and the send 17.7 s are ~59 % of the wall time.
+
+### Run B: both wizard files attached to the email — MAT-000123 (sprk_matter 8ed0ac30-…)
+
+Click 2026-12-09T16:09:32.685Z; "Matter created!" at ~36.1 s (last response end 36,094 ms).
+
+| Start ms | End ms | Duration ms | Call |
+|---:|---:|---:|---|
+| 1 | 98 | 98 | Dataverse metadata (sprk_matter relationships) |
+| 100 | 2,265 | 2,165 | `POST /api/v1/child-records/sprk_matter` |
+| 2,266 | 3,493 | 1,227 | `PUT /api/obo/records/sprk_matter/{id}/files/…agreement.pdf` |
+| 3,494 | 4,947 | 1,453 | `PUT /api/obo/records/sprk_matter/{id}/files/…sow.pdf` |
+| 4,948 | 5,047 | 98 | Dataverse metadata (sprk_document relationships) |
+| 5,048 | 7,107 | 2,059 | `POST /api/v1/child-records/sprk_document` |
+| 7,108 | 8,615 | 1,507 | `POST /api/v1/documents/{id}/file` |
+| 8,616 | 10,444 | 1,828 | `POST /api/v1/child-records/sprk_document` |
+| 10,445 | 12,011 | 1,566 | `POST /api/v1/documents/{id}/file` |
+| 12,012 | 12,347 | 335 | `POST /api/documents/{id}/analyze` |
+| 12,348 | 12,711 | 362 | `POST /api/documents/{id}/analyze` |
+| 12,712 | 16,786 | 4,074 | `POST /api/ai/rag/index-file` |
+| 16,787 | 20,480 | 3,694 | `POST /api/ai/rag/index-file` |
+| 20,482 | 36,094 | 15,612 | `POST /api/communications/send` |
+
+Run B ran ~3 minutes after Run A; its create and uploads were faster (warm instance), the send and index-file about
+the same. Both runs are far above the targets (≤ 15 s; ≤ 20 s with attachments). Server-side breakdown: §8.1.
+
+### 8.1 Server side (App Insights, queries F1/F2/F4 over 16:06:45Z–16:12:30Z)
+
+Server durations (ms) for the same calls, Run A / Run B: create matter 3,625 / 1,933; two file PUTs 1,774 + 997 /
+1,048 + 1,273; create document 2,909 + 2,188 / 1,960 + 1,733; attach file 2,149 + 1,182 / 1,324 + 1,386; analyze 195 + 153
+/ 157 + 186 (202 Accepted); **index-file 4,324 + 3,693 / 3,984 + 3,602**; **send 17,542 / 15,524**. Client minus server per
+call is ~150–350 ms (network + CORS preflight; every call has an `OPTIONS` first).
+
+Inside the send (operation ids `24dd5307…` / `06d85e81…`):
+
+| | Run A | Run B |
+|---|---:|---:|
+| Graph `sendMail` (202) starts at | 1,525 ms | 2,685 ms (after 6 attachment downloads from SPE) |
+| Request ends at | 17,542 ms | 15,524 ms |
+| Time after the mail left (post-send tail held in the request) | ~15.8 s | ~12.6 s |
+| Dataverse calls / summed ms | 79 / 8,684 | 116 / 10,850 |
+| OpenAI calls / ms (enrichment) | 2 / 3,904 | 2 / 1,534 |
+| Graph calls / ms | 5 / 883 | 10 / 1,532 |
+| `.eml` archive PUT to SPE starts at | 7,643 ms | 6,716 ms |
+
+Dataverse calls run steadily through the whole request (8–22 per 2 s bucket), i.e. the archive, enrichment, participant
+index and arrived steps run in the request after the mail has gone. That is the P1/FR-01 target (task 021 queues it).
+
+Service Bus sender creations (F4): **2** in the whole window (`sdap-jobs`, `sprk-membership-changes`, both at 16:06:52Z on
+Run A's first call); **0** in Run B. The candidate-66 sender cache works (old build: 9 per Finish).
+
+Queued work seen (F5): one `RagIndexing` job per run, submitted by the send's archive (`.eml` document), processed at once.
+The wizard's two index-file calls run inline in the request (task 030/031 replace them with the attach-endpoint job).
+
+**Baseline for task 041 (same build line, candidate 69):** Finish wall 43.8 s (A, no attachments) and 36.1 s (B, with
+attachments); send 17.5 / 15.5 s server; index-file 8.0 / 7.6 s server for two files; everything sequential.

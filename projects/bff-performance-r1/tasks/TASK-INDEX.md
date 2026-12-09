@@ -5,7 +5,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Tier / effort |
 |----|-------|-------|--------|--------------|----------|---------------|
-| 001 | Measure the dev baseline after candidate 66 | 0 | 🟡 [blocked] | none | Group A | sonnet / high |
+| 001 | Measure the dev baseline after candidate 66 | 0 | ✅ [done] | none | Group A | sonnet / high |
 | 002 | Generalise DecisionCommitCallProfile into a route call profile | 0 | ✅ [done] | none | Group A | sonnet / high |
 | 003 | Per-route call-count budget tests with ratchet baseline | 0 | ✅ [done] | 002 | Group B | sonnet / high |
 | 004 | Emit create and send step timings as metrics | 0 | ✅ [done] | 010 | Group D | sonnet / high |
