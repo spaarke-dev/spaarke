@@ -121,10 +121,19 @@ jobs:
   # Runs unconditionally on every event. Emits boolean outputs consumed by
   # downstream tier jobs' `if:` conditions. Designed to complete in <10s.
   # ==========================================================================
+  #
+  # START DELAY (2026-12-09, Actions cost): on pull_request events classify first waits
+  # PR_START_DELAY_SECONDS. Sessions often push to a PR several times within minutes; each
+  # push used to start a full run (~220 runner-minutes) that the next push cancelled partway,
+  # and half of all billed minutes on 2026-12-08 were such cancelled runs. A push that lands
+  # during the wait cancels this run (concurrency group = PR number) while it is still only a
+  # cheap sleeping job. Push to master and merge_group start at once.
   classify:
     name: Classify Diff
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
+    env:
+      PR_START_DELAY_SECONDS: 300
     outputs:
       bff: ${{ steps.filter.outputs.bff }}
       dotnet_tests: ${{ steps.filter.outputs.dotnet_tests }}
@@ -134,6 +143,11 @@ jobs:
       provisioning_prereqs: ${{ steps.filter.outputs.provisioning_prereqs }}
       docs_only: ${{ steps.docs-only-flag.outputs.value }}
     steps:
+      - name: Start delay (pull requests only; a newer push cancels this run cheaply)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -370,19 +384,20 @@ jobs:
   #
   # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
   # became billed — ~23,000 runner-minutes on 2026-12-08):
-  #   * Not on push to master. Every change already ran Tier 2 on its PR; re-running the
-  #     advisory tier after each merge doubled it. Master pushes keep classify + Tier 1,
-  #     which master-ci-alert.yml's `router-master` alert reads.
+  #   * Unit tests still run on every PR and every master push (the owner kept them: tests
+  #     are how sessions code accurately), but the shards now run on ubuntu-latest
+  #     (see `full-unit-tests-shard` in ci-tier2-advisory.yml), about half the cost.
+  #   * On push to master, ONLY the unit tests run (they feed master-ci-alert.yml's
+  #     `tier2-master/full-unit-tests` alert and catch two PRs that pass alone but break
+  #     together). Format, lint, ADR compliance, markdown, Last-Reviewed and plugin size
+  #     already ran on the PR, so re-running them after each merge was pure duplication.
   #   * Not on draft PRs (see `tier1`).
-  #   * `run-unit-tests` is off (below): the six Windows unit-test shards were ~9,000
-  #     billed minutes a day. nightly-health.yml runs the same shards every night
-  #     (flake-hunt-run x3 + coverage-shard, filters kept identical by
-  #     TestShardFilterSyncGuardTests) and raises `nightly-health/flake-hunt` on failures.
+  #   * PR runs wait PR_START_DELAY_SECONDS first (see `classify`).
   # ==========================================================================
   tier2:
     name: Tier 2 (Advisory)
     needs: classify
-    if: needs.classify.outputs.docs_only != 'true' && github.event_name != 'push' && github.event.pull_request.draft != true
+    if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
     uses: ./.github/workflows/ci-tier2-advisory.yml
     secrets: inherit
     with:
@@ -399,19 +414,15 @@ jobs:
       # Pattern: conditional → `${{ (cond) && 'true' || 'false' }}` (ternary
       # returns string literal). Always-on → `${{ 'true' }}` (explicit string
       # expression).
-      run-lint: ${{ (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
-      run-format: ${{ 'true' }}
-      # OFF since 2026-12-09 (cost; see the comment above `tier2`): the full unit suite runs
-      # nightly in nightly-health.yml instead. The shard job stays defined in
-      # ci-tier2-advisory.yml (its filters are the reference the nightly matrices are checked
-      # against). To turn PR runs back on, restore:
-      #   ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
-      # `dotnet_tests` is still classified, so the step summary shows what the suite would cover.
-      run-unit-tests: ${{ 'false' }}
-      run-adr-compliance: ${{ 'true' }}
-      run-markdown: ${{ 'true' }}
-      run-last-reviewed: ${{ 'true' }}
-      run-plugin-size: ${{ needs.classify.outputs.bff == 'true' && 'true' || 'false' }}
+      # On push to master every toggle except run-unit-tests is 'false' (see the comment above `tier2`).
+      run-lint: ${{ github.event_name != 'push' && (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
+      run-format: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      # dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
+      run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
+      run-adr-compliance: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      run-markdown: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      run-last-reviewed: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      run-plugin-size: ${{ github.event_name != 'push' && needs.classify.outputs.bff == 'true' && 'true' || 'false' }}
 
   # ==========================================================================
   # JOB 4 — Router: THE single required status check (`CI / Router`)

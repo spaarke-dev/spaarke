@@ -21,9 +21,11 @@ This guide explains the full CI/CD workflow for Spaarke development. The pipelin
 - The legacy monolithic pipeline (`sdap-ci.yml` + its `sdap-ci-docs-only.yml` fallback) was **retired on 2026-10-14** (ci-cd-unit-test-remediation-r1 task 077) and archived at `docs/archive/workflows/`. Its checks with no Router equivalent moved to `ci-standalone-checks.yml` (advisory); where each job went: `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`
 - **CI failures are never silent**: see [How CI problems are surfaced](#how-ci-problems-are-surfaced)
 - **Actions minutes are billed** since the repo went private (2026-12-08). Owner-approved trim, 2026-12-09:
-  - **Draft PRs skip the heavy jobs**: Tier 1 and Tier 2 in the Router, every job in `ci-standalone-checks.yml` and `office-addins-tests.yml`. Open a PR as a draft (`gh pr create --draft`) while you are still pushing to it, and mark it ready (`gh pr ready`) when it is done. That starts the run that decides the required check. A draft's Router is green with Tier 1 skipped, but a draft cannot be merged.
-  - **The full unit-test suite runs nightly only** (`nightly-health.yml`: `flake-hunt-run` ×3 + `coverage-shard`). Its failures raise `nightly-health/flake-hunt`. The Router passes `run-unit-tests: 'false'` to Tier 2. Run the tests you touch locally before marking a PR ready.
-  - **Push to master runs classify + Tier 1 only**, no Tier 2, because every change already ran Tier 2 on its PR.
+  - **PR runs start after a 5-minute delay** (`PR_START_DELAY_SECONDS`: the Router's `classify` job, and a `start-delay` job in `ci-standalone-checks.yml` and `office-addins-tests.yml`). A newer push during the delay cancels the run while it is still cheap. Push to master starts at once.
+  - **The Tier 2 unit-test shards run on `ubuntu-latest`** (were `windows-latest`), on every PR and every master push as before. The nightly run uses the same filters on Linux.
+  - **Push to master runs classify + Tier 1 + the Tier 2 unit tests only.** Format, lint, ADR compliance, markdown, Last-Reviewed and plugin size already ran on the PR.
+  - **Draft PRs skip the heavy jobs**: Tier 1 and Tier 2 in the Router, and every job in `ci-standalone-checks.yml` and `office-addins-tests.yml`. This is optional: use `gh pr create --draft` when you know many pushes will follow, then `gh pr ready` when done, which starts the run that decides the required check. A draft's Router is green with Tier 1 skipped, but a draft cannot be merged.
+  - **Nightly alert `nightly-health/unit-tests`** reports tests that fail in every nightly run, and failing test projects other than `Sprk.Bff.Api.Tests`. `nightly-health/flake-hunt` reports only tests that pass in one run and fail in another.
 
 ---
 
@@ -47,7 +49,7 @@ Verify the required list with `gh api repos/spaarke-dev/spaarke/rules/branches/m
 | Alert | Raised by | `failing` when |
 |---|---|---|
 | `router-master` | `master-ci-alert.yml` (`workflow_run` when `CI` completes on a push to master) | the Router or any Tier 1 job is red, cancelled or timed out on its most recent master run. Master is red for every branch cut from it |
-| `tier2-master/full-unit-tests` | `master-ci-alert.yml` | **Dormant since 2026-12-09**: master runs no longer run Tier 2 or the unit-test shards, so no verdicts arrive and an open alert is left as it is. Unit-test failures on master surface as `nightly-health/flake-hunt`. (Was: a Tier 2 unit-test shard reports a verdict other than `pass`, or none, on its most recent master run in which master compiled) |
+| `tier2-master/full-unit-tests` | `master-ci-alert.yml` | a Tier 2 unit-test shard reports a verdict other than `pass`, or none, on its most recent master run in which master compiled (read from the verdict artifacts; nothing is re-run) |
 | `ci-standalone/dependency-audit`, `/release-build`, `/compose-client-gate`, `/client-typecheck`, `/pcf-eslint`, `/verdict-script-tests`, `/ontology-script-tests`, `/trivy-fs` | `ci-standalone-checks.yml` job `alerts` (push to master only; skipped when a newer master run already posted) | that job is not `success` |
 | `master-ci-alert/evaluation` | `master-ci-alert.yml` | the verdict script itself failed (GitHub API errors after retries), so the two alerts above were not updated |
 
@@ -206,7 +208,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `ci-router.yml` | CI (job: `Router`) | **Blocking — required check** | Single-gate router: classifies the diff, dispatches Tier 1 + Tier 2, aggregates into `CI / Router` |
 | `ci-standalone-checks.yml` | CI Standalone Checks | PR/push / advisory | Checks retired from `sdap-ci.yml` with no Router equivalent: dependency audit, Release build + BFF publish (`deployment-packages` artifact for `deploy-promote.yml`), Compose client gate, client typecheck, PCF ESLint; quality alerts on master |
 | `ci-tier1-blocking.yml` | CI Tier 1 (Blocking) | Blocking (reusable, called by the router) | Compile, full ArchTest suite, changed-surface smoke, auth smoke, eval gate, tenant isolation, Compose fidelity gate, Xrm capability guard; the DataGrid external-host gate is advisory until its flip |
-| `ci-tier2-advisory.yml` | CI Tier 2 (Advisory) | Advisory (reusable, called by the router) | Format, lint, full unit-test suite (every test project in `Spaarke.sln`; **off in the Router since 2026-12-09, nightly only**), ADR compliance, markdown links, Last-Reviewed stamp, plugin size; posts one deduplicated PR comment |
+| `ci-tier2-advisory.yml` | CI Tier 2 (Advisory) | Advisory (reusable, called by the router) | Format, lint, full unit-test suite (every test project in `Spaarke.sln`; triggered by the Router's `dotnet_tests` filter; `ubuntu-latest` since 2026-12-09), ADR compliance, markdown links, Last-Reviewed stamp, plugin size; posts one deduplicated PR comment |
 | `client-tests.yml` | Client Tests | Scheduled / advisory | Nightly test baseline (jest, vitest, node:test) across every client package with a real `test` script (count discovered at runtime; 43 on 2026-10-12) |
 | `css-reset-gate.yml` | CSS Reset Gate | PR/push (scoped); reports only | Verifies every Code Page host `index.html` carries the box-sizing reset |
 | `deploy-bff-api.yml` | Deploy BFF API | Manual deploy | Build, test, publish a versioned artifact to blob storage (H9), deploy to staging slot, verify, swap to production, verify, auto-rollback |

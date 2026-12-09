@@ -10,11 +10,8 @@ name: Master CI Alert
 #   tier2-master/full-unit-tests    Tier 2 unit tests (advisory, never blocking) did not pass
 #                                   on master: read from the per-shard verdict artifacts the
 #                                   run already uploaded, never by re-running tests.
-#                                   DORMANT since 2026-12-09: ci-router.yml no longer runs
-#                                   Tier 2 on master pushes or the unit-test shards at all
-#                                   (Actions cost), so no master run uploads verdicts and the
-#                                   script leaves this alert as it is. Unit-test failures on
-#                                   master now surface as `nightly-health/flake-hunt`.
+#                                   (Since 2026-12-09 a master push runs ONLY the unit tests
+#                                   of Tier 2, on ubuntu-latest; this alert is unaffected.)
 #   master-ci-alert/evaluation      this workflow itself could not reach a verdict (e.g. the
 #                                   GitHub API kept failing), so the two alerts above are
 #                                   stale; raised instead of failing silently

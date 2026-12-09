@@ -218,7 +218,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # --------------------------------------------------------------------------
+  # start-delay (2026-12-09, Actions cost): on pull_request events the jobs below wait
+  # PR_START_DELAY_SECONDS. A newer push to the PR cancels this run (concurrency group)
+  # while it is still only this cheap sleeping job, instead of after the expensive jobs
+  # have run for many minutes. Push to master and workflow_dispatch start at once. Same
+  # delay as ci-router.yml's classify job.
+  # --------------------------------------------------------------------------
+  start-delay:
+    name: Start delay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_START_DELAY_SECONDS: 300
+    steps:
+      - name: Wait (pull requests only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
   gated-jest:
+    needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
     runs-on: ubuntu-latest
@@ -425,6 +445,7 @@ jobs:
   # AND N consecutive green runs on ubuntu-latest (see :39-54).
   # ============================================================================
   typecheck:
+    needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
     runs-on: ubuntu-latest
@@ -704,6 +725,7 @@ jobs:
   # `notes/070-pr-time-runner.md` rather than silently omitted.
   # ============================================================================
   server-tests:
+    needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Server tests (office scope) (${{ matrix.leg }})
     runs-on: ubuntu-latest
@@ -902,6 +924,7 @@ jobs:
   # short. If type-aware rules are ever added, this job must gain that build step.
   # ============================================================================
   lint:
+    needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
     runs-on: ubuntu-latest

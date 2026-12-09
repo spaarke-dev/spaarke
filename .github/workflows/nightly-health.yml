@@ -681,9 +681,9 @@ jobs:
             # widen the grep below if its coverage should be counted.
             grep -oE 'tests\\[^"]+\.csproj' Spaarke.sln | tr '\\' '/' | grep -v '/Sprk\.Bff\.Api\.Tests/' > test-projects.txt
             cat test-projects.txt
-            # Since 2026-12-09 the PR run no longer runs these projects (Actions cost), so this
-            # leg is their only regular run: record each project with failures for the
-            # `nightly-health/unit-tests` alert. The file is created empty first, so its
+            # Record each project with failures for the `nightly-health/unit-tests` alert
+            # (2026-12-09): this leg swallows failures so coverage is always measured, which
+            # left them reported nowhere at night. The file is created empty first, so its
             # presence proves the leg ran and an empty file means every project passed.
             : > coverage-results/failed-test-projects.txt
             while IFS= read -r proj; do
@@ -1225,10 +1225,10 @@ jobs:
         include:
           - check: nightly-health/flake-hunt
             jobs: flake-hunt-run flake-hunt
-          # Unit tests that fail every time (2026-12-09). Since the PR run stopped running the
-          # unit suite (Actions cost; ci-router.yml `run-unit-tests`), this is where a plain
-          # unit-test regression on master surfaces: Sprk.Bff.Api.Tests from the flake-hunt
-          # analysis, every other test project from the coverage `other-projects` leg.
+          # Unit tests that fail every time (2026-12-09, review of #3993). flake-hunt reports only
+          # pass/fail flips, so a consistently failing test was reported nowhere at night:
+          # Sprk.Bff.Api.Tests from the flake-hunt analysis, every other test project from the
+          # coverage `other-projects` leg. Complements master-ci-alert's tier2-master alert.
           - check: nightly-health/unit-tests
             jobs: flake-hunt
           - check: nightly-health/bundle-size
