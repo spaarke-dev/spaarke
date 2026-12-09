@@ -79,6 +79,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 
 ## 5. Environment and live actions
 
+- **Push only to the private repo (owner, 2026-12-09).** spaarke-dev/spaarke is public, and this branch's notes hold Helios inventories. Remote `private` = spaarke-dev/spaarke-rules-engine; the upstream is `private/work/spaarke-ip-module-r1`. Never `git push origin`. Code that ships in spaarke goes back on a fresh branch whose history carries no Helios or legacy-rules content. GitHub issues on spaarke must not quote Helios content.
+
 - Dev environment only for R1 work; no customer or demo environment changes without owner OK.
 - Schema goes into SpaarkeMaster (unpacked source + version bump; never commit a solution ZIP).
 - **BFF deploys to dev:** use the `/bff-deploy` skill only, and send the request to the uac-r2 gate session. Never run `az webapp deploy` directly.
