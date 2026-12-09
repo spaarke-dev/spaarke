@@ -445,6 +445,30 @@ public class MessageAttachmentSecureSourceRuleTests
         ShouldCarryItsOwnRestricted(CopyOf("Privileged.pdf"));
     }
 
+    /// <summary>
+    /// Review pass 2 (F1): an attachment-only send STORES its "Attached:" line as the message body, which every reader of the
+    /// message can read (external sharees of its record included). A Restricted source is counted, never named, there and in the
+    /// transport text; a Standard source is still named.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_WithAnEmptyBodyAndARestrictedSource_StoresAndSendsABodyThatNeverNamesTheRestrictedFile()
+    {
+        var restricted = await SeedAsync("Settlement-offer-Acme.pdf", permission: RestrictedPermission);
+        var standard = await SeedAsync("Agenda.pdf", permission: StandardPermission);
+
+        var response = await Service().SendAsync(
+            MessageTo(OtherAddress).WithAttachments(restricted, standard) with { Body = "" }, Caller(), CancellationToken.None);
+
+        response.Status.Should().Be(CommunicationStatus.Send);
+        var stored = _created.Should().ContainSingle(e => e.LogicalName == "sprk_communication").Subject
+            .GetAttributeValue<string>("sprk_body");
+        foreach (var (where, body) in new[] { ("stored body", stored), ("transport text", _sender.LastBody) })
+        {
+            body.Should().NotContain("Settlement-offer-Acme", $"the {where} must not name a Restricted source");
+            body.Should().Be("Attached: Agenda.pdf, 1 protected file", $"the {where} names the Standard source and counts the other");
+        }
+    }
+
     [Fact]
     public async Task SendMessage_WithASourceUnderARestrictedParent_AndOnlyInternalParticipants_CreatesTheCopyWithItsOwnRestricted()
     {
@@ -762,9 +786,13 @@ public class MessageAttachmentSecureSourceRuleTests
 
         public int Sends { get; private set; }
 
+        /// <summary>The body the last send carried to the transport.</summary>
+        public string? LastBody { get; private set; }
+
         public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default)
         {
             Sends++;
+            LastBody = request.Communication.Body;
             return Task.FromResult(new ChannelSendResult { FromAddress = "8:acs:sender-identity", ProviderMessageId = "1790000000000" });
         }
     }

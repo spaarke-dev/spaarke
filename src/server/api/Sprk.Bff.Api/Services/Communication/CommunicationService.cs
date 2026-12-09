@@ -5864,11 +5864,27 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// The transport's fallback line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
     /// at most <see cref="MaxNamesInFallbackLine"/> names and then <c>and N more</c>, so the line stays short for a large send.
+    /// task 005 review pass 2 (F1): a source whose copy is marked own-Restricted (FR-09 (c), <see cref="CheckedAttachmentSource.OwnAccessPermission"/>)
+    /// is never named, only counted (<c>N protected file(s)</c>). The empty-body form of this line is STORED as the message body,
+    /// which every reader of the message (external sharees of its record included) can read, while the narrowing hides that
+    /// document's row, name included, from them.
     /// </summary>
     private static string AttachedFallbackLine(IReadOnlyList<CheckedAttachmentSource> sources)
     {
-        var line = "Attached: " + string.Join(", ", sources.Take(MaxNamesInFallbackLine).Select(s => s.FileName));
-        return sources.Count > MaxNamesInFallbackLine ? $"{line}, and {sources.Count - MaxNamesInFallbackLine} more" : line;
+        var nameable = sources.Where(s => s.OwnAccessPermission is null).ToList();
+        var protectedCount = sources.Count - nameable.Count;
+        var items = nameable.Take(MaxNamesInFallbackLine).Select(s => s.FileName).ToList();
+        if (nameable.Count > MaxNamesInFallbackLine)
+        {
+            items.Add($"and {nameable.Count - MaxNamesInFallbackLine} more");
+        }
+
+        if (protectedCount > 0)
+        {
+            items.Add(protectedCount == 1 ? "1 protected file" : $"{protectedCount} protected files");
+        }
+
+        return "Attached: " + string.Join(", ", items);
     }
 
     /// <summary>The most file names the fallback line lists (see <see cref="AttachedFallbackLine"/>).</summary>
