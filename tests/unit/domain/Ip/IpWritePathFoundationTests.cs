@@ -308,6 +308,42 @@ public class IpWritePathFoundationTests
         RecordTableRules.RefuseFixedAfterCreateColumns("sprk_ipright", [key])!.RefusalCode
             .Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
 
+    // Task 030 fix (uac-r2 review K1, 2026-12-09): a right's secure flag, Access Permission and security business unit are
+    // Spaarke's, as on the family: refused in a caller's create, never mapped, refused on every generic update.
+    [Theory]
+    [InlineData("sprk_issecure")]
+    [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_securitybu")]
+    [InlineData("SPRK_IsSecure")]
+    public void ARightsAccessColumn_IsRefusedInACallersCreate(string column)
+    {
+        var refusal = RecordCreationService.CallerBlockedColumnRefusal(
+            RecordTableRules.Get("sprk_ipright"), "right", ["sprk_name", column]);
+
+        refusal.Should().NotBeNull();
+        refusal!.Code.Should().Be(RecordCreationRefusal.BlockedColumnCode);
+    }
+
+    [Theory]
+    [InlineData("sprk_issecure")]
+    [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_SecurityBU@odata.bind")]
+    [InlineData("_sprk_securitybu_value")]
+    public void ARightsAccessColumn_IsRefusedOnAGenericUpdate(string key) =>
+        RecordTableRules.RefuseFixedAfterCreateColumns("sprk_ipright", [key])!.RefusalCode
+            .Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
+
+    [Fact]
+    public void ARightsAccessColumns_AreNeverMapped_AndItsTitleStaysOpen()
+    {
+        var rule = RecordTableRules.Get("sprk_ipright");
+        RecordCreationService.ProtectedFromMapping("sprk_ipright", rule, null)
+            .Should().Contain(["sprk_issecure", "sprk_accesspermission", "sprk_securitybu"]);
+
+        // Must not fire: an ordinary column of a right is still a caller's.
+        RecordCreationService.CallerBlockedColumnRefusal(rule, "right", ["sprk_name"]).Should().BeNull();
+    }
+
     [Fact]
     public void RefuseFixedAfterCreateColumns_ARightsTitle_AndAFamilysIpType_AreDecidedPerColumn()
     {

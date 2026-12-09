@@ -72,11 +72,19 @@ internal static partial class RecordTableRules
         // it (steps 6½ and 10), the restamper and the key-field change keep it equal to the family.
         string familyStamp = IpFamilyInvariant.StampColumn;
 
+        // Task 030 fix (uac-r2 review K1, 2026-12-09): the right carries a secure flag, Access Permission and security business
+        // unit (docs/data-model/sprk_ipright.md; no sprk_accessinheritance), the family's access columns. They are Spaarke's as on
+        // the family (walls and their cascade are task 031's typed writer): refused in a caller's create (server-owned, so never
+        // mapped either) and on every generic update (fixed after create). The right is a child, so the root kind's update refusal
+        // (ParentLineage.SecureRootColumns) does not cover it.
+        string[] rightAccessColumns = [.. SecureRootAccessColumns.Where(c =>
+            !string.Equals(c, Sprk.Bff.Api.Services.Access.AccessInheritance.Column, StringComparison.OrdinalIgnoreCase))];
+
         yield return new RecordTableRule
         {
             Table = "sprk_ipright",
             Kind = RecordTableKind.Child,
-            TableServerOwnedColumns = Columns(familyStamp),
+            TableServerOwnedColumns = Columns([familyStamp, .. rightAccessColumns]),
             // FR-14: the lifecycle is derived from the stage (task 023), never written directly.
             WriterOnlyColumns = Columns(["sprk_lifecycle", .. referenceNumber]),
             MappingProtectedColumns = Columns(["sprk_lifecycle", familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns]),
@@ -84,7 +92,7 @@ internal static partial class RecordTableRules
             [
                 IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
                 IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
-                IpFamilyInvariant.FamilyColumn, familyStamp,
+                IpFamilyInvariant.FamilyColumn, familyStamp, .. rightAccessColumns,
             ]),
             // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the allocator.
             PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpReferenceNumberAllocator.Rule],
