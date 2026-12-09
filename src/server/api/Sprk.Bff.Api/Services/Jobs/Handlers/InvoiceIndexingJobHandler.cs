@@ -106,36 +106,6 @@ public sealed class InvoiceIndexingJobHandler : IJobHandler
         };
     }
 
-    /// <summary>
-    /// The one best-effort producer of an invoice's re-index, shared by every service that changes what the document holds (the lifecycle
-    /// move, a line decision, an adjustment, a correction's follow-through, an override). The change is already committed when this runs, so
-    /// a missing submitter (a test seam) does nothing and a failed enqueue is logged (ids only, ADR-015) and never fails or undoes the change:
-    /// the index catches up at the next change. It ignores the caller's cancellation for the same reason (a caller that cancels now must not
-    /// leave the index stale).
-    /// </summary>
-    /// <param name="jobs">The job submitter; null does nothing.</param>
-    /// <param name="logger">The producer's logger.</param>
-    /// <param name="invoiceId">The invoice to re-index.</param>
-    /// <param name="change">Unique per change (see <see cref="BuildJob"/>): never a constant per invoice.</param>
-    internal static async Task TryEnqueueAsync(JobSubmissionService? jobs, ILogger logger, Guid invoiceId, string change)
-    {
-        if (jobs is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await jobs.SubmitJobAsync(BuildJob(invoiceId, change, correlationId: null), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(
-                "Invoice {InvoiceId}: the re-index could not be queued after change {Change} ({ExceptionType}); the index catches up at the next change",
-                invoiceId, change, ex.GetType().Name);
-        }
-    }
-
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();

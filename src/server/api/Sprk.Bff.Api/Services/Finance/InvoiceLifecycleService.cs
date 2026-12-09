@@ -617,7 +617,7 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
     /// so a failed enqueue is logged and never undoes or fails it; the next change re-indexes the invoice.
     /// </summary>
     private Task EnqueueIndexAsync(Guid invoiceId, long replacedVersion) =>
-        InvoiceIndexingJobHandler.TryEnqueueAsync(_jobs, _logger, invoiceId, $"v{replacedVersion.ToString(CultureInfo.InvariantCulture)}");
+        InvoiceChangeJobs.TryEnqueueAsync(_jobs, _logger, invoiceId, $"v{replacedVersion.ToString(CultureInfo.InvariantCulture)}");
 
     private async Task<bool> WritesReviewDetailAsync(CancellationToken ct) =>
         _entities is null ? ReviewDetailProbe.WriteColumn : await ReviewDetailProbe.IsPresentAsync(_entities, _logger, ct).ConfigureAwait(false);

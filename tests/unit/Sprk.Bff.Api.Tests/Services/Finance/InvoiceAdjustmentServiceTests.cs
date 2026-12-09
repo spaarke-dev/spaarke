@@ -899,6 +899,7 @@ public sealed partial class InvoiceAdjustmentServiceTests
         job.JobType.Should().Be("InvoiceIndexing");
         job.SubjectId.Should().Be(w.InvoiceId.ToString());
         job.IdempotencyKey.Should().Be($"invoice-index-{w.InvoiceId:N}-a{command.AdjustmentId:N}");
+        w.Queue.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{w.InvoiceId:N}-a{command.AdjustmentId:N}");
 
         var removed = await service.RemoveAsync(new RemoveAdjustmentCommand(w.InvoiceId, added.Adjustment!.LineId, Remover), CancellationToken.None);
 

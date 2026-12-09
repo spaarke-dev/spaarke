@@ -143,7 +143,7 @@ public sealed class InvoiceSubmissionAfterSteps : IInvoiceSubmissionAfterSteps
             recorder.Preflight,
             commitGate: (gate ?? throw new ArgumentNullException(nameof(gate))).RunAsync,
             refreshApprovers: (approvers ?? throw new ArgumentNullException(nameof(approvers))).RefreshInvoiceAsync,
-            enqueueIndex: EnqueueAcceptedIndex(jobs))
+            enqueueIndex: EnqueueAcceptedIndex(jobs, logger))
     {
     }
 
@@ -158,12 +158,31 @@ public sealed class InvoiceSubmissionAfterSteps : IInvoiceSubmissionAfterSteps
         return (id, rowVersion, policyCode, ct) => signals.CloseAsync(id, rowVersion, SignalWriter.ResolutionSuperseded, policyCode, ct);
     }
 
-    /// <summary>The acceptance's index job (task 152): change key <see cref="InvoiceIndexingJobHandler.AcceptedChange"/>, submitted through the real queue.</summary>
-    internal static Func<Guid, string?, CancellationToken, Task> EnqueueAcceptedIndex(JobSubmissionService jobs)
+    /// <summary>
+    /// The acceptance's follow-ups (task 152, task 203): the index job and the parent roll-up job, both with change key
+    /// <see cref="InvoiceIndexingJobHandler.AcceptedChange"/>, submitted through the real queue. The index job is submitted first and its fault
+    /// propagates (the caller keeps the submission Processing so the redelivery queues again, unchanged). The roll-up job is best effort: a fault is
+    /// logged (ids and exception type only, ADR-015) and goes no further, because the acceptance already committed and the next change of the invoice
+    /// (or a manual Refresh) recalculates the matter's and project's figures.
+    /// </summary>
+    internal static Func<Guid, string?, CancellationToken, Task> EnqueueAcceptedIndex(JobSubmissionService jobs, ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(jobs);
-        return (invoiceId, correlationId, ct) =>
-            jobs.SubmitJobAsync(InvoiceIndexingJobHandler.BuildJob(invoiceId, InvoiceIndexingJobHandler.AcceptedChange, correlationId), ct);
+        return async (invoiceId, correlationId, ct) =>
+        {
+            await jobs.SubmitJobAsync(InvoiceIndexingJobHandler.BuildJob(invoiceId, InvoiceIndexingJobHandler.AcceptedChange, correlationId), ct).ConfigureAwait(false);
+
+            try
+            {
+                await jobs.SubmitJobAsync(InvoiceParentRollupJobHandler.BuildJob(invoiceId, InvoiceIndexingJobHandler.AcceptedChange, correlationId), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger?.LogWarning(
+                    "Invoice {InvoiceId}: the finance roll-up could not be queued at the acceptance ({ExceptionType}); the figures catch up at the next change or a manual Refresh",
+                    invoiceId, ex.GetType().Name);
+            }
+        };
     }
 
     /// <summary>The seam the unit tests use: the ontology-owned writers and the recorder are concrete, so they are passed as their calls.</summary>

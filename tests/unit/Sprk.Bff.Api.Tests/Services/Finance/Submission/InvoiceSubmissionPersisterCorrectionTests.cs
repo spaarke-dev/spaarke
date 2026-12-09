@@ -96,6 +96,7 @@ public partial class InvoiceSubmissionPersisterTests
         var job = store.Index.Sent.Should().ContainSingle().Subject;
         job.JobType.Should().Be(InvoiceIndexingJobHandler.JobTypeName);
         job.IdempotencyKey.Should().Be(IndexKey(OldInvoiceId, OldVersion), "keyed to the version the close replaced");
+        store.Index.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{OldInvoiceId:N}-v{OldVersion}", "the old invoice's parents follow its Superseded move");
     }
 
     [Fact(DisplayName = "097c: a New submission is unchanged - 104's automatic link to a Returned to Firm predecessor, no read of any old invoice, no close, no re-index")]
