@@ -300,8 +300,20 @@ internal static partial class RecordTableRules
             SearchIndexed = true,
             // #2515 (owner, 2026-11-02): EVT-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Event/Entity.xml, as the
             // budget's (task 167, D-193). The platform fills it; no code sets it, and a field-mapping rule may not either.
-            MappingProtectedColumns = Columns("sprk_eventnumber"),
+            // spaarke-rules-engine-r1 task 305 (FR-14): nor the origin, nor the engine's stamps (below).
+            MappingProtectedColumns = Columns([
+                "sprk_eventnumber",
+                Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source,
+                .. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
             AutonumberColumn = "sprk_eventnumber",
+            // spaarke-rules-engine-r1 task 305 (FR-14; uac-r2 U1-U2 mechanism, the sprk_invoice precedent): the rule key, version, release,
+            // content hash, run, block, claim, intake and outcome stamps are written only by the engine route (EngineEventWriter), so every
+            // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
+            // engine-created Task; its stamps stay as the engine wrote them.
+            WriterOnlyColumns = Columns([.. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
+            // Task 305: the origin (sprk_source; Engine = 5 is the engine route's) is set at create and fixed after it on every BFF update
+            // path, so no update makes a person's Task an engine one or the reverse.
+            FixedAfterCreateColumns = Columns(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source),
             ForPerson = new ForPersonLookup(AssignedToDefaults.AssignedToAttribute, "contact"),
             ServerDefaults =
             [
@@ -610,8 +622,9 @@ internal static partial class RecordTableRules
     /// <summary>
     /// The column-level counterpart of <see cref="RefuseWriterOnlyTableUpdate"/> (ebilling-r1 task 165d, EB-D-207; unified-access-control-r2
     /// U1-U2, approved 2026-11-07): a payload naming a column of <see cref="RecordTableRule.WriterOnlyColumns"/> on <paramref name="table"/> is
-    /// refused whole, or <c>null</c> when it names none. Asked ONLY from <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>, which the generic
-    /// writers already ask, so none carries a check of its own. Pure: it reads nothing, answers the same for any record and identity, and
+    /// refused whole, or <c>null</c> when it names none. Asked from <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>, which the generic
+    /// writers already ask, and directly from the reviewed writers that write AS the person (the exact list is pinned by
+    /// <c>BillingExportClaimWriterOnlyGuardTests.DirectColumnAskers</c>). Pure: it reads nothing, answers the same for any record and identity, and
     /// matches the table trimmed and in any case. A key is matched in any form a writer sends (<c>col</c>, <c>col@odata.bind</c>,
     /// <c>_col_value</c>, any case).
     /// </summary>

@@ -753,5 +753,5 @@ public class RecordTableRulesTests
     [Fact]
     public void FixedAfterCreateColumns_NoOtherTable_DeclaresAny() =>
         RecordTableRules.All.Where(r => r.FixedAfterCreateColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_event"); // sprk_event: its origin (spaarke-rules-engine-r1 task 305)
 }

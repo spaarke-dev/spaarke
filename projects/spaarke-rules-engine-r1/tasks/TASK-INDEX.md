@@ -73,7 +73,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 302 | Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation | 1 | ✅ [done] | 009 | W03b | true | opus / high | FULL | dataverse, bff-api | FR-13, FR-15 | ontology sign-off (U-06) |
 | 303 | `sprk_rulesimulation` and docketing settings rows | 1 | ✅ [done] | 009 | W03b | true | sonnet / high | STANDARD | dataverse | FR-15, FR-24, FR-26 | ontology sign-off (U-06) |
 | 304 | Provisioning seeders include Docketing | 1 | ✅ [done] | 302 | W04c | true | sonnet / high | FULL | backend, config | FR-15 | startable after 302 |
-| 305 | Engine write invariants on `sprk_event` | 1 | 🔲 [open] | 300 | W03b | true | opus / high | FULL | bff-api, dataverse | FR-14 | D-27/D-63 Path A agreed in 009 |
+| 305 | Engine write invariants on `sprk_event` | 1 | ✅ [done] | 300 | W03b | true | opus / high | FULL | bff-api, dataverse | FR-14 | D-27/D-63 Path A agreed in 009 |
 | 306 | Reminder override, snooze and delivery-log table | 1 | 🔲 [open] | 016 | gated | true | sonnet / high | STANDARD | dataverse | FR-22 | after M8 (016) |
 | 400 | Fact resolver (IP read-model adapter + fixture reader) | 1 | ✅ | 011, 107 | W05b | true | sonnet / high | FULL | bff-api | FR-03, FR-18 | live reader waits for IP 061 |
 | 401 | Evaluation job and run record | 1 | ✅ [done] | 106, 210, 400 | W08a | true | sonnet / high | FULL | bff-api, job | FR-17 | startable after deps |

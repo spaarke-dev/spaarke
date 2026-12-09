@@ -4,7 +4,7 @@
     <title>Engine write invariants on `sprk_event`</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>D-27/D-63 Path A agreed in 009</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Security fails closed on a shared write path with invariants and a deliberate exception; BFF and shared-code triggers (task-create Step 3.5.5).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -118,7 +118,9 @@
     <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
   </acceptance-criteria>
 
-  <notes>Auth-adjacent invariants: one full adversarial-verifier pass at least.</notes>
+  <notes>Auth-adjacent invariants: one full adversarial-verifier pass at least.
+    Completed 2026-12-09: engine stamps (20 columns) are RecordTableRule.WriterOnlyColumns + mapping-protected on sprk_event; sprk_source fixed after create; the confirmed-proposal path of UpdateRecordActionCore now asks the writer-only column check; new Services/Rules/Execution/ EngineEventColumns, EngineEventWriter (engine route: known route, complete stamp, engine-stamped Task, own rule key, row-version conditional write) and IEngineManualValueGuard (fail-closed default). No DI registration (hand-off 402/403). Tests: tests/integration/data-mutation/Rules/EngineInvariantTests.cs (88), seeding proofs M1-M8 in notes/task-305-engine-write-invariants.md. Review: 1 adversarial pass (opus), F-findings fixed; Q-305-1/2/3 escalated to the owner.
+    rework: fix-round-1 task 305</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

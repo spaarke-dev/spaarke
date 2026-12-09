@@ -48,7 +48,10 @@ internal sealed record EventDueAssigneeResult(EventDueAssigneeOutcome Outcome, i
 /// <remarks>
 /// <para><b>Writes exactly:</b> reschedule — <c>sprk_duedate</c>, <c>sprk_rescheduleddate</c>, <c>sprk_rescheduledby</c>;
 /// reassign — <c>sprk_assignedto</c> (contact), <c>statuscode</c> = Reassigned (659490007, statecode stays Active),
-/// <c>sprk_reassigneddate</c>, <c>sprk_reassignedby</c>. It never names <c>sprk_finalduedate</c>.</para>
+/// <c>sprk_reassigneddate</c>, <c>sprk_reassignedby</c>. It never names <c>sprk_finalduedate</c>: under ontology D-27 / D-63 Path A
+/// (spaarke-rules-engine-r1 task 305) only the engine route, <c>Services/Rules/Execution/EngineEventWriter</c>, writes the statutory bar,
+/// and only on an engine Task. Nor the engine's stamp columns (<c>EngineEventColumns.WriterOnly</c>): a rescheduled or reassigned engine
+/// Task keeps them as the engine wrote them.</para>
 /// <para><b>Gate.</b> Only open work (<see cref="EventStatusCode.IsOpenWork"/>, owner decision A: Draft, Open, On Hold,
 /// Reassigned) can be rescheduled or reassigned: the predicate the complete route already uses. The read that checks it runs
 /// as the caller, so an event the caller cannot read is a not-found, never a disclosure of its status.</para>
