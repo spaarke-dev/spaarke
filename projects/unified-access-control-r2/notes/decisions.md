@@ -1206,3 +1206,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The only faults are the known membership-sync `sprk_containerid` faults on sprk_ipfamily/sprk_ipright (fixed by #3979).
   - The window is early (about 3 minutes), and the job pattern matches 70. LIVE/GATE notices sent.
 - **#4008 (7547a2a13d) merged 22:29:55Z, just before 71 was cut from 9e02a350e9, so it is NOT in 71.** Its Console bundle auto-published at ~22:30Z, so dev Console intake submits get 400 INTAKE_IDEMPOTENCY_KEY_REQUIRED until the BFF carries #4008. Next candidate (72): master 27936c9f03 (#4008, #4013 role files, #4014, #4017).
+- **2026-12-09 22:55:41Z: sprk_semanticsearch deployed to dev by consolidation-r1 from master 27936c9f03, on its owner's go.** Scoped publish; content SHA-256 matches the build; carries #3944 send-to-index with no /analyze call. Later Semantic Search deploys must build from 27936c9f03 or later.
