@@ -1095,3 +1095,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Local full unit suite:** STOPPED by me after 80 min. 166 failures scattered across unrelated classes while 6 test hosts ran machine-wide: starvation, not signal. No result is taken from it.
   - **Taken instead:** master a44741cf09's CI run 48356770738 is a success, with all 6 Tier 2 unit shards "passed on first run" (a failed Master CI Alert run 48358339879 broke at runner setup; later runs passed). Candidate 70 = master + the specialist spike code already live on dev since 68, merged cleanly.
   - Deploy waits on the owner's deploy go.
+- **2026-12-09: rules-engine 402 (b2fa9118c1).** Self-check: C1–C5 met.
+  - The route is typed, system-only and `sprk_event`-only; the only filing is under the source Action, because outcome columns cannot name any lineage lookup, `ownerid` or a stamp. The claim delete removes only the row this run just created.
+  - **Open:** no producer of EvaluateAction jobs exists yet. Whoever adds one (408 interactive commit, 415 batch, triggers) must check the person's rights on the source Action as that person (G5), or record why a system trigger has it in scope.
+  - The Opus pass is running.
+- **2026-12-09: #3933 (external event PATCH, one owner for status/due).** Fine from the access side, on two conditions:
+  - the Completed event log on the external path goes through the ownership resolver (ForChild, secure-if-any), like the internal `/complete`;
+  - the pre-write read uses the edit check's scope. `sprk_RescheduledBy` comes from the authenticated caller only.
