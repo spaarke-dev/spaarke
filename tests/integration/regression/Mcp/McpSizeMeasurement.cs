@@ -419,6 +419,46 @@ internal static class McpSizeMeasurement
                     .ToList(),
             }),
             string.Empty);
+
+        // specialist-legal-agents-contracts-r2 task 021: the redline summary's start (the same body as the review's) and its status read at the
+        // facade's own ceilings (AgreementRedlineLimits: the most substantive changes, every member at its longest: the clause at 6 bytes a character (the default
+        // encoder's worst), the summary at its wire-byte bound, the topic at the longest id the store holds, the most format-only changes listed). The counts are
+        // the constants, so the measured worst case moves with them.
+        add(
+            "spaarke_summarize_redline", "worst-case start (2,000-character link)",
+            SummarizeRedlineTool.ResultOf(
+                new SummarizeRedlineTool.RetryEntry(
+                    Guid.NewGuid(), "spk-rv-" + Guid.NewGuid().ToString("N"), "SPK-C-ZZZZ", "⟨SPK·C·ZZZZ⟩", "licensing", "licensor", Env + "/" + new string('a', 2_000), "fp"),
+                replayed: true),
+            string.Empty);
+        add(
+            "spaarke_get_agreement_review",
+            $"completed redline summary: {AgreementRedlineLimits.MaxSubstantiveChanges} changes, {AgreementRedlineLimits.MaxFormatOnlyListed} format-only changes and every reader warning code, every member at its longest (non-ASCII text)",
+            GetAgreementReviewTool.StatusResult(new ContractReviewView
+            {
+                RunId = Guid.NewGuid(),
+                ReviewId = "spk-rv-" + Guid.NewGuid().ToString("N"),
+                RouteCode = "SPK-C-ZZZZ",
+                RouteCodeDisplay = "⟨SPK·C·ZZZZ⟩",
+                ContractType = "licensing",
+                Side = "licensor",
+                State = ContractReviewState.Completed,
+                Function = ContractReviewFunction.RedlineSummary,
+                Redline = new ContractRedlineView
+                {
+                    Items = Enumerable.Range(1, AgreementRedlineLimits.MaxSubstantiveChanges)
+                        .Select(i => new ContractRedlineItem(
+                            "c" + (1_000_000 + i), new string('語', AgreementRedlineLimits.MaxClauseChars), "lic." + new string('t', AgreementRedlineLimits.MaxTopicChars - 4),
+                            AgreementRedlineRatings.NoPosition, new string('語', AgreementRedlineLimits.MaxSummaryJsonBytes / 6)))
+                        .ToList(),
+                    FormatOnlyCount = 4_000,
+                    FormatOnly = Enumerable.Range(1, AgreementRedlineLimits.MaxFormatOnlyListed)
+                        .Select(i => new ContractRedlineFormatOnlyChange("c" + (2_000_000 + i), new string('語', AgreementRedlineLimits.MaxClauseChars)))
+                        .ToList(),
+                    Warnings = AgreementRedlineWarnings.All,
+                },
+            }),
+            string.Empty);
     }
 
     // ---- briefing: the real Program host, the composite answering a worst-case briefing --------------------------------------

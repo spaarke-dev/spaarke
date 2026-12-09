@@ -28,6 +28,9 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// <para><b>One dispatch per run.</b> The completion (<see cref="ContractReviewContinuation"/>) builds the plan inline and dispatches nothing.</para>
 /// <para><b>Read.</b> <see cref="PlaybookRunRecordStore.GetOwnedReviewRunDetailAsync"/>: the owner rule is inside the query, the same as every review
 /// read; another caller's run, an unknown id and a run that is not a general contract review are one <see langword="null"/>.</para>
+/// <para><b>The redline summary's start (task 021)</b> is the SAME start: <see cref="StartRedlineAsCallerAsync"/> runs steps (1) to (7) unchanged, in the same order and with the
+/// same closed codes (the caller's positions for the practice and side are what the changes are measured against), and differs only in the run it issues (the type, side
+/// AND the <c>markup</c> operation recorded, <see cref="ReviewRunStart.ReviewOperation"/>) and in the ONE engine dispatch (<c>markup</c> instead of <c>review-segment</c>).</para>
 /// <para>ADR-015: logs carry ids and closed codes only; never a document, a position, a header value or an exception message.</para>
 /// <para>§11: see <see cref="IContractReviewAi"/>.</para>
 /// </remarks>
@@ -69,15 +72,27 @@ public sealed class ContractReviewService : IContractReviewAi
     }
 
     /// <inheritdoc />
-    public async Task<ContractReviewStartResult> StartAsCallerAsync(
-        HttpContext http, string practice, string side, Guid documentId, CancellationToken cancellationToken)
+    public Task<ContractReviewStartResult> StartAsCallerAsync(
+        HttpContext http, string practice, string side, Guid documentId, CancellationToken cancellationToken) =>
+        StartAsync(http, practice, side, documentId, ContractEngineOperations.ReviewSegment, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ContractReviewStartResult> StartRedlineAsCallerAsync(
+        HttpContext http, string practice, string side, Guid documentId, CancellationToken cancellationToken) =>
+        StartAsync(http, practice, side, documentId, ContractEngineOperations.Markup, cancellationToken);
+
+    /// <summary>The one start of both functions: <paramref name="operation"/> is the ONE engine operation dispatched (<c>review-segment</c> or <c>markup</c>).</summary>
+    private async Task<ContractReviewStartResult> StartAsync(
+        HttpContext http, string practice, string side, Guid documentId, string operation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
+        var redline = string.Equals(operation, ContractEngineOperations.Markup, StringComparison.Ordinal);
+        var function = redline ? "Redline summary" : "Contract review";
 
         // 1. Our own switch, before anything is read or written (ADR-032).
         if (!_options.CurrentValue.Enabled)
         {
-            _logger.LogInformation("Contract review not started ({Code})", ContractEngineCodes.Disabled);
+            _logger.LogInformation("{Function} not started ({Code})", function, ContractEngineCodes.Disabled);
             return ContractReviewStartResult.Unavailable(ContractReviewCodes.Disabled);
         }
 
@@ -109,14 +124,14 @@ public sealed class ContractReviewService : IContractReviewAi
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            _logger.LogWarning("Contract review not started ({Code}, {ExceptionType})", AgentProfileResolutionCodes.ProfileUnavailable, ex.GetType().Name);
+            _logger.LogWarning("{Function} not started ({Code}, {ExceptionType})", function, AgentProfileResolutionCodes.ProfileUnavailable, ex.GetType().Name);
             return ContractReviewStartResult.Unavailable(AgentProfileResolutionCodes.ProfileUnavailable);
         }
 
         if (!resolution.IsResolved || resolution.SystemUserId is not { } systemUserId)
         {
             var code = resolution.RefusalCode ?? AgentProfileResolutionCodes.ProfileUnavailable;
-            _logger.LogInformation("Contract review not started ({Code})", code);
+            _logger.LogInformation("{Function} not started ({Code})", function, code);
             return code == AgentProfileResolutionCodes.ProfileUnavailable
                 ? ContractReviewStartResult.Unavailable(code)
                 : ContractReviewStartResult.Refused(code);
@@ -129,13 +144,13 @@ public sealed class ContractReviewService : IContractReviewAi
             .ToList();
         if (ofPractice.Count == 0)
         {
-            _logger.LogInformation("Contract review not started ({Code})", ContractReviewCodes.NoPositionsForType);
+            _logger.LogInformation("{Function} not started ({Code})", function, ContractReviewCodes.NoPositionsForType);
             return ContractReviewStartResult.Refused(ContractReviewCodes.NoPositionsForType);
         }
 
         if (!ofPractice.Any(p => string.Equals(p.OnBehalfOf, sideKey, StringComparison.Ordinal)))
         {
-            _logger.LogInformation("Contract review not started ({Code})", ContractReviewCodes.SideMismatch);
+            _logger.LogInformation("{Function} not started ({Code})", function, ContractReviewCodes.SideMismatch);
             return ContractReviewStartResult.Refused(ContractReviewCodes.SideMismatch);
         }
 
@@ -152,7 +167,7 @@ public sealed class ContractReviewService : IContractReviewAi
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            _logger.LogWarning("Contract review not started ({Code}, {ExceptionType})", ContractReviewCodes.AccessCheckFailed, ex.GetType().Name);
+            _logger.LogWarning("{Function} not started ({Code}, {ExceptionType})", function, ContractReviewCodes.AccessCheckFailed, ex.GetType().Name);
             return ContractReviewStartResult.Unavailable(ContractReviewCodes.AccessCheckFailed);
         }
 
@@ -173,7 +188,7 @@ public sealed class ContractReviewService : IContractReviewAi
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            _logger.LogWarning("Contract review not started ({Code}, {ExceptionType})", ContractReviewCodes.DocumentLookupFailed, ex.GetType().Name);
+            _logger.LogWarning("{Function} not started ({Code}, {ExceptionType})", function, ContractReviewCodes.DocumentLookupFailed, ex.GetType().Name);
             return ContractReviewStartResult.Unavailable(ContractReviewCodes.DocumentLookupFailed);
         }
 
@@ -192,6 +207,7 @@ public sealed class ContractReviewService : IContractReviewAi
             DocumentIds = [documentId],
             ReviewType = contractType,
             ReviewSide = sideKey,
+            ReviewOperation = redline ? ContractEngineOperations.Markup : null,
             Headers = _headers.HashRequest(http.Request?.Headers),
         }.WithProfile(resolution);
 
@@ -202,7 +218,7 @@ public sealed class ContractReviewService : IContractReviewAi
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            _logger.LogError("Contract review not started ({Code}, {ExceptionType})", ReviewIdentityCodes.RunRecordUnavailable, ex.GetType().Name);
+            _logger.LogError("{Function} not started ({Code}, {ExceptionType})", function, ReviewIdentityCodes.RunRecordUnavailable, ex.GetType().Name);
             return ContractReviewStartResult.Unavailable(ContractReviewCodes.RunRecordUnavailable);
         }
 
@@ -219,7 +235,7 @@ public sealed class ContractReviewService : IContractReviewAi
                 new ContractEngineDispatchRequest
                 {
                     RunId = identity.RunId,
-                    Operation = ContractEngineOperations.ReviewSegment,
+                    Operation = operation,
                     CorrelationId = http.TraceIdentifier,
                     OpenSource = ct => _content.OpenSourceAsync(source, ct),
                 },
@@ -228,7 +244,7 @@ public sealed class ContractReviewService : IContractReviewAi
         catch (Exception ex)
         {
             _logger.LogError(
-                "Contract review {RunId} not dispatched ({Code}, {ExceptionType})", identity.RunId, ContractReviewCodes.DispatchFailed, ex.GetType().Name);
+                "{Function} {RunId} not dispatched ({Code}, {ExceptionType})", function, identity.RunId, ContractReviewCodes.DispatchFailed, ex.GetType().Name);
             await EndRunAsync(identity.RunId, ContractEngineCodes.DispatchFailed).ConfigureAwait(false);
             if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
@@ -241,7 +257,7 @@ public sealed class ContractReviewService : IContractReviewAi
         switch (dispatched.Status)
         {
             case ContractEngineDispatchStatus.Dispatched:
-                _logger.LogInformation("Contract review {RunId} started", identity.RunId);
+                _logger.LogInformation("{Function} {RunId} started", function, identity.RunId);
                 return new ContractReviewStartResult
                 {
                     Outcome = ContractReviewStartOutcome.Started,
@@ -278,9 +294,16 @@ public sealed class ContractReviewService : IContractReviewAi
 
         var detail = await _store.GetOwnedReviewRunDetailAsync(runId, callerOid, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
 
-        // A run that names no type and side is another function's run (a markup run, a library grid): not a general contract review.
+        // A run that names no type and side is another function's run (a library grid): neither a general contract review nor a redline summary.
         if (detail is null || string.IsNullOrEmpty(detail.ReviewType) || string.IsNullOrEmpty(detail.ReviewSide)
             || string.IsNullOrEmpty(detail.Run.ReviewRef) || string.IsNullOrEmpty(detail.Run.RouteCode))
+        {
+            return null;
+        }
+
+        // The run's own record says which function it is (a redline run recorded the markup operation); anything else the record names is not a run this reads.
+        var redline = string.Equals(detail.ReviewOperation, ContractEngineOperations.Markup, StringComparison.Ordinal);
+        if (detail.ReviewOperation is not null && !redline)
         {
             return null;
         }
@@ -303,6 +326,16 @@ public sealed class ContractReviewService : IContractReviewAi
             },
             FailureCode = detail.State == PlaybookRunState.Failed ? detail.ErrorCode : null,
             Outcomes = detail.Outcomes.Select(o => new ContractReviewPositionOutcome(o.TopicId, o.Outcome)).ToList(),
+            Function = redline ? ContractReviewFunction.RedlineSummary : ContractReviewFunction.PositionsReview,
+            Redline = redline && detail.State == PlaybookRunState.Completed && detail.Redline is { } stored
+                ? new ContractRedlineView
+                {
+                    Items = stored.Items.Select(i => new ContractRedlineItem(i.ChangeId, i.Clause, i.Topic, i.Rating, i.Summary)).ToList(),
+                    FormatOnlyCount = stored.FormatOnlyCount,
+                    FormatOnly = stored.FormatOnly.Select(f => new ContractRedlineFormatOnlyChange(f.ChangeId, f.Clause)).ToList(),
+                    Warnings = stored.Warnings.ToList(),
+                }
+                : null,
         };
     }
 

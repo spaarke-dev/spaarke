@@ -126,6 +126,10 @@ public sealed class EngineNodeRunStoreTests
     [InlineData("position:msa.term@meets", true, false)]
     [InlineData("engine:review-continued@1", false, true)] // task 020: the review's follow-up marker, an engine-named row
     [InlineData("Position: a node called like one", false, false)]
+    [InlineData("change:c1@deviates", false, true)] // task 021: a redline summary's change row, excluded by the same rule
+    [InlineData("change:end@3", false, true)] // task 021: its closing row
+    [InlineData("change:c1@deviates", true, false)]
+    [InlineData("Change: a node called like one", false, false)]
     public void TheOneExclusionRule_IsAContractAgentPrefixAndNoPlaybookNode(string? name, bool hasNode, bool excluded)
     {
         EngineNodeRunName.IsEngineRow(name, hasNode).Should().Be(excluded);
@@ -631,6 +635,45 @@ public sealed class EngineNodeRunStoreTests
             withRows.SeedEngineRow(runId, PositionOutcomeRowName.Build("msa.indemnity", "meets_clause_absent"), status: 2, sequence: 99, startedOn: late);
             withRows.SeedEngineRow(runId, "engine:review-continued@1", status: 2, sequence: 100, startedOn: late);
         });
+
+    /// <summary>
+    /// Task 021, the must-fire control of the one exclusion rule for the redline summary's rows: a playbook run that carries <c>change:</c> rows and the closing row
+    /// in every state reads byte-identical to the same run without them, through the same reads as the position-outcome control above. Fails if
+    /// <see cref="EngineNodeRunName.IsEngineRow"/> stops covering the <c>change:</c> prefix.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public Task StoredRunReads_AreByteIdentical_WithRedlineChangeRows_RestStatusDetailAndMcpGetRun(int parentState) =>
+        AssertStoredRunReadsAreByteIdenticalAsync(parentState, (withRows, runId, late) =>
+        {
+            withRows.SeedEngineRow(runId, RedlineChangeRowName.Build("c1", "deviates"), status: 2, sequence: 1, startedOn: late);
+            withRows.SeedEngineRow(runId, RedlineChangeRowName.Build("c2", "no_position"), status: 2, sequence: 2, startedOn: late);
+            withRows.SeedEngineRow(runId, RedlineChangeRowName.BuildEnd(2), status: 2, sequence: 99, startedOn: late);
+        });
+
+    [Fact]
+    public async Task StoredRunReads_AChangeNamedRowThatHasAPlaybookNode_IsNotExcluded()
+    {
+        var oid = Guid.NewGuid();
+        var runId = Guid.NewGuid();
+        SeedPlaybookRun(_dataverse, runId, oid);
+        var nodeId = Guid.NewGuid();
+        _dataverse.Seed(new Entity(ContractRunDataverse.NodeRunTable, Guid.NewGuid())
+        {
+            ["sprk_name"] = "change:c1@deviates",
+            ["sprk_playbookrunid"] = new EntityReference(ContractRunDataverse.RunTable, runId),
+            ["sprk_playbooknodeid"] = new EntityReference("sprk_playbooknode", nodeId),
+            ["sprk_status"] = new OptionSetValue(2),
+            ["sprk_sequence"] = 7,
+        });
+
+        var run = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+
+        run!.Nodes.Should().Contain(n => n.NodeId == nodeId, "a row of a real playbook node is never excluded, whatever it is called");
+    }
 
     [Fact]
     public async Task StoredRunReads_APositionNamedRowThatHasAPlaybookNode_IsNotExcluded()

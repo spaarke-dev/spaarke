@@ -1,0 +1,121 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "docx",
+    "sha256": "fe2bf0f1cd5b9975a8a7ccefad9af78f0f81367c0bc3f0d93be07e513df775cf",
+    "bytes": 38714
+  },
+  "paragraphs": [
+    {
+      "index": 5,
+      "original_index": 5,
+      "accepted_index": 5,
+      "clause": "4",
+      "accepted_clause": "4",
+      "mark": null,
+      "original": "4.\tRepresentatives. The Recipient may disclose Confidential Information to its employees, officers and professional advisors who have a need to know it for the Purpose (“Representatives”). Representatives must be informed of the confidential nature of the information.",
+      "accepted": "4.\tRepresentatives. The Recipient may disclose Confidential Information to its employees, officers and professional advisors who have a need to know it for the Purpose (“Representatives”)."
+    },
+    {
+      "index": 9,
+      "original_index": 9,
+      "accepted_index": 9,
+      "clause": "8",
+      "accepted_clause": "8",
+      "mark": null,
+      "original": "8.\tResiduals. Nothing in this Agreement restricts either party from using any ideas, concepts or know-how retained in the unaided memory of its personnel.",
+      "accepted": "8.\tResiduals. Nothing in this Agreement restricts either party from using any ideas, concepts or know-how retained in the unaided memory of its personnel."
+    },
+    {
+      "index": 10,
+      "original_index": 10,
+      "accepted_index": 10,
+      "clause": "9",
+      "accepted_clause": "9",
+      "mark": null,
+      "original": "9.\tTerm. This Agreement shall remain in effect for one (1) year from the Effective Date, and the Recipient’s obligations shall terminate upon expiration of this Agreement.",
+      "accepted": "9.\tTerm. This Agreement shall remain in effect for one (1) year from the Effective Date, and the Recipient’s obligations shall terminate upon expiration of this Agreement. Either party may extend this Agreement by written notice."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "delete",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 5,
+        "clause": "4",
+        "accepted_clause": "4",
+        "original": {
+          "start": 188,
+          "end": 268
+        },
+        "accepted": {
+          "start": 188,
+          "end": 188
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": " Representatives must be informed of the confidential nature of the information.",
+      "new_text": null,
+      "author": "Harbor Counsel",
+      "date": "2026-10-15T09:00:00Z",
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c2",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 10,
+        "clause": "9",
+        "accepted_clause": "9",
+        "original": {
+          "start": 171,
+          "end": 171
+        },
+        "accepted": {
+          "start": 171,
+          "end": 229
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": " Either party may extend this Agreement by written notice.",
+      "author": "Harbor Counsel",
+      "date": "2026-10-15T09:00:00Z",
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [
+    {
+      "id": "k1",
+      "author": "Harbor Counsel",
+      "date": "2026-10-15T09:00:00Z",
+      "text": "Our engineers need the residuals clause. Please keep.",
+      "anchor": {
+        "paragraph": 9,
+        "clause": "8",
+        "accepted_clause": "8",
+        "end_paragraph": 9,
+        "original": {
+          "start": 0,
+          "end": 154
+        },
+        "accepted": {
+          "start": 0,
+          "end": 154
+        }
+      },
+      "quoted": "8.\tResiduals. Nothing in this Agreement restricts either party from using any ideas, concepts or know-how retained in the unaided memory of its personnel.",
+      "changes": []
+    }
+  ],
+  "warnings": []
+}

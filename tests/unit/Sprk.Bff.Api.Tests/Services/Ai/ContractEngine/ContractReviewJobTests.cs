@@ -433,7 +433,8 @@ public sealed class ContractReviewJobTests
     [InlineData("{}")]
     [InlineData("{\"runId\":\"not-a-guid\"}")]
     [InlineData("{\"runId\":\"00000000-0000-0000-0000-000000000000\",\"operation\":\"review-segment\",\"dispatchAttempt\":1}")]
-    [InlineData("{\"runId\":\"0a0a0a0a-0020-4020-8020-000000000009\",\"operation\":\"markup\",\"dispatchAttempt\":1}")]
+    [InlineData("{\"runId\":\"0a0a0a0a-0020-4020-8020-000000000009\",\"operation\":\"library-grid\",\"dispatchAttempt\":1}")]
+    [InlineData("{\"runId\":\"0a0a0a0a-0020-4020-8020-000000000009\",\"operation\":\"anything-else\",\"dispatchAttempt\":1}")]
     [InlineData("{\"runId\":\"0a0a0a0a-0020-4020-8020-000000000009\",\"operation\":\"review-segment\",\"dispatchAttempt\":0}")]
     public async Task Job_WithAnInvalidPayload_IsPoisoned_BeforeAnyRunIsRead(string? payload)
     {

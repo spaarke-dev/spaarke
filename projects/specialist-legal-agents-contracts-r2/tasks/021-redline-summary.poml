@@ -4,7 +4,7 @@
     <title>Redline summary through the markup operation (start-then-status)</title>
     <phase>3 Functions</phase>
     <gate>after 014 and 020</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api</rigor-reason>
     <model-tier>sonnet</model-tier>

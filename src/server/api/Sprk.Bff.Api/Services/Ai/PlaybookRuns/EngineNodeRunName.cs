@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// <para><b>One exclusion rule, in one place</b> (<see cref="IsEngineRow"/>). Stored-run reads (<c>GetOwnedRunAsync</c>: the node view,
 /// <c>GetMetrics</c>, <c>ToStatus.CurrentNodeId</c>, <c>ToDetail.NodeDetails</c>, and with them every MCP run tool) never see an engine
 /// row in any state. The rule is a contract-agent name prefix (<c>engine:</c> for a dispatch row or its continuation marker,
-/// <see cref="PositionOutcomeRowName.Prefix"/> for a general contract review's position outcome) AND no <c>sprk_playbooknodeid</c>: such a
+/// <see cref="PositionOutcomeRowName.Prefix"/> for a general contract review's position outcome, <see cref="RedlineChangeRowName.Prefix"/> for a
+/// redline summary's change rows) AND no <c>sprk_playbooknodeid</c>: such a
 /// row is written with no node and no action, and a row of a real playbook node always has its node, so the rule cannot exclude a
 /// legitimate existing row even if a playbook node were named like this. (A name prefix alone could; "no node" alone would also match
 /// an Action run's rows, which the playbook-run reads never return because such a run has no playbook.) The review's own read
@@ -94,10 +95,12 @@ public static class EngineNodeRunName
 
     /// <summary>
     /// True for a row the contract agents write to a run, never a node of it: an engine-dispatch row or its continuation marker (the
-    /// <c>engine:</c> prefix) or a position-outcome row (<see cref="PositionOutcomeRowName.Prefix"/>), and no playbook node. The ONE rule
-    /// every stored-run read applies (see the type remarks).
+    /// <c>engine:</c> prefix), a position-outcome row (<see cref="PositionOutcomeRowName.Prefix"/>) or a redline-summary row (task 021,
+    /// <see cref="RedlineChangeRowName.Prefix"/>), and no playbook node. The ONE rule every stored-run read applies (see the type remarks).
     /// </summary>
     public static bool IsEngineRow(string? name, bool hasPlaybookNode) =>
         !hasPlaybookNode && name is not null
-        && (name.StartsWith(Prefix, StringComparison.Ordinal) || name.StartsWith(PositionOutcomeRowName.Prefix, StringComparison.Ordinal));
+        && (name.StartsWith(Prefix, StringComparison.Ordinal)
+            || name.StartsWith(PositionOutcomeRowName.Prefix, StringComparison.Ordinal)
+            || name.StartsWith(RedlineChangeRowName.Prefix, StringComparison.Ordinal));
 }

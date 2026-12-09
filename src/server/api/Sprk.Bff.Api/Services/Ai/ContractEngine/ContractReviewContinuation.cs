@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// <summary>How <see cref="ContractReviewContinuation.RunAsync"/> ended.</summary>
 internal enum ContractReviewContinuationResult
 {
-    /// <summary>The run is not a general contract review (it names no type and side): nothing was done, nothing is owed to it.</summary>
+    /// <summary>The run is not the function this continuation serves (it names no type and side, or it is the other function's run): nothing was done, nothing is owed to it.</summary>
     NotAReview,
 
     /// <summary>The run is no longer Running (cancelled, ended by another delivery, or stale), or its dispatch row did not end Completed: nothing was written.</summary>
@@ -27,7 +27,8 @@ internal enum ContractReviewContinuationResult
 /// FR-03, FR-07, FR-15): read <c>clauses.json</c>, rebuild the compiled positions the run started with, build the position plan through
 /// <see cref="IAgreementAi.BuildPositionPlanAsync"/>, record one outcome per position and end the run Completed. It runs in the review's one
 /// follow-up job (<see cref="ContractReviewJobHandler"/>), never on the engine-completion processor, and it never sends, submits or builds a job and
-/// never dispatches another engine operation (one dispatch per run; the markup function of task 021 is a separate run).
+/// never dispatches another engine operation (one dispatch per run; the markup function of task 021 is a separate run, continued by its sibling
+/// <see cref="ContractRedlineContinuation"/> in the same job).
 /// </summary>
 /// <remarks>
 /// <para><b>The profile of the start, not the caller's current one.</b> The run row records the compiled profile's version hash at start
@@ -64,8 +65,11 @@ internal sealed class ContractReviewContinuation
         ArgumentNullException.ThrowIfNull(store);
         var runId = dispatch.RunId;
         var context = await store.ReadReviewRunContextAsync(runId, _time.GetUtcNow(), ct).ConfigureAwait(false);
-        if (context is null || string.IsNullOrEmpty(context.ReviewType) || string.IsNullOrEmpty(context.ReviewSide))
+        if (context is null || string.IsNullOrEmpty(context.ReviewType) || string.IsNullOrEmpty(context.ReviewSide)
+            || !string.Equals(context.ContinuesFrom, ContractEngineOperations.ReviewSegment, StringComparison.Ordinal)
+            || !string.Equals(dispatch.Operation, ContractEngineOperations.ReviewSegment, StringComparison.Ordinal))
         {
+            // Not a general review (no type and side), or a run of the other function (a redline run is continued only by a markup dispatch, and this by a review-segment one).
             return ContractReviewContinuationResult.NotAReview;
         }
 

@@ -28,14 +28,16 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// written. NotFound: poisoned, because the dispatch row is written BEFORE the request is sent, so this stamp never recorded the dispatch.
 /// ParentNotRunning: success, nothing used (the row was marked Failed).</para>
 /// <para><b>Continuation.</b> This handler records the dispatch's end, and for a completed <c>review-segment</c> of a general contract review
-/// (task 020) it sends exactly ONE follow-up job (<see cref="ContractReviewJob.JobType"/>, idempotency key
+/// (task 020) or a completed <c>markup</c> of a redline summary (task 021) it sends exactly ONE follow-up job (<see cref="ContractReviewJob.JobType"/>, idempotency key
 /// <see cref="ContractReviewJob.IdempotencyKey"/>) through <see cref="ContractReviewJobSender"/>, then records a marker row
 /// (<see cref="ContractReviewJob.MarkerOperation"/>) AFTER the send. The position plan, the recorded outcomes and the run's end run in that job's
 /// own handler (<see cref="ContractReviewJobHandler"/>), never here: this handler runs on intake's engine-completion processor, whose two concurrent
 /// calls and 5-minute lock a model call must not occupy (intake-r1, 2026-12-09). A redelivery that finds the end recorded but no marker sends
 /// again (the same key); one that finds the marker sends nothing; a run that is not Running (cancelled, ended, stale) gets no job. The kill
-/// switch off sends nothing: the dispatch row is closed Failed and the run ended failed before any of this (check (b)). The markup and library-grid
-/// operations still only record their end; their functions (task 021 onwards) add what happens next. A failure to end the run after the row was
+/// switch off sends nothing: the dispatch row is closed Failed and the run ended failed before any of this (check (b)). A <c>markup</c> dispatch continues
+/// only a run that recorded the markup operation (a redline summary run), and a <c>review-segment</c> dispatch only a run that did not: the run's own record
+/// (<see cref="ReviewRunContext.ContinuesFrom"/>), never the message, says which function it is. The library-grid operation still only records its end; its
+/// function (a later task) adds what happens next. A failure to end the run after the row was
 /// closed is logged and retried, and if it never succeeds the run reads timed out by the read-time stale rule (#3178).</para>
 /// <para><b>Dependencies are unconditional and cheap</b> (the processor resolves a handler per completion of its operations; K8): options,
 /// the scope's provider and a clock. The run records are resolved lazily, because they are registered only where the AI services are.</para>
@@ -155,9 +157,10 @@ public sealed class ContractEngineCompletionHandler : IEngineCompletionHandler
         }
 
         // Task 020: a completed review-segment of a general contract review sends its one follow-up job (the position plan, the outcomes and the
-        // run's end run in that job, not here). A duplicate or late delivery (AlreadyTerminal) of a COMPLETED dispatch continues too: the send is
-        // guarded by the marker written after it, so it is what finishes a review whose first delivery faulted after the row was closed.
-        var continuesReview = succeeded && dispatch.Operation == ContractEngineOperations.ReviewSegment;
+        // run's end run in that job, not here); task 021: so does a completed markup of a redline summary (the summary, its rows and the run's end).
+        // A duplicate or late delivery (AlreadyTerminal) of a COMPLETED dispatch continues too: the send is guarded by the marker written after it, so
+        // it is what finishes a review whose first delivery faulted after the row was closed.
+        var continuesReview = succeeded && ContractReviewJob.IsContinuationOperation(dispatch.Operation);
         switch (result)
         {
             case EngineNodeRunCompletion.Completed:
@@ -183,11 +186,13 @@ public sealed class ContractEngineCompletionHandler : IEngineCompletionHandler
         {
             try
             {
-                // Only a general contract review (a run that names a type and a side) has a follow-up job; any other review-segment run stays task 014's.
+                // Only a general contract review or a redline summary (a run that names a type and a side) has a follow-up job, and only for the dispatch of its
+                // own function (the run's record says which); any other review-segment or markup run stays task 014's.
                 var context = await store.ReadReviewRunContextAsync(dispatch.RunId, _time.GetUtcNow(), ct).ConfigureAwait(false);
-                if (context is null || string.IsNullOrEmpty(context.ReviewType) || string.IsNullOrEmpty(context.ReviewSide))
+                if (context is null || string.IsNullOrEmpty(context.ReviewType) || string.IsNullOrEmpty(context.ReviewSide)
+                    || !string.Equals(context.ContinuesFrom, dispatch.Operation, StringComparison.Ordinal))
                 {
-                    return NoChange("not a general review", Done);
+                    return NoChange("not a general review or redline run", Done);
                 }
 
                 // A cancelled, ended or stale run gets no job (the job would only find that out and do nothing).

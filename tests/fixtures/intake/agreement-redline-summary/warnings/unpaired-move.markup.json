@@ -1,0 +1,84 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "docx",
+    "sha256": "baef3769366ced57a059a859d8665d8eac782bffdc75354279999cbfbe551aff",
+    "bytes": 1051
+  },
+  "paragraphs": [
+    {
+      "index": 1,
+      "original_index": 1,
+      "accepted_index": 1,
+      "clause": "1.1",
+      "accepted_clause": "1.1",
+      "mark": null,
+      "original": "1.1 The term is moved away years.",
+      "accepted": "1.1 The term is five years."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 1,
+        "clause": "1.1",
+        "accepted_clause": "1.1",
+        "original": {
+          "start": 16,
+          "end": 16
+        },
+        "accepted": {
+          "start": 16,
+          "end": 20
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": "five",
+      "author": "Counsel",
+      "date": "2026-01-05T10:00:00Z",
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c2",
+      "kind": "delete",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 1,
+        "clause": "1.1",
+        "accepted_clause": "1.1",
+        "original": {
+          "start": 16,
+          "end": 26
+        },
+        "accepted": {
+          "start": 20,
+          "end": 20
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": "moved away",
+      "new_text": null,
+      "author": "Counsel",
+      "date": "2026-01-05T10:00:00Z",
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": [
+    {
+      "code": "unpaired-move",
+      "paragraph": 1,
+      "message": "moved text with no other end; reported as a delete"
+    }
+  ]
+}

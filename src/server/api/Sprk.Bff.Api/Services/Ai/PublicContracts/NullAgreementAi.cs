@@ -72,6 +72,14 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<AgreementRedlineSummary> SummarizeRedlineAsync(
+        AgreementRedlineSummaryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(SummarizeRedlineAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

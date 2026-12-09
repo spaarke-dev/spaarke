@@ -20,6 +20,12 @@ public partial class RouteAuthorizationGuardTests
         new McpTool("GetAgreementReviewTool", "", "IContractReviewAi",
             "FR-02/FR-07, read-only: IContractReviewAi.ReadAsCallerAsync with exactly IHttpContextAccessor.HttpContext reads the run through the run "
             + "store's owner-checked review query (the starter only; another caller's run, an unknown id and a non-review run are one not-found). "
-            + "[McpProfileGoverned]. Bare [Authorize]."),
+            + "[McpProfileGoverned]. Bare [Authorize]. Task 021 (FR-18) extends it additively: a Completed redline-summary run also returns its redline section, "
+            + "through the same owner-checked read (the starter only)."),
+        new McpTool("SummarizeRedlineTool", "", "IContractReviewAi",
+            "FR-18, reversible write: IContractReviewAi.StartRedlineAsCallerAsync with exactly IHttpContextAccessor.HttpContext runs the SAME start as "
+            + "spaarke_review_agreement (the caller's own compiled profile, SIDE_MISMATCH / NO_POSITIONS_FOR_TYPE, the caller's Read on the document via "
+            + "IRetrievalAccessTrim), then issues the run and dispatches ONE engine operation (markup), all before any model call. The tool adds no check; "
+            + "its idempotencyKey is per caller. [McpProfileGoverned]. Bare [Authorize]."),
     };
 }

@@ -322,7 +322,7 @@ public sealed class McpHostContractTests
             .Should().BeEquivalentTo(names, "the area's catalog holds exactly the pinned tools, whatever the caller may see");
         all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name)
             .Should().BeEquivalentTo(
-                ["spaarke_review_agreement", "spaarke_get_agreement_review"], // specialist-legal-agents-contracts-r2 task 020
+                ["spaarke_review_agreement", "spaarke_get_agreement_review", "spaarke_summarize_redline"], // specialist-legal-agents-contracts-r2 tasks 020, 021
                 "the governed tools are the contracts agent's, each a reviewed addition to this list");
         names.Should().NotContain(all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name), "a caller with no profile is not offered a governed tool");
     }

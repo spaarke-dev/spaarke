@@ -1,0 +1,57 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "text-markup",
+    "sha256": "28e0372af36233537834de73b7900ed7e52c0d29390b3fb0094b23b77d13f484",
+    "bytes": 47
+  },
+  "paragraphs": [
+    {
+      "index": 0,
+      "original_index": 0,
+      "accepted_index": 0,
+      "clause": "1",
+      "accepted_clause": "1",
+      "mark": null,
+      "original": "1. Term 1.1 The term is ten years.",
+      "accepted": "1. Term 1.1 The term is five years."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "replace",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 0,
+        "clause": "1",
+        "accepted_clause": "1",
+        "original": {
+          "start": 24,
+          "end": 27
+        },
+        "accepted": {
+          "start": 24,
+          "end": 28
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": "ten",
+      "new_text": "five",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": [
+    {
+      "code": "clause-topics-unmatched",
+      "message": "--clause-topics names clauses the document does not have: 99"
+    }
+  ]
+}

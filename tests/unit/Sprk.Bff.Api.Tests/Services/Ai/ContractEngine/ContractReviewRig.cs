@@ -133,7 +133,7 @@ internal sealed class ContractReviewRig
     {
         Kind = ProfileLayerKind.Firm,
         GateFloor = GateRiskTier.Tier2a,
-        AllowedTools = ["spaarke_review_agreement", "spaarke_get_agreement_review"],
+        AllowedTools = ["spaarke_review_agreement", "spaarke_get_agreement_review", "spaarke_summarize_redline"],
         AllowedModelTiers = [AiModelTier.Fast, AiModelTier.Standard, AiModelTier.Reasoning],
         DefaultModelTier = AiModelTier.Reasoning,
         Positions =
@@ -209,6 +209,51 @@ internal sealed class ContractReviewRig
             });
     }
 
+    /// <summary>Task 021: starts a redline summary as caller A and returns the issued run's id.</summary>
+    public async Task<(ContractReviewStartResult Start, Guid RunId)> StartRedlineAsync(string practice = "msa", string side = "customer", Guid? documentId = null)
+    {
+        var start = await Service.StartRedlineAsCallerAsync(CallerContext(), practice, side, documentId ?? DocumentId, CancellationToken.None);
+        return (start, start.RunId ?? Guid.Empty);
+    }
+
+    /// <summary>Task 021: the engine's output for the markup dispatch of <paramref name="runId"/>: <c>markup.json</c> in the staging container (the reader's own output in these tests).</summary>
+    public void StageMarkup(Guid runId, string json, int attempt = 1)
+    {
+        var dispatch = new IntakeEngineDispatchId(runId, ContractEngineOperations.Markup, attempt);
+        Engine.Bed.Blobs.Seed(EngineBed.Container, dispatch.Output(ContractRedlineContinuation.MarkupFile), Encoding.UTF8.GetBytes(json));
+    }
+
+    /// <summary>
+    /// Task 021: the facade summarises every change it is given: <c>deviates</c> for a change that has a matching position (the first position's topic), <c>no_position</c>
+    /// with no topic for every other, one short line each. Records the request it was given in <see cref="RedlineRequests"/>.
+    /// </summary>
+    public void FacadeSummarisesEveryChange(Func<AgreementRedlineChange, int, AgreementRedlineItem>? item = null)
+    {
+        Ai.Setup(a => a.SummarizeRedlineAsync(It.IsAny<AgreementRedlineSummaryRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AgreementRedlineSummaryRequest request, CancellationToken _) =>
+            {
+                // The continuation asks several batches at once: the list is added to under a lock, and read once the run is over.
+                lock (RedlineRequests)
+                {
+                    RedlineRequests.Add(request);
+                }
+
+                return new AgreementRedlineSummary
+                {
+                    Items = request.Changes
+                        .Select((c, i) => item is not null
+                            ? item(c, i)
+                            : i == 0 && request.Positions.Count > 0
+                                ? new AgreementRedlineItem(c.ChangeId, c.Clause, request.Positions[0].TopicId, AgreementRedlineRatings.Deviates, "Changes the position.")
+                                : new AgreementRedlineItem(c.ChangeId, c.Clause, null, AgreementRedlineRatings.NoPosition, "No position covers it."))
+                        .ToList(),
+                };
+            });
+    }
+
+    /// <summary>The requests the facade was given by <see cref="FacadeSummarisesEveryChange"/>.</summary>
+    public List<AgreementRedlineSummaryRequest> RedlineRequests { get; } = [];
+
     /// <summary>Starts a review as caller A and returns the issued run's id (fails the test when the start did not start).</summary>
     public async Task<(ContractReviewStartResult Start, Guid RunId)> StartAsync(string practice = "msa", string side = "customer", Guid? documentId = null)
     {
@@ -227,10 +272,10 @@ internal sealed class ContractReviewRig
     /// Delivers the engine's completion of the review-segment dispatch (the completion handler as the processor calls it): it records the end and, for a
     /// review that is still Running, sends the ONE follow-up job (<see cref="ReviewJobs"/>) and the marker. The plan is NOT built here.
     /// </summary>
-    public Task<JobOutcome> CompleteAsync(Guid runId, string engineOutcome = "completed", int attempt = 1)
+    public Task<JobOutcome> CompleteAsync(Guid runId, string engineOutcome = "completed", int attempt = 1, string operation = ContractEngineOperations.ReviewSegment)
     {
-        var dispatch = new IntakeEngineDispatchId(runId, ContractEngineOperations.ReviewSegment, attempt);
-        var job = Engine.Bed.CompletionJob(runId, ContractEngineOperations.ReviewSegment, attempt, engineOutcome);
+        var dispatch = new IntakeEngineDispatchId(runId, operation, attempt);
+        var job = Engine.Bed.CompletionJob(runId, operation, attempt, engineOutcome);
         return Engine.Completion.HandleAsync(job, new IntakeEngineCompletion(dispatch, engineOutcome, null, 0), CancellationToken.None);
     }
 
@@ -238,10 +283,11 @@ internal sealed class ContractReviewRig
     /// The whole of a review's tail as the queue runs it: the completion (<see cref="CompleteAsync"/>), then every follow-up job it sent, delivered once each to the
     /// job handler. Returns the job handler's outcome when a job was sent, the completion's outcome when none was (a failed or cancelled run, a redelivery).
     /// </summary>
-    public async Task<JobOutcome> CompleteAndRunAsync(Guid runId, string engineOutcome = "completed", int attempt = 1)
+    public async Task<JobOutcome> CompleteAndRunAsync(
+        Guid runId, string engineOutcome = "completed", int attempt = 1, string operation = ContractEngineOperations.ReviewSegment)
     {
         var before = ReviewJobs.Count;
-        var completed = await CompleteAsync(runId, engineOutcome, attempt);
+        var completed = await CompleteAsync(runId, engineOutcome, attempt, operation);
         JobOutcome last = completed;
         foreach (var sent in ReviewJobs.Skip(before).ToList())
         {

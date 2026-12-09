@@ -31,7 +31,12 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// <para>
 /// <b>ADR-015.</b> Only identifiers, timings, counts, tokens, a node's numeric confidence score, the redacted error text
 /// the REST run routes already return, and a summary built from counts are written. Document content, prompts, the
-/// user's instructions and node output (text, structured data, tool results, warnings, previews) are never written.
+/// user's instructions and node output (text, structured data, tool results, warnings, previews) are never written. The ONE exception is
+/// the redline summary of task 021 (<see cref="RecordRedlineSummaryAsync"/>): one <c>change:</c> row per substantive change of a counterparty's
+/// markup holds that change's clause number, the position topic, and a bounded one-line model-written summary in <c>sprk_outputjson</c> (an
+/// existing column; nothing else ever writes it). Defined here, per ADR-015: location, those rows of that run; authorization, only the starter reads
+/// them (<see cref="GetOwnedReviewRunDetailAsync"/>), and only once the run is Completed; retention and deletion, the same unresolved known limit as every
+/// run row (notes 005, limit 6). No document text, clause text, position text or removed/added text is stored.
 /// </para>
 /// <para>
 /// Every method throws on failure. The caller decides what a failure means (for a write: log it and carry on).
@@ -55,6 +60,9 @@ public sealed class PlaybookRunRecordStore
     internal const string PlaybookColumn = "sprk_playbookid";
     internal const string TriggeredByColumn = "sprk_triggeredby";
     internal const string InputContextColumn = "sprk_inputcontextjson";
+
+    /// <summary>The node-run Memo column the redline summary rows (task 021) keep their one bounded JSON object in; written by no other method of this store.</summary>
+    internal const string OutputJsonColumn = "sprk_outputjson";
     internal const string CorrelationIdColumn = "sprk_correlationid";
     internal const string ErrorCodeColumn = "sprk_errorcode";
     internal const string RegardingEntityTypeColumn = "sprk_regardingentitytype";
@@ -133,7 +141,7 @@ public sealed class PlaybookRunRecordStore
         {
             [NameColumn] = Truncate($"{RunNamePrefix(run.Kind)} {run.RunId:D}", NameMaxLength),
             [RunKindColumn] = new OptionSetValue((int)run.Kind),
-            [InputContextColumn] = JsonSerializer.Serialize(new InputContext(run.DocumentIds, run.ReviewType, run.ReviewSide), InputContextJson),
+            [InputContextColumn] = JsonSerializer.Serialize(new InputContext(run.DocumentIds, run.ReviewType, run.ReviewSide, run.ReviewOperation), InputContextJson),
         };
 
         // sprk_playbookid is optional since the run-record decision: a prompted or coded run has no playbook.
@@ -512,7 +520,7 @@ public sealed class PlaybookRunRecordStore
         var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
         var startedBy = row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id;
         return new ReviewRunContext(
-            runId, state, startedBy is { } id && id != Guid.Empty ? id : null, row.GetAttributeValue<string>(ProfileHashColumn), input?.ReviewType, input?.ReviewSide);
+            runId, state, startedBy is { } id && id != Guid.Empty ? id : null, row.GetAttributeValue<string>(ProfileHashColumn), input?.ReviewType, input?.ReviewSide, input?.ReviewOperation);
     }
 
     /// <summary>
@@ -674,6 +682,157 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
+    /// Task 021: records the summary of a counterparty's markup as <c>sprk_playbooknoderun</c> rows, through the same create path as the position outcomes:
+    /// one <c>change:{changeId}@{rating}</c> row per substantive change (<see cref="RedlineChangeRowName"/>; the clause, topic and summary in
+    /// <c>sprk_outputjson</c>, <c>Sequence</c> 1..N in the order given), then ONE closing row <c>change:end@{N}</c> holding the format-only changes (their
+    /// count and the first <see cref="RedlineChangeRowName.MaxFormatOnlyListed"/> ids and clauses), the reader's warning codes, the Action version that wrote the
+    /// summary and the number of model calls (batches) it took, and the commit: a summary is read back only when the
+    /// closing row exists and its N equals the number of change rows, so a write that faulted part way is invisible until a retry finishes it. No column is
+    /// added and nothing is written through <c>UpdateIfUnchangedAsync</c>.
+    /// </summary>
+    /// <remarks>
+    /// Idempotent and Running-only, exactly as <see cref="RecordPositionOutcomesAsync"/>: every row id derives from the run and the change id (a repeated or
+    /// concurrent delivery creates one row per change and the first answer stays); the run is read once before the first create and a run that is not Running
+    /// (cancelled, ended, stale, gone) gets nothing and <see langword="false"/>. Throws on a store fault so the caller retries; a row written before the fault stays.
+    /// </remarks>
+    /// <returns><see langword="true"/> when the summary is recorded (or already was); <see langword="false"/> when the run was not Running and nothing was written.</returns>
+    public async Task<bool> RecordRedlineSummaryAsync(Guid runId, StoredRedlineSummary summary, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A redline summary needs its run.", nameof(runId));
+        }
+
+        var rows = summary.Items.Select((item, index) => (Item: item, Name: RedlineChangeRowName.Build(item.ChangeId, item.Rating), Sequence: index + 1)).ToList();
+        if (rows.Select(r => r.Item.ChangeId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            throw new ArgumentException("Two items name the same change.", nameof(summary));
+        }
+
+        var closingName = RedlineChangeRowName.BuildEnd(rows.Count);
+        var closing = RedlineChangeRowName.SerializeEnd(summary);
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
+        }
+
+        var existing = await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        var recorded = existing.Changes.Select(c => c.ChangeId).ToHashSet(StringComparer.Ordinal);
+        foreach (var (item, name, sequence) in rows)
+        {
+            if (recorded.Contains(item.ChangeId))
+            {
+                continue;
+            }
+
+            var entity = RedlineRow(runId, RedlineChangeRowName.RowId(runId, item.ChangeId), name, sequence, at);
+            entity[OutputJsonColumn] = RedlineChangeRowName.SerializeChange(item);
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).Changes.Any(c => string.Equals(c.ChangeId, item.ChangeId, StringComparison.Ordinal)))
+                .ConfigureAwait(false);
+        }
+
+        // The closing row last: it is what makes the summary readable, so it is written only once every change row is.
+        if (!existing.HasEnd)
+        {
+            var entity = RedlineRow(runId, RedlineChangeRowName.EndRowId(runId), closingName, rows.Count + 1, at);
+            entity[OutputJsonColumn] = closing;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).HasEnd)
+                .ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    private static Entity RedlineRow(Guid runId, Guid rowId, string name, int sequence, DateTimeOffset at) =>
+        new(NodeRunEntity, rowId)
+        {
+            [NameColumn] = name,
+            [NodeRunRunColumn] = new EntityReference(RunEntity, runId),
+            [StatusColumn] = new OptionSetValue(ToNodeOption(PlaybookNodeRunOutcome.Completed)),
+            [SequenceColumn] = sequence,
+            [StartedOnColumn] = at.UtcDateTime,
+            [CompletedOnColumn] = at.UtcDateTime,
+        };
+
+    /// <summary>Creates one redline row; a create that fails because a concurrent delivery created the same row first (checked by <paramref name="nowRecorded"/>) is a success, any other fault is thrown.</summary>
+    private async Task CreateRedlineRowAsync(Entity entity, Guid runId, CancellationToken cancellationToken, Func<Task<bool>> nowRecorded)
+    {
+        try
+        {
+            await _dataverse.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            if (!await nowRecorded().ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The redline summary of a run: its change rows and its closing row, parsed (a row whose name or content is not what <see cref="RedlineChangeRowName"/>
+    /// writes is ignored). One entry per change id (the row created first wins; a row id breaks a tie), in sequence order. The summary is
+    /// <see cref="RedlineRows.IsCommitted"/> only when the closing row exists and counts exactly these changes.
+    /// </summary>
+    private async Task<RedlineRows> ReadRedlineRowsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity) { ColumnSet = new ColumnSet(NameColumn, SequenceColumn, CreatedOnColumn, OutputJsonColumn) };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, RedlineChangeRowName.Prefix);
+        query.AddOrder(SequenceColumn, OrderType.Ascending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var changes = new List<(int Sequence, DateTime CreatedOn, Guid Id, StoredRedlineItem Item)>();
+        (DateTime CreatedOn, Guid Id, int Count, StoredRedlineSummary Content)? end = null;
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            var name = row.GetAttributeValue<string>(NameColumn);
+            var created = row.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MaxValue;
+            var content = row.GetAttributeValue<string>(OutputJsonColumn);
+            if (RedlineChangeRowName.TryParseEnd(name, out var count))
+            {
+                if (RedlineChangeRowName.TryReadEnd(content, out var endContent)
+                    && (end is null || (created, row.Id).CompareTo((end.Value.CreatedOn, end.Value.Id)) < 0))
+                {
+                    end = (created, row.Id, count, endContent);
+                }
+            }
+            else if (RedlineChangeRowName.TryParse(name, out var changeId, out var rating) && RedlineChangeRowName.TryReadChange(content, changeId, rating, out var item))
+            {
+                changes.Add((row.GetAttributeValue<int?>(SequenceColumn) ?? 0, created, row.Id, item));
+            }
+        }
+
+        var distinct = changes
+            .OrderBy(c => c.CreatedOn).ThenBy(c => c.Id)
+            .DistinctBy(c => c.Item.ChangeId, StringComparer.Ordinal)
+            .OrderBy(c => c.Sequence)
+            .Select(c => c.Item)
+            .ToList();
+        return new RedlineRows(distinct, end is { } e ? e.Count : null, end?.Content);
+    }
+
+    /// <summary>The committed redline summary of a run, or <see langword="null"/> when none is (no closing row, or one that counts other than the change rows).</summary>
+    private async Task<StoredRedlineSummary?> ReadRedlineSummaryAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var rows = await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        return rows.IsCommitted && rows.End is { } end ? end with { Items = rows.Changes } : null;
+    }
+
+    /// <summary>The rows of a redline summary: the change items, and the closing row's count and content (its <c>Items</c> empty: the changes are the rows').</summary>
+    private sealed record RedlineRows(IReadOnlyList<StoredRedlineItem> Changes, int? EndCount, StoredRedlineSummary? End)
+    {
+        public bool HasEnd => EndCount is not null;
+
+        public bool IsCommitted => EndCount is { } count && count == Changes.Count;
+    }
+
+    /// <summary>
     /// A general contract review for the caller who started it (the same owner rule as <see cref="GetOwnedReviewRunAsync"/>, inside the
     /// query), or <see langword="null"/> when there is no such row, it is not a review run, it is another caller's, or its state is not one
     /// this code knows. The state is the one a read reports (a Running run past <see cref="PlaybookRunLimits.StaleRunningAfter"/> is Failed
@@ -705,10 +864,16 @@ public sealed class PlaybookRunRecordStore
         }
 
         var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
-        var outcomes = state == PlaybookRunState.Completed
+        // A redline summary run (task 021) has no position outcomes: its Completed read carries the committed redline summary instead.
+        var isRedline = string.Equals(input?.ReviewOperation, Sprk.Bff.Api.Services.Intake.Engine.ContractEngineOperations.Markup, StringComparison.Ordinal);
+        var outcomes = state == PlaybookRunState.Completed && !isRedline
             ? await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false)
             : [];
-        return new StoredReviewRunDetail(run, state, state == PlaybookRunState.Failed ? code : null, input?.ReviewType, input?.ReviewSide, outcomes);
+        var redline = state == PlaybookRunState.Completed && isRedline
+            ? await ReadRedlineSummaryAsync(runId, cancellationToken).ConfigureAwait(false)
+            : null;
+        return new StoredReviewRunDetail(
+            run, state, state == PlaybookRunState.Failed ? code : null, input?.ReviewType, input?.ReviewSide, outcomes, input?.ReviewOperation, redline);
     }
 
     private async Task<Entity?> ReadRunRowAsync(Guid runId, CancellationToken cancellationToken)
@@ -1307,7 +1472,8 @@ public sealed class PlaybookRunRecordStore
     private sealed record InputContext(
         IReadOnlyList<Guid> DocumentIds,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReviewType = null,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReviewSide = null);
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReviewSide = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReviewOperation = null);
 
     private static InputContext? ReadInputContext(string? inputContextJson)
     {
@@ -1447,6 +1613,13 @@ public sealed record PlaybookRunRecord
 
     /// <summary>Task 020: the side of a general contract review (see <see cref="ReviewType"/>).</summary>
     public string? ReviewSide { get; init; }
+
+    /// <summary>
+    /// Task 021: the engine operation a review run continues from, kept in <c>sprk_inputcontextjson</c> (no new column) next to the type and side: <c>markup</c>
+    /// for a redline summary. Null for a general contract review (whose one dispatch is <c>review-segment</c>), and then the stored input context is
+    /// byte-identical to before.
+    /// </summary>
+    public string? ReviewOperation { get; init; }
 }
 
 /// <summary>
@@ -1459,8 +1632,17 @@ public sealed record PlaybookRunRecord
 /// <param name="ProfileHash">The compiled profile's version hash recorded at start, or null.</param>
 /// <param name="ReviewType">The agreement type key, or null when the run is not a general contract review.</param>
 /// <param name="ReviewSide">The side, or null when the run is not a general contract review.</param>
+/// <param name="ReviewOperation">Task 021: <c>markup</c> for a redline summary run; null for a general contract review (<see cref="ContinuesFrom"/>).</param>
 public sealed record ReviewRunContext(
-    Guid RunId, PlaybookRunState State, Guid? StartedBy, string? ProfileHash, string? ReviewType, string? ReviewSide);
+    Guid RunId, PlaybookRunState State, Guid? StartedBy, string? ProfileHash, string? ReviewType, string? ReviewSide, string? ReviewOperation = null)
+{
+    /// <summary>
+    /// The engine operation whose completion this run's follow-up job continues: <c>review-segment</c> for a general contract review (no
+    /// <see cref="ReviewOperation"/>), the recorded operation for a redline summary. The completion handler and the job both compare the dispatch they hold
+    /// with this, so a dispatch of the other function never continues the run.
+    /// </summary>
+    public string ContinuesFrom => ReviewOperation ?? Sprk.Bff.Api.Services.Intake.Engine.ContractEngineOperations.ReviewSegment;
+}
 
 /// <summary>One recorded position outcome of a general contract review: the topic and one of the position outcome codes.</summary>
 public sealed record StoredPositionOutcome(string TopicId, string Outcome);
@@ -1475,7 +1657,266 @@ public sealed record StoredReviewRunDetail(
     string? ErrorCode,
     string? ReviewType,
     string? ReviewSide,
-    IReadOnlyList<StoredPositionOutcome> Outcomes);
+    IReadOnlyList<StoredPositionOutcome> Outcomes,
+    string? ReviewOperation = null,
+    StoredRedlineSummary? Redline = null);
+
+/// <summary>One recorded change of a redline summary: the change's id, its clause (null when it has none), the position topic (null when no position covers it), a rating code and one line.</summary>
+public sealed record StoredRedlineItem(string ChangeId, string? Clause, string? Topic, string Rating, string Summary);
+
+/// <summary>One format-only change of a counterparty's markup: its id and clause. No text: a format-only change is only listed.</summary>
+public sealed record StoredFormatOnlyChange(string ChangeId, string? Clause);
+
+/// <summary>
+/// A redline summary as stored (<see cref="PlaybookRunRecordStore.RecordRedlineSummaryAsync"/>): the items in document order, the count of format-only changes and the first few of
+/// them, the reader's warning codes, the Action version that wrote the summary and the number of model calls it took. The last three live on the closing row.
+/// </summary>
+public sealed record StoredRedlineSummary(IReadOnlyList<StoredRedlineItem> Items, int FormatOnlyCount, IReadOnlyList<StoredFormatOnlyChange> FormatOnly)
+{
+    /// <summary>The distinct warning codes of the markup reader (<see cref="AgreementRedlineWarnings"/>: the closed set, in its order); empty when it raised none. Codes only, never a message.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>The Action name and version that wrote the summary (<see cref="AgreementRedlineSummaryAction.Version"/>); null on a summary written before it was recorded.</summary>
+    public string? ActionVersion { get; init; }
+
+    /// <summary>How many model calls (batches of <see cref="AgreementRedlineLimits.SummaryBatchSize"/> changes) the summary took; 0 when no call was made or it was not recorded.</summary>
+    public int Batches { get; init; }
+}
+
+/// <summary>
+/// Task 021: the names, ids and content of the node-run rows of a redline summary: <c>change:{changeId}@{rating}</c> per change and the closing row
+/// <c>change:end@{count}</c>, for example <c>change:c3@deviates</c> and <c>change:end@12</c>. A <c>change:</c> row belongs to the review run it was written to
+/// and, like the engine and position rows, is hidden from every playbook run read by the one exclusion rule (<see cref="EngineNodeRunName.IsEngineRow"/>).
+/// The id of each row derives from the run and the change id (<see cref="RowId"/>; the rating is not part of it), so a repeated or concurrent delivery creates one
+/// row per change and the first answer stays. ADR-015: the NAME carries a change id and a rating code (and a count) only; the content is the bounded JSON of
+/// <see cref="SerializeChange"/>, written to <c>sprk_outputjson</c> by that one store method and read by that one store method.
+/// </summary>
+public static class RedlineChangeRowName
+{
+    /// <summary>The prefix of every redline row name.</summary>
+    public const string Prefix = "change:";
+
+    /// <summary>The most format-only changes listed in the closing row (the rest are counted): the bound the facade's limits state.</summary>
+    internal const int MaxFormatOnlyListed = 50;
+
+    private const string EndToken = "end";
+
+    private const char Separator = '@';
+
+    /// <summary>The longest stored summary line, clause, topic and change id the store accepts (the facade's limits are tighter; these only keep a row bounded whoever writes it).</summary>
+    private const int MaxSummaryChars = 400;
+
+    private const int MaxLabelChars = 100;
+
+    /// <summary>The id of the row that records a change on a run: a name-based id over the run and the change id ONLY (never the rating).</summary>
+    public static Guid RowId(Guid runId, string changeId)
+    {
+        if (changeId is null || !ChangeIdPattern.IsMatch(changeId))
+        {
+            throw new ArgumentException("A redline row names a change id.", nameof(changeId));
+        }
+
+        return EngineNodeRunName.RowId(runId, string.Concat(Prefix, changeId));
+    }
+
+    /// <summary>The id of the closing row of a run.</summary>
+    public static Guid EndRowId(Guid runId) => EngineNodeRunName.RowId(runId, string.Concat(Prefix, EndToken));
+
+    /// <summary>The row name of a change and a rating code. Anything that is not a change id and a lower-case rating code is an <see cref="ArgumentException"/>.</summary>
+    public static string Build(string changeId, string rating)
+    {
+        if (changeId is null || !ChangeIdPattern.IsMatch(changeId) || rating is null || !RatingPattern.IsMatch(rating))
+        {
+            throw new ArgumentException("A redline row names a change id and a rating code.");
+        }
+
+        return string.Concat(Prefix, changeId, Separator.ToString(), rating);
+    }
+
+    /// <summary>Reads a name written by <see cref="Build"/>; anything else (including the closing row) is false.</summary>
+    public static bool TryParse(string? name, out string changeId, out string rating)
+    {
+        changeId = string.Empty;
+        rating = string.Empty;
+        if (name is null || !name.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var separator = name.LastIndexOf(Separator);
+        if (separator <= Prefix.Length)
+        {
+            return false;
+        }
+
+        var id = name[Prefix.Length..separator];
+        var code = name[(separator + 1)..];
+        if (!ChangeIdPattern.IsMatch(id) || !RatingPattern.IsMatch(code))
+        {
+            return false;
+        }
+
+        changeId = id;
+        rating = code;
+        return true;
+    }
+
+    /// <summary>The closing row's name: <c>change:end@{count}</c>.</summary>
+    public static string BuildEnd(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        return string.Concat(Prefix, EndToken, Separator.ToString(), count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Reads a name written by <see cref="BuildEnd"/>; anything else is false.</summary>
+    public static bool TryParseEnd(string? name, out int count)
+    {
+        count = 0;
+        var head = string.Concat(Prefix, EndToken, Separator.ToString());
+        return name is not null && name.StartsWith(head, StringComparison.Ordinal)
+            && int.TryParse(name.AsSpan(head.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out count)
+            && BuildEnd(count) == name;
+    }
+
+    /// <summary>The bounded JSON a change row keeps: <c>{"clause","topic","summary"}</c> (null members omitted). Throws when a value is over the store's own bounds.</summary>
+    internal static string SerializeChange(StoredRedlineItem item)
+    {
+        if (item.Summary is null || item.Summary.Length == 0 || item.Summary.Length > MaxSummaryChars
+            || (item.Clause is not null && (item.Clause.Length == 0 || item.Clause.Length > MaxLabelChars))
+            || (item.Topic is not null && !TopicPattern.IsMatch(item.Topic)) || (item.Topic is not null && item.Topic.Length > MaxLabelChars))
+        {
+            throw new ArgumentException("A redline item is over the store's bounds.", nameof(item));
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(new ChangeContent(item.Clause, item.Topic, item.Summary), ContentJson);
+    }
+
+    /// <summary>Reads a change row's content; false (the row is ignored) when it is not what <see cref="SerializeChange"/> writes.</summary>
+    internal static bool TryReadChange(string? content, string changeId, string rating, out StoredRedlineItem item)
+    {
+        item = new StoredRedlineItem(changeId, null, null, rating, string.Empty);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = System.Text.Json.JsonSerializer.Deserialize<ChangeContent>(content, ContentJson);
+            if (read?.Summary is not { Length: > 0 } summary || summary.Length > MaxSummaryChars
+                || (read.Topic is not null && !TopicPattern.IsMatch(read.Topic)))
+            {
+                return false;
+            }
+
+            item = new StoredRedlineItem(changeId, read.Clause, read.Topic, rating, summary);
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The closing row's JSON: <c>{"formatOnlyCount","formatOnly":[{"changeId","clause"}],"warnings":[code],"actionVersion","batches"}</c>, the list cut at
+    /// <see cref="MaxFormatOnlyListed"/>. <c>warnings</c> are the reader's closed codes (<see cref="AgreementRedlineWarnings"/>); <c>actionVersion</c> and <c>batches</c> say which
+    /// prompt wrote the summary and in how many calls (omitted when not set). Throws when a value is over the store's own bounds or a warning is not a code of the set.
+    /// </summary>
+    internal static string SerializeEnd(StoredRedlineSummary summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        ArgumentOutOfRangeException.ThrowIfNegative(summary.FormatOnlyCount);
+        ArgumentNullException.ThrowIfNull(summary.FormatOnly);
+        ArgumentNullException.ThrowIfNull(summary.Warnings);
+        var listed = summary.FormatOnly.Take(MaxFormatOnlyListed).ToList();
+        if (listed.Any(f => f is null || !ChangeIdPattern.IsMatch(f.ChangeId) || (f.Clause is not null && (f.Clause.Length == 0 || f.Clause.Length > MaxLabelChars))))
+        {
+            throw new ArgumentException("A format-only change is over the store's bounds.", nameof(summary));
+        }
+
+        if (summary.Warnings.Any(w => !AgreementRedlineWarnings.IsKnown(w))
+            || (summary.ActionVersion is not null && !ActionVersionPattern.IsMatch(summary.ActionVersion))
+            || summary.Batches < 0 || summary.Batches > MaxBatches)
+        {
+            throw new ArgumentException("A redline summary's warnings, action version or batch count is over the store's bounds.", nameof(summary));
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(
+            new EndContent(
+                Math.Max(summary.FormatOnlyCount, listed.Count), listed, AgreementRedlineWarnings.Distinct(summary.Warnings), summary.ActionVersion,
+                summary.Batches > 0 ? summary.Batches : null),
+            ContentJson);
+    }
+
+    /// <summary>
+    /// Reads the closing row's content into a summary with no items (the change rows are the items); false (the row is ignored, so the summary is not committed) when it is
+    /// not what <see cref="SerializeEnd"/> writes. The optional members are read leniently: a warning code outside the set reads as <c>other</c>, an action version or a batch
+    /// count that is not well formed reads as not recorded.
+    /// </summary>
+    internal static bool TryReadEnd(string? content, out StoredRedlineSummary end)
+    {
+        end = new StoredRedlineSummary([], 0, []);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = System.Text.Json.JsonSerializer.Deserialize<EndContent>(content, ContentJson);
+            if (read?.FormatOnly is null || read.FormatOnlyCount < read.FormatOnly.Count || read.FormatOnly.Count > MaxFormatOnlyListed
+                || read.FormatOnly.Any(f => f is null || f.ChangeId is null || !ChangeIdPattern.IsMatch(f.ChangeId)))
+            {
+                return false;
+            }
+
+            end = new StoredRedlineSummary([], read.FormatOnlyCount, read.FormatOnly)
+            {
+                Warnings = AgreementRedlineWarnings.Distinct(read.Warnings ?? []),
+                ActionVersion = read.ActionVersion is { } version && ActionVersionPattern.IsMatch(version) ? version : null,
+                Batches = read.Batches is { } batches and > 0 and <= MaxBatches ? batches : 0,
+            };
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    private sealed record ChangeContent(string? Clause, string? Topic, string? Summary);
+
+    private sealed record EndContent(
+        int FormatOnlyCount, IReadOnlyList<StoredFormatOnlyChange> FormatOnly, IReadOnlyList<string>? Warnings = null, string? ActionVersion = null, int? Batches = null);
+
+    /// <summary>The most model calls a summary can take: one per change at the very most.</summary>
+    private const int MaxBatches = AgreementRedlineLimits.MaxSubstantiveChanges;
+
+    private static readonly System.Text.Json.JsonSerializerOptions ContentJson = new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    // The change id the markup reader writes (c1, c2, ...), bounded; the rating and topic shapes the position rows use. \z so a trailing newline fails.
+    private static readonly System.Text.RegularExpressions.Regex ChangeIdPattern = new(
+        @"^c[1-9][0-9]{0,5}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    // The Action name and version (AGREEMENT-REDLINE-SUMMARY@v1), bounded.
+    private static readonly System.Text.RegularExpressions.Regex ActionVersionPattern = new(
+        @"^[A-Z][A-Z0-9-]{0,62}@v[1-9][0-9]{0,2}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly System.Text.RegularExpressions.Regex RatingPattern = new(
+        @"^[a-z][a-z_]{0,39}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly System.Text.RegularExpressions.Regex TopicPattern = new(
+        @"^[a-z]+\.[a-z0-9-]+\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+}
 
 /// <summary>
 /// Task 020: the name of the node-run row that records one position's outcome on a general contract review run:

@@ -103,4 +103,22 @@ public interface IAgreementAi
     Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
         AgreementPositionReplanRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementRedlineSummary"/> ONCE over the substantive changes of a counterparty's markup (tracked changes in a .docx, read
+    /// deterministically by the contract engine) against the signed-in caller's compiled positions for one side, and returns one item per change
+    /// (specialist-legal-agents-contracts-r2 task 021, FR-18, FR-03): the change's clause (copied from the request, never written by the model), the position topic
+    /// it falls under (or none), a closed <see cref="AgreementRedlineRatings"/> rating and one short plain line. The model tier is the profile's, passed on the run.
+    /// The answer is checked strictly before it is returned: every change answered exactly once, every topic one of the request's positions or null, every rating one
+    /// of the closed set, a topic present exactly when the rating names a position, every summary one clean line within its bound. With no change no Action runs and the
+    /// summary is empty. Format-only changes are the caller's to set apart; they never reach this method.
+    /// </summary>
+    /// <exception cref="ArgumentException">A required value is blank, the side, contract type, profile version, a topic id or a position's text is not well formed, two positions share a topic, a change is malformed or over its bounds, two changes share an id, or there are more changes than <see cref="AgreementRedlineLimits.MaxSubstantiveChanges"/> (caller bugs).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs (no positions, or a position held for another side); otherwise binding missing, completion
+    /// failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial summary is ever returned.
+    /// </exception>
+    Task<AgreementRedlineSummary> SummarizeRedlineAsync(
+        AgreementRedlineSummaryRequest request,
+        CancellationToken cancellationToken = default);
 }

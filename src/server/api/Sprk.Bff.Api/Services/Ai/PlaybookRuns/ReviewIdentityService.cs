@@ -55,6 +55,13 @@ public sealed record ReviewRunStart
     /// <summary>Task 020: the side (<c>customer</c>, <c>mutual</c>, ...) a general contract review is for; set together with <see cref="ReviewType"/>.</summary>
     public string? ReviewSide { get; init; }
 
+    /// <summary>
+    /// Task 021: the engine operation a review run continues from, when it is not the general review's <c>review-segment</c>: <c>markup</c> for a redline
+    /// summary. Kept in the run's input context (no new column) next to the type and side; null for a general contract review, whose stored input context is
+    /// then unchanged.
+    /// </summary>
+    public string? ReviewOperation { get; init; }
+
     /// <summary>The request's hashed Microsoft AI headers (<see cref="HeaderHasher.HashRequest"/>).</summary>
     public AiRunHeaderHashes Headers { get; init; } = AiRunHeaderHashes.None;
 
@@ -229,6 +236,7 @@ public sealed partial class ReviewIdentityService
             ProfileHash = start.ProfileHash,
             ReviewType = start.ReviewType,
             ReviewSide = start.ReviewSide,
+            ReviewOperation = start.ReviewOperation,
             ReviewRef = ToReviewRef(runId),
             RouteCode = DeriveRouteCode(runId),
             ConversationHash = start.Headers.Conversation.RecordedValue,

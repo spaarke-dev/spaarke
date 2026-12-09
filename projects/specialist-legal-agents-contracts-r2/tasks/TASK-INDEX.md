@@ -18,7 +18,7 @@
 | 014 | Engine-job operations markup, library-grid, export-playbook (both sides) | 2 | 🔄 [wip] | none (intake-r1 agreement) | W2a | sonnet / high | FULL |
 | 012 | Run record, review id, route code and header hashes | 2 | ✅ [done] | 002, 011 | W2b | opus / high | FULL |
 | 020 | General contract review with SIDE_MISMATCH (start-then-status) | 3 | ✅ [done] | 002, 010, 011, 012, 013, 014 | W3a | sonnet / xhigh | FULL |
-| 021 | Redline summary through the markup operation (start-then-status) | 3 | 🔲 [open] | 010, 012, 014, 020 | W3b | sonnet / xhigh | FULL |
+| 021 | Redline summary through the markup operation (start-then-status) | 3 | ✅ [done] | 010, 012, 014, 020 | W3b | sonnet / xhigh | FULL |
 | 022 | Key-term compare across agreements | 3 | 🔲 [open] | 012, 014, 020 | W3b | sonnet / high | FULL |
 | 023 | Obligations and deadlines into events after confirmation | 3 | 🔲 [open] | 012, 013, 020 | W3b | sonnet / xhigh | FULL |
 | 024 | Document checks: doc-checks operation and wiring | 3 | 🔲 [open] | 014, 020 (+ accelerator engines) | W3b | sonnet / high | FULL |

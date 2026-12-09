@@ -26,7 +26,7 @@ namespace Spaarke.ArchTests
         private const string FixtureScope = "Spaarke.ArchTests.McpProfileGovernedFixtures.Contracts";
 
         /// <summary>The tools of the area today. A tool added to the folder is added here and carries the attribute.</summary>
-        private static readonly string[] ContractsToolClasses = ["ReviewAgreementTool", "GetAgreementReviewTool"];
+        private static readonly string[] ContractsToolClasses = ["ReviewAgreementTool", "GetAgreementReviewTool", "SummarizeRedlineTool"];
 
         /// <summary>The MCP tool classes in <paramref name="scope"/> (the namespace and below) that do not carry <see cref="McpProfileGovernedAttribute"/>, by full name.</summary>
         private static IReadOnlyList<string> Violations(IEnumerable<Type> types, string scope) =>

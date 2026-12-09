@@ -89,6 +89,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.
 
 - **DEV only.** Every DEV Dataverse write (tables, rows, Actions) needs the owner's explicit go.
 - **Dev BFF deploys** go only through uac-r2 with the owner's per-SHA go (NFR-07). Never run `bff-deploy` directly.
+- **Run tables need app-only privileges (uac-r2 owns), 2026-12-09.** uac-r2's role change on `sprk_playbookrun` / `sprk_playbooknoderun` must be LIVE in an environment before task 021's redline storage deploys there (dev and every customer stamp). Tasks 040 and 041 check it first. In PRs and notes use only this wording; the details stay in uac-r2's private notes.
 - **Never change:**
   - OAuth registration A1;
   - the production `agreement-review` row.

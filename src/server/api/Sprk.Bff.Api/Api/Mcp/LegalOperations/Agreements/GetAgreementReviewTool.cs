@@ -24,9 +24,10 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Agreements;
 // =====================================================================================================================
 
 /// <summary>
-/// <c>spaarke_get_agreement_review</c> (FR-02, FR-07): the state of a review the signed-in caller started with <c>spaarke_review_agreement</c>:
-/// pending or running (call again), failed (a closed code), cancelled, or completed with the outcome of EVERY position in force. Read-only.
-/// Profile-governed (FR-16).
+/// <c>spaarke_get_agreement_review</c> (FR-02, FR-07, FR-18): the state of a review the signed-in caller started with <c>spaarke_review_agreement</c>
+/// or of a redline summary started with <c>spaarke_summarize_redline</c> (one status tool for both functions): pending or running (call again), failed
+/// (a closed code), cancelled, or completed with the outcome of EVERY position in force (a review) or one line per substantive change and the format-only
+/// changes apart (a redline summary). Read-only. Profile-governed (FR-16).
 /// </summary>
 /// <remarks>
 /// <para><b>Only the starter reads it.</b> The owner check is the run store's query, reached through <see cref="IContractReviewAi.ReadAsCallerAsync"/>
@@ -36,6 +37,14 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Agreements;
 /// <c>{ reviewId, routeCode, routeCodeDisplay, contractType, side, outcome, failureCode?, positionCount, positions: [{ topicId, outcome }] }</c>
 /// (ADR-015: ids and closed codes, never position or document text). <c>positions</c> is empty until the review is completed; a completed review has
 /// exactly one entry per position in force.</para>
+/// <para><b>The redline section (task 021, additive).</b> For a redline summary run the same members are present with <c>positionCount</c> 0 and an empty
+/// <c>positions</c> (they describe a positions review), plus <c>function: "redline-summary"</c> and, ONLY once the run is Completed and ONLY to the caller who
+/// started it, <c>redline: { changeCount, formatOnlyCount, changes: [{ changeId, clause?, topic?, rating, summary }], formatOnly: [{ changeId, clause? }], warnings: [code] }</c>.
+/// <c>warnings</c> are the markup reader's closed warning codes (<see cref="AgreementRedlineWarnings"/>; empty when it raised none): a part of the markup was not read as a change.
+/// A redline refused for more than <see cref="AgreementRedlineLimits.MaxSubstantiveChanges"/> substantive changes fails with its own code and a sentence that says so (it does not
+/// say to start it again).
+/// A positions review's result carries neither <c>function</c> nor <c>redline</c>, so its body is byte-identical to before. <c>rating</c> is one of
+/// <c>meets</c>, <c>deviates</c>, <c>no_position</c>. ADR-015: the lines are model-written and bounded (<see cref="AgreementRedlineLimits"/>); never clause, position or document text.</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
 [Authorize]
@@ -59,8 +68,11 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
         "Use for: the status and outcome of an agreement review the signed-in user started with spaarke_review_agreement. Needs the runId that "
         + "spaarke_review_agreement returned. A review that is still running says so: call this again shortly. A completed review gives the review "
         + "id, the route code to show the user, and the outcome of every one of the user's positions for that practice and side "
-        + "(meets, meets_clause_absent, deviates_edited, deviates_refused, deviates_unplaceable). A failed review gives a closed code and can be "
-        + "started again. Not for: starting a review (use spaarke_review_agreement); reading the document or a position's wording.";
+        + "(meets, meets_clause_absent, deviates_edited, deviates_refused, deviates_unplaceable). It also reads a redline summary started with "
+        + "spaarke_summarize_redline: when completed, a redline section lists each change (clause, matching position topic, rating meets, "
+        + "deviates or no_position, one-line summary), the formatting-only changes apart and any reader warning codes. A failed run gives a closed "
+        + "code and can be started again, except a redline over 80 substantive changes. Not for: starting a review or a summary (use spaarke_review_agreement or spaarke_summarize_redline); reading the "
+        + "document or a position's wording.";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -163,23 +175,79 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
         };
 
         var failureCode = outcome == "failed" ? Short(review.FailureCode) : null;
+        var isRedline = review.Function == ContractReviewFunction.RedlineSummary;
         var positions = review.State == ContractReviewState.Completed
             ? review.Outcomes.Select(o => new PositionResult(o.TopicId, o.Outcome)).ToList()
             : [];
+
+        // The redline section is built only for a Completed redline run: every other state, and every positions review, leaves it (and the function marker) out.
+        var redline = isRedline && review.State == ContractReviewState.Completed && review.Redline is { } stored ? RedlineOf(stored) : null;
         var identity = $"{review.ReviewId} {review.RouteCodeDisplay}";
+        var noun = isRedline ? "redline summary" : "agreement review";
         var sentence = outcome switch
         {
-            "pending" => $"The agreement review {identity} is queued.",
-            "running" => $"The agreement review {identity} is still running.",
-            "completed" => $"The agreement review {identity} completed: {CountsSentence(positions)}",
-            "cancelled" => $"The agreement review {identity} was stopped before it finished; start it again if it is still needed.",
-            _ => $"The agreement review {identity} failed" + (failureCode is null ? "." : $" ({failureCode}); start it again if it is still needed."),
+            "pending" => $"The {noun} {identity} is queued.",
+            "running" => $"The {noun} {identity} is still running.",
+            "completed" when isRedline => redline is null
+                ? $"The {noun} {identity} completed, but no summary is available; start it again."
+                : $"The {noun} {identity} completed: {RedlineCountsSentence(redline)}",
+            "completed" => $"The {noun} {identity} completed: {CountsSentence(positions)}",
+            "cancelled" => $"The {noun} {identity} was stopped before it finished; start it again if it is still needed.",
+            // K1: a refusal that starting again cannot change says what it is, never "start it again".
+            "failed" when isRedline && string.Equals(failureCode, AgreementRedlineLimits.TooManyChangesFailureCode, StringComparison.Ordinal) =>
+                $"The {noun} {identity} was not made: the redline has more than {AgreementRedlineLimits.MaxSubstantiveChanges} substantive changes and the tool summarises at most {AgreementRedlineLimits.MaxSubstantiveChanges}, so it cannot be summarised as it is.",
+            _ => $"The {noun} {identity} failed" + (failureCode is null ? "." : $" ({failureCode}); start it again if it is still needed."),
         };
 
         var body = new ReviewResult(
-            review.ReviewId, review.RouteCode, review.RouteCodeDisplay, review.ContractType, review.Side, outcome, failureCode, positions.Count, positions);
+            review.ReviewId, review.RouteCode, review.RouteCodeDisplay, review.ContractType, review.Side, outcome, failureCode, positions.Count, positions,
+            isRedline ? RedlineFunction : null, redline);
         var line = McpText.SingleLine(sentence + (state is McpRunState.Queued or McpRunState.Running ? $" Call {ToolName} again shortly." : string.Empty));
         return McpLongRunning.Status(review.RunId.ToString("D"), state, progress: null, body, line);
+    }
+
+    /// <summary>The value of <c>function</c> on a redline summary's result (a positions review's result has no such member).</summary>
+    internal const string RedlineFunction = "redline-summary";
+
+    /// <summary>The model-visible redline section of a stored summary (pure): the closed rating codes pass through, every other value is bounded again here.</summary>
+    internal static RedlineResult RedlineOf(ContractRedlineView stored) =>
+        new(
+            stored.Items.Count,
+            stored.FormatOnlyCount,
+            stored.Items
+                .Select(i => new RedlineChangeResult(
+                    Short(i.ChangeId, AgreementRedlineLimits.MaxChangeIdChars) ?? string.Empty,
+                    Short(i.Clause, AgreementRedlineLimits.MaxClauseChars),
+                    Short(i.Topic, AgreementRedlineLimits.MaxTopicChars),
+                    AgreementRedlineRatings.All.Contains(i.Rating, StringComparer.Ordinal) ? i.Rating : "other",
+                    ShortSummary(i.Summary)))
+                .ToList(),
+            stored.FormatOnly
+                .Take(AgreementRedlineLimits.MaxFormatOnlyListed)
+                .Select(f => new RedlineFormatOnlyResult(Short(f.ChangeId, AgreementRedlineLimits.MaxChangeIdChars) ?? string.Empty, Short(f.Clause, AgreementRedlineLimits.MaxClauseChars)))
+                .ToList(),
+            // Closed codes only: a code outside the set is shown as "other", never as the stored text.
+            AgreementRedlineWarnings.Distinct(stored.Warnings));
+
+    /// <summary>One line of counts of a redline summary by rating, in the closed order, and the format-only changes apart.</summary>
+    internal static string RedlineCountsSentence(RedlineResult redline)
+    {
+        var parts = AgreementRedlineRatings.All
+            .Select(rating => (Rating: rating, Count: redline.Changes.Count(c => string.Equals(c.Rating, rating, StringComparison.Ordinal))))
+            .Where(x => x.Count > 0)
+            .Select(x => $"{x.Count} {x.Rating}")
+            .ToList();
+        var other = redline.Changes.Count(c => !AgreementRedlineRatings.All.Contains(c.Rating, StringComparer.Ordinal));
+        if (other > 0)
+        {
+            parts.Add($"{other} other");
+        }
+
+        var changes = redline.Changes.Count == 0
+            ? "no substantive changes"
+            : $"{redline.Changes.Count} changes ({string.Join(", ", parts)})";
+        var line = redline.FormatOnlyCount > 0 ? $"{changes}; {redline.FormatOnlyCount} formatting-only changes are listed apart." : $"{changes}.";
+        return redline.Warnings.Count > 0 ? $"{line} The reader warned of: {string.Join(", ", redline.Warnings)}; part of the markup may not be in the changes." : line;
     }
 
     /// <summary>One line of counts by outcome code, in the closed order; a code outside the set is counted as <c>other</c> (a result never carries free text).</summary>
@@ -212,7 +280,13 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
         return $"{positions.Count} positions ({string.Join(", ", parts)}).";
     }
 
-    private static string? Short(string? value)
+    /// <summary>A stored summary line bounded again for the wire: within <see cref="AgreementRedlineLimits.MaxSummaryChars"/> characters and <see cref="AgreementRedlineLimits.MaxSummaryJsonBytes"/> bytes as written.</summary>
+    private static string ShortSummary(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : AgreementRedlineLimits.CutToJsonBytes(McpText.SingleLine(value).Trim(), AgreementRedlineLimits.MaxSummaryChars, AgreementRedlineLimits.MaxSummaryJsonBytes);
+
+    private static string? Short(string? value, int max = FailureCodeMaxChars)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -220,7 +294,7 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
         }
 
         var line = McpText.SingleLine(value).Trim();
-        return line.Length > FailureCodeMaxChars ? line[..FailureCodeMaxChars] : line;
+        return line.Length > max ? line[..max] : line;
     }
 
     /// <summary>One position's outcome: its topic id and a closed outcome code.</summary>
@@ -236,5 +310,17 @@ internal sealed class GetAgreementReviewTool : McpToolDefinition
         string Outcome,
         string? FailureCode,
         int PositionCount,
-        IReadOnlyList<PositionResult> Positions);
+        IReadOnlyList<PositionResult> Positions,
+        string? Function = null,
+        RedlineResult? Redline = null);
+
+    /// <summary>The redline section of a Completed redline summary: the counts, one entry per substantive change, the format-only changes apart and the reader's warning codes.</summary>
+    internal sealed record RedlineResult(
+        int ChangeCount, int FormatOnlyCount, IReadOnlyList<RedlineChangeResult> Changes, IReadOnlyList<RedlineFormatOnlyResult> FormatOnly, IReadOnlyList<string> Warnings);
+
+    /// <summary>One summarised change: its id, clause and position topic (both omitted when there is none), a closed rating and one short line.</summary>
+    internal sealed record RedlineChangeResult(string ChangeId, string? Clause, string? Topic, string Rating, string Summary);
+
+    /// <summary>A format-only change: its id and clause. Never a text.</summary>
+    internal sealed record RedlineFormatOnlyResult(string ChangeId, string? Clause);
 }

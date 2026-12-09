@@ -131,7 +131,44 @@ public enum ContractReviewState
 /// <summary>One position's outcome: its topic and one of <see cref="AgreementPositionOutcomeCodes"/>. No position text.</summary>
 public sealed record ContractReviewPositionOutcome(string TopicId, string Outcome);
 
-/// <summary>A general contract review as its starter reads it back (<see cref="IContractReviewAi.ReadAsCallerAsync"/>). Identifiers and codes only (ADR-015).</summary>
+/// <summary>Which function a contract review run is: the positions review of task 020, or the redline summary of task 021.</summary>
+public enum ContractReviewFunction
+{
+    /// <summary>A general contract review: <see cref="ContractReviewView.Outcomes"/> carries the result.</summary>
+    PositionsReview,
+
+    /// <summary>A redline summary of a counterparty's markup: <see cref="ContractReviewView.Redline"/> carries the result.</summary>
+    RedlineSummary,
+}
+
+/// <summary>One summarised change of a redline summary: the change's id and clause, the position topic (null when none covers it), a rating code and one short line.</summary>
+public sealed record ContractRedlineItem(string ChangeId, string? Clause, string? Topic, string Rating, string Summary);
+
+/// <summary>A format-only change of a redline summary: its id and clause. It is reported apart, never summarised, and carries no text.</summary>
+public sealed record ContractRedlineFormatOnlyChange(string ChangeId, string? Clause);
+
+/// <summary>
+/// The result of a Completed redline summary (specialist-legal-agents-contracts-r2 task 021, FR-18): one item per substantive change in document order, the count of
+/// format-only changes and the first of them. Model-written lines are bounded (<see cref="AgreementRedlineLimits"/>); no clause text, position text or document text.
+/// </summary>
+public sealed record ContractRedlineView
+{
+    public IReadOnlyList<ContractRedlineItem> Items { get; init; } = [];
+
+    /// <summary>How many format-only changes the markup carried (all of them, even past <see cref="FormatOnly"/>'s bound).</summary>
+    public int FormatOnlyCount { get; init; }
+
+    /// <summary>The first format-only changes, up to <see cref="AgreementRedlineLimits.MaxFormatOnlyListed"/>.</summary>
+    public IReadOnlyList<ContractRedlineFormatOnlyChange> FormatOnly { get; init; } = [];
+
+    /// <summary>
+    /// The markup reader's warning codes (<see cref="AgreementRedlineWarnings"/>: the closed set, distinct, in its order); empty when it raised none. A warning says a part of the
+    /// markup was not read as a change (hidden text, a revision outside the body, ...), so the summary may be less complete than it looks. Codes only, never a message.
+    /// </summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
+
+/// <summary>A general contract review or a redline summary as its starter reads it back (<see cref="IContractReviewAi.ReadAsCallerAsync"/>). Identifiers and codes only, plus a redline summary's bounded lines (ADR-015).</summary>
 public sealed record ContractReviewView
 {
     public required Guid RunId { get; init; }
@@ -151,8 +188,14 @@ public sealed record ContractReviewView
     /// <summary>The closed failure code of a Failed review (an existing run failure code: <c>timed_out</c>, <c>unavailable</c>, ...); null otherwise.</summary>
     public string? FailureCode { get; init; }
 
-    /// <summary>One outcome per position in force, in the order of the profile; empty unless the review is Completed.</summary>
+    /// <summary>One outcome per position in force, in the order of the profile; empty unless a positions review is Completed (always empty for a redline summary).</summary>
     public IReadOnlyList<ContractReviewPositionOutcome> Outcomes { get; init; } = [];
+
+    /// <summary>Which function the run is. Defaults to the positions review, so a view built before task 021 reads unchanged.</summary>
+    public ContractReviewFunction Function { get; init; } = ContractReviewFunction.PositionsReview;
+
+    /// <summary>The redline summary of a Completed redline run; null for every other state and for a positions review.</summary>
+    public ContractRedlineView? Redline { get; init; }
 }
 
 /// <summary>
@@ -174,6 +217,14 @@ public interface IContractReviewAi
     /// run is issued and the engine operation dispatched. Never throws for a refusal or a data problem; only the caller's own cancellation propagates.
     /// </summary>
     Task<ContractReviewStartResult> StartAsCallerAsync(HttpContext http, string practice, string side, Guid documentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Task 021 (FR-18): starts a redline summary of <paramref name="documentId"/>, a counterparty's tracked-changes .docx, against the caller's own positions for
+    /// <paramref name="practice"/> on <paramref name="side"/>. The SAME checks in the same order with the same closed codes as <see cref="StartAsCallerAsync"/>; the run it
+    /// issues dispatches the engine's <c>markup</c> operation, and its completion sends the one follow-up job that summarises the changes. Read back with
+    /// <see cref="ReadAsCallerAsync"/>. Never throws for a refusal or a data problem; only the caller's own cancellation propagates.
+    /// </summary>
+    Task<ContractReviewStartResult> StartRedlineAsCallerAsync(HttpContext http, string practice, string side, Guid documentId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The review <paramref name="runId"/> as the caller of <paramref name="http"/> started it, or <see langword="null"/> when there is no such

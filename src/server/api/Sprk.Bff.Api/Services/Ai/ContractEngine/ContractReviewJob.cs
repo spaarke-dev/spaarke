@@ -5,7 +5,7 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 
 /// <summary>
 /// The payload of a general contract review's one follow-up job (<see cref="ContractReviewJob.JobType"/>): the three ids of the
-/// <c>review-segment</c> dispatch whose completion it continues, never content (ADR-015). The same closed set as an engine dispatch's.
+/// <c>review-segment</c> (or, for a redline summary, <c>markup</c>) dispatch whose completion it continues, never content (ADR-015). The same closed set as an engine dispatch's.
 /// </summary>
 internal sealed record ContractReviewJobPayload(Guid RunId, string Operation, int DispatchAttempt);
 
@@ -13,7 +13,9 @@ internal sealed record ContractReviewJobPayload(Guid RunId, string Operation, in
 /// The names and the payload of the one follow-up job a general contract review sends when its <c>review-segment</c> dispatch completes
 /// (specialist-legal-agents-contracts-r2 task 020; owner decision 2026-12-09, intake-r1 and consolidation-r1 conditions in
 /// <c>notes/decisions.md</c>): the position plan, the outcome rows and the run's end run in <see cref="ContractReviewJobHandler"/> (an
-/// <see cref="Sprk.Bff.Api.Services.Jobs.IJobHandler"/>, ADR-004), not on intake's engine-completion processor.
+/// <see cref="Sprk.Bff.Api.Services.Jobs.IJobHandler"/>, ADR-004), not on intake's engine-completion processor. Task 021's redline summary uses the SAME job type,
+/// sender, handler and marker: its run's <c>markup</c> dispatch is the second of the closed pair of operations a follow-up job continues
+/// (<see cref="ContinuationOperations"/>), and the handler dispatches on it. There is no second job type.
 /// </summary>
 /// <remarks>
 /// <para><b>Names only, no behaviour that sends.</b> This type holds the job type, the idempotency key, the marker's row name and the payload
@@ -43,12 +45,22 @@ public static class ContractReviewJob
     /// <summary>The marker row's attempt: one job per run, so always 1 (the review has one <c>review-segment</c> dispatch).</summary>
     public const int MarkerAttempt = 1;
 
+    /// <summary>
+    /// The closed pair of engine operations a follow-up job continues: <c>review-segment</c> (a general contract review's position plan) and <c>markup</c> (a redline
+    /// summary). Any other operation is refused by the payload reader and the sender.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ContinuationOperations = [ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup];
+
+    /// <summary>True for one of <see cref="ContinuationOperations"/>.</summary>
+    public static bool IsContinuationOperation(string? operation) =>
+        operation is not null && ContinuationOperations.Contains(operation, StringComparer.Ordinal);
+
     /// <summary>The job's idempotency key and Service Bus message id: one per run.</summary>
     public static string IdempotencyKey(Guid runId) => $"contract-review-{runId:D}";
 
     /// <summary>
     /// Reads the payload: the dispatch the job continues. <see langword="null"/> when it is missing, not an object, not valid JSON, not a valid
-    /// dispatch id, or not a <c>review-segment</c> dispatch (the only operation a review continues from). The message is untrusted: nothing else is read.
+    /// dispatch id, or not a dispatch of one of <see cref="ContinuationOperations"/> (the only operations a review continues from). The message is untrusted: nothing else is read.
     /// </summary>
     internal static IntakeEngineDispatchId? ParsePayload(JsonDocument? payload)
     {
@@ -66,7 +78,7 @@ public static class ContractReviewJob
             }
 
             var id = new IntakeEngineDispatchId(parsed.RunId, parsed.Operation, parsed.DispatchAttempt);
-            return id.IsValid && id.Operation == ContractEngineOperations.ReviewSegment ? id : null;
+            return id.IsValid && IsContinuationOperation(id.Operation) ? id : null;
         }
         catch (JsonException)
         {

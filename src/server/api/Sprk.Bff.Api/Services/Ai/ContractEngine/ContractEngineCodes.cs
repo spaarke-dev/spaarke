@@ -80,7 +80,10 @@ public static class ContractEngineCodes
     /// <summary>The kill switch is off: a completion is not acted on; its dispatch row is closed with this code.</summary>
     public const string Disabled = "contract.engine_disabled";
 
-    /// <summary>No completion arrived within the hard timeout: the dispatch row is closed with this code.</summary>
+    /// <summary>
+    /// No completion arrived within the hard timeout: the dispatch row is closed with this code. A redline summary whose model calls did not all finish within
+    /// <see cref="ContractRedlineContinuation.SummaryTimeout"/> ends its run with it too (mapped to the run's timed-out code by <see cref="RunFailureCode"/>), and nothing is stored.
+    /// </summary>
     public const string Timeout = "contract.engine_timeout";
 
     /// <summary>The timeout message's payload is not a valid dispatch.</summary>
@@ -90,7 +93,9 @@ public static class ContractEngineCodes
     /// The ONE mapping from the closed code a dispatch row was ended with (or the engine's outcome) to the existing failure code the run is
     /// ended with: timeout -> <see cref="PlaybookRunReasonCodes.TimedOut"/>; kill switch off or no engine configured ->
     /// <see cref="PlaybookRunReasonCodes.Unavailable"/>; engine <c>input_invalid</c> -> <see cref="ToolErrorCodes.InvalidContent"/>; row write,
-    /// staging or send failure -> <see cref="ToolErrorCodes.DependencyUnavailable"/>; anything else -> <see cref="NodeErrorCodes.InternalError"/>.
+    /// staging or send failure -> <see cref="ToolErrorCodes.DependencyUnavailable"/>; anything else -> <see cref="NodeErrorCodes.InternalError"/>. The one exception is a
+    /// redline refused for too many changes: it keeps its own code (<see cref="AgreementRedlineLimits.TooManyChangesFailureCode"/>) as the run's, because "start it again"
+    /// would fail the same way and the status tool says so (adversarial review K1).
     /// A row closed because its parent was no longer running only reaches a run that is stale, and that reads timed out.
     /// </summary>
     public static string RunFailureCode(string? rowCode) => rowCode switch
@@ -98,7 +103,8 @@ public static class ContractEngineCodes
         Timeout or PlaybookRunRecordStore.ParentNotRunningCode => PlaybookRunReasonCodes.TimedOut,
         Disabled or NotConfigured or ReviewNotConfigured or ReviewProfileChanged or ReviewProfileUnavailable => PlaybookRunReasonCodes.Unavailable,
         IntakeEngineOutcomes.InputInvalid => ToolErrorCodes.InvalidContent,
-        RowWriteFailed or DispatchFailed or ReviewPlanFailed or ReviewJobFailed => ToolErrorCodes.DependencyUnavailable,
+        RedlineTooManyChanges => AgreementRedlineLimits.TooManyChangesFailureCode,
+        RowWriteFailed or DispatchFailed or ReviewPlanFailed or ReviewJobFailed or RedlineSummaryFailed => ToolErrorCodes.DependencyUnavailable,
         _ => NodeErrorCodes.InternalError,
     };
 
@@ -127,6 +133,23 @@ public static class ContractEngineCodes
 
     /// <summary>The review's follow-up job could not be completed on any delivery (a store or staging fault on the last one): the run is ended failed before the message is dead-lettered.</summary>
     public const string ReviewJobFailed = "contract.review_job_failed";
+
+    // ---- redline summary (task 021): why a redline summary's own step ended its run failed. Mapped through RunFailureCode like the rest. ----
+
+    /// <summary>The engine reported <c>markup</c> completed but staged no <c>markup.json</c>.</summary>
+    public const string RedlineOutputMissing = "contract.redline_output_missing";
+
+    /// <summary>The staged <c>markup.json</c> is not a markup-changes document this code accepts (not JSON, another schema version, a malformed change, over the size bound, or a text over its bound).</summary>
+    public const string RedlineOutputInvalid = "contract.redline_output_invalid";
+
+    /// <summary>The document carries more substantive changes than a redline summary takes (<see cref="AgreementRedlineLimits.MaxSubstantiveChanges"/>): refused, nothing summarised, so the attorney can split the review. The run keeps this code.</summary>
+    public const string RedlineTooManyChanges = AgreementRedlineLimits.TooManyChangesFailureCode;
+
+    /// <summary>The summary could not be built (the model call failed, or its binding is not available).</summary>
+    public const string RedlineSummaryFailed = "contract.redline_summary_failed";
+
+    /// <summary>The summary was refused: the model's output did not answer every change exactly once, or named a topic that is not a position, or broke a closed value. No partial summary is stored.</summary>
+    public const string RedlineSummaryInvalid = "contract.redline_summary_invalid";
 }
 
 /// <summary>

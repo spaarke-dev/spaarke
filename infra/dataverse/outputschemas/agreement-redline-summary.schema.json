@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spaarke.com/schemas/analysisaction/agreement-redline-summary.schema.json",
+  "title": "Agreement Redline Summary (AGREEMENT-REDLINE-SUMMARY@v1) - Output Schema (agreement-redline-summary)",
+  "description": "Output schema for sprk_analysisaction sprk_actioncode='agreement-redline-summary' (specialist-legal-agents-contracts-r2 task 021, FR-18, ADR-039). Deployed by scripts/Deploy-ActionMirrors.ps1 as the sprk_outputschemajson sidecar of infra/dataverse/actions/agreement-redline-summary.action.json. It MUST stay in step with AgreementRedlineSummaryAssembler (Services/Ai/PublicContracts) which parses it; tests/integration/contract/Catalog/AgreementRedlineSummaryActionContractTests.cs pins the two together. changes holds exactly one { change_id, topic, rating, summary } per change of the Input: topic is a position's topic id or null (a plain string, no enum, because the positions differ per caller; the facade checks it against the supplied positions), rating is meets, deviates or no_position (no_position if and only if topic is null), summary is one plain line. The clause is not here: the facade copies it from the change. Azure OpenAI Structured Outputs (strict) subset: every member required, optional members nullable, additionalProperties false, no oneOf, anyOf, format, pattern or length bound.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes"],
+  "$comment-required": "Object-level required array only - property-level boolean 'required' is FORBIDDEN (OpenAiFunctionSchemaValidator).",
+  "properties": {
+    "changes": {
+      "type": "array",
+      "description": "Exactly one entry per change in the Input, in the order of the Input.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["change_id", "topic", "rating", "summary"],
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "The change's id, copied exactly from the Input."
+          },
+          "topic": {
+            "type": ["string", "null"],
+            "description": "A topic id copied exactly from positions, or null when no position covers the change."
+          },
+          "rating": {
+            "type": "string",
+            "enum": ["meets", "deviates", "no_position"],
+            "description": "meets: after the change the clause meets the position or is closer to it; deviates: the change moves the clause away from the position or leaves it unmet; no_position: no position covers the change (topic is then null, and only then)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One plain sentence of at most 100 characters saying what the change does in substance. No line break."
+          }
+        }
+      }
+    }
+  }
+}

@@ -39,8 +39,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -342,6 +342,7 @@ public sealed class McpCallerPathTests
             ["spaarke_send_email"] = ["attachmentDocumentIds", "body", "bodyFormat", "cc", "idempotencyKey", "regardingEntityType", "regardingId", "subject", "to"], // r2 task 040 (app-only)
             ["spaarke_review_agreement"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
             ["spaarke_get_agreement_review"] = ["runId"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
+            ["spaarke_summarize_redline"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 021 (profile-governed)
         }, options => options.WithStrictOrdering());
     }
 

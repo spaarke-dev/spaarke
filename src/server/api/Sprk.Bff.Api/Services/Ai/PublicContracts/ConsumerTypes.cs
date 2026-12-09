@@ -471,6 +471,14 @@ public static class ConsumerTypes
     public const string AgreementPositionPlan = "agreement-position-plan";
 
     /// <summary>
+    /// App-only summary of the substantive changes of a counterparty's markup against the signed-in caller's compiled positions for one side (Action
+    /// <c>agreement-redline-summary</c>, Binding row in <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 021,
+    /// FR-18). Reached only through <see cref="IAgreementAi.SummarizeRedlineAsync"/> (never chat/loop-projected: the Binding carries no tool description). The
+    /// model tier is the profile's, passed on every run (FR-03).
+    /// </summary>
+    public const string AgreementRedlineSummary = "agreement-redline-summary";
+
+    /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
     /// health-log diffing against Dataverse (chat-routing-redesign-r1 task
     /// 028e exit gate).
@@ -516,5 +524,6 @@ public static class ConsumerTypes
         AgreementEditPlan,
         AgreementEditReplan,
         AgreementPositionPlan,
+        AgreementRedlineSummary,
     };
 }

@@ -396,7 +396,7 @@ public sealed class ReviewAgreementToolTests
     [Fact]
     public void TheTools_ThatTheCodeOffers_AreTheOnesTheProfileFixtureAllows()
     {
-        // The synthetic firm profile of the review tests names exactly the two tools this task adds.
-        ContractReviewRig.FirmBody().AllowedTools.Should().BeEquivalentTo(ReviewAgreementTool.ToolName, GetAgreementReviewTool.ToolName);
+        // The synthetic firm profile of the review tests names exactly the tools tasks 020 and 021 add.
+        ContractReviewRig.FirmBody().AllowedTools.Should().BeEquivalentTo(ReviewAgreementTool.ToolName, GetAgreementReviewTool.ToolName, SummarizeRedlineTool.ToolName);
     }
 }

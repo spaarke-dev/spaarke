@@ -15,6 +15,10 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// dispatch, so the model call never runs on intake's engine-completion processor (intake-r1's condition of 2026-12-09).
 /// </summary>
 /// <remarks>
+/// <para><b>Two continuations, one job (task 021).</b> A redline summary run's <c>markup</c> dispatch is the second of the closed pair of operations this job
+/// continues (<see cref="ContractReviewJob.ContinuationOperations"/>): the handler runs <see cref="ContractRedlineContinuation"/> for it (read <c>markup.json</c>, set the
+/// format-only changes apart, summarise the substantive ones through the facade, record the <c>change:</c> rows, end the run) and <see cref="ContractReviewContinuation"/> for
+/// <c>review-segment</c>. Everything below holds for both.</para>
 /// <para><b>This handler never sends, submits or builds a job.</b> It is the end of a fixed two-step review (segment, then plan), not a runner:
 /// it reaches no <see cref="Sprk.Bff.Api.Services.Jobs.JobSubmissionService"/>, no <see cref="JobContract"/> constructor, no dispatcher and no Service
 /// Bus sender, and neither does anything it reaches (<c>ContractReviewJobNeverSendsGuardTests</c>, with its must-fire controls). It only reads a
@@ -26,7 +30,7 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// <para><b>Kill switch.</b> <c>ContractAgents:EngineOperations:Enabled</c> is read per delivery. Off, no model call is made: the run is ended
 /// failed with the existing code <see cref="ContractEngineCodes.Disabled"/> maps to, and the message is completed (no retry loop).</para>
 /// <para><b>Retry and dead-lettering</b> follow the <see cref="IJobHandler"/> conventions of this folder: a payload that is not a
-/// <c>review-segment</c> dispatch, or a run that is not a contract review run, is poisoned and changes nothing; a store or staging fault returns a
+/// <c>review-segment</c> or <c>markup</c> dispatch, or a run that is not a contract review run, is poisoned and changes nothing; a store or staging fault returns a
 /// failed outcome (the processor retries with back-off and dead-letters on the final delivery), and on the FINAL delivery the run is first ended
 /// failed (<see cref="ContractEngineCodes.ReviewJobFailed"/>) so it never waits out the stale rule behind a dead-lettered message. Anything the review
 /// itself can fail on (the model, a refused plan, a missing output, a changed profile) ends the run failed with a closed code inside the continuation
@@ -65,7 +69,7 @@ public sealed class ContractReviewJobHandler : IJobHandler
 
         if (ContractReviewJob.ParsePayload(job.Payload) is not { } dispatch)
         {
-            _logger.LogError("Contract review job {JobId}: the payload is not a review-segment dispatch ({Code}); it is dropped", job.JobId, ContractEngineCodes.InvalidPayload);
+            _logger.LogError("Contract review job {JobId}: the payload is not a review-segment or markup dispatch ({Code}); it is dropped", job.JobId, ContractEngineCodes.InvalidPayload);
             return Poison(ContractEngineCodes.InvalidPayload);
         }
 
@@ -116,7 +120,10 @@ public sealed class ContractReviewJobHandler : IJobHandler
                 return Done();
             }
 
-            var result = await new ContractReviewContinuation(_services, _time, _logger).RunAsync(store, dispatch, ct).ConfigureAwait(false);
+            // The dispatch's operation picks the continuation: a redline summary's markup, or a general review's review-segment (the payload reader admits no other).
+            var result = string.Equals(dispatch.Operation, ContractEngineOperations.Markup, StringComparison.Ordinal)
+                ? await new ContractRedlineContinuation(_services, _time, _logger).RunAsync(store, dispatch, ct).ConfigureAwait(false)
+                : await new ContractReviewContinuation(_services, _time, _logger).RunAsync(store, dispatch, ct).ConfigureAwait(false);
             _logger.LogInformation("Contract run {RunId}: the review job ended {Result}", dispatch.RunId, result);
             return Done();
         }

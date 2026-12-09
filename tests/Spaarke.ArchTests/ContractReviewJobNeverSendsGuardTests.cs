@@ -16,6 +16,10 @@ namespace Spaarke.ArchTests;
 /// <see cref="JobContract"/>, call NO <see cref="JobSubmissionService"/> member, use no Service Bus type, and never reach the sender or a dispatcher
 /// (<see cref="ContractReviewJobSender"/>, <see cref="ContractEngineDispatchService"/>, <see cref="IntakeEngineDispatcher"/>), so a third durable host
 /// (a handler that sends its own next job) cannot grow out of it. The completion handler sends only through the sender and holds no job-type constant.
+/// <para><b>Task 021 (redline summary; consolidation-r1's binding condition).</b> The one job type also continues a <c>markup</c> dispatch: the handler then runs
+/// <see cref="ContractRedlineContinuation"/> (read <c>markup.json</c>, summarise through the facade, record the <c>change:</c> rows, end the run). That branch is a
+/// root of every scan here, not only something the handler happens to reach, and its non-vacuity test proves the redline code was read. The behavioural twin for the
+/// markup path is <c>ContractRedlineSummaryTests.Job_OnTheMarkupPath_NeverSendsSubmitsOrSchedulesAnything_OnAnyPath</c>.</para>
 /// </summary>
 /// <remarks>
 /// <para><b>How.</b> Every method reference in the compiled IL of the scanned types (<see cref="IlCallScan.MethodReferences"/>: <c>call</c>,
@@ -35,9 +39,12 @@ public sealed class ContractReviewJobNeverSendsGuardTests
 {
     private static readonly Assembly BffAssembly = typeof(ContractReviewJobHandler).Assembly;
 
-    /// <summary>The handler's own types: the handler and the continuation it runs. Everything else is reached through them.</summary>
+    /// <summary>The handler's own types: the handler and the two continuations it runs (the review's and, for a <c>markup</c> dispatch, the redline summary's). Everything else is reached through them.</summary>
     private static Type[] Roots() =>
-        IlCallScan.WithNested(typeof(ContractReviewJobHandler)).Concat(IlCallScan.WithNested(typeof(ContractReviewContinuation))).ToArray();
+        IlCallScan.WithNested(typeof(ContractReviewJobHandler))
+            .Concat(IlCallScan.WithNested(typeof(ContractReviewContinuation)))
+            .Concat(IlCallScan.WithNested(typeof(ContractRedlineContinuation)))
+            .ToArray();
 
     /// <summary>Types no member of which the handler (or anything it reaches) may call, and no generic method may be instantiated over.</summary>
     private static readonly Type[] ForbiddenTypes =
@@ -82,6 +89,52 @@ public sealed class ContractReviewJobNeverSendsGuardTests
         Assert.True(
             references.Any(r => IlCallScan.Outermost(r.Caller) == typeof(PlaybookRunRecordStore)),
             "the transitive walk must enter the run store's own bodies");
+    }
+
+    [Fact(DisplayName = "Task 021: the never-sends scan is not vacuous on the MARKUP path (it reaches the redline continuation, the markup read, the facade's summary call and the run store's redline write)")]
+    public void TheScanReachesTheRedlineBranch()
+    {
+        // The handler itself chooses the redline continuation for a markup dispatch: the branch exists in its bodies.
+        var handlerReferences = IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(ContractReviewJobHandler))).ToList();
+        Assert.Contains(handlerReferences, r => r.Target.DeclaringType == typeof(ContractRedlineContinuation) && r.Target is ConstructorInfo);
+        Assert.Contains(handlerReferences, r => r.Target.DeclaringType == typeof(ContractRedlineContinuation) && r.Target.Name == "RunAsync");
+
+        // Reached from the HANDLER alone (not only because the redline continuation is also a root): the walk follows the handler into the redline code.
+        var fromTheHandler = ReachableReferences(IlCallScan.WithNested(typeof(ContractReviewJobHandler)), BffAssembly).ToList();
+        Assert.Contains(fromTheHandler, r => IlCallScan.Outermost(r.Caller) == typeof(ContractRedlineContinuation));
+
+        var references = ReachableReferences(Roots(), BffAssembly).ToList();
+        Assert.True(
+            references.Count(r => IlCallScan.Outermost(r.Caller) == typeof(ContractRedlineContinuation)) > 20,
+            "the scan read too little of the redline continuation's bodies to have scanned them");
+        Assert.Contains(references, r => r.Target.DeclaringType == typeof(ContractRedlineMarkup) && r.Target.Name == "Read");
+        Assert.Contains(references, r => r.Target.DeclaringType?.Name == "IAgreementAi" && r.Target.Name == "SummarizeRedlineAsync");
+        Assert.Contains(references, r => r.Target.DeclaringType == typeof(PlaybookRunRecordStore) && r.Target.Name == "RecordRedlineSummaryAsync");
+        Assert.Contains(references, r => r.Target.DeclaringType == typeof(PlaybookRunRecordStore) && r.Target.Name == "CompleteRunIfRunningAsync");
+        Assert.Contains(references, r => r.Target.DeclaringType == typeof(PlaybookRunRecordStore) && r.Target.Name == "FailRunIfRunningAsync");
+        Assert.Contains(references, r => r.Target.DeclaringType == typeof(IntakeEngineStaging) && r.Target.Name == "ReadOutputAsync");
+        Assert.True(
+            references.Any(r => IlCallScan.Outermost(r.Caller) == typeof(ContractRedlineMarkup)),
+            "the transitive walk must enter the markup reader's own bodies");
+    }
+
+    [Fact(DisplayName = "Task 021: the redline continuation and the markup reader, scanned alone and transitively, send nothing (must-not-fire on the real code)")]
+    public void TheRedlineBranchAloneNeverSends()
+    {
+        Assert.Empty(Violations(IlCallScan.WithNested(typeof(ContractRedlineContinuation)), BffAssembly));
+        Assert.Empty(TypeViolations(IlCallScan.WithNested(typeof(ContractRedlineContinuation))));
+        Assert.Empty(Violations(IlCallScan.WithNested(typeof(ContractRedlineMarkup)), BffAssembly));
+        Assert.Empty(TypeViolations(IlCallScan.WithNested(typeof(ContractRedlineMarkup))));
+    }
+
+    [Fact(DisplayName = "Task 021 (must-fire): a redline-shaped continuation that sends through the sender, however far down, is caught by the same scan")]
+    public void ARedlineShapedContinuationThatSendsIsCaught()
+    {
+        var entry = new[] { typeof(NeverSendsControlRedlineShaped) };
+
+        Assert.Empty(Violations(entry));
+        var transitive = Violations(entry, typeof(NeverSendsControlRedlineShaped).Assembly).ToList();
+        Assert.Contains(transitive, v => v.StartsWith("NeverSendsControlRedlineHelper::SendNext calls ", StringComparison.Ordinal) && v.Contains("ContractReviewJobSender", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Task 020: the handler is a registered IJobHandler of the contract review type (the guard scans the handler that runs)")]
@@ -324,6 +377,21 @@ internal static class NeverSendsControlHelper
     internal static Task Middle(JobSubmissionService jobs) => Leaf(jobs);
 
     internal static Task Leaf(JobSubmissionService jobs) => jobs.SubmitJobAsync(new JobContract());
+}
+
+/// <summary>NEGATIVE CONTROL for the redline branch (task 021) — never called. Shaped like the redline continuation (it reads the markup, then ends the run) but hands
+/// the end to a helper that sends the next job through the sender, two hops away.</summary>
+internal static class NeverSendsControlRedlineShaped
+{
+    internal static Task RunAsync(BinaryData markup, ContractReviewJobSender sender, IntakeEngineDispatchId dispatch) =>
+        ContractRedlineMarkup.Read(markup).Status == ContractRedlineMarkupStatus.Ok ? EndTheRun(sender, dispatch) : Task.CompletedTask;
+
+    private static Task EndTheRun(ContractReviewJobSender sender, IntakeEngineDispatchId dispatch) => NeverSendsControlRedlineHelper.SendNext(sender, dispatch);
+}
+
+internal static class NeverSendsControlRedlineHelper
+{
+    internal static Task SendNext(ContractReviewJobSender sender, IntakeEngineDispatchId dispatch) => sender.SendAsync(dispatch, null, CancellationToken.None);
 }
 
 /// <summary>MUST-NOT-FIRE control: a handler-shaped type that reads a payload and a record, reads the clock and calls itself in a cycle, and sends nothing.</summary>

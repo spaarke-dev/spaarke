@@ -2632,6 +2632,26 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "specialist-legal-agents-contracts-r2 task 010 (FR-02)"
       }
+    },
+    {
+      "caseId": "GU-154",
+      "family": "agreement-redline-summary",
+      "ucId": "UC-D-3",
+      "channel": "event",
+      "utterance": "the contracts redline summary asks for one rating and one short line per substantive change of a counterparty's markup, against the signed-in attorney's compiled positions for one side (specialist-legal-agents-contracts-r2 task 021, FR-18)",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementRedlineSummary constant (added by specialist-legal-agents-contracts-r2 task 021). A Linear AI Consumer, same shape as GU-153 agreement-position-plan: invoked server-side through IAgreementAi.SummarizeRedlineAsync (the agreement-redline-summary Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiRedlineSummarySeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementRedlineSummaryActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "mcp-contract-review" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "agreement-redline-summary",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "specialist-legal-agents-contracts-r2 task 021 (FR-18)"
+      }
     }
   ]
 }
