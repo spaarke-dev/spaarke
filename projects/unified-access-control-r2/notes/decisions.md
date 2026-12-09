@@ -998,3 +998,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - All five were accepted. Known limit: classification is by domain.
 - **bff-performance task 011: OK.** Conditions: nothing that outlives the request uses the shared store, and a cached metadata answer never replaces an access check.
 - **Candidate 69 (`87838be08e`) LIVE on dev, 2026-12-09.** Owner go in this session. GATE PASS at ~01:45Z: 0 5xx, known failures only. Rollback 4db44d0870.
+- **#3973 scoped re-check (5c28ab7476..d58bed1368), 2026-12-09: APPROVED with 2 conditions.**
+  - All 5 fixes pass (Opus adversarial; ControlPlane 4928/0/1).
+  - Conditions before the owner's merge go:
+    - K2: re-probe freshness before the switch write when any flag was written, with a test;
+    - K1 minimum: the remedy text says "re-read the listed directories before advancing". An evidence-hash check is optional or filed.
+  - Known limits: K3 (all customer-matching guests listed as staff fails closed); round-trip serialization test suggested.
+- **#3955 fix: PR #3979** (a291392c23). The membership sync skips a securable table without `sprk_containerid` and counts it, not as a failure; a metadata read error stays a failure.
+  - 142/0 locally.
+  - Needs one independent adversarial pass before merge.
+  - Live on dev only via a later candidate.
