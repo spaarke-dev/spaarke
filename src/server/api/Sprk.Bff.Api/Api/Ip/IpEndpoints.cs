@@ -44,7 +44,29 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // Task 025: the one BFF delete of an IP link; every generic delete path refuses the table (GenericDeleteOnlyRefused).
+        group.MapDelete("/iprightlinks/{id:guid}", DeleteLinkAsync)
+            .WithName("DeleteIpRightLink")
+            .WithSummary("Delete an IP link")
+            .WithDescription("Deletes one link (sprk_iprightlink) as the caller, unless it is a link the right's filing type requires and the " +
+                "right is not Planned: that is 400 ip_required_link_missing and nothing is deleted. A link, or a right, the caller cannot " +
+                "read is 404. A link is retyped by deleting it and creating another; its type is fixed after create.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
     }
+
+    internal static Task<IResult> DeleteLinkAsync(
+        Guid id,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpLinkChange.DeleteAsync(id, user, entities, logger, httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> ChangeKeyFieldsAsync(
         string table,

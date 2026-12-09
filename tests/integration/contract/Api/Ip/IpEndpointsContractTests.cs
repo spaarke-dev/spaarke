@@ -4,7 +4,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -42,6 +47,43 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
             new { sprk_applicationnumber = "17/123,456" });
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    // ── Task 025: the one BFF delete of an IP link ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DeleteIpLink_WithoutAuthentication_Returns401()
+    {
+        var response = await _factory.CreateClient().DeleteAsync($"/api/ip/iprightlinks/{Right:D}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public void DeleteIpLink_IsADeleteRoute_InTheAuthorizedRateLimitedIpGroup_WithItsStatuses()
+    {
+        var endpoint = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(e => e.RoutePattern.RawText == "/api/ip/iprightlinks/{id:guid}");
+
+        endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("DELETE");
+        endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().NotBeEmpty("the group requires authorization like the other /api/ip routes");
+        endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("dataverse-query");
+        endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().Contain([StatusCodes.Status204NoContent, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized,
+                StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound]);
+    }
+
+    [Theory]
+    [InlineData(StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing)]
+    [InlineData(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound)]
+    public void DeleteIpLink_ARefusal_IsProblemDetails_WithTheIpCodeAsErrorCodeAndReasonCode(int status, string code)
+    {
+        var problem = IpKeyFieldChange.Problem(status, code, "Nothing was deleted.", "trace-025")
+            .Should().BeOfType<ProblemHttpResult>().Subject;
+
+        problem.StatusCode.Should().Be(status);
+        problem.ProblemDetails.Extensions["errorCode"].Should().Be(code);
+        problem.ProblemDetails.Extensions["reasonCode"].Should().Be(code);
     }
 
     [Fact]

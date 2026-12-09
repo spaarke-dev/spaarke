@@ -542,7 +542,7 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>A pre-write refusal of a check, in this operation's contract (the create path's statuses).</summary>
-    private static IResult RefusalResult(PreWriteRefusal refusal, string traceId) => refusal switch
+    internal static IResult RefusalResult(PreWriteRefusal refusal, string traceId) => refusal switch
     {
         { ParentUnavailable: true } => Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
             "A record this change names was not found, or you do not have permission to use it. Nothing was changed.", traceId),
@@ -578,11 +578,11 @@ internal static class IpKeyFieldChange
         };
     }
 
-    private static IResult NotFound(string traceId) =>
+    internal static IResult NotFound(string traceId) =>
         Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The record was not found.", traceId);
 
     /// <summary>The caller's own Dataverse failure: its status kept (401/403 as 403, a 5xx or no status as 503), never its text.</summary>
-    private static IResult CallerFailure(DataverseUserResponse failure, string traceId)
+    internal static IResult CallerFailure(DataverseUserResponse failure, string traceId)
     {
         var status = failure.StatusCode switch
         {
@@ -602,7 +602,7 @@ internal static class IpKeyFieldChange
         }, traceId);
     }
 
-    private static IResult Problem(int status, string code, string detail, string traceId) =>
+    internal static IResult Problem(int status, string code, string detail, string traceId) =>
         Results.Problem(statusCode: status, title: status switch
         {
             StatusCodes.Status400BadRequest => "Invalid request",

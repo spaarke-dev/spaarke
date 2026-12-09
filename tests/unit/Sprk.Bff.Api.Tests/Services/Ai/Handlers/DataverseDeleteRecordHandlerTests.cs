@@ -99,7 +99,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_iprightlink" })
         {
             data.Add(table, true);
             data.Add(table, false);
@@ -145,6 +145,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
+    [InlineData("sprk_iprightlink")]
     public void TheMessage_IsPlainOffChat_AndTheModelsOnChat(string table)
     {
         var plain = RecordTableRules.RefuseWriterOnlyTableDelete(table)!;

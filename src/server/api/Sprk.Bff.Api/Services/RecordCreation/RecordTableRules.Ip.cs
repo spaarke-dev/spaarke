@@ -109,6 +109,8 @@ internal static partial class RecordTableRules
             // a stored link is never moved, retyped or re-targeted without them; a typed change runs the rules (DEF-8).
             FixedAfterCreateColumns = Columns([familyStamp, .. IpLinkRules.RuleColumns]),
             PreWriteRules = [IpLinkRules.Rule],
+            // Task 025: a link is removed only by the typed route, which keeps the links a filing type requires (IpLinkChange).
+            GenericDeleteOnlyRefused = true,
         };
         yield return new RecordTableRule { Table = "sprk_ipinventor", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
 

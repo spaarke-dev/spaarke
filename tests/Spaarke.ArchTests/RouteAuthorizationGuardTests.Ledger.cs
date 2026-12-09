@@ -628,7 +628,9 @@ public partial class RouteAuthorizationGuardTests
             "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
             + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
             + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
-            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route."),
+            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. "
+            + "Task 025: DELETE /api/ip/iprightlinks/{id:guid} -- the one BFF delete of an IP link (every generic delete refuses the table); "
+            + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own."),
 
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
@@ -2801,6 +2803,14 @@ public partial class RouteAuthorizationGuardTests
             + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH."),
+        new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
+            new[] { "IpLinkChange.DeleteAsync" },
+            "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): the link is read AS THE CALLER through IDataverseUserClient "
+            + "(IpLinkChange.cs:51 DeleteAsync; a 403 or 404 is the one 404), then its right (:65) and the right's links (:81) as the caller; "
+            + "IpLinkRules.CheckLinkChangeAsync (:100) refuses (400 ip_required_link_missing) the removal of a link the right's filing type "
+            + "requires while the right is not Planned, reading the filing type and stage as the caller (OwnedChildWrite.CallerDisplayRecords); "
+            + "the one write is the caller's own DELETE through IDataverseUserClient (:118), so Dataverse decides Delete on the link. Every "
+            + "generic delete refuses the table (RecordTableRule.GenericDeleteOnlyRefused), so this is the only BFF path."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "
