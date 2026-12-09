@@ -8,10 +8,17 @@ using Xunit;
 namespace Spaarke.ArchTests
 {
     /// <summary>
-    /// ADR-013 / spaarke-ai-platform-consolidation-r1 FR-08 (#3664, guard part): an MCP tool and an Assistant tool handler reach
-    /// the AI layer ONLY through the <c>Services/Ai/PublicContracts/</c> facades. Every other <c>Sprk.Bff.Api.Services.Ai.*</c>
-    /// type is AI-internal; depending on one is how the same capability ended up in two components (document search, record
-    /// lookup, briefing: the Copilot side is on the facade, the Assistant handler is not).
+    /// ADR-013 / spaarke-ai-platform-consolidation-r1 FR-08 (#3664, guard part): an MCP tool and an Assistant tool handler must
+    /// not reach a COMPONENT that has a <c>Services/Ai/PublicContracts/</c> facade counterpart by its AI-internal type. That
+    /// is how the same capability ended up in two components (document search, record lookup, briefing: the Copilot side is
+    /// on the facade, the Assistant handler is not).
+    ///
+    /// <para><b>Rule scope (owner decision, 2026-12-08).</b> The literal "facades only" rule was dropped. Assistant handlers ARE
+    /// the AI layer's tool implementations (they live under <c>Services/Ai/Handlers</c> and <c>Services/Ai/Tools</c>), so
+    /// "any non-facade <c>Services.Ai.*</c> dependency" made 567 raw / 153 allow-listed pairs of ordinary AI-layer use
+    /// (<c>IOpenAiClient</c>, prompt rendering, Foundry, Memory, ...). The rule is a DENY-LIST of components that have a
+    /// facade counterpart (<see cref="Denied"/>), in the shape of <see cref="ADR013_ComposeFacadeTests"/>; tasks 051 and 052
+    /// add the components they find duplicated. Census: <c>projects/spaarke-ai-platform-consolidation-r1/notes/021-facades-only-census.md</c>.</para>
     ///
     /// <para><b>Scope</b> (two type sets, nothing else): (1) every type declared under <c>Sprk.Bff.Api.Api.Mcp</c>; (2) every
     /// type implementing <see cref="IToolHandler"/> (or <see cref="IStreamingAnalysisToolHandler"/>, which extends it), wherever
@@ -23,13 +30,16 @@ namespace Spaarke.ArchTests
     /// <c>GetRequiredService&lt;IRagService&gt;()</c>), and every type an IL instruction references (a call target's declaring
     /// type, a <c>typeof</c>, a cast). IL is read through <see cref="IlCallScan"/>, the one IL reader in this project.</para>
     ///
-    /// <para><b>Ratchet.</b> A dependency is a violation unless the type is in <see cref="Allowed"/> (the handler framework's
-    /// own types) or the consumer/dependency pair is in <see cref="Baseline"/>. A NEW violation fails and is never added to the
-    /// baseline: use the facade. A baseline pair that no longer occurs fails too (STALE), so the baseline only shrinks;
-    /// tasks 050 to 052 (and mcp-r2 for the MCP tools) delete entries in the change that removes the dependency.</para>
+    /// <para><b>Ratchet.</b> A dependency on a type in <see cref="Denied"/> is a violation, reported as the pair
+    /// "consumer -> component" (a component is one denied type plus its companion types, so a handler that uses the retriever
+    /// and its result types is ONE entry). The pair is a violation unless it is in <see cref="Baseline"/>. A NEW violation
+    /// fails and is never added to the baseline: use the facade. A baseline pair that no longer occurs fails too (STALE), so
+    /// the baseline only shrinks; tasks 050 to 052 (and mcp-r2 for the MCP tools) delete entries in the change that removes
+    /// the dependency.</para>
     ///
     /// <para><b>Not covered</b>: a type reached only through a string (a handler id, a registry key) or chosen by reflection at
-    /// run time; and a type the consumer reaches through a third, non-AI type that itself depends on the AI-internal one.</para>
+    /// run time; a type the consumer reaches through a third, non-AI type that itself depends on the denied one; and an
+    /// AI-internal component that is not in <see cref="Denied"/> yet (add it when its facade lands).</para>
     /// </summary>
     public sealed class McpAndAssistantFacadesOnlyRatchetTests
     {
@@ -42,22 +52,43 @@ namespace Spaarke.ArchTests
             BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
         /// <summary>
-        /// The handler framework's own types: the contract a handler is, by definition, written against. Each is the
-        /// <see cref="IToolHandler"/> surface itself or a type that surface exposes, so removing one is not possible without
-        /// removing the handler model. A type that is a SERVICE (a retriever, a resolver, a client) never belongs here.
+        /// The denied AI-internal types, each mapped to the COMPONENT it belongs to (a component is one primary type plus its
+        /// companion option / result types: a handler using the retriever and its result types is one violation, not five).
+        /// Add a component here when a facade for it lands and a duplicate is found (tasks 051 and 052 add theirs); a type
+        /// that is ordinary AI-layer plumbing for a handler (<c>IOpenAiClient</c>, prompt rendering) is NOT listed.
         /// </summary>
-        private static readonly IReadOnlyDictionary<string, string> Allowed = new Dictionary<string, string>(StringComparer.Ordinal)
+        private static readonly IReadOnlyDictionary<string, string> Denied = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            [AiNamespace + ".IToolHandler"] = "the handler contract itself; every handler implements it",
+            [AiNamespace + ".IRagService"] = RagComponent,
+            [AiNamespace + ".RagSearchOptions"] = RagComponent,
+            [AiNamespace + ".RagSearchResponse"] = RagComponent,
+            [AiNamespace + ".RagSearchResult"] = RagComponent,
+            [AiNamespace + ".ReadableRagSearch"] = RagComponent,
+        };
+
+        private const string RagComponent = "IRagService";
+
+        /// <summary>Why each denied component is denied (what the Copilot side reaches instead).</summary>
+        private static readonly IReadOnlyDictionary<string, string> Components = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [RagComponent] = "document search / retrieval: the Copilot side already reaches the converged component; the Assistant reaching IRagService directly is the #3664 document-search pair (task 050)",
         };
 
         /// <summary>
-        /// Today's violations, one entry per "consumer -> dependency" pair. May shrink, never grow: a new pair is a new failure
-        /// (use a PublicContracts facade). Each reason names the task that removes the pair. Delete an entry in the change that
-        /// removes the dependency; the guard fails on a stale entry.
+        /// Today's violations, one entry per "consumer -> component" pair. May shrink, never grow: a new pair is a new failure
+        /// (use the facade). Each reason names the task that removes the pair. Delete an entry in the change that removes the
+        /// dependency; the guard fails on a stale entry.
         /// </summary>
         private static readonly IReadOnlyDictionary<string, string> Baseline = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            [AiNamespace + ".Handlers.DocumentSearchHandler -> " + RagComponent] =
+                "the Assistant's document discovery; task 050 switches it to the Copilot component and deletes this path",
+            [AiNamespace + ".Handlers.KnowledgeRetrievalHandler -> " + RagComponent] =
+                "knowledge retrieval over the same index; task 050 converges document discovery and removes this dependency",
+            [AiNamespace + ".Handlers.RecallSessionFileHandler -> " + RagComponent] =
+                "session-file recall searches the index directly; task 050 decides its path (facade member or kept), then removes the entry",
+            [AiNamespace + ".Tools.DocumentClassifierHandler -> " + RagComponent] =
+                "classification example lookup reads the index directly; task 050 moves it onto the document-search component",
         };
 
         /// <summary>A baseline reason must name who removes the entry.</summary>
@@ -65,26 +96,27 @@ namespace Spaarke.ArchTests
 
         // =============================================================================================
 
-        [Fact(DisplayName = "FR-08: MCP tools and Assistant handlers depend only on PublicContracts facades (plus the allow-list and the filed baseline)")]
+        [Fact(DisplayName = "FR-08: MCP tools and Assistant handlers reach no denied AI component directly (beyond the filed baseline)")]
         public void McpToolsAndAssistantHandlersCallFacadesOnly()
         {
             var scope = ScopeTypes(typeof(Program).Assembly.GetTypes(), McpNamespace);
-            var problems = FindDrift(Violations(scope, Allowed.Keys.ToHashSet(StringComparer.Ordinal)), Baseline);
+            var problems = FindDrift(Violations(scope), Baseline);
 
             Assert.True(
                 problems.Count == 0,
-                "ADR-013 / FR-08: an MCP tool (Sprk.Bff.Api.Api.Mcp.*) or an Assistant tool handler (an IToolHandler) must reach AI "
-                + "only through Services/Ai/PublicContracts/.\n"
-                + "NEW VIOLATION: do not add a baseline entry or an allow-list entry; call a PublicContracts facade (add a member "
-                + "to the facade if it lacks one; ADR-013 / root CLAUDE.md §6.5 if the facade must change shape).\n"
+                "ADR-013 / FR-08: an MCP tool (Sprk.Bff.Api.Api.Mcp.*) or an Assistant tool handler (an IToolHandler) must not "
+                + "depend on a denied AI-internal component (see Denied in this file); it reaches that capability through the "
+                + "Services/Ai/PublicContracts/ facade.\n"
+                + "NEW VIOLATION: do not add a baseline entry; call the PublicContracts facade (add a member to it if it lacks "
+                + "one; root CLAUDE.md §6.5 if the facade must change shape).\n"
                 + "STALE BASELINE: the dependency is gone; delete its entry from Baseline in this file.\n\n"
                 + string.Join("\n", problems));
         }
 
-        [Fact(DisplayName = "FR-08: every allow-list and baseline entry carries a reason, and a baseline reason names who removes it")]
+        [Fact(DisplayName = "FR-08: every denied component and baseline entry carries a reason, and a baseline reason names who removes it")]
         public void EveryEntryHasAReason()
         {
-            var unexplained = UnexplainedEntries(Allowed, requireRemover: false)
+            var unexplained = UnexplainedEntries(Components, requireRemover: false)
                 .Concat(UnexplainedEntries(Baseline, requireRemover: true))
                 .ToList();
 
@@ -94,33 +126,31 @@ namespace Spaarke.ArchTests
                 + "(050, 051, 052) or the project (mcp-r2) that removes it: " + string.Join(", ", unexplained));
         }
 
-        [Fact(DisplayName = "FR-08: every allow-list entry names a real non-facade Services.Ai type that some in-scope type uses")]
-        public void EveryAllowListEntryIsRealAndUsed()
+        [Fact(DisplayName = "FR-08: every denied type is a real non-facade Services.Ai type with a documented component")]
+        public void EveryDeniedTypeIsRealAndItsComponentIsDocumented()
         {
             var assembly = typeof(Program).Assembly;
-            var used = ScopeTypes(assembly.GetTypes(), McpNamespace)
-                .SelectMany(AiInternalDependencies)
-                .ToHashSet(StringComparer.Ordinal);
-
             var problems = new List<string>();
-            foreach (var name in Allowed.Keys)
+
+            foreach (var (name, component) in Denied)
             {
                 var type = assembly.GetType(name);
                 if (type is null)
                 {
-                    problems.Add($"{name}: no such type (renamed or removed: delete or fix the entry)");
+                    problems.Add($"{name}: no such type (renamed or removed: fix or delete the entry)");
                 }
                 else if (!IsAiInternal(type))
                 {
-                    problems.Add($"{name}: not an AI-internal type, so it needs no allow-list entry");
+                    problems.Add($"{name}: a facade type is not deniable; the facade is the sanctioned path");
                 }
-                else if (!used.Contains(name))
+
+                if (!Components.ContainsKey(component))
                 {
-                    problems.Add($"{name}: no MCP tool or handler uses it any more (delete the entry)");
+                    problems.Add($"{name}: component '{component}' has no entry in Components (no reason)");
                 }
             }
 
-            Assert.True(problems.Count == 0, "Stale or wrong allow-list entries:\n" + string.Join("\n", problems));
+            Assert.True(problems.Count == 0, "Wrong deny-list entries:\n" + string.Join("\n", problems));
         }
 
         [Fact(DisplayName = "FR-08: the scope is not vacuous (it finds MCP types and handlers, so a silent scan cannot pass)")]
@@ -138,49 +168,55 @@ namespace Spaarke.ArchTests
         // Must-fire controls: the detector reports a seeded violation, by name
         // =============================================================================================
 
-        [Fact(DisplayName = "FR-08 must-fire: an Api.Mcp type with a non-facade Services.Ai constructor parameter is reported by name")]
-        public void MustFire_McpTypeWithAiInternalConstructorParameter()
+        private const string Fixtures = "Spaarke.ArchTests.FacadesOnlyFixtures";
+
+        [Fact(DisplayName = "FR-08 must-fire: an Api.Mcp type with a denied-component constructor parameter is reported by name")]
+        public void MustFire_McpTypeWithDeniedConstructorParameter()
         {
             var scope = ScopeTypes(FixtureTypes(), FixtureMcpNamespace);
 
-            var violations = Violations(scope, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(scope);
 
-            Assert.Contains(
-                violations,
-                v => v == $"{typeof(FacadesOnlyFixtures.Api.Mcp.McpToolWithAiInternalConstructor).FullName} -> {AiNamespace}.IRagService");
+            Assert.Contains($"{Fixtures}.Api.Mcp.McpToolWithAiInternalConstructor -> {RagComponent}", violations);
         }
 
-        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler with a non-facade type argument in a field is reported by name")]
-        public void MustFire_HandlerWithAiInternalFieldTypeArgument()
+        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler with a denied type argument in a field is reported by name")]
+        public void MustFire_HandlerWithDeniedFieldTypeArgument()
         {
-            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) });
 
-            Assert.Equal(
-                new[] { $"{typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField).FullName} -> {AiNamespace}.IRagService" },
-                violations);
+            Assert.Equal(new[] { $"{Fixtures}.Handlers.HandlerWithAiInternalField -> {RagComponent}" }, violations);
         }
 
-        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler that reaches a non-facade type only at a call site (GetRequiredService<T>) is reported by name")]
-        public void MustFire_HandlerWithAiInternalOnlyAtACallSite()
+        [Fact(DisplayName = "FR-08 must-fire: an IToolHandler that reaches a denied type only at a call site (GetRequiredService<T>) is reported by name")]
+        public void MustFire_HandlerWithDeniedTypeOnlyAtACallSite()
         {
-            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerResolvingAiInternalAtCallTime) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerResolvingAiInternalAtCallTime) });
 
-            Assert.Equal(
-                new[] { $"{typeof(FacadesOnlyFixtures.Handlers.HandlerResolvingAiInternalAtCallTime).FullName} -> {AiNamespace}.IRagService" },
-                violations);
+            Assert.Equal(new[] { $"{Fixtures}.Handlers.HandlerResolvingAiInternalAtCallTime -> {RagComponent}" }, violations);
         }
 
-        [Fact(DisplayName = "FR-08 must-fire: a seeded violation outside the baseline is a NEW VIOLATION naming the consumer and the dependency")]
+        [Fact(DisplayName = "FR-08 must-fire: a companion type alone (RagSearchResult) reports the component, and a handler using several of its types reports it once")]
+        public void MustFire_CompanionTypeReportsTheComponentOnce()
+        {
+            var companionOnly = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerUsingOnlyACompanionType) });
+            var several = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerUsingTheRetrieverAndItsResultTypes) });
+
+            Assert.Equal(new[] { $"{Fixtures}.Handlers.HandlerUsingOnlyACompanionType -> {RagComponent}" }, companionOnly);
+            Assert.Equal(new[] { $"{Fixtures}.Handlers.HandlerUsingTheRetrieverAndItsResultTypes -> {RagComponent}" }, several);
+        }
+
+        [Fact(DisplayName = "FR-08 must-fire: a seeded violation outside the baseline is a NEW VIOLATION naming the consumer and the component")]
         public void MustFire_SeededViolationIsReportedAsNew()
         {
-            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) });
 
             var problems = FindDrift(violations, new Dictionary<string, string>(StringComparer.Ordinal));
 
             var problem = Assert.Single(problems);
             Assert.StartsWith("NEW VIOLATION", problem, StringComparison.Ordinal);
             Assert.Contains(nameof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField), problem, StringComparison.Ordinal);
-            Assert.Contains("IRagService", problem, StringComparison.Ordinal);
+            Assert.Contains(RagComponent, problem, StringComparison.Ordinal);
         }
 
         [Fact(DisplayName = "FR-08 must-fire: a stale baseline entry is reported, and an entry with a short or remover-less reason is reported")]
@@ -188,7 +224,7 @@ namespace Spaarke.ArchTests
         {
             var staleBaseline = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["Sprk.Bff.Api.Services.Ai.Handlers.GoneHandler -> Sprk.Bff.Api.Services.Ai.IRagService"] = "was converged onto the facade by task 050",
+                [$"{AiNamespace}.Handlers.GoneHandler -> {RagComponent}"] = "was converged onto the facade by task 050",
             };
 
             var problems = FindDrift(Array.Empty<string>(), staleBaseline);
@@ -209,12 +245,15 @@ namespace Spaarke.ArchTests
         // Must-not-fire controls: the detector stays silent on the sanctioned shape
         // =============================================================================================
 
-        [Fact(DisplayName = "FR-08 must-not-fire: a handler using only PublicContracts and allow-listed framework types is not reported")]
-        public void MustNotFire_HandlerUsingOnlyFacadesAndFrameworkTypes()
+        [Fact(DisplayName = "FR-08 must-not-fire: a handler using only PublicContracts, framework types and other AI-layer plumbing (IOpenAiClient) is not reported")]
+        public void MustNotFire_HandlerUsingOnlyFacadesAndNonDeniedAiTypes()
         {
-            var violations = Violations(
-                new[] { typeof(FacadesOnlyFixtures.Handlers.FixtureHandlerBase), typeof(FacadesOnlyFixtures.Handlers.HandlerUsingOnlyFacades) },
-                Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[]
+            {
+                typeof(FacadesOnlyFixtures.Handlers.FixtureHandlerBase),
+                typeof(FacadesOnlyFixtures.Handlers.HandlerUsingOnlyFacades),
+                typeof(FacadesOnlyFixtures.Handlers.HandlerUsingNonDeniedAiInternal),
+            });
 
             Assert.Empty(violations);
         }
@@ -222,12 +261,12 @@ namespace Spaarke.ArchTests
         [Fact(DisplayName = "FR-08 must-not-fire: an Api.Mcp type using only a PublicContracts facade is not reported")]
         public void MustNotFire_McpTypeUsingOnlyAFacade()
         {
-            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Api.Mcp.McpToolUsingOnlyAFacade) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Api.Mcp.McpToolUsingOnlyAFacade) });
 
             Assert.Empty(violations);
         }
 
-        [Fact(DisplayName = "FR-08 must-not-fire: a type that is neither under Api.Mcp nor an IToolHandler is out of scope even when it depends on an AI-internal type")]
+        [Fact(DisplayName = "FR-08 must-not-fire: a type that is neither under Api.Mcp nor an IToolHandler is out of scope even when it depends on a denied type")]
         public void MustNotFire_TypeOutsideBothSetsIsNotSelected()
         {
             var scope = ScopeTypes(FixtureTypes(), FixtureMcpNamespace);
@@ -240,10 +279,10 @@ namespace Spaarke.ArchTests
         [Fact(DisplayName = "FR-08 must-not-fire: a baseline pair that still occurs reports nothing")]
         public void MustNotFire_BaselinedPairStillOccurringIsSilent()
         {
-            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) }, Allowed.Keys.ToHashSet(StringComparer.Ordinal));
+            var violations = Violations(new[] { typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField) });
             var baseline = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [$"{typeof(FacadesOnlyFixtures.Handlers.HandlerWithAiInternalField).FullName} -> {AiNamespace}.IRagService"] = "converges in task 050",
+                [$"{Fixtures}.Handlers.HandlerWithAiInternalField -> {RagComponent}"] = "converges in task 050",
             };
 
             Assert.Empty(FindDrift(violations, baseline));
@@ -278,15 +317,19 @@ namespace Spaarke.ArchTests
         private static bool IsAiInternal(Type type) =>
             IsUnderNamespace(type, AiNamespace) && !IsUnderNamespace(type, FacadeNamespace);
 
-        /// <summary>"consumer -> dependency" for every AI-internal dependency of <paramref name="scope"/> that is not allow-listed.</summary>
-        private static List<string> Violations(IEnumerable<Type> scope, IReadOnlySet<string> allowed)
+        /// <summary>"consumer -> component" for every denied component a type of <paramref name="scope"/> depends on, once each.</summary>
+        private static List<string> Violations(IEnumerable<Type> scope)
         {
             var pairs = new List<string>();
             foreach (var consumer in scope)
             {
-                foreach (var dependency in AiInternalDependencies(consumer).Where(d => !allowed.Contains(d)))
+                var components = AiInternalDependencies(consumer)
+                    .Where(Denied.ContainsKey)
+                    .Select(d => Denied[d])
+                    .Distinct(StringComparer.Ordinal);
+                foreach (var component in components)
                 {
-                    pairs.Add($"{consumer.FullName} -> {dependency}");
+                    pairs.Add($"{consumer.FullName} -> {component}");
                 }
             }
 
@@ -462,6 +505,30 @@ namespace Spaarke.ArchTests.FacadesOnlyFixtures.Handlers
     internal sealed class HandlerResolvingAiInternalAtCallTime : FixtureHandlerBase
     {
         public object Resolve(IServiceProvider services) => services.GetRequiredService<IRagService>();
+    }
+
+    /// <summary>Violation by a companion type alone (a search result type), without the retriever itself.</summary>
+    internal sealed class HandlerUsingOnlyACompanionType : FixtureHandlerBase
+    {
+        public RagSearchResult? Last { get; set; }
+    }
+
+    /// <summary>The retriever and two of its result types: one component, so ONE violation.</summary>
+    internal sealed class HandlerUsingTheRetrieverAndItsResultTypes : FixtureHandlerBase
+    {
+        public IRagService? Retriever { get; set; }
+
+        public RagSearchOptions? Options { get; set; }
+
+        public RagSearchResponse? Response { get; set; }
+    }
+
+    /// <summary>Ordinary AI-layer plumbing that is NOT a denied component: the deny-list is not the literal "facades only" rule.</summary>
+    internal sealed class HandlerUsingNonDeniedAiInternal : FixtureHandlerBase
+    {
+        public IOpenAiClient? Client { get; set; }
+
+        public IScopeResolverService? Scopes { get; set; }
     }
 
     /// <summary>Sanctioned shape: a PublicContracts facade by constructor, field and call site.</summary>
