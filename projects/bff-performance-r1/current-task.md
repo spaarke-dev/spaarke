@@ -12,9 +12,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Coordinator session. Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
-| **Step** | Task 004 merged (21e43ea31a, d70d264108): histogram `bff.step.duration` (ms; tags route/step/outcome) on the existing `CommunicationTelemetry` Meter; `TelemetryModule` now registers that Meter (it was never exported — older `communication.*` counters start exporting too). Agent **review-004** (opus adversarial) running. uac-r2 cleared 010 incl. follow-up (recorded). |
+| **Step** | All code tasks done (002–005, 010–012, 020–021, 030–034) and on the branch; each reviewed, fix rounds merged; uac-r2 OK for 011, 032, 033, 010. Issues filed: #3977, #3986, #3994. |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | On review-004: fix round if F-class, mark 004 done; file the pre-existing `DocumentTelemetry` Meter export gap via `/project-defer-issue-tracking` (its Meter is never registered for export). Then: push the work branch; 040 = ask the owner to name a master SHA in the uac-r2 session after a PR of this branch merges to master (DEV deploys go only through the uac-r2 gate); client consumer deploys need the owner's explicit OK. Then 041 (re-measure on dev, incl. the 034 dialog-selector UI check `timeline-pauses-under-wizard`), 090 wrap-up. |
+| **Next Action** | Owner first: the two Create Matter Finish runs on dev for task 001 (BEFORE any deploy of this branch, so the baseline is the old code; hand steps `notes/baseline-2026-12.md` §5), then record them. Then 040: open a PR of `work/bff-performance-r1` to master (owner OK), merge, owner names the master SHA in the uac-r2 session for the DEV BFF deploy; client consumer deploys need the owner's OK. Then 041 re-measure (incl. 034 dialog-selector UI check), 090 wrap-up. |
 
 ## Task status (see tasks/TASK-INDEX.md)
 
