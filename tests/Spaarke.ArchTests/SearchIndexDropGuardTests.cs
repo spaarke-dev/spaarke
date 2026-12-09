@@ -82,7 +82,7 @@ public class SearchIndexDropGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (writes, drops) = Classify(File.ReadAllText(file));
+            var (writes, drops) = Classify(SourceScan.ReadText(file));
             if (!writes)
                 continue;
 
@@ -218,7 +218,7 @@ public class SearchIndexDropGuardTests
         var tables = RecordTableRules.All.Where(r => r.SearchIndexed).Select(r => r.Table).ToList();
         Assert.True(tables.Count >= 6, "non-vacuity: the registry marks at least matter, project, document, work assignment, event and invoice");
 
-        var xml = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, SearchIndexRelationshipsXml.Replace('/', Path.DirectorySeparatorChar)));
+        var xml = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, SearchIndexRelationshipsXml.Replace('/', Path.DirectorySeparatorChar)));
         var problems = NavigationPropertyProblems(xml, tables);
 
         Assert.True(problems.Count == 0,

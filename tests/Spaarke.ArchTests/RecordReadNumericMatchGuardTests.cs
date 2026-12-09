@@ -107,7 +107,7 @@ public sealed class RecordReadNumericMatchGuardTests
     {
         var callers = SourceScan.ServerSourceFiles()
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}Spaarke.Dataverse{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: File.ReadAllLines(f)))
+            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: SourceScan.ReadLines(f)))
             .Where(f => Calls.IsMatch(SourceScan.CodeText(f.Lines)))
             .ToList();
         Assert.True(callers.Count >= 6, $"Only {callers.Count} RetrieveRecordFieldsAsync callers were found; the guard would be vacuous.");
