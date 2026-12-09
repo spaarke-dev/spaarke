@@ -687,8 +687,10 @@ public sealed partial class RecordContainerResolver
             throw;
         }
         catch (SdapProblemException ex) when (ex.StatusCode == 409
-                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode)
+                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode or IpStorageNotDecidedCode)
         {
+            // spaarke-ip-module-r1 task 030 (uac-r2 review C2, 2026-12-09): the IP storage refusal is a verdict too, named by
+            // its code; it still yields Undecided (fail closed).
             // #3390: the resolver REFUSED the record's filing as undecidable data (two secure roots, or a missing row above
             // it) and already logged why. A verdict, not a fault: no exception is logged again, and the code is kept so a
             // caller can report it by name. The 503 form of container_ancestor_unresolved (a failed read) is a fault below.
