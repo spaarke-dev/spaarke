@@ -62,6 +62,8 @@ Recommendation: A. Then a batch's own Read for approvers comes from team ownersh
 - (b) Only `Spaarke Office Add In User.xml` grants Create/Write on `sprk_processingjob` (Basic depth, with Delete/Append/Share). That role must not be the approver team's role. `Spaarke Basic User` and `Spaarke Core User` grant `prvReadsprk_ProcessingJob` (Deep) and no write: either is suitable as far as runs go.
 - (j) **No role in the repo grants `prvReadsprk_storedfile`.** The approver team cannot open its batch's report through Dataverse until a role grants Read on `sprk_storedfile` (Business Unit depth is enough, since the team owns the file). This is a role change: owner OK, made on DEV, then exported (D-242).
 
+
+**Live access check (pending owner OK for DEV test data; uac-r2 270a2eff17 OK, 2026-12-09):** a test approver in the approver team reads the team-owned ImportReport `sprk_storedfile` (must-not-fire) and CANNOT read a `sprk_storedfile` owned by someone else in the SAME business unit as the approver team (must-fire). A file in another unit does not prove the narrowing (it is unreadable at Local too). Same pair for `sprk_importbatch` and `sprk_processingjob`. Test rows deleted afterwards.
 ## §11 component justification (new surface)
 
 | Surface | Existing | Extension | Cost of doing nothing |
