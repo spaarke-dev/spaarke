@@ -1503,31 +1503,38 @@ public class CommunicationPostSendTests
         h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "the precondition: the archive ran");
     }
 
-    [Fact]
-    public async Task Task010_TheOwnersAndTheWrites_AreTheSame_WithAndWithoutTheCaches()
+    // Review F2: "the owners are the same with and without the caches" is proven through the REAL resolver in
+    // RecordOwnerLookupCacheTests.Task010_ThroughTheResolver_TheCachedOwnerIsTheUncachedOwner_…; this harness's resolver double
+    // ignores the cache, so a comparison here could not fail.
+
+    /// <summary>Task 010 follow-up: a send whose tail runs in the request (the queue failed, or an attachment's version could not be
+    /// read) asks every owner question with the request's cache: the communication and attachment rows, the attachment documents,
+    /// the enrichment's review rows and the participant rows.</summary>
+    [Theory]
+    [InlineData("the queue fails")]
+    [InlineData("an attachment version cannot be read")]
+    public async Task Task010_AnInlineTail_AsksEveryOwnerQuestionWithTheRequestsCache(string why)
     {
-        async Task<(List<Guid?> Owners, List<string> Writes)> SendAndRun(bool withCache)
-        {
-            var h = Build();
-            var shape = AssignTaskShape(defer: false) with
-            {
-                AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(),
-                ArchiveToSpe = true,
-            };
-            var request = withCache ? AsTheRouteSendsIt(shape).Request : Interactive(shape);
-            await h.Sut.SendAsync(request, UserContext());
-            (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
-            List<string> writes;
-            lock (h.Created) writes = h.Created.Select(c => c.Entity.LogicalName).ToList();
-            var owners = h.Created.Select(c => c.Entity.GetAttributeValue<EntityReference>("ownerid")?.Id).ToList();
-            return (owners, writes);
-        }
+        var h = why == "the queue fails"
+            ? Build(postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem))
+            : Build();
+        if (why != "the queue fails")
+            h.Files.UnreadableVersionOf = SourceDocuments[0].ItemId;
+        var (request, requestReads) = AsTheRouteSendsIt(WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true));
 
-        var with = await SendAndRun(withCache: true);
-        var without = await SendAndRun(withCache: false);
+        await h.Sut.SendAsync(request, UserContext());
 
-        with.Writes.Should().Equal(without.Writes, "the same rows, in the same order");
-        with.Owners.Should().Equal(without.Owners, "the same owner on every row");
+        h.PostSendJobs.Should().BeEmpty("the precondition: the tail ran in the request");
+        h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "the precondition: the attachment documents were archived inline");
+        h.ParticipantRows.Should().NotBeEmpty("the precondition: the participant index ran inline");
+        var questions = h.Ownership.Requests.Concat(h.ParticipantOwnership.Requests).ToList();
+        questions.Should().OnlyContain(q => ReferenceEquals(q.LookupCache, requestReads),
+            "every owner question of the inline tail carries the request's cache");
+        var enrich = h.Enrichment.Invocations.Should().ContainSingle(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync))
+            .Subject;
+        enrich.Arguments.Should().HaveCount(6, "the overload that carries the owner lookups");
+        enrich.Arguments[4].Should().BeSameAs(requestReads, "the enrichment's review rows ask with it too");
+        (await DefaultTeamReadsOf(questions)).Should().Be(1, $"one read in the request, not one per question ({questions.Count} questions)");
     }
 
     [Fact]

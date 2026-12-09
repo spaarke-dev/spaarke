@@ -305,6 +305,47 @@ public class RecordOwnerLookupCacheTests
         (run.TeamReads, run.Owner).Should().Be((1, none.Owner), "the found default team is kept; the answer is the same");
     }
 
+    /// <summary>Task 010 review F2: through the real resolver, a send's or a job run's cache chooses the owner no cache chooses, on
+    /// every question of one scope: a row filed to an ordinary parent, a row filed to a Secure parent, and the acting user's row,
+    /// asked in turn so the cache answers questions about different units and teams. The cache must be consulted (fewer reads), or
+    /// the comparison proves nothing.</summary>
+    [Theory]
+    [InlineData("request")]
+    [InlineData("job run")]
+    public async Task Task010_ThroughTheResolver_TheCachedOwnerIsTheUncachedOwner_ForAFiledASecureAndTheActingUsersRow(string scope)
+    {
+        const int Rounds = 3;
+        var ordinary = Guid.Parse("d1d1d1d1-0010-4010-8010-0000000000c1");
+        var secure = Guid.Parse("d1d1d1d1-0010-4010-8010-0000000000c2");
+        RecordOwnershipContext[] questions =
+        [
+            new() { TargetEntityLogicalName = "sprk_matter", TargetRecordId = ordinary },
+            new() { TargetEntityLogicalName = "sprk_matter", TargetRecordId = secure },
+            new() { CallerObjectId = FakeDirectory.CallerOid },
+        ];
+
+        async Task<(List<Guid?> Owners, int Reads)> Ask(RecordOwnerLookupCache? cache)
+        {
+            var directory = FakeDirectory.Standard().WithOrdinaryRoot("sprk_matter", ordinary).WithSecureRoot("sprk_matter", secure);
+            var resolver = directory.Resolver();
+            var owners = new List<Guid?>();
+            for (var round = 0; round < Rounds; round++)
+                foreach (var question in questions)
+                    owners.Add((await resolver.ResolveOwnerAsync(question with { LookupCache = cache }, CancellationToken.None)).OwningTeamId);
+            return (owners, directory.QueriedEntities.Count(e => e is "businessunit" or "team"));
+        }
+
+        var cached = await Ask(scope == "request" ? RequestCache() : RecordOwnerLookupCache.ForJobRun());
+        var uncached = await Ask(null);
+
+        uncached.Owners.Should().Equal(
+            Enumerable.Repeat(new Guid?[] { FakeDirectory.ChildTeam, FakeDirectory.SecureNamedTeam, FakeDirectory.GeneralTeam }, Rounds)
+                .SelectMany(o => o),
+            "the precondition: each question has its own owner (the parent's team, the named Secure team, the user's unit's team)");
+        cached.Owners.Should().Equal(uncached.Owners, $"a {scope}'s cache never changes an owner, on any question of its scope");
+        cached.Reads.Should().BeLessThan(uncached.Reads, $"the precondition: the {scope}'s cache answered some reads");
+    }
+
     // ── Faults, cancellation and concurrency ─────────────────────────────────────────────────────────────────────────
 
     [Fact]

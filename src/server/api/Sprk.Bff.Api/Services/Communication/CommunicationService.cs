@@ -2955,7 +2955,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
+                            ownerLookups: request.OwnerConfigurationReads);
                     }
                     catch (Exception attArchEx)
                     {
@@ -2992,6 +2993,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, senderResult.Email!),
                         archivedDocumentId,
+                        request.OwnerConfigurationReads,
                         afterSendCt);
                     enrichedInline = true;
                 }
@@ -3010,7 +3012,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 await WriteParticipantIndexAsync(
                     communicationId.Value, senderResult.Email, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads);
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
@@ -3360,7 +3362,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
+                            ownerLookups: request.OwnerConfigurationReads);
                     }
                     catch (Exception attArchEx)
                     {
@@ -3397,6 +3400,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, userEmail),
                         archivedDocumentId,
+                        request.OwnerConfigurationReads,
                         afterSendCt);
                     enrichedInline = true;
                 }
@@ -3416,7 +3420,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 await WriteParticipantIndexAsync(
                     communicationId.Value, userEmail, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads);
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
@@ -4254,9 +4258,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         var mirror = scope?.ServiceProvider.GetService<EmailDocumentFilingMirror>();
         // bff-performance-r1 task 010 (FR-06): the document's owner and its share sync read the send's or the job run's cache.
         return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
-            {
-                OwnerLookups = ownerLookups,
-            }
+        {
+            OwnerLookups = ownerLookups,
+        }
             .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
 

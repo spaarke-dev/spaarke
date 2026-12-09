@@ -63,14 +63,22 @@ does not show in that count; the count stays 10 after this change.
 
 ## Known limits
 
-1. The inline-fallback tail (enqueue failed) keeps its current call arguments, because that region belongs to the 021 fix round.
-   There, the `.eml` owner uses the request cache (through `ArchiveToSpeAsync`'s `request.OwnerConfigurationReads`). The fallback's
-   attachment documents, enrichment rows and participant rows ask without a cache, as before. Follow-up once the 021 fix lands:
-   pass `request.OwnerConfigurationReads` at those three calls.
-2. The reply-join path (`ThreadResolver.JoinThreadAsync` / reparent) asks without a cache, as before. It asks one question per
-   send.
+1. ~~The inline tail keeps its current call arguments.~~ Closed by the review fixes: the inline tail (queue failed, or an
+   attachment version could not be read) now passes `request.OwnerConfigurationReads` to its attachment documents, enrichment rows
+   and participant rows (see "Review fixes").
+2. A reply into an existing thread (`ThreadResolver.JoinThreadAsync` / reparent) still asks without a cache, as before. It asks
+   one question per send.
 3. The Direct Messages owner check keeps its own existing verdict cache. It is not widened here (different mechanism, Message sends).
 4. The route budget test cannot count owner reads (it fakes the resolver); the counts are proven by the task-010 tests instead.
+5. Three hand-offs carry the cache but no test pins that they do: `ThreadResolver` (the thread create), the enrichment's private
+   review-row methods, and `CreateFiling` → `SyncChildAsync`. If one dropped it, that step would read R1/R2/R4 per question, as
+   before task 010: more reads at worst, never a different owner (the owner comes from the same reads either way).
+6. Tasks the enrichment creates (`RunEmailCreateTaskAsync` / `RunEmailAttachmentActionAsync` →
+   `IActionSeam.CreateTaskAsync` → `TaskActionCore`) ask their owner question without the run's cache, as before: one question
+   per created task. Handing the cache through is not an optional parameter: the hop crosses the AI `PublicContracts` facade, so
+   it would add a Dataverse cache type to the public `CreateTaskRequest` contract (or to `IActionSeam`, which every
+   implementation and test double implements) plus `TaskActionInput`. That is a facade contract change, outside this task's
+   scope; left as is (review item 2: recorded, not done).
 
 ## §11 justifications (new surface)
 
@@ -119,7 +127,10 @@ does not show in that count; the count stays 10 after this change.
 > - No access decision reads the cache. The send's caller checks (record access, sender validation, Direct-pair rules) run in full
 >   on every request, before any owner question.
 > - The job writes only rows of a send that has already been authorised.
-> - Ownership results are unchanged. A test compares owners and writes with and without the caches.
+> - Ownership results are unchanged. Through the real owner resolver, a test asks three questions in turn, three rounds in one
+>   scope, with a request's cache and with a job run's cache, against no cache: a row filed to an ordinary parent, a row filed to
+>   a Secure parent, and the acting user's row. The owner is the same on every question, and the cache does answer some reads.
+>   (Corrected after review F2: the first version of this line cited a harness test whose resolver double ignored the cache.)
 > - The cache's life is one send or one run. The `DecisionCommitTeamWriteGuardTests` scan shows nothing on these paths writes a
 >   team or business unit, so an answer cannot go stale inside that life.
 >
@@ -130,7 +141,7 @@ does not show in that count; the count stays 10 after this change.
 > **Question for you.** The task text said `new RecordOwnerLookupCache()` per job run. We used `ForJobRun()` (the request rule)
 > instead, because a pass cache keeps "not found". Please confirm.
 
-**uac-r2 answer:** pending (coordinator to send and record).
+**uac-r2 answer:** see "uac-r2 review (2026-12-09)" below (OK; the inline-tail follow-up approved under the same rule).
 
 ## Results
 
@@ -175,14 +186,14 @@ new tests fail:
 - `AJobRun_Keeps…`: `RequestScoped` was false.
 - `AJobRun_ThroughTheResolver…`: R1 and R4 were read per question.
 
-`Task010_TheOwnersAndTheWrites_AreTheSame…` passes both ways, by design: it pins that results are unchanged. After the restore,
-all 23 targeted tests pass.
+`Task010_TheOwnersAndTheWrites_AreTheSame…` passed both ways. Review F2 found it could not fail (the harness's resolver double
+ignores the cache); it is replaced (see "Review fixes"). After the restore, all 23 targeted tests passed.
 
 **Test scope.**
 - The stated counts: request and job run.
 - The not-kept rule: `AJobRun_Keeps…` and the resolver test.
 - Two additions, each one line:
-  - "same owners and writes with/without": the POML's negative "results identical" criterion.
+  - "same owners with/without" (now through the real resolver, review F2): the POML's negative "results identical" criterion.
   - "two runs share nothing": the lifetime claim in the uac-r2 summary.
 - Guard controls: the must-fire and must-not-fire cases for the new `ForJobRun` scan, which the enforcement-ladder rule requires.
 
@@ -232,3 +243,74 @@ three inline-fallback steps) is approved under the same rule; send uac-r2 that d
 Merged onto work/bff-performance-r1 as d68b6cd449 + 01a31b675c (one test-file conflict with the 021 review fixes: both sides'
 new tests kept). After the merge: build 0 errors; CommunicationPostSend / RecordOwnerLookupCache / RouteCallBudget /
 CommunicationSendContract tests 111/111; ArchTests 3129/3129.
+
+## Review fixes (2026-12-09)
+
+**What changed.**
+1. **Inline tail (the approved follow-up).** When the tail runs in the request (the queue failed, or, since the task-021 fix, an
+   attachment version could not be read), its attachment documents, enrichment review rows and participant rows now ask with the
+   request's cache (`request.OwnerConfigurationReads`). This applies in both the shared-mailbox and the user-mode send. A caller
+   with no cache (non-email sends, calls off the send route) passes null and reads as before.
+2. **Enrichment-created tasks: recorded, not done.** See known limit 6. The hop crosses the AI `PublicContracts` facade, so it
+   is not an optional parameter.
+3. **F2: the "same owners" test now goes through the real resolver.**
+   - `RecordOwnerLookupCacheTests.Task010_ThroughTheResolver_TheCachedOwnerIsTheUncachedOwner_ForAFiledASecureAndTheActingUsersRow`
+     runs for a request cache and for a job-run cache.
+   - In one scope it asks three questions in turn, three rounds: a row filed to an ordinary parent (its unit's team), a row filed
+     to a Secure parent (the named Secure team) and the acting user's row (the user's unit's team).
+   - It checks that every owner matches the uncached owner and the expected team, and that the cache answered some reads (so the
+     comparison is not vacuous).
+   - The old harness test `Task010_TheOwnersAndTheWrites_AreTheSame_WithAndWithoutTheCaches` is deleted: its resolver double
+     ignores the cache, so it could not fail.
+4. **Test for item 1.** `CommunicationPostSendTests.Task010_AnInlineTail_AsksEveryOwnerQuestionWithTheRequestsCache` runs for
+   "the queue fails" and for "an attachment version cannot be read". Every owner question carries the request's cache: the
+   communication and attachment rows, the `.eml`, the attachment documents and the participant rows. The enrichment receives the
+   cache, and R4 is read once.
+5. **Existing tests that named the old enrichment overload.** The inline send now calls the `EnrichAsync` overload that carries
+   the cache.
+   - `CommunicationServiceServerSendTests`: the two "never enriched" checks now assert that neither overload was called. Left
+     unchanged, they would have passed without testing anything. The "normal send is enriched once" check names the new overload.
+   - `CommunicationServiceSystemMailTests`: the same two kinds of check, changed the same way.
+   - `RegistrationEmailInviteTests`: its "never enriched" check now asserts that neither overload was called.
+   - `CommunicationServiceCallerCancelsAfterSendTests`: the enrichment setup answers the new overload.
+   - Not changed: inbound, messaging and Message-send tests. Their paths still call the old overload.
+
+**Fail-before evidence.** Two temporary faults were seeded together; they touch different tests.
+- `CommunicationService.cs` was put back to its HEAD version (no cache at the six inline calls).
+- The R4 entry in `RecordOwnerLookupCache` was keyed on `Guid.Empty`, so it served the first unit's team to every unit: a wrong
+  cached answer.
+
+Result: 4 of 6 `Task010` tests failed.
+- Both inline-tail cases: "every owner question of the inline tail carries the request's cache" was not met.
+- Both real-resolver cases (request and job run): the acting user's row got the ordinary parent's team instead of the user's
+  unit's team (differs at index 2).
+
+After both files were restored: 6/6 passed.
+
+**Verification after the fixes.**
+- Build: BFF 0 warnings, 0 errors; `Sprk.Bff.Api.Tests` 0 warnings, 0 errors; `Spaarke.ArchTests` 0 errors.
+- Scoped run: filter `Communication|RouteCallBudget|RecordOwnership|OwnerLookup|ThreadResolver|Enrichment|SecureChildOwnership|Registration`,
+  7812 tests: 7809 passed, 3 skipped, 0 failed. This filter covers the brief's `CommunicationPostSendTests`,
+  `RecordOwnerLookupCache`, `RouteCallBudget`, `CommunicationSendContract` and `CommunicationEnrichment`.
+- The first scoped run (without `Registration`) had 1 failure: `CommunicationServiceSystemMailTests` named the old overload. It
+  is fixed (item 5).
+- ArchTests: 3129 passed, 0 failed. Run on the final production code, before the last test-only edits in item 5.
+
+## Diff for uac-r2 (review-fix follow-up)
+
+Production code: `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` only. Six call sites now pass
+`request.OwnerConfigurationReads`; nothing else in production changed.
+
+| Send mode | Call | Change |
+|---|---|---|
+| Shared mailbox | `ArchiveOutboundAttachmentsAsync(…)` (inline attachment documents) | adds `ownerLookups: request.OwnerConfigurationReads` |
+| Shared mailbox | `_enrichmentService.EnrichAsync(…)` (inline review rows) | calls the existing overload that takes `ownerLookups`, with `request.OwnerConfigurationReads` |
+| Shared mailbox | `WriteParticipantIndexAsync(…)` (inline participant rows) | adds `request.OwnerConfigurationReads` |
+| User mode | `ArchiveOutboundAttachmentsAsync(…)` | same as above |
+| User mode | `_enrichmentService.EnrichAsync(…)` | same as above |
+| User mode | `WriteParticipantIndexAsync(…)` | same as above |
+
+- **Same rule as the approved change.** The cache is the request's own (`ForRequest`, email sends only) and keeps found answers
+  only. When the cache is null, these calls read exactly as before.
+- **No new surface.** No new cache, builder or hand-over. The `RequestOwnerLookupCacheCallerGuardTests` counts are unchanged.
+- **Item 2 changes no code.** Enrichment-created tasks keep reading without the cache (known limit 6).
