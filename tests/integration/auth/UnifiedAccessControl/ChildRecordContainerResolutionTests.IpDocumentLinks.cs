@@ -140,7 +140,7 @@ public partial class ChildRecordContainerResolutionTests
         world.Reads("businessunit").Should().Be(0);
     }
 
-    [Fact(DisplayName = "Task 030 (uac-r2 C1, pin): the IP links are document links, the resolver follows the family and holds the right, a document's child is stamped with its family, and search authorizes no IP parent")]
+    [Fact(DisplayName = "Task 030 (uac-r2 C1, pin): the IP links are document links, the resolver follows the family and holds the right, a document's child is stamped with its family, and search authorizes no IP parent (the IP links are read only to hold the document back)")]
     public void TheIpLinks_JoinTheResolversDocumentEntry_AndTheFamilyStamp_ButNotTheSearchParentProjection()
     {
         string[] ip = ["sprk_relatedipfamily", "sprk_relatedipright"];
@@ -152,10 +152,12 @@ public partial class ChildRecordContainerResolutionTests
         RecordContainerResolver.ChildAncestorLinks.KindOf("sprk_ipright").Should().Be(RecordContainerResolver.ChildAncestorLinks.RecordKind.Intermediate);
 
         // The resolver FOLLOWS the family link, so a child's family copy is derived from it (lockstep, task 156); the right is an
-        // intermediate, never a stamp source. Search authorizes no parent by an IP record (task 031/032).
+        // intermediate, never a stamp source. Search authorizes no parent by an IP record (task 031/032): the index-parent derivation
+        // READS the IP links only to hold such a document back from every parent (uac-r2 search question; the behaviour is
+        // IpFiledDocumentSearchAuthorizationTests).
         var stamped = Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns["sprk_document"];
         stamped.Should().Contain(("sprk_relatedipfamily", "sprk_ipfamily"));
         stamped.Select(c => c.Column).Should().NotContain("sprk_relatedipright");
-        Sprk.Bff.Api.Services.Dataverse.DocumentIndexParentResolver.RowColumns.Should().NotContain(ip);
+        Sprk.Bff.Api.Services.Dataverse.DocumentIndexParentResolver.RowColumns.Should().Contain(ip);
     }
 }

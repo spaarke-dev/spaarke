@@ -88,7 +88,8 @@ public sealed class DocumentIndexParentResolver
     /// links (not records search authorizes a parent by, and not roots; the service request is an intermediate, below), the PARTY links (contact, organization,
     /// vendor organization — referenced, never an owner of content) and the source email (an activity). The IP links
     /// (<c>sprk_relatedipfamily</c>, <c>sprk_relatedipright</c>; task 030, uac-r2 C1) are excluded too, by the same type filter:
-    /// search authorizes no parent by an IP family or right yet (task 031/032).
+    /// search authorizes no parent by an IP family or right yet (task 031/032). They are READ, though (<see cref="IpLinks"/>):
+    /// a document that carries one is held back from every parent (see <see cref="DecideForRowAsync"/>).
     /// </summary>
     private static readonly (string Column, string Table, string SearchType, string UnknownName)[] DirectLinks =
         DocumentLinkFields.All
@@ -107,9 +108,20 @@ public sealed class DocumentIndexParentResolver
             .Select(x => (x.Field.LogicalName, IntermediateTypes[x.Rank].Table, IntermediateTypes[x.Rank].NamedType, IntermediateTypes[x.Rank].UnknownName))
             .ToArray();
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030 (uac-r2 search question, 2026-12-09): the projection's links to an IP family or right
+    /// (<c>sprk_relatedipfamily</c>, <c>sprk_relatedipright</c>). Never candidates; read only to hold the document back.
+    /// </summary>
+    private static readonly string[] IpLinks =
+        DocumentLinkFields.All
+            .Where(f => f.TargetEntityLogicalName is Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.FamilyTable
+                or Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable)
+            .Select(f => f.LogicalName)
+            .ToArray();
+
     /// <summary>The columns the derivation reads when it has only the document id (one read).</summary>
     internal static readonly string[] RowColumns =
-        [.. DirectLinks.Select(l => l.Column), .. IntermediateLinks.Select(l => l.Column)];
+        [.. DirectLinks.Select(l => l.Column), .. IntermediateLinks.Select(l => l.Column), .. IpLinks];
 
     /// <summary>The links <see cref="Spaarke.Dataverse.DocumentEntity"/> does not carry (it has only the typed matter /
     /// project / invoice): read for every Send-to-Index / index-file document.</summary>
@@ -365,9 +377,29 @@ public sealed class DocumentIndexParentResolver
         return secure[0].Parent;
     }
 
+    /// <remarks>
+    /// <para><b>IP-filed documents are held back (spaarke-ip-module-r1 task 030, uac-r2 search question, 2026-12-09).</b> A
+    /// document filed under an IP family or right (<see cref="IpLinks"/>), or related only to an event or communication stamped
+    /// with an IP family, gets NO parent, with the rule's fail-closed answer (<c>Decided</c> false, <c>RowUnreadable</c> false:
+    /// an index write stores "no parent", and no caller substitutes one of its own). Search authorizes a row by its parent, and
+    /// nothing else stops a caller who can read the document's matter: an IP family is always ordinary in R1 (walls are task
+    /// 031's), so secure-if-any never makes such a document Secure-team owned, and the caller-scoped document trim lets every
+    /// reader of the matter's business unit through. Indexed under the matter, the document's title and snippets would reach a
+    /// caller who cannot read the family. Until search can authorize by an IP record (task 031/032), no <c>scope=entity</c> or
+    /// <c>scope=all</c> search returns it; <c>scope=documentIds</c> still does, to a caller Dataverse lets read the document
+    /// itself.</para>
+    /// </remarks>
     private async Task<IndexParentDecision> DecideForRowAsync(
         Guid documentId, Entity row, IReadOnlyList<IndexParentCandidate> candidates, CancellationToken ct)
     {
+        if (IpLinks.Any(column => row.GetAttributeValue<EntityReference>(column) is { } link && link.Id != Guid.Empty))
+        {
+            _logger.LogInformation(
+                "Index parent: document {DocumentId} is filed under an IP family or right; indexing without a parent until search can authorize an IP record (fail closed).",
+                documentId);
+            return new IndexParentDecision(null, candidates.Select(c => c.Parent).ToList(), Decided: false);
+        }
+
         if (candidates.Count > 0)
         {
             var parent = await ChooseGoverningAsync(candidates, ct).ConfigureAwait(false);
@@ -417,6 +449,16 @@ public sealed class DocumentIndexParentResolver
                     "Index parent: document {DocumentId}'s {Table} {Id} has no readable core ancestor ({Error}); indexing without a parent{Retry}.",
                     documentId, table, link.Id, ancestors.Error, readFailed ? " (could not be read: the stored parent is kept)" : string.Empty);
                 return new IndexParentDecision(null, named, Decided: false) { RowUnreadable = readFailed };
+            }
+
+            if (ancestors.Stamps.Any(s => string.Equals(s.EntityType, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase)))
+            {
+                // Task 030 (uac-r2 search question): an event or communication under an IP family holds the document back, as a
+                // direct IP link does (see the remarks).
+                _logger.LogInformation(
+                    "Index parent: document {DocumentId}'s {Table} {Id} is under an IP family; indexing without a parent until search can authorize an IP record (fail closed).",
+                    documentId, table, link.Id);
+                return new IndexParentDecision(null, named, Decided: false);
             }
 
             foreach (var (coreTable, searchType, coreUnknownName) in CoreOrder)
@@ -540,8 +582,8 @@ internal sealed record IndexParentCandidate(string Table, Guid Id, ParentEntityC
 /// Two kinds of "false", told apart by <see cref="IndexParentDecision.RowUnreadable"/>: COULD NOT READ (the document row, or the
 /// intermediate event, communication or service request, failed to read for a transient reason: <c>RowUnreadable</c> is true and
 /// nothing was decided), and THE RULE FAILED CLOSED (the record the document names is not there, names two different roots, or
-/// the rule found two different secure roots or could not read a secure state: <c>RowUnreadable</c> is false, and "no parent" IS the
-/// answer an index write may store).</param>
+/// the rule found two different secure roots or could not read a secure state, or the document is filed under an IP family or
+/// right, task 030: <c>RowUnreadable</c> is false, and "no parent" IS the answer an index write may store).</param>
 public sealed record IndexParentDecision(ParentEntityContext? Parent, IReadOnlyList<ParentEntityContext> Named, bool Decided)
 {
     /// <summary>The row names no record: no parent, decided.</summary>
