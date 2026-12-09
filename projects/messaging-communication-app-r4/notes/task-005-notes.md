@@ -179,3 +179,138 @@ Placement flag: the file is outside the KEEP paths (`tests/CLAUDE.md`: new files
 test-diet it would be classified by its content (it protects an access contract, so it likely moves to `tests/integration/auth/`).
 
 **Location (main session, 2026-12-08):** moved to `tests/integration/auth/Communication/MessageAttachmentAccessTests.cs` (KEEP path, tests/CLAUDE.md: new test files go under a KEEP path; that folder compiles into Sprk.Bff.Api.Tests). The POML's `tests/unit/.../Services/Communication/` path was wrong for a new file; the secure-source rule tests should go in the same folder.
+
+## 9. uac-r2 answers (2026-12-08) — unblocked
+
+- **Q1 → option A**, built in this project under uac-r2's gate (decisions.md). No second copy of the walk anywhere (no lookup list, polymorphic handling or held/stale logic outside `RecordContainerResolver`).
+- **Q2 → two layers.**
+  1. Pre-flight participants: sender + To ∪ Cc ∪ Bcc (decisions.md).
+  2. Other readers (record team, share holders flagged external who are not addressees): not enumerated. Instead, when the source is Restricted or under a Restricted parent, the copy `sprk_document` is created with its own Restricted narrowing (D7) in the same create, so `DecideNewDocumentAccessPermissionAsync` stores max(own, inherited). That create block is word-add-in-r1's: tell it first and only pass the own value. **This adds behaviour beyond FR-09 as written (POML escalation trigger 2) → owner asked before it is built.**
+- **Q3 → approved**, `failedDocumentId` allowed.
+- **§4 → known limit** (fail closed); the secure-record census job reports failures on dev, so the state may exist there.
+- Two verifier passes; send uac-r2 the diff (resolver split first if the PR is split).
+- **Owner 2026-12-08:** approved (c) (spec FR-09 amended) and confirmed word-add-in-r1 = [126a86]. Notice of the create-block change and #3924 sent; held by that session (permission mode), not yet delivered.
+
+## 10. FR-09 (a) + (b) layer 1 built (implementer, 2026-12-08) — uncommitted
+
+Layer (c) (copy created own-Restricted) is NOT built (awaiting the owner / word-add-in-r1). `MessageAttachmentMaterializer` is untouched.
+
+### Files changed
+
+**Resolver split (option A).**
+- `RecordContainerResolver.cs`:
+  - `:265` adds the new internal `ResolvePreparedRowWithFixedFallbackAsync(Entity preparedRow, fallback, ct)`, beside `ResolveForRecordWithFixedFallbackAsync`. Its §11 text is in the XML remarks.
+  - `ResolveCoreAsync` gains an optional `preparedRow`. At `:414` a prepared row stands in for the `ReadRecordAsync` result. `AsReadRow` (`:462`) keeps only the requested non-null columns, as Dataverse returns them, and refuses another entity.
+  - `:488` adds `DecideFromRowAsync`, the private core over an `Entity`. It holds the original body from `var isSecure` to `return decision`, unchanged, and both entries call it. There is no second copy of the walk.
+  - `StaleAsync` (`:1598`) does not enqueue a re-stamp for `Guid.Empty` (an unsaved row); the refusal stands.
+- `CommunicationContainerResolver.cs:126` adds `ResolvePreparedContainerAsync(preparedCommunication, archiveContainerId, ct)`, next to `ResolveContainerAsync`: the same securability check, then the prepared-row entry. §11 text in remarks.
+- §11: (1) Existing: `ResolveForRecordWithFixedFallbackAsync`. (2) Extension: the same walk over an unsaved row. (3) Cost of doing nothing: FR-09 (a) cannot be decided before the send.
+
+**Rules.** All in `CommunicationService.cs`:
+- `:1008`: the pre-flight now gets the prepared row and the sender id. It was already built at `:998`, before the pre-flight.
+- `:4812` `DecideSourceSecurityAsync` + `:4847` `SourceSecurity`: the email archive's source composition (`DeriveDocumentContainersAsync` + `ResolveOwningRecordAsync`), extracted from `ResolveArchiveCopyPlacementAsync` (which now calls it at `:4738`; same skip texts, behaviour unchanged).
+- `:5645` → `RefuseProtectedAttachmentSourcesAsync` (`:5686`), after `CheckAttachmentSourcesAsync`.
+  - **(a)**: for each source, `DecideSourceSecurityAsync`. Undecided, a fault or no resolver refuses. For a secure source the destination is asked once, lazily: `ResolvePreparedContainerAsync(preparedRecord, Communication:ArchiveContainerId)`. That is the materializer's fallback; the Message caller never sets `request.DriveId`. A fault, a null answer or a different container (`IsSameContainerId`) refuses.
+  - **(b) layer 1**: THE narrowing through `InternalRouteDocumentNarrowing` (scope-resolved), all sources in one call; a fault or no seam refuses. `IsRestrictedForCopy` (`:5789`) treats as Restricted a `Faulted` result or any reason other than `Visible` / `CommunicationHidden`. That set is all the brief's reasons plus `ReadFailed`, which fails closed. If any source is Restricted, `FirstWideningParticipantAsync` (`:5801`) applies:
+    - participants are the sender plus each address in `DistinctRecipientAddresses` (To ∪ Cc ∪ Bcc), through `FindEnabledSystemUsersByEmailAsync` and `ContactBindingDecision.MatchingEnabledSystemUserIds`;
+    - an address the lookup does not read, or that matches no enabled systemuser, is an outside recipient;
+    - flags come from `RestrictedExternalShareRemover.ReadUsersAsync` (the 197b read) via the `DataverseWebApiClient` in the scope;
+    - a user the read does not return counts as flagged, and a faulted read refuses;
+    - `IsExternal == true` is flagged; a blank flag is internal (owner round 67, as `SystemUserRow` documents).
+  - **Refusal** (`:5862`, constants `:5650`): 422 `ATTACHMENT_SOURCE_PROTECTED` with the signed-off title and detail; extensions `correlationId` and `failedDocumentId` only. The rule and reason go to a Warning log only.
+- No new access predicate was defined: (a) composes the archive's predicate, (b) composes THE narrowing plus the 197b read.
+
+**Tests and guards.**
+- `SpeScopeFactoryStub.cs`: optional `documentNarrowing` / `userReader` parameters. The default is null, which makes the rule refuse (fail closed).
+- `CommunicationServiceMessageAttachmentSendTests.cs` (the 004 rig): the real resolver over a world whose root business unit stamps `drive-bu-north`, plus a nothing-narrowed narrowing. Without them the new rule refuses every 004 send.
+- `tests/Spaarke.ArchTests/ExternalDocumentNarrowingGuardTests.cs`: added `CommunicationService` to `AllowedSeamConsumers` (K7 allow-list), with its reason (refuse-only, nothing returned). **uac-r2 owns this guard: it must review the entry.**
+- NEW `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs`, 18 tests, all through `SendAsync`. Real: the resolver, the communication resolver, `ExternalDocumentNarrowing.ReadAndDecideAsync` over an OData world, `ReadUsersAsync` over a `systemusers` double, and the materializer. Every refusal asserts 422, the exact code, title and detail, no send, no message row, no `sprk_document` or attachment row, and no upload.
+  - Must-fire (a): an unfiled message; a message filed to a different secure record.
+  - Fail-closed (a): an ambiguous destination (two secure roots); an unreadable destination record.
+  - Must-fire (b):
+    - own Restricted with a flagged-external To;
+    - under a Restricted parent (premise asserted: `AncestorRestricted`) with a flagged-external To;
+    - an outside recipient on Cc;
+    - a sender flagged external.
+  - Fail-closed (b): the narrowing read faults; an unreadable permission value; the user read faults; a participant not returned.
+  - Neutral text: both rules give one text, extensions = {correlationId, failedDocumentId}, and no container, id, address or rule word.
+  - Must-not-fire:
+    - same secure matter (the copy lands in that matter's container: the materializer agrees with the pre-flight);
+    - a non-secure filed source with an external addressee;
+    - Restricted with only internal participants;
+    - hidden only by its internal-only message (premise asserted: `CommunicationHidden`) with an external addressee;
+    - a local upload (no permission, business-unit container) with an outside Bcc.
+- NEW `tests/integration/auth/Communication/PreparedCommunicationContainerParityTests.cs`, 32 tests:
+  - For every `ChildAncestorLinks.For("sprk_communication")` followed link (secure, non-secure, missing) and intermediate link (with and without the root copy, and missing), plus the polymorphic pair, two secure roots, and no link, a prepared row and a saved row with the same values give the same answer (container, or refusal code and status).
+  - Also covered: no archive configured, and an anchor that the shapes reach a secure container, the archive, ambiguity and another refusal.
+
+### Seeding proofs (production edit, run, restore; hash-checked)
+- (a): replaced the "container differs" `throw` with `continue`. 3 failed: unfiled message, different secure record, neutral-text. The ambiguous and unreadable-destination tests still passed: they refuse on the destination fault path, as designed. Restored.
+- (b): made the participant refusal unreachable. 8 failed: own Restricted with external, Restricted parent, outside Cc, sender external, unreadable permission, user read faults, participant not returned, neutral-text. The narrowing-fault test still passed: it refuses before the participant check. Restored.
+- Gotcha: `Copy-Item` restores the old mtime, so MSBuild skipped recompiling the restored file. The first verify run tested the seeded binary. Fixed by touching the file and rebuilding; the counts below come from the rebuilt binary.
+
+### Verify
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests/ --filter "FullyQualifiedName~Communication|FullyQualifiedName~RecordContainerResolver|FullyQualifiedName~UnifiedAccessControl"`: **4320 passed, 0 failed, 2 skipped (4322)**.
+- `dotnet test tests/Spaarke.ArchTests/`: **3088 passed, 0 failed** (includes K7 with the new allow-list entry).
+- Publish size: skipped (brief).
+
+### Known limits and judgment calls (for uac-r2's review)
+- The destination is asked only when a source is secure. A destination fault therefore never refuses a send whose sources are all non-secure.
+- Sources the archive would SKIP (undecided: the file sits in another secure record's container, etc.) are refused under (a). This includes the §4 known limit: a local upload in a business-unit container claimed by a misprovisioned secure record.
+- A blank `sprk_isexternal` is internal (owner round 67). Only `true`, an unreturned user, or a failed read counts as flagged.
+- The narrowing is asked for every send with attachments, not only when a participant might be external. One app-only batch read per send.
+- (c) is not built: other readers of the message (the record team, share holders not addressed) are not checked at the pre-flight.
+
+## 11. FR-09 (c) — an allowed Restricted source's copy carries its own Restricted (owner 2026-12-08)
+
+Supersedes §10's last known limit ("(c) is not built").
+
+### Where the value is decided, and why the materializer does not call `DecideNewDocumentAccessPermissionAsync`
+- `CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync` (`:1215`) is called only by the unified create (`RecordCreationService.InCreateAccessPermissionAsync`, through `CoreAncestorRestamper`). The materializer does NOT go through that create: it calls `IGenericEntityService.CreateAsync` directly, and no helper on that path computes or overwrites Access Permission. So there was nothing to STOP for.
+- The copy IS filed: `sprk_relatedcommunication` is a filing lookup of `sprk_document` (`SecureChildLineage` → `DocumentLinkFields`). The reconciler (`ChildAccessPermissionReconciler.DecideDocumentAsync`) and the refresh decide it later with `InheritedAccessPermission.DecideDocument` = max(own, inherited).
+- **Why the record is written too, not only the value.** `AccessInheritance.OwnPermissionOf` with NO record reads a stored value equal to the parents' as inherited (`SecureRootInheritance.Cascade.cs:497`). A copy of a Restricted source in a message filed under a Restricted chain would then follow a later widening and show the copy to partners. D7's sanctioned shape for a BFF writer's own narrowing is the value plus `AccessInheritance.OwnNarrowing(level)` (non-provisional) in the same create (`SecureRootInheritance.Cascade.cs:520`, "Without this record, a narrowing that equals the parents' value reads as inherited"). The test below pins this with a no-record control.
+- **Column and value:** `sprk_accesspermission` = `OptionSetValue(100000002)` (Restricted), and `sprk_accessinheritance` = `AccessInheritance.OwnNarrowing(100000002).Serialize()`. NOT `OwnNarrowingUntilEmailIdentified` (the round-122 provisional marker).
+- **Writer reused, no new writer:** the two writes go through the already-approved D7 writer `CommunicationService.StageEmbeddedAttachmentNarrowing(document, level)`. It is task 177 F1b's own-narrowing stager for the archived `.eml`, listed in `DocumentAccessPermissionWriterGuardTests.DocumentWriters`. Its approved-writer reason now names the second caller. `null` writes nothing.
+
+### The change
+- `CommunicationService.CheckedAttachmentSource`: an init-only `int? OwnAccessPermission`. It is not positional, so every existing construction is unchanged.
+- `RefuseProtectedAttachmentSourcesAsync` now returns the sources. When (b) allows a send with a Restricted-for-copy source (no widening participant), it marks each such source `OwnAccessPermission = Restricted`, using the SAME `narrowed` answer and `IsRestrictedForCopy` (the narrowing is not read again). Every other path returns the sources unchanged. `PreflightMessageAttachmentsAsync` returns that result.
+- `MaterializeMessageAttachmentsAsync` passes `OwnAccessPermission = source.OwnAccessPermission`.
+- A Standard source and a local upload are never marked, so their copies' create is byte-for-byte what it was.
+
+### Materializer diff (the whole of it)
+```diff
+@@ -288,6 +288,7 @@ public sealed class MessageAttachmentMaterializer
+             ["sprk_graphdriveid"] = driveId,
+         };
+         owner.ApplyTo(document); // task 146
++        CommunicationService.StageEmbeddedAttachmentNarrowing(document, request.OwnAccessPermission); // r4 task 005 FR-09 (c)
+         var documentId = await _genericEntityService.CreateAsync(document, cancellationToken);
+@@ -438,6 +439,13 @@ public sealed record MaterializeAttachmentRequest
+     /// <summary>Correlation id for tracing / ProblemDetails.</summary>
+     public string? CorrelationId { get; init; }
++
++    /// <summary>
++    /// messaging-communication-app-r4 task 005, FR-09 (c): the new document's OWN Access Permission — Restricted when the
++    /// Message pre-flight found its source Restricted for copy, else <see langword="null"/> (nothing written, as before).
++    /// Server-set; never bound from a body.
++    /// </summary>
++    public int? OwnAccessPermission { get; init; }
+ }
+```
+
+### Tests (`tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs`, +4; 22 in the class)
+- `..._WithARestrictedSource_AndOnlyInternalParticipants_CreatesTheCopyWithItsOwnRestricted`: the copy row carries Restricted and the exact non-provisional `OwnNarrowing` record (and not the provisional one).
+- `..._WithASourceUnderARestrictedParent_AndOnlyInternalParticipants_CreatesTheCopyWithItsOwnRestricted`: the same, for a Standard source under a Restricted parent.
+- `..._WithARestrictedSource_FiledToAMatter_TheCopyIsHiddenFromAFlaggedExternalSharee_AndStaysRestricted`: one send with a Restricted source and a Standard source, filed to a matter. The created copy rows are decided by the real `ExternalDocumentNarrowing.ReadAndDecideAsync`:
+  - the Restricted copy is `OwnRestricted` (hidden from a flagged-external matter sharee who is not addressed);
+  - control: the Standard copy of the same send is `Visible`.
+  - The real `InheritedAccessPermission.DecideDocument` over the copy's real filing (`ParentLineage.ParentsIn`):
+    - Restricted under a Standard parent (`OwnKept`);
+    - Restricted after a Restricted parent widens to Standard;
+    - control: the same value WITHOUT its record follows the widening to Standard.
+- Must-not-fire `..._WithAStandardSourceAndALocalUpload_CreatesTheirCopiesWithNoOwnAccessPermission`: a mixed send (Standard + local upload + Restricted). The first two copies have neither column; only the Restricted source's copy is marked.
+
+### Seeding proof
+- Replaced `OwnAccessPermission = source.OwnAccessPermission` at the materializer call with `null`. **4 failed** (all four new tests), 18 passed. Restored, hash-checked, re-dated, rebuilt.

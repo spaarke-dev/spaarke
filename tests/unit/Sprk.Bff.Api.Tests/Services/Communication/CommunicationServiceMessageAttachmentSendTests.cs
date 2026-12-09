@@ -635,13 +635,30 @@ public class CommunicationServiceMessageAttachmentSendTests
             _log,
             new Mock<IThreadResolver>(MockBehavior.Strict).Object, // the pair route files the message; the resolver is not reached
             scopeFactory: SpeScopeFactoryStub.Create(
-                _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), messageAttachmentMaterializer: materializer),
+                _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), SourceWorld(),
+                messageAttachmentMaterializer: materializer, documentNarrowing: NothingNarrowed),
             directThreadAccess: _directAccess.Object,
             arrivedProducer: ArrivedProducer(),
             recordShares: _shares.Object,
             contactIdentities: Directory(),
             directMessageOwnerStep: ownerStep);
     }
+
+    /// <summary>
+    /// The REAL resolver over a document world in which the root business unit stamps <see cref="SourceDrive"/> (and claims every
+    /// <c>drive-…</c> container): each source is an unfiled document there, so task 005's secure-source rule (FR-09 (a)) decides it
+    /// "not secure" from the same answers the pointer check uses.
+    /// </summary>
+    private static RecordContainerResolver SourceWorld()
+    {
+        var world = new TestRecordContainerResolver.DocumentPointerWorld { RootClaims = c => c.StartsWith("drive-", StringComparison.Ordinal) };
+        world.BusinessUnits[TestRecordContainerResolver.PointerWorldRootBusinessUnit] = (null, SourceDrive);
+        return world.Build();
+    }
+
+    /// <summary>THE document narrowing as it answers for ordinary documents (task 005, FR-09 (b)): nothing is narrowed.</summary>
+    private static readonly EA.InternalRouteDocumentNarrowing NothingNarrowed = (ids, _) => Task.FromResult(
+        EA.DocumentNarrowingResult.NotNarrowed(ids.Select(id => new EA.DocumentNarrowingRow(id, EA.DocumentPermission.NotNarrowed, Guid.Empty, Guid.Empty))));
 
     private static SendCommunicationRequest MessageTo(params string[] to) => new()
     {

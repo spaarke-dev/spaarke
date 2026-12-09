@@ -91,6 +91,14 @@ also replaces the ACS transport with a Spaarke-native message channel and remove
    Restricted parent and any participant is flagged external. A local upload always passes. Wording signed off by
    unified-access-control-r2. - Acceptance: must-fire tests for (a) and (b); must-not-fire tests for same-container secure, non-secure
    source, local upload.
+   *Amended 2026-12-08 (owner approved; decided by unified-access-control-r2):* participants for (b) are the sender plus To ∪ Cc ∪ Bcc,
+   each address resolved to enabled systemusers; an address with no enabled systemuser is an outside recipient and also refuses.
+   (c) Other readers of the message are covered by the copy itself: when the source is Restricted or under a Restricted parent, the
+   copy `sprk_document` is created with its own Restricted Access Permission in the same create (one value passed into word-add-in-r1's
+   create block, with notice). Refusal: 422 `ATTACHMENT_SOURCE_PROTECTED`, the same text for (a) and (b), `failedDocumentId` allowed.
+   Acceptance (c): a Restricted source is copied as own-Restricted; a flagged-external share holder on the matter cannot read the copy;
+   a Standard source is copied Standard. Known limit: a local upload is refused when a misprovisioned secure record claims the sender's
+   business-unit container (fail closed; the secure-record census detects it).
 10. **FR-10 Open on receipt in all three hosts**: `CommunicationsWorkspaceWidget`, the PCF `ConversationModal` and the conversation
     code page wire `onOpenAttachment` to `useAttachmentPreview` (shared `RichFilePreviewDialog`, preview, open in desktop, download).
     - Acceptance: a recipient clicks a chip and the file opens in each host; a chip without a `documentId` has no Open button.

@@ -45,13 +45,26 @@ internal static class SpeScopeFactoryStub
     /// The Message send's attachment writer (messaging-communication-app-r4 task 004), resolved from the same scope as the SPE
     /// facade. <c>null</c> (the default): the scope has none, as every test before task 004 assumed.
     /// </param>
+    /// <param name="documentNarrowing">
+    /// THE document narrowing the Message pre-flight's secure-source rule asks (messaging-communication-app-r4 task 005, FR-09 (b)).
+    /// <c>null</c> (the default): the scope has none, so that rule refuses every attachment (fail closed).
+    /// </param>
+    /// <param name="userReader">
+    /// The 197b user-flag read's client (FR-09 (b)); <c>null</c> (the default): none, so a Restricted source is refused.
+    /// </param>
     public static IServiceScopeFactory Create(
         SpeFileStore speFileStore,
         CommunicationContainerResolver containerResolver,
         RecordContainerResolver? documentPointerResolver = null,
-        Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer? messageAttachmentMaterializer = null)
+        Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer? messageAttachmentMaterializer = null,
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.InternalRouteDocumentNarrowing? documentNarrowing = null,
+        DataverseWebApiClient? userReader = null)
     {
         var scopedProvider = new Mock<IServiceProvider>();
+        scopedProvider
+            .Setup(sp => sp.GetService(typeof(Sprk.Bff.Api.Infrastructure.ExternalAccess.InternalRouteDocumentNarrowing)))
+            .Returns((object?)documentNarrowing); // as an object: a delegate would bind Moq's value-function overload
+        scopedProvider.Setup(sp => sp.GetService(typeof(DataverseWebApiClient))).Returns(userReader);
         scopedProvider.Setup(sp => sp.GetService(typeof(SpeFileStore))).Returns(speFileStore);
         scopedProvider
             .Setup(sp => sp.GetService(typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer)))

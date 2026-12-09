@@ -288,6 +288,7 @@ public sealed class MessageAttachmentMaterializer
             ["sprk_graphdriveid"] = driveId,
         };
         owner.ApplyTo(document); // task 146
+        CommunicationService.StageEmbeddedAttachmentNarrowing(document, request.OwnAccessPermission); // r4 task 005 FR-09 (c)
         var documentId = await _genericEntityService.CreateAsync(document, cancellationToken);
 
         // ── sprk_communicationattachment intersection (pre-existing schema; links message → doc) ──
@@ -438,6 +439,13 @@ public sealed record MaterializeAttachmentRequest
 
     /// <summary>Correlation id for tracing / ProblemDetails.</summary>
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// messaging-communication-app-r4 task 005, FR-09 (c): the new document's OWN Access Permission — Restricted when the
+    /// Message pre-flight found its source Restricted for copy, else <see langword="null"/> (nothing written, as before).
+    /// Server-set; never bound from a body.
+    /// </summary>
+    public int? OwnAccessPermission { get; init; }
 }
 
 /// <summary>

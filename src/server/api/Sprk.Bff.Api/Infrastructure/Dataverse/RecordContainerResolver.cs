@@ -245,12 +245,41 @@ public sealed partial class RecordContainerResolver
         => ResolveCoreAsync(
             entityLogicalName, recordId, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct);
 
+    /// <summary>
+    /// <see cref="ResolveForRecordWithFixedFallbackAsync"/> for a row that is NOT SAVED YET: <paramref name="preparedRow"/> is the
+    /// in-memory row a caller is about to create (its <see cref="Entity.LogicalName"/> names the entity; its id may be empty), and
+    /// its own link columns are walked exactly as a saved row's are, with the same FIXED non-secure fallback (never a business
+    /// unit's container). messaging-communication-app-r4 task 005 (FR-09 rule (a)): the Message pre-flight decides the message's
+    /// destination container before the message is sent, when no <c>sprk_communication</c> row exists to read.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>One walk.</b> Nothing here decides anything: the row stands in for the one <see cref="ReadRecordAsync"/> would have
+    /// returned (only the columns that read asks for are kept, as Dataverse returns only those), and from there the classification,
+    /// every refusal and the transitive root walk are the same code as the row-keyed entry (<see cref="DecideFromRowAsync"/>). A
+    /// stale copy on the prepared row itself is refused as on a saved row, but there is no saved row to enqueue for re-stamping.</para>
+    /// <para>Component justification (root CLAUDE.md §11): (1) Existing — <see cref="ResolveForRecordWithFixedFallbackAsync"/>.
+    /// (2) Extension — the same walk over an unsaved row: one internal entry beside it, no second copy of the walk.
+    /// (3) Cost of doing nothing — FR-09 (a) cannot be decided before the send, so a secure source could be copied into a less
+    /// protected container.</para>
+    /// </remarks>
+    internal Task<ContainerDecision> ResolvePreparedRowWithFixedFallbackAsync(
+        Entity preparedRow,
+        string? nonSecureFallbackContainerId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(preparedRow);
+        return ResolveCoreAsync(
+            preparedRow.LogicalName, preparedRow.Id, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct,
+            preparedRow);
+    }
+
     private async Task<ContainerDecision> ResolveCoreAsync(
         string entityLogicalName,
         Guid recordId,
         string? nonSecureFallbackContainerId,
         bool deriveBusinessUnitFallback,
-        CancellationToken ct)
+        CancellationToken ct,
+        Entity? preparedRow = null)
     {
         if (string.IsNullOrWhiteSpace(entityLogicalName))
         {
@@ -380,6 +409,16 @@ public sealed partial class RecordContainerResolver
         }
 
         Entity record;
+        if (preparedRow is not null)
+        {
+            // An UNSAVED row (ResolvePreparedRowWithFixedFallbackAsync): it stands in for the read below, as that read would
+            // return it — only the requested columns.
+            record = AsReadRow(preparedRow, normalizedEntity, columns);
+            return await DecideFromRowAsync(
+                record, normalizedEntity, recordId, isSecurable, ancestorLinks, nonSecureFallbackContainerId,
+                deriveBusinessUnitFallback, ct).ConfigureAwait(false);
+        }
+
         try
         {
             record = await ReadRecordAsync(normalizedEntity, recordId, [.. columns], ct).ConfigureAwait(false);
@@ -410,6 +449,52 @@ public sealed partial class RecordContainerResolver
                 logDetail: "child row read failed");
         }
 
+        return await DecideFromRowAsync(
+            record, normalizedEntity, recordId, isSecurable, ancestorLinks, nonSecureFallbackContainerId,
+            deriveBusinessUnitFallback, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// messaging-communication-app-r4 task 005: an unsaved row as <see cref="ReadRecordAsync"/> would have returned it — the same
+    /// entity and id, and only the <paramref name="columns"/> it carries (Dataverse returns only the requested columns, and omits a
+    /// null one). A row of another entity is a caller defect, not data.
+    /// </summary>
+    private static Entity AsReadRow(Entity preparedRow, string normalizedEntity, IEnumerable<string> columns)
+    {
+        if (!string.Equals(NormalizeEntityName(preparedRow.LogicalName), normalizedEntity, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"The prepared row is a '{preparedRow.LogicalName}', not a '{normalizedEntity}'.", nameof(preparedRow));
+        }
+
+        var read = new Entity(normalizedEntity, preparedRow.Id);
+        foreach (var column in columns.Distinct(StringComparer.Ordinal))
+        {
+            if (preparedRow.Attributes.TryGetValue(column, out var value) && value is not null)
+            {
+                read[column] = value;
+            }
+        }
+
+        return read;
+    }
+
+    /// <summary>
+    /// THE decision over one row (task 155 f4, split by messaging-communication-app-r4 task 005): the row's own secure flag, the
+    /// single-root rule, the transitive secure-root walk over its links and the non-secure default. The row-keyed entries read
+    /// <paramref name="record"/> and call this; <see cref="ResolvePreparedRowWithFixedFallbackAsync"/> passes an unsaved row. The
+    /// body is the one that followed the read before the split, unchanged.
+    /// </summary>
+    private async Task<ContainerDecision> DecideFromRowAsync(
+        Entity record,
+        string normalizedEntity,
+        Guid recordId,
+        bool isSecurable,
+        ChildAncestorLinks? ancestorLinks,
+        string? nonSecureFallbackContainerId,
+        bool deriveBusinessUnitFallback,
+        CancellationToken ct)
+    {
         var isSecure = false;
         string? ownContainerId = null;
 
@@ -1509,7 +1594,8 @@ public sealed partial class RecordContainerResolver
             string.Join(", ", live.Select(c => $"{c.Entity}:{c.Id}")),
             staleEntity, staleId, AncestorStaleCode);
 
-        if (_restampQueue is not null)
+        // An UNSAVED row (ResolvePreparedRowWithFixedFallbackAsync, empty id) has nothing to re-stamp; the refusal stands.
+        if (_restampQueue is not null && staleId != Guid.Empty)
         {
             // Best effort and never thrown: the refusal stands either way, and the reconciliation job repairs the copy
             // within one cycle if the enqueue did not land.
