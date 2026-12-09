@@ -35,9 +35,16 @@
          users, teams). The projection keys on the ROOT removals and applies them to every copy of that root.
 
     ASSERTIONS (exit 1 if any fails)
-      U1  Every role holding any privilege on sprk_playbookrun or sprk_playbooknoderun is a platform role, an admin role, or a
-          role whose members are only application users: no human user (enabled or disabled) directly, no human through a
-          team. Every other holder is printed with its member counts as a failure.
+      U1  Every role holding any privilege on sprk_playbookrun or sprk_playbooknoderun is an admin role, or a role whose
+          members are only application users: no human user (enabled or disabled) directly, no human through a team, and no
+          Entra group team. Every other holder is printed with its member counts as a failure.
+          - Platform roles do NOT pass by name: like any other role, one passes only with no human member, directly or through
+            a team (the reference script's A1 condition; review fix F3).
+          - Entra group teams (teamtype 2 security group, 3 Office group) list only members who have signed in, so their
+            membership cannot be fully read. A non-admin holder assigned to one gets "group team: members not fully listable"
+            and fails U1; such a team is never counted as zero humans (review fix F2).
+          - Members are read from every copy of the root, and from the root itself by roleid, however its parentrootroleid is
+            set (review fix K).
       U2  Every team membership of every holder was read. A team-membership read that fails fails the run (a membership that
           cannot be read is never counted as zero humans).
       U3  Neither Spaarke Basic User nor Spaarke Core User holds any privilege on the two tables.
@@ -54,7 +61,8 @@
     projects/unified-access-control-r2/notes/playbook-run-privileges-evidence-<mode>-<utc>.md). Everything from the apply loop
     to the end of the run (removals, AFTER read, member reads, union check) is inside one try/catch/finally, so a run that fails
     there still writes the file, listing the removals made before the failure, and exits 1. A failure BEFORE the apply loop
-    (the BEFORE read) happens before any write and writes no file.
+    (the BEFORE read) happens before any write and writes no file. The transcript and the evidence hold no names or UPNs:
+    members appear as counts and systemuserids, teams as teamid and teamtype, admin roles included (review fix K).
 
     Auth: the operator's own az CLI identity (az account get-access-token). No secrets; no Key Vault is read.
 
@@ -370,19 +378,26 @@ try {
     $memberCache = @{}
     function Get-RoleMembers([string]$RootId) {
         if ($memberCache.ContainsKey($RootId)) { return $memberCache[$RootId] }
+        # Identifiers and counts only (systemuserid, teamid, teamtype): no names or UPNs reach the console or the evidence file.
         $humans = @{}; $disabled = @{}; $apps = @{}; $teams = @{}
-        foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId").value)) {
-            $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,fullname,domainname,applicationid,isdisabled),teamroles_association(`$select=teamid,name,teamtype)"
+        # The root's own members are read by roleid as well, however its parentrootroleid is set.
+        foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId or roleid eq $RootId").value)) {
+            $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled),teamroles_association(`$select=teamid,teamtype)"
             foreach ($u in $rr.systemuserroles_association) {
-                if ($u.applicationid) { $apps[$u.systemuserid] = $u.fullname }
-                elseif ($u.isdisabled) { $disabled[$u.systemuserid] = $u.fullname }
-                else { $humans[$u.systemuserid] = "$($u.fullname) <$($u.domainname)>" }
+                $uid = "$($u.systemuserid)".ToLowerInvariant()
+                if ($u.applicationid) { $apps[$uid] = $true }
+                elseif ($u.isdisabled) { $disabled[$uid] = $true }
+                else { $humans[$uid] = $true }
             }
-            foreach ($t in $rr.teamroles_association) { $teams[$t.teamid] = $t.name }
+            foreach ($t in $rr.teamroles_association) { $teams["$($t.teamid)".ToLowerInvariant()] = [int]$t.teamtype }
         }
         $teamHumans = 0
         $teamReadFailures = New-Object System.Collections.Generic.List[string]
+        $groupTeams = New-Object System.Collections.Generic.List[string]
         foreach ($tid in $teams.Keys) {
+            # Entra group teams (teamtype 2 security group, 3 Office group): Dataverse lists only members who have signed in, so
+            # the membership cannot be fully read. Such a team is never counted as zero humans; a non-admin holder fails U1 on it.
+            if ($teams[$tid] -in @(2, 3)) { $groupTeams.Add("group team $tid (teamtype $($teams[$tid])): members not fully listable") }
             try {
                 $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled)"
                 # Every non-application member counts, enabled or disabled: the rule is "members are only application users".
@@ -390,10 +405,14 @@ try {
             }
             catch {
                 # Fail closed: a membership that cannot be read is never counted as "no humans". U2 fails on it.
-                $teamReadFailures.Add("team '$($teams[$tid])' ($tid): $($_.Exception.Message)")
+                $teamReadFailures.Add("team $tid (teamtype $($teams[$tid])): $($_.Exception.Message)")
             }
         }
-        $memberCache[$RootId] = [pscustomobject]@{ HumanUsers = @($humans.Values | Sort-Object); DisabledHumans = $disabled.Count; AppUsers = $apps.Count; Teams = @($teams.Values | Sort-Object); HumansViaTeams = $teamHumans; TeamReadFailures = @($teamReadFailures) }
+        $memberCache[$RootId] = [pscustomobject]@{
+            HumanUsers = @($humans.Keys | Sort-Object); DisabledHumans = $disabled.Count; AppUsers = $apps.Count
+            Teams = @($teams.Keys | Sort-Object | ForEach-Object { "$_ (teamtype $($teams[$_]))" }); HumansViaTeams = $teamHumans
+            GroupTeams = @($groupTeams); TeamReadFailures = @($teamReadFailures)
+        }
         return $memberCache[$RootId]
     }
     function Get-Holders([object]$Privilege) {
@@ -409,10 +428,11 @@ try {
         }
         @($byRoot.Values | Sort-Object Class, Name)
     }
-    # A holder whose members are only application users: no human user (enabled or disabled) and no human through a team.
+    # A holder whose members are only application users: no human user (enabled or disabled), no human through a team, no
+    # Entra group team (its membership cannot be fully listed) and no unreadable team membership.
     function Test-AppOnly([object]$Holder) {
         $m = $Holder.Members
-        $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.HumansViaTeams -eq 0 -and $m.TeamReadFailures.Count -eq 0
+        $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.HumansViaTeams -eq 0 -and $m.GroupTeams.Count -eq 0 -and $m.TeamReadFailures.Count -eq 0
     }
 
     $badHolders = New-Object System.Collections.Generic.List[string]
@@ -433,12 +453,16 @@ try {
         Out-Line "  $($privName): $($holders.Count) role(s)"
         foreach ($h in $holders) {
             $m = $h.Members
-            $who = "humans=$($m.HumanUsers.Count) disabled=$($m.DisabledHumans) apps=$($m.AppUsers) teams=$($m.Teams.Count) (non-app members via teams: $($m.HumansViaTeams))"
-            $allowed = ($h.Class -in @('platform', 'admin')) -or (Test-AppOnly $h)
+            $who = "humans=$($m.HumanUsers.Count) disabled=$($m.DisabledHumans) apps=$($m.AppUsers) teams=$($m.Teams.Count) (non-app members via teams: $($m.HumansViaTeams); group teams: $($m.GroupTeams.Count))"
+            # Only admin roles pass by name. A platform role passes like any other: only with no human member, directly or
+            # through a team (same condition as the reference script's A1).
+            $allowed = ($h.Class -eq 'admin') -or (Test-AppOnly $h)
             Out-Line ("    {0,-34} {1,-9} {2,-7} {3} {4}" -f $h.Name, $h.Class, $h.Depth, $who, $(if ($allowed) { 'OK' } else { 'FAIL' })) $(if ($allowed) { 'Gray' } else { 'Red' })
-            if ($h.Class -ne 'platform' -and $m.HumanUsers.Count -gt 0) { foreach ($u in $m.HumanUsers) { Out-Line "        human: $u" } }
-            if ($h.Class -ne 'platform' -and $m.Teams.Count -gt 0) { Out-Line ("        teams: " + ($m.Teams -join '; ')) }
-            if ($h.Class -notin @('platform', 'admin') -and $m.AppUsers -eq 0 -and $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.Teams.Count -eq 0) { Out-Line '        note: no members' 'Gray' }
+            # systemuserid and teamid only: no names or UPNs in the console or the evidence file.
+            foreach ($u in $m.HumanUsers) { Out-Line "        human systemuserid: $u" }
+            if ($m.Teams.Count -gt 0) { Out-Line ("        teams: " + ($m.Teams -join '; ')) }
+            if ($h.Class -ne 'admin') { foreach ($g in $m.GroupTeams) { Out-Line "        $g" 'Red' } }
+            if ($h.Class -ne 'admin' -and $m.AppUsers -eq 0 -and $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.Teams.Count -eq 0) { Out-Line '        note: no members' 'Gray' }
             foreach ($f in $m.TeamReadFailures) { Out-Line "        TEAM MEMBERSHIP READ FAILED: $f" 'Red' }
             if (-not $allowed) { $badHolders.Add("$($h.Name) holds $privName ($($h.Depth)); $who") }
             if ($m.TeamReadFailures.Count -gt 0) { $teamFailHolders.Add("$($h.Name) ($privName)") }
