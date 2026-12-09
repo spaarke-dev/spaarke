@@ -25,9 +25,16 @@
  *     message ids, sent/created stamps, attachment ids). The read model carries
  *     no modified stamp, and this task adds no BFF field.
  *   - No poll is made while the tab is hidden, while `paused` is true, or while
- *     the page does not have focus. The focus check covers a Dataverse
- *     `Xrm.Navigation.navigateTo` dialog, whose iframe takes focus from this
- *     document; it clears again when focus returns.
+ *     focus is in an iframe inside a dialog container (`role="dialog"` or
+ *     `aria-modal="true"`), such as a Dataverse `Xrm.Navigation.navigateTo`
+ *     dialog. Focus in any other iframe (the Navigator side pane, a Copilot
+ *     pane, a web resource) or in another app does not pause the poll.
+ *   - The dialog rule clears on window focus, or when the dialog's iframe is
+ *     removed or leaves its dialog container (checked on every suspended tick,
+ *     because a browser may not fire `focus` when a focused iframe is removed).
+ *   - The first poll of each mount or id change runs unless the tab is hidden
+ *     or `paused` is true; the dialog rule applies from the next tick, so a
+ *     timeline that mounts while focus is in another frame is not left blank.
  *
  * Requirements carried over from `useThreadPoll`:
  *   - Configurable interval, default 5000ms (NFR-07).
@@ -49,6 +56,21 @@ import type { RegardingThreadGroup } from '../CommunicationTimeline.types';
 const UNCHANGED_POLLS_BEFORE_BACKOFF = 3;
 /** Backed-off cadence (never lower than the caller's `pollIntervalMs`). */
 const BACKED_OFF_INTERVAL_MS = 30000;
+/** Floor for the suspended re-check, so a tiny `pollIntervalMs` cannot spin the timer while nothing polls. */
+const MIN_SUSPENDED_RECHECK_MS = 1000;
+/** An element inside one of these is "under a dialog" (a `navigateTo` dialog, a Fluent/SprkModal dialog surface). */
+const DIALOG_CONTAINER_SELECTOR = '[role="dialog"],[aria-modal="true"]';
+
+/** The iframe `el`, when it is an iframe inside a dialog container; otherwise null. */
+function dialogFrameOf(el: Element | null | undefined): HTMLIFrameElement | null {
+  if (!el || el.tagName !== 'IFRAME') return null;
+  return el.closest(DIALOG_CONTAINER_SELECTOR) ? (el as HTMLIFrameElement) : null;
+}
+
+/** True while the dialog iframe that took focus is still in the document and still inside a dialog container. */
+function isStillDialogFrame(frame: HTMLIFrameElement): boolean {
+  return frame.isConnected && frame.closest(DIALOG_CONTAINER_SELECTOR) !== null;
+}
 
 export interface UseRegardingPollOptions {
   entityType: string;
@@ -63,8 +85,8 @@ export interface UseRegardingPollOptions {
   /** Set false to suspend polling entirely (e.g. missing entityType/id). Default true. */
   enabled?: boolean;
   /**
-   * Set true while a host-owned modal covers the timeline and the page-focus signal cannot see it
-   * (an in-page dialog keeps focus in this document). No poll is made while true; turning it false polls at once.
+   * Set true while a host-owned modal covers the timeline and the dialog-frame signal cannot see it
+   * (an in-page dialog keeps focus in this document, not in a dialog's iframe). No poll is made while true; turning it false polls at once.
    * Default false.
    */
   paused?: boolean;
@@ -127,17 +149,28 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
     const hasDocument = typeof document !== 'undefined';
     const hasWindow = typeof window !== 'undefined';
     const backedOffMs = Math.max(pollIntervalMs, BACKED_OFF_INTERVAL_MS);
+    const suspendedRecheckMs = Math.max(pollIntervalMs, MIN_SUSPENDED_RECHECK_MS);
 
     let cancelled = false;
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let blurCheck: ReturnType<typeof setTimeout> | undefined;
     let lastSignature: string | undefined;
     let unchangedPolls = 0;
     let wasSuspended = false;
-    // A focused child frame (a navigateTo dialog) is not "this page"; start unfocused if one already holds focus.
-    let pageFocused = !(hasDocument && document.activeElement && document.activeElement.tagName === 'IFRAME');
+    let firstPollStarted = false;
+    // The dialog iframe holding focus (a navigateTo dialog), if any. Focus in any other frame does not pause.
+    let dialogFrame: HTMLIFrameElement | null = hasDocument ? dialogFrameOf(document.activeElement) : null;
 
-    const isSuspended = (): boolean => paused || !pageFocused || (hasDocument && document.hidden);
+    const isUnderDialog = (): boolean => {
+      // The dialog may close without a window `focus` event (its focused iframe is removed): clear it here.
+      if (dialogFrame && !isStillDialogFrame(dialogFrame)) dialogFrame = null;
+      return dialogFrame !== null;
+    };
+
+    // The first poll of each mount / id change skips the dialog rule, so the timeline is never left blank.
+    const isSuspended = (): boolean =>
+      paused || (hasDocument && document.hidden) || (firstPollStarted && isUnderDialog());
 
     const schedule = (delayMs: number) => {
       if (timer !== undefined) clearTimeout(timer);
@@ -171,13 +204,14 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
       if (cancelled || inFlight) return; // the in-flight poll schedules the next one when it settles
       if (isSuspended()) {
         wasSuspended = true;
-        schedule(pollIntervalMs); // keep checking, so a missed resume event cannot stall the loop
+        schedule(suspendedRecheckMs); // keep checking, so a missed resume event cannot stall the loop
         return;
       }
       if (wasSuspended) {
         wasSuspended = false;
         unchangedPolls = 0;
       }
+      firstPollStarted = true;
       await pollOnce();
       if (cancelled) return;
       schedule(unchangedPolls >= UNCHANGED_POLLS_BEFORE_BACKOFF ? backedOffMs : pollIntervalMs);
@@ -194,11 +228,20 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
       if (hasDocument && !document.hidden) resume();
     };
     const handleFocus = () => {
-      pageFocused = true;
+      if (blurCheck !== undefined) clearTimeout(blurCheck);
+      blurCheck = undefined;
+      dialogFrame = null;
       resume();
     };
     const handleBlur = () => {
-      pageFocused = false;
+      if (!hasDocument) return;
+      if (blurCheck !== undefined) clearTimeout(blurCheck);
+      // Read the newly focused element on the next task, once focus has settled in the frame that took it.
+      blurCheck = setTimeout(() => {
+        blurCheck = undefined;
+        if (cancelled) return;
+        dialogFrame = dialogFrameOf(document.activeElement);
+      }, 0);
     };
 
     runRef.current = () => void run();
@@ -217,6 +260,7 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
     return () => {
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
+      if (blurCheck !== undefined) clearTimeout(blurCheck);
       if (hasDocument) document.removeEventListener('visibilitychange', handleVisibility);
       if (hasWindow) {
         window.removeEventListener('focus', handleFocus);
