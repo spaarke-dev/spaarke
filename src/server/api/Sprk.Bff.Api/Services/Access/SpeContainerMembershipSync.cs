@@ -359,6 +359,14 @@ public class SpeContainerMembershipSync
                 // the fault text of a failed query. A metadata read that fails is a failure like any other below: the
                 // grants are kept and the run reports it.
                 var columns = await _dataverse.GetColumnMetadataAsync(entity, ct).ConfigureAwait(false);
+                // The registry listed this table BECAUSE it has sprk_issecure: an answer without it is empty or partial, not
+                // proof that the container column is missing. Treat it as a failure so a real secure table is never skipped.
+                if (!columns.ContainsKey(SecurableEntityRegistry.SecureFlagAttribute))
+                {
+                    throw new InvalidOperationException(
+                        $"Column metadata for {entity} came back without {SecurableEntityRegistry.SecureFlagAttribute}.");
+                }
+
                 if (!columns.ContainsKey(ContainerColumn))
                 {
                     _logger.LogDebug(

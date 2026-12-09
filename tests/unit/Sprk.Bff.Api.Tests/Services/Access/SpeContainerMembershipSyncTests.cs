@@ -68,7 +68,7 @@ public class SpeContainerMembershipSyncTests
         _dataverse.Setup(d => d.GetEntitySetNameAsync("sprk_project", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_projects");
         // #3955: every table in these tests has a container column unless a test says otherwise.
         _dataverse.Setup(d => d.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ColumnsWith(SpeContainerMembershipSync.ContainerColumn));
+            .ReturnsAsync(ColumnsWith(SecurableEntityRegistry.SecureFlagAttribute, SpeContainerMembershipSync.ContainerColumn));
         _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_project" });
         _membership.Setup(m => m.GrantMarkedWriterAsync(
@@ -1082,7 +1082,7 @@ public class SpeContainerMembershipSyncTests
         _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_ipfamily", "sprk_project" });
         _dataverse.Setup(d => d.GetColumnMetadataAsync("sprk_ipfamily", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ColumnsWith("sprk_ipfamilyid", "sprk_issecure"));
+            .ReturnsAsync(ColumnsWith("sprk_ipfamilyid", SecurableEntityRegistry.SecureFlagAttribute));
 
         var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
 
@@ -1115,6 +1115,24 @@ public class SpeContainerMembershipSyncTests
             .ReturnsAsync(AccessRights.Read);
         _dataverse.Setup(d => d.GetColumnMetadataAsync("sprk_project", It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("metadata unavailable"));
+
+        var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        result.Failed.Should().Be(1);
+        result.TablesWithoutContainerColumn.Should().Be(0);
+        result.Problems.Should().Contain(p => p.Contains("sprk_project: secure records could not be listed"));
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Never());
+    }
+
+    [Fact(DisplayName = "#3955: an EMPTY column answer is a failure, not a skip: a real secure table is never skipped on partial metadata")]
+    public async Task Jit_EmptyColumnMetadata_IsAFailureNotASkip()
+    {
+        SecureContainerWithJitGrant(Alice);
+        Holder(Alice);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read);
+        _dataverse.Setup(d => d.GetColumnMetadataAsync("sprk_project", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ColumnsWith());
 
         var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
 

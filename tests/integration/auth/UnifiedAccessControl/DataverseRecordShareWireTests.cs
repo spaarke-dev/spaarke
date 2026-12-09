@@ -465,6 +465,7 @@ public class DataverseRecordShareWireTests
         rows.Setup(r => r.GetColumnMetadataAsync("sprk_project", Moq.It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Dictionary<string, Spaarke.Dataverse.ColumnMetadata>(StringComparer.OrdinalIgnoreCase)
             {
+                ["sprk_issecure"] = new("sprk_issecure", "Boolean", true, false, null),
                 ["sprk_containerid"] = new("sprk_containerid", "String", true, false, 100),
             });
         rows.Setup(r => r.RetrieveMultipleAsync(Moq.It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), Moq.It.IsAny<CancellationToken>()))
