@@ -79,7 +79,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 
 ## 5. Environment and live actions
 
-- **Push only to the private repo (owner, 2026-12-09).** spaarke-dev/spaarke is public, and this branch's notes hold Helios inventories. Remote `private` = spaarke-dev/spaarke-rules-engine; the upstream is `private/work/spaarke-ip-module-r1`. Never `git push origin`. Code that ships in spaarke goes back on a fresh branch whose history carries no Helios or legacy-rules content. GitHub issues on spaarke must not quote Helios content.
+- **Licensed content stays out of spaarke (owner, 2026-12-09).** spaarke-dev/spaarke is public. The work branch still pushes to `origin` (spaarke). Licensed Helios and legacy-rules content (today `notes/helios-ip-record-structure-inventory.md` and `notes/phase0-helios-column-inventory.md`) moves to the private content repo spaarke-dev/spaarke-rules-engine, in the layout the rules-engine-r1 session sets. Those two notes are moved, and taken out of this branch's history, in one coordinated step with the owner's OK. Don't move them before that. Add no new Helios content to this branch, and quote none in spaarke GitHub issues.
 
 - Dev environment only for R1 work; no customer or demo environment changes without owner OK.
 - Schema goes into SpaarkeMaster (unpacked source + version bump; never commit a solution ZIP).
