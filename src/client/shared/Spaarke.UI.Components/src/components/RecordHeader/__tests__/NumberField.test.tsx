@@ -387,4 +387,22 @@ describe('NumberField', () => {
       expect(screen.queryByText('*')).not.toBeInTheDocument();
     });
   });
+
+  // ebilling-r1 task 200: optional suffix (the percent renderer)
+  describe('suffix', () => {
+    it('appends the suffix to the formatted value', () => {
+      renderWithProviders(<NumberField span={1} label="Utilization" value={12.5} kind="decimal" suffix="%" />);
+      expect(screen.getByTestId('record-header-number-field-value')).toHaveTextContent(/^12.50%$/);
+    });
+
+    it('does not add the suffix to the empty state', () => {
+      renderWithProviders(<NumberField span={1} label="Utilization" value={null} kind="decimal" suffix="%" />);
+      expect(screen.getByTestId('record-header-number-field-value')).toHaveTextContent(EMPTY_VALUE_PLACEHOLDER);
+    });
+
+    it('renders no suffix when the prop is omitted', () => {
+      renderWithProviders(<NumberField span={1} label="Utilization" value={12.5} kind="decimal" />);
+      expect(screen.getByTestId('record-header-number-field-value')).toHaveTextContent(/^12.50$/);
+    });
+  });
 });

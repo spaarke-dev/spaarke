@@ -243,7 +243,7 @@ public class FinanceSummaryService : IFinanceSummaryService
             MatterId = matterId,
             CurrentSpend = figures.TotalSpend,
             Budget = data.Budget,
-            BudgetVariance = data.BudgetRows > 0 ? data.Budget - figures.TotalSpend : 0m,
+            BudgetVariance = FinanceRollupService.RemainingBudget(new FinanceRollupService.BudgetRead(data.Budget, data.BudgetRows), figures.TotalSpend),
             VelocityPct = FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend) is { } velocity
                 ? FinanceBaseValues.AsStoredPercent(velocity)
                 : null,

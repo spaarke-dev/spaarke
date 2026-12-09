@@ -117,11 +117,19 @@ jobs:
       - name: Compute image tags
         id: tags
         shell: bash
+        # The manual input reaches the script only through the environment, never pasted into it,
+        # and is checked against a closed character set before use.
+        env:
+          IMAGE_TAG_SUFFIX: ${{ github.event.inputs.image_tag_suffix }}
         run: |
           set -euo pipefail
           sha_tag="${{ github.sha }}"
           semver_tag="$(date -u +%Y.%m.%d)-${{ github.run_number }}"
-          suffix="${{ github.event.inputs.image_tag_suffix }}"
+          suffix="${IMAGE_TAG_SUFFIX:-}"
+          if [ -n "$suffix" ] && ! [[ "$suffix" =~ ^[A-Za-z0-9._-]{1,32}$ ]]; then
+            echo "::error::image_tag_suffix may use only letters, digits, '.', '_' and '-', up to 32 characters."
+            exit 1
+          fi
           if [ -n "$suffix" ]; then
             semver_tag="${semver_tag}-${suffix}"
           fi

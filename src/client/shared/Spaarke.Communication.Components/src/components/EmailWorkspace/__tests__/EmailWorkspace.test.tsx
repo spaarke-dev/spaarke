@@ -496,6 +496,141 @@ describe('Save to SharePoint: a refused save is shown, not only logged (ISS-010 
   });
 });
 
+describe("The confirmed chip's remove uses the host's CURRENT fetch (task 158 part 3d)", () => {
+  /** A fetch that answers the filing PATCH (204, and the status-only one 200) and every other call as the rendered body. */
+  function fetchAnsweringTheFiling(): jest.Mock {
+    return jest.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).includes('/filing')
+        ? ({
+            ok: true,
+            status: String(init?.body ?? '').includes('sprk_associationstatus') ? 200 : 204,
+            json: async () => ({ documentsLeftBehind: 0 }),
+            text: async () => '',
+          } as unknown as Response)
+        : ({ ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response)
+    );
+  }
+
+  const filingCalls = (fetchFn: jest.Mock): unknown[][] =>
+    fetchFn.mock.calls.filter(([url]) => String(url).includes(`/communications/${COMMUNICATION_ID}/filing`));
+
+  it('a re-render with a new authenticatedFetch sends the remove through the new one, never the old one', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const dataService = makeDataService();
+    // Resolved → the confirmed chip (with its remove) is in the "Related to" header.
+    (dataService.retrieveRecord as jest.Mock).mockResolvedValue({ ...FULL_RECORD, sprk_associationstatus: 100000000 });
+    const props = baseProps({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService });
+    const oldFetch = fetchAnsweringTheFiling();
+    const newFetch = fetchAnsweringTheFiling();
+
+    const { rerender } = render(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={oldFetch} />
+      </FluentProvider>
+    );
+    await screen.findByTestId('association-confirmed');
+
+    // The host swaps its fetch (a re-authenticated client, a new runtime config).
+    rerender(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={newFetch} />
+      </FluentProvider>
+    );
+    fireEvent.click(within(await screen.findByTestId('association-confirmed')).getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(filingCalls(newFetch).length).toBeGreaterThan(0));
+    expect(filingCalls(oldFetch)).toHaveLength(0);
+    jest.restoreAllMocks();
+  });
+});
+
+describe("The confirmed chip's remove shows what it came to (task 158 fix round 3, item 1)", () => {
+  /** A fetch whose filing clear and status reset answer as each test says; every other call is the rendered body. */
+  function filingFetch(answers: {
+    clear: { status: number; body?: unknown };
+    reset: Array<{ status: number; body?: unknown }>;
+  }): jest.Mock {
+    const resets = [...answers.reset];
+    return jest.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/filing')) {
+        return { ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response;
+      }
+      const isReset = String(init?.body ?? '').includes('sprk_associationstatus');
+      const answer = isReset ? (resets.shift() ?? { status: 200, body: {} }) : answers.clear;
+      const body =
+        answer.body ?? (answer.status >= 400 ? { title: 'Forbidden', detail: 'You cannot change this email.' } : {});
+      return {
+        ok: answer.status >= 200 && answer.status < 300,
+        status: answer.status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+        headers: new Headers({ 'content-type': 'application/json' }),
+      } as unknown as Response;
+    });
+  }
+
+  const resetCalls = (fetchFn: jest.Mock): unknown[][] =>
+    fetchFn.mock.calls.filter(
+      ([url, init]) =>
+        String(url).includes('/filing') && String((init as RequestInit)?.body ?? '').includes('sprk_associationstatus')
+    );
+
+  async function removeThroughTheChip(fetchFn: jest.Mock): Promise<{ dataService: IDataService }> {
+    const dataService = makeDataService();
+    (dataService.retrieveRecord as jest.Mock).mockResolvedValue({ ...FULL_RECORD, sprk_associationstatus: 100000000 });
+    renderWorkspace({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService, authenticatedFetch: fetchFn });
+    fireEvent.click(within(await screen.findByTestId('association-confirmed')).getByRole('button', { name: 'Remove' }));
+    return { dataService };
+  }
+
+  it('a refused remove is shown as an error, with no retry', async () => {
+    const fetchFn = filingFetch({ clear: { status: 403 }, reset: [] });
+
+    await removeThroughTheChip(fetchFn);
+
+    const notice = await screen.findByTestId('association-remove-notice');
+    expect(notice.textContent ?? '').not.toBe('');
+    expect(screen.queryByTestId('association-remove-status-reset-retry')).toBeNull();
+    expect(resetCalls(fetchFn)).toHaveLength(0);
+  });
+
+  it('a cleared filing whose status reset fails says so and offers a Retry that resets only the status', async () => {
+    const fetchFn = filingFetch({
+      clear: { status: 200, body: { documentsLeftBehind: 0 } },
+      reset: [{ status: 403 }, { status: 200, body: {} }],
+    });
+
+    await removeThroughTheChip(fetchFn);
+
+    const notice = await screen.findByTestId('association-remove-notice');
+    expect(notice).toHaveTextContent('The filing was cleared, but the review status was not reset');
+    const clearsBefore =
+      fetchFn.mock.calls.filter(([url]) => String(url).includes('/filing')).length - resetCalls(fetchFn).length;
+    fireEvent.click(screen.getByTestId('association-remove-status-reset-retry'));
+
+    await waitFor(() => expect(resetCalls(fetchFn)).toHaveLength(2));
+    const [, init] = resetCalls(fetchFn)[1] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ sprk_associationstatus: null });
+    const clearsAfter =
+      fetchFn.mock.calls.filter(([url]) => String(url).includes('/filing')).length - resetCalls(fetchFn).length;
+    expect(clearsAfter).toBe(clearsBefore);
+    await waitFor(() => expect(screen.queryByTestId('association-remove-notice')).toBeNull());
+  });
+
+  it('a successful remove shows the documents the clear left behind', async () => {
+    const fetchFn = filingFetch({
+      clear: { status: 200, body: { documentsLeftBehind: 2 } },
+      reset: [{ status: 200, body: {} }],
+    });
+
+    await removeThroughTheChip(fetchFn);
+
+    expect(await screen.findByTestId('association-remove-notice')).toHaveTextContent(
+      'Undone. 2 documents from this email stayed where they were, because you cannot change them.'
+    );
+  });
+});
+
 describe('Submit Invoice entry points (ebilling-r1 task 118)', () => {
   const DOC_ID = 'dddddddd-0000-0000-0000-000000000001';
 

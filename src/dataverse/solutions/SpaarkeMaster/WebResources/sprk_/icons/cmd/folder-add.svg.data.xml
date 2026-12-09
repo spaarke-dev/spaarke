@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{41fa8be8-091c-415b-8905-daab8258ca5b}</WebResourceId>
+  <Name>sprk_/icons/cmd/folder-add.svg</Name>
+  <DisplayName>Folder Add Icon</DisplayName>
+  <Description>Fluent UI icon: FolderAdd20Regular - Create Project button on the Matter form command bar</Description>
+  <WebResourceType>11</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>1</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_iconscmdfolder-addsvg41FA8BE8-091C-415B-8905-DAAB8258CA5B</FileName>
+</WebResource>

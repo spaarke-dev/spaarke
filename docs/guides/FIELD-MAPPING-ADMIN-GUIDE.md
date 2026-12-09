@@ -1,6 +1,6 @@
 # Field Mapping Admin Guide
 
-> **Last Updated**: 2026-11-25
+> **Last Updated**: 2026-12-08 (field-mapping-server-write-path-r1 task 062: how values are filled)
 > **Purpose**: How a maker authors field-mapping profiles and rules in the native Dataverse form — no code, no custom PCF — so fields auto-populate when a wizard creates a new Event, Invoice, Report Card, or other child record from a Matter or Project.
 > **Audience**: Admin / maker (no developer involvement required for authoring new mappings)
 
@@ -31,7 +31,16 @@ There is **no custom admin app or PCF control** for this. Profiles and rules are
 | Default config | `sprk_defaultvalue` (literal, ≤100 chars) |
 | Concat/Template config | `sprk_expression` (format string, ≤2000 chars) with `{sprk_field}` placeholders |
 | Sync Mode | `sprk_syncmode` (choice: One-time / Manual Refresh), a Copy rule's setting. **New rules default to One-time**, which the "Push field updates" action skips; set Manual Refresh for a field the push should update. |
-| When mappings apply | **Creation time only** — the moment a wizard creates the child record. Existing records are refreshed only via the manual "Push Updates to Related Records" ribbon button (unchanged, separate mechanism). |
+| When mappings apply | **At creation, on the server**: every create through Spaarke (wizards, the Console, Office) fills mapped fields the creator left empty. A record created natively (a model-driven form, quick create, import) is filled by the Repair pass within about 10 minutes. Existing records change only through "Push field updates" (Copy rules at Manual Refresh). See "How values are filled" below. |
+
+## How values are filled
+
+- **Fill-only.** A mapping fills a field only when the creator left it empty. A value the user or wizard entered is never overwritten at create.
+- **On the server.** Mapping runs in the Spaarke API when a record is created through Spaarke. There is no mapping in the browser and no preview.
+- **Native creates are filled later.** A record created outside Spaarke (a model-driven form, quick create, an import) gets its mapped fields from the Repair pass, which runs every 5 minutes, within about 10 minutes of the create. Until then those fields are empty.
+- **Existing records change only on a push.** "Push field updates" (Step 2a) re-applies Copy rules whose Sync Mode is Manual Refresh, overwriting the childs value. Default, Concat and Template rules are create-time only.
+- **Do not add a relationship mapping for a field a rule owns.** In the maker portal a table relationship has its own *Mappings*. Never map a column there that a field-mapping rule targets: a native form would fill it from the relationship, the Repair pass would then keep that value, and the field would have two owners that can disagree.
+- **Use a quick view when the child only needs to show the parents value.** A rule copies the value into the childs own field, which is right when the child needs its own copy (to filter, report or secure on it, or to keep it when the parent changes). To show the parents current value, add a quick view form of the parent to the childs form instead: it is always current and needs no rule and no push.
 
 ---
 
@@ -278,5 +287,5 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 
 ## Related
 
-- [`docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`](../architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md) — technical architecture: the full code + PCF component inventory, the two tables, the BFF contract, the client engine, the four mapping types' implementation, the creation-time-vs-update-time boundary, same-entity support, and how the set-regarding **RegardingResolver** control feeds this framework
+- [`docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`](../architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md) — technical architecture: the full code + PCF component inventory, the two tables, the BFF contract, the server engine (`CreateTimeFieldMapping`), the four mapping types' implementation, the creation-time-vs-update-time boundary, same-entity support, and how the set-regarding **RegardingResolver** control feeds this framework
 - **RegardingResolver** (the "set-regarding" PCF that supplies the parent/source) — see the architecture doc's "PCF Hosts & the Set-Regarding Resolver" section; **AssociationResolver** is retired (2026-07)

@@ -291,9 +291,15 @@ internal static class InternalPlaneDocumentNarrowing
     /// answer, so a lookup that fails (an unresolved <c>lookup-failed</c>, a throw, or a resolver that cannot be resolved)
     /// counts as external and the narrowing applies.
     /// </summary>
+    /// <param name="httpContext">The request (its caller and its services).</param>
+    /// <param name="surface">A fixed label for the log line (no ids).</param>
+    /// <param name="logger">Optional logger.</param>
+    /// <param name="ct">The caller's cancellation, which propagates.</param>
+    /// <param name="withheld">What a fault withholds, for the log line: the default is the documents the narrowing hides; a surface
+    /// that asks for another reason (the creator names of a search, GitHub #3677) names what it withholds instead.</param>
     internal static async Task<bool> IsExternalOrUnknownCallerAsync(
-        HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct) =>
-        await ClassifyCallerAsync(httpContext, surface, logger, ct).ConfigureAwait(false) != CallerExternalityState.Internal;
+        HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct, string withheld = DefaultWithheld) =>
+        await ClassifyCallerAsync(httpContext, surface, logger, ct, withheld).ConfigureAwait(false) != CallerExternalityState.Internal;
 
     /// <summary>
     /// <see cref="IsExternalOrUnknownCallerAsync"/>'s answer with the third case kept apart (GitHub #3699): the caller is
@@ -309,7 +315,7 @@ internal static class InternalPlaneDocumentNarrowing
     /// <see cref="CallerExternalityState.Unknown"/> here. The narrowing sits outside the AI namespace but may use
     /// <c>Services.Ai.Context</c>: ArchTest D-66 forbids only <c>Services.Ai.Handlers.Dataverse</c> from non-AI code.</remarks>
     internal static async Task<CallerExternalityState> ClassifyCallerAsync(
-        HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct)
+        HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct, string withheld = DefaultWithheld)
     {
         Task<CallerExternalityVerdict> classifying;
         try
@@ -321,7 +327,7 @@ internal static class InternalPlaneDocumentNarrowing
         }
         catch (Exception ex)
         {
-            LogExternalityUnknown(logger, ex, surface);
+            LogExternalityUnknown(logger, ex, surface, withheld);
             return CallerExternalityState.Unknown;
         }
 
@@ -336,16 +342,19 @@ internal static class InternalPlaneDocumentNarrowing
         }
         catch (Exception ex)
         {
-            LogExternalityUnknown(logger, ex, surface);
+            LogExternalityUnknown(logger, ex, surface, withheld);
             return CallerExternalityState.Unknown;
         }
     }
 
-    private static void LogExternalityUnknown(ILogger? logger, Exception? ex, string surface) =>
+    /// <summary>What a fault of <see cref="IsExternalOrUnknownCallerAsync"/> withholds when the surface does not say.</summary>
+    private const string DefaultWithheld = "documents the external narrowing hides";
+
+    private static void LogExternalityUnknown(ILogger? logger, Exception? ex, string surface, string withheld) =>
         logger?.LogWarning(ex,
-            "[DOC-NARROWING] {Surface}: the caller's external flag could not be read; applying the external document "
-            + "narrowing (fail closed: only documents it hides are withheld)",
-            surface);
+            "[DOC-NARROWING] {Surface}: the caller's external flag could not be read; treating the caller as external "
+            + "(fail closed: only {Withheld} are withheld)",
+            surface, withheld);
 }
 
 /// <summary>Whether a request's caller is an internal systemuser, as far as it could be read. See <see cref="InternalPlaneDocumentNarrowing.ClassifyCallerAsync"/>.</summary>

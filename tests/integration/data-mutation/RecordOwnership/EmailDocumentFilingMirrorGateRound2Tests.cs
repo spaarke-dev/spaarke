@@ -86,7 +86,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         // C was filed to before the move, so D was filed on its own: it keeps A and G, with no write.
         var world = new EmailFilingMirrorWorld().StandardDocuments();
         world.Document(AlsoElsewhere,
-            ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
+            EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
             (column, new EntityReference(table, OtherRecord)));
         var version = world.Directory.Version("sprk_document", AlsoElsewhere);
 
@@ -162,7 +162,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         world.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerOf([OldMatter], [Eml])));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(NewMatter)));
+        world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(NewMatter)));
         world.Document(SavedAttachment,
             ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), ("sprk_matter", MatterRef(NewMatter)));
 
@@ -312,7 +312,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         var world = new EmailFilingMirrorWorld();
         var onTheOldMatter = ("sprk_relatedmatter", (object)MatterRef(OldMatter));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), onTheOldMatter);
+        world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), onTheOldMatter);
         world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), onTheOldMatter);
 
         var answer = await world.RefileAsync(MoveTo(NewMatter));
@@ -338,7 +338,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         world.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), (Marker, (object)marker));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
         world.Document(AlsoElsewhere,
-            ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
+            EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
             ("sprk_relatedproject", ProjectRef(Project)));
         var version = world.Directory.Version("sprk_document", AlsoElsewhere);
 
@@ -356,7 +356,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         // Must not fire: D holds {A, G (an agreement)}; C held {A}. Not equal (and G was never C's), so D stays.
         var world = new EmailFilingMirrorWorld().StandardDocuments();
         world.Document(AlsoElsewhere,
-            ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
+            EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
             ("sprk_relatedagreement", new EntityReference("sprk_agreement", OtherRecord)));
         var version = world.Directory.Version("sprk_document", AlsoElsewhere);
 
@@ -376,7 +376,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         world.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(OldMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
-        world.Document(AlsoElsewhere, ("sprk_relatedcommunication", CommunicationRef));
+        world.Document(AlsoElsewhere, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
         var version = world.Directory.Version("sprk_document", AlsoElsewhere);
 
         var answer = await world.Resolver.ReparentAsync(
@@ -409,7 +409,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { ["sprk_regardingmatter"] = null });
         world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
         world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
-        world.Document(AlsoElsewhere, ("sprk_relatedcommunication", CommunicationRef));
+        world.Document(AlsoElsewhere, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
         var version = world.Directory.Version("sprk_document", AlsoElsewhere);
 
         var answer = await world.RefileAsync(MoveTo(NewMatter));

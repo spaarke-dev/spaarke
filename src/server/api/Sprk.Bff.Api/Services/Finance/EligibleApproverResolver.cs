@@ -368,6 +368,73 @@ public sealed class EligibleApproverResolver
             .ToList();
     }
 
+    /// <summary>
+    /// The stored eligible approvers (the N:N this class keeps current) of the Pending approval portions of several invoices, read app-only
+    /// in two queries: the portions, then their N:N rows. Used by To Do Generation Rule 4 (ebilling-r1 task 202, EB-D-278) so that the
+    /// "who is an approver" read stays in this one class. An invoice with no Pending portion, or a portion with no stored approver, is
+    /// absent from the result; several Pending portions of one invoice (not a path in R1: <see cref="ReadPortionsAsync"/> refuses them)
+    /// would be merged. Throws on a read fault and on a cut-off result, never returning part of a set: a missing approver would otherwise
+    /// look like an empty set. Callers pass a bounded batch (Rule 4 passes 100).
+    /// </summary>
+    /// <returns>Invoice id → its approvers' contact ids, distinct and ordered.</returns>
+    public static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> ReadStoredForPendingPortionsAsync(
+        IGenericEntityService entities, IReadOnlyCollection<Guid> invoiceIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(invoiceIds);
+        if (invoiceIds.Count == 0)
+        {
+            return new Dictionary<Guid, IReadOnlyList<Guid>>();
+        }
+
+        var portionQuery = new QueryExpression(ApprovalEntity)
+        {
+            ColumnSet = new ColumnSet(ApprovalInvoice),
+            Criteria = new FilterExpression(LogicalOperator.And),
+        };
+        portionQuery.Criteria.AddCondition(ApprovalStatus, ConditionOperator.Equal, InvoiceSubmissionPersister.ApprovalStatusPending);
+        portionQuery.Criteria.AddCondition(ApprovalInvoice, ConditionOperator.In, invoiceIds.Cast<object>().ToArray());
+        var invoiceOfPortion = (await ReadWholeResultAsync(entities, portionQuery, ct).ConfigureAwait(false))
+            .Select(e => (PortionId: e.Id, InvoiceId: e.GetAttributeValue<EntityReference>(ApprovalInvoice)?.Id))
+            .Where(p => p.InvoiceId is { } id && id != Guid.Empty)
+            .ToDictionary(p => p.PortionId, p => p.InvoiceId!.Value);
+        if (invoiceOfPortion.Count == 0)
+        {
+            return new Dictionary<Guid, IReadOnlyList<Guid>>();
+        }
+
+        // The same shape as ReadStoredAsync (no order, no paging cookie on the intersect), with the portion ids as an In list.
+        var linkQuery = new QueryExpression(EligibleRelationship)
+        {
+            ColumnSet = new ColumnSet(IntersectApprovalColumn, IntersectContactColumn),
+            Criteria = new FilterExpression(LogicalOperator.And),
+        };
+        linkQuery.Criteria.AddCondition(IntersectApprovalColumn, ConditionOperator.In, invoiceOfPortion.Keys.Cast<object>().ToArray());
+        var links = (await ReadWholeResultAsync(entities, linkQuery, ct).ConfigureAwait(false))
+            .Select(r => (
+                PortionId: r.Contains(IntersectApprovalColumn) && r[IntersectApprovalColumn] is Guid portion ? portion : Guid.Empty,
+                ContactId: r.Contains(IntersectContactColumn) && r[IntersectContactColumn] is Guid contact ? contact : Guid.Empty));
+
+        return links
+            .Where(l => l.ContactId != Guid.Empty && invoiceOfPortion.ContainsKey(l.PortionId))
+            .GroupBy(l => invoiceOfPortion[l.PortionId])
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<Guid>)g.Select(l => l.ContactId).Distinct().OrderBy(id => id).ToList());
+    }
+
+    /// <summary>One unpaged read that must be complete: a cut-off result throws instead of returning part of the rows.</summary>
+    private static async Task<IReadOnlyList<Entity>> ReadWholeResultAsync(IGenericEntityService entities, QueryExpression query, CancellationToken ct)
+    {
+        var result = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        if (result.MoreRecords)
+        {
+            throw new InvalidOperationException($"The {query.EntityName} read returned more rows than one result holds.");
+        }
+
+        return result.Entities.ToList();
+    }
+
     private async Task<HashSet<Guid>> ReadStoredAsync(Guid approvalId, CancellationToken ct)
     {
         var query = new QueryExpression(EligibleRelationship)
