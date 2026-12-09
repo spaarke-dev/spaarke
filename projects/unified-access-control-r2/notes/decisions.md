@@ -1181,3 +1181,17 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Test basis:** master CI Tier 1 passes at 4c6aa61476. Tier 2 of #4004 and #4009 passed every shard first time. #3944's final head failed 2 DataverseEntitySchemaTests methods on both tries (hidden by the advisory tier); on 71 that class passes 44/44 locally, so it is fixed on master.
   - **Rollback:** b929f9c416 (C:/wtdep70).
   - Deploy needs the owner's go for this exact SHA.
+- **2026-12-09 ~22:50Z: data-onboarding 048 pre-gate (0393f05620). F1 (policy PUT records no person): ruling (B), no schema change.**
+  - **Rules:**
+    - On Staged, the PUT writes sprk_stagedby = caller.
+    - On Draft, only the creator may PUT (anyone else gets 409 ONBOARDING_POLICY_CHANGE_CREATOR_ONLY).
+  - **Conditions:**
+    - A PUT replaces the whole policy (any merge sends it to (A)).
+    - Four-eyes bars the creator, the current stagedby, every stage run's createdbyperson and every validation run's person.
+    - The person comes from the server only, in the same row-version write.
+    - No PUT after Validated; a PUT on Staged clears the validation.
+  - **Basis checked:** no end-user role has Write on sprk_importbatch (Approver Read Basic, Ontology Service AppendTo), and sprk_stagedby is field-secured.
+  - **Census:** Waived (Permanent) accepted, per the service-request precedent.
+  - **Decision Record:** the creator is added as an additive non-key field if the contract allows; otherwise filed.
+  - **Known limits:** all four accepted.
+  - Fix commit: uac-r2 check plus one Opus pass.
