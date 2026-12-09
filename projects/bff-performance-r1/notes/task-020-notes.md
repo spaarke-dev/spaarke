@@ -109,3 +109,37 @@ commit 5f9e1dd362 43,104,901 bytes (186 files). Delta +5,959 bytes (source only;
 **Left for 021:** the send-side recording becomes live when the guard is lifted; 021 adds the end-to-end test that a deferred
 send's payload carries the versions it read. The .eml's attachment file name is the file's current name (content pinned only).
 In-memory server attachments cannot be pinned (their sends keep the tail inline).
+
+## PR #3999 review fix (Codex)
+
+**Defect (behaviour).** Two sent attachments share a name. The first run does not make the FIRST one's copy (its placement is
+skipped, fail closed, or its upload or row fails; the loop goes on) and makes the SECOND. On redelivery F4's completion counted
+the existing copies per own name (`sprk_filename`): one "brief.pdf" copy made the first attachment look done, so it was skipped
+again and the second was copied a second time — refused as a name conflict, or a duplicate where the stored name differed. The
+first copy was never made. It assumed the copies made are a prefix of the attachments that share a name. Also, a placement skip
+in the first run did not reserve its stored name, so the second copy got the plain name and the two runs could disagree on names.
+
+**Change (`CommunicationService.cs` only; no new column or job type, NFR-05).** `ArchiveOutboundAttachmentsAsync` plans every
+attachment's stored name (`SpeUploadPath.UniqueFileName`) and document name (`SpeUploadPath.AttachmentDocumentName`, truncated
+to 200 characters) up front, in order, for ALL attachments, including the ones later skipped. The upload and `sprk_documentname` use
+the planned names. `CountAttachmentCopiesAsync` now reads the existing copies' `sprk_documentname` values as a multiset
+(case-insensitive). An attachment is skipped only when a copy with its planned document name exists. Each skip consumes one match, so
+identical planned names (the over-200-character case, which writes no suffix) behave as the old count did. The early return when
+every attachment has its copy stays. Access, placement, owner and filing logic are unchanged.
+
+**Naming change (deliberate, small).** A repeated name's n-th attachment is now always "name (n).ext", whichever others are
+skipped. This applies inline as well. A skipped first copy now leaves the second as "name (2).ext", where before a placement skip
+gave it "name.ext".
+
+**Test (new, `CommunicationPostSendTests`):** `Copies_TwoAttachmentsShareAName_TheFirstFailedAndTheSecondWasMade_TheRedeliveryMakesTheFirst_AndNoSecondOfTheSecond`.
+Both attachments are named brief.pdf. On run 1 the first copy's upload fails and the second is made as "brief (2).pdf". On
+redelivery the first is made as "brief.pdf" with its own bytes, the second is not copied again, and there are exactly 2 copy
+uploads. The harness has one more source document with the same file name (not attached by any other test).
+
+**Fail-before proof:** with the previous `CommunicationService.cs` restored temporarily, the new test failed with `Expected
+h.AttachmentDocuments.Select(… "sprk_documentname") to be a collection with 2 item(s) because each attachment has its one copy,
+by the name its place decides, but {"brief (2).pdf"}`. The two existing `Copies_` redelivery tests passed both before and after.
+With the fix restored, everything passes.
+
+**Results:** the test project builds with 0 warnings. `CommunicationPostSend|CommunicationService|Archive|RouteCallBudget|SameName|
+SpeUploadPath|SpeFlatUploadPath`: 611/611 pass. ArchTests: 3129/3129 pass.

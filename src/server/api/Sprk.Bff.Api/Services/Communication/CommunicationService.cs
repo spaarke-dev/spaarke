@@ -4368,8 +4368,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
     /// <see cref="CancellationToken.None"/> as the inline path runs them: once the .eml exists, a host stop must not cut the copies
-    /// short. Creates only the copies not made yet (<see cref="CountAttachmentCopiesAsync"/>), so a redelivery after a stopped run
-    /// completes them without a second copy of any. <paramref name="sent"/> is the bytes already read for the .eml (null: read the
+    /// short. Creates only the copies not made yet (<see cref="CountAttachmentCopiesAsync"/>: a copy is known by its document name,
+    /// which the attachment's ordinal decides), so a redelivery after a stopped run completes them without a second copy of any.
+    /// <paramref name="sent"/> is the bytes already read for the .eml (null: read the
     /// recorded versions now). Best-effort, as inline: a failure is logged and never fails the archive.
     /// </summary>
     private async Task ArchiveSentAttachmentCopiesAsync(
@@ -4406,14 +4407,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// Task 020 (review fix F4): how many attachment copies (<c>sprk_document</c>, source type Email Attachment, related to the
-    /// communication) already exist per attachment name (<c>sprk_filename</c>, case-insensitive, as the copies' stored names are kept
-    /// apart).
+    /// communication) already exist per document name (<c>sprk_documentname</c>, case-insensitive, as the copies' stored names are
+    /// kept apart). PR #3999 review fix: by document name, not by the attachment's own name — the document name carries the " (n)"
+    /// planned for the attachment's ordinal, so a copy is matched to the attachment that made it, not to the first of its name.
     /// </summary>
     private async Task<Dictionary<string, int>> CountAttachmentCopiesAsync(Guid communicationId, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
         {
-            ColumnSet = new ColumnSet("sprk_filename"),
+            ColumnSet = new ColumnSet("sprk_documentname"),
             Criteria =
             {
                 Conditions =
@@ -4426,7 +4428,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         var rows = await _genericEntityService.RetrieveMultipleAsync(query, ct);
         return rows.Entities
-            .Select(row => row.GetAttributeValue<string>("sprk_filename") ?? string.Empty)
+            .Select(row => row.GetAttributeValue<string>("sprk_documentname") ?? string.Empty)
             .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
     }
@@ -4688,22 +4690,43 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
-        // bff-performance-r1 task 020 (review fix F4): a post-send job redelivered after a stopped run skips the copies already made
-        // (the n-th attachment of a name is made when fewer than n copies of that name exist), keeping their stored names reserved so
-        // the copies still missing get the names the first run would have given them.
-        var seenByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // bff-performance-r1 task 020 (PR #3999 review fix): each attachment's stored name and document name are planned up front, in
+        // order, for EVERY attachment — also one skipped below — so both depend on the attachment's ordinal alone: a repeated name's
+        // n-th attachment is always " (n)", whichever others are skipped. A post-send job redelivered after a stopped run (review fix
+        // F4) knows a copy already made by that planned document name and skips exactly the attachments that have one (one existing
+        // copy consumed per skip, so identical planned names — an over-long name written without its suffix — count as before).
+        var storedNames = new string[attachments.Count];
+        var documentNames = new string[attachments.Count];
+        for (var i = 0; i < attachments.Count; i++)
+        {
+            var ownName = string.IsNullOrWhiteSpace(attachments[i].Name) ? $"Attachment {i + 1}" : attachments[i].Name;
+
+            // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
+            storedNames[i] = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(ownName), usedNames);
+
+            // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)" on the
+            // attachment's own name. sprk_filename keeps the own name.
+            documentNames[i] = TruncateTo(
+                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+                SpeUploadPath.AttachmentDocumentName(
+                    ownName, storedNames[i], ownNameCounts.TryGetValue(ownName, out var occurrences) && occurrences > 1, maxLength: 200),
+                200);
+        }
+
+        var copiesMade = existingCopies is null
+            ? null
+            : new Dictionary<string, int>(existingCopies, StringComparer.OrdinalIgnoreCase);
 
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
             var fileName = string.IsNullOrWhiteSpace(attachment.Name) ? $"Attachment {i + 1}" : attachment.Name;
 
-            if (existingCopies is not null)
+            if (copiesMade is not null)
             {
-                var occurrence = seenByName[fileName] = seenByName.GetValueOrDefault(fileName) + 1;
-                if (existingCopies.TryGetValue(fileName, out var made) && occurrence <= made)
+                if (copiesMade.TryGetValue(documentNames[i], out var made) && made > 0)
                 {
-                    _ = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                    copiesMade[documentNames[i]] = made - 1;
                     _logger.LogInformation(
                         "Outbound attachment {Index}/{Total} already archived; not copied again | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
                         i + 1, attachments.Count, communicationId, correlationId);
@@ -4754,17 +4777,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     driveId = secureContainerId;
                 }
 
-                // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
-                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
-
-                // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
-                // on the attachment's own name. sprk_filename keeps the own name.
-                attachmentDoc["sprk_documentname"] = TruncateTo(
-                    // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
-                    SpeUploadPath.AttachmentDocumentName(
-                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200),
-                    200);
+                // The names planned for this attachment above (task 145's stored " (n)"; task 146's document name).
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedNames[i])}"; // re-sanitizing is a no-op; the flat-path guard reads it here
+                attachmentDoc["sprk_documentname"] = documentNames[i];
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
                 if (fileHandle?.Id is null)

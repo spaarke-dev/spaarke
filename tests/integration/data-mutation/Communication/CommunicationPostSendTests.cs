@@ -66,7 +66,11 @@ public partial class CommunicationPostSendTests
     private static readonly SourceDocument ExtraDocument =
         new(Guid.Parse("d0c00000-0000-4000-8000-000000000203"), "unsent.txt", "item-unsent", Encoding.UTF8.GetBytes("UNSENT-BYTES"));
 
-    private static IEnumerable<SourceDocument> AllDocuments => SourceDocuments.Append(ExtraDocument);
+    /// <summary>PR #3999 review fix: a second document whose file has the same name as <c>SourceDocuments[0]</c> (brief.pdf).</summary>
+    private static readonly SourceDocument SameNameDocument =
+        new(Guid.Parse("d0c00000-0000-4000-8000-000000000204"), "brief.pdf", "item-brief-2", Encoding.UTF8.GetBytes("SECOND-BRIEF-BYTES"));
+
+    private static IEnumerable<SourceDocument> AllDocuments => SourceDocuments.Append(ExtraDocument).Append(SameNameDocument);
 
     /// <summary>
     /// Task 020 review fix (#archive-pin): the attached documents' files in SharePoint Embedded — each file's versions (Graph ids
@@ -1187,6 +1191,41 @@ public partial class CommunicationPostSendTests
         h.AttachmentDocuments.Select(d => d.Entity.GetAttributeValue<string>("sprk_filename"))
             .Should().BeEquivalentTo(SourceDocuments.Select(d => d.Name), "the missing copy is made; the first is not made again");
         h.UploadPaths.Should().HaveCount(1 + SourceDocuments.Length).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task Copies_TwoAttachmentsShareAName_TheFirstFailedAndTheSecondWasMade_TheRedeliveryMakesTheFirst_AndNoSecondOfTheSecond()
+    {
+        // PR #3999 review fix: two sent attachments are both brief.pdf. The first run's copy of the FIRST fails (the loop goes on)
+        // and the SECOND is made as "brief (2).pdf". The redelivery must recognise that copy as the second's, make the first's, and
+        // not copy the second again. Before, it counted one existing "brief.pdf" copy, took it as the first's, and tried the second.
+        var brief = SourceDocuments[0];
+        var request = AssignTaskShape(defer: false) with
+        {
+            AttachmentDocumentIds = [brief.Id.ToString(), SameNameDocument.Id.ToString()],
+            ArchiveToSpe = true,
+        };
+        var (_, h, job, _) = await InlineAndJobAsync(request);
+        var uploads = 0;
+        h.UploadGate = () => Interlocked.Increment(ref uploads) == 2 // 1: the .eml; 2: the first copy
+            ? throw new HttpRequestException("the copy failed")
+            : Task.CompletedTask;
+        var handler = h.Handler();
+        await handler.ProcessAsync(job, CancellationToken.None);
+        h.AttachmentDocuments.Should().ContainSingle("the precondition: only the second copy was made")
+            .Which.Entity.GetAttributeValue<string>("sprk_documentname").Should().Be("brief (2).pdf");
+        h.UploadGate = null;
+        h.Idempotency.Forget();
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.ArchivedEmls.Should().ContainSingle();
+        h.AttachmentDocuments.Select(d => d.Entity.GetAttributeValue<string>("sprk_documentname"))
+            .Should().BeEquivalentTo(["brief.pdf", "brief (2).pdf"], "each attachment has its one copy, by the name its place decides");
+        var copies = h.UploadPaths.Select((path, n) => (path, bytes: h.UploadedBytes[n])).Where(u => !u.path.EndsWith(".eml", StringComparison.Ordinal)).ToList();
+        copies.Should().HaveCount(2, "the first's copy is made now; the second's is not made again");
+        copies.Single(u => u.path.EndsWith("_brief.pdf", StringComparison.Ordinal)).bytes.Should().Equal(brief.Content);
+        copies.Single(u => u.path.EndsWith("_brief (2).pdf", StringComparison.Ordinal)).bytes.Should().Equal(SameNameDocument.Content);
     }
 
     [Fact]
