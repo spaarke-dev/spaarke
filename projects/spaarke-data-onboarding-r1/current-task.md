@@ -7,12 +7,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Task 011 close-out. Owner decisions 2026-12-08: "Yes, do all three" (done) and "Yes, audit them" (the 9 lookups: script change committed 92b70b0001, applied on DEV, verify OK). **uac-r2 APPROVED 036a+036b** after the A–E re-check (all pass). |
-| **Status** | in-progress, paused for a machine restart (2026-12-08) |
-| **Branch head** | ef35e9e724, pushed. Today: 92b70b0001 (lookup auditing script), fb6986bac4 (spelling), 5c25417088 (master merge, 1.3.8.0), cace161fe5 (A–E), 8ed25693fa (SpaarkeMaster export components). |
+| **Task** | Between tasks. 011 ✅ done 2026-12-08 (3bcfed9174): DEV applied and verified, lookups audited, SpaarkeMaster from the DEV export. uac-r2 APPROVED 036a+036b. |
+| **Status** | idle, waiting for the next task choice |
+| **Branch head** | 3bcfed9174, pushed. |
 | **Uncommitted** | none except this file. |
-| **Next Action** | 1) **Audit flags into source:** DEV now has IsAuditEnabled = 1 on the 9 lookups, and the re-export is done at `C:\tmp\smx2`. In `src/dataverse/solutions/SpaarkeMaster`, set IsAuditEnabled to 1 on these 9 attribute blocks: sprk_importbatch's approval, crosswalksignoff, createdbyperson, stagedby, releasedby and rolledbackby (Entities/sprk_importbatch/Entity.xml); sprk_ProcessingJob sprk_importbatch; sprk_StoredFile sprk_importbatch; sprk_DecisionRecord sprk_regardingimportbatch. Confirm each block then equals the export's (`git diff --no-index` per file, our blocks only). Keep BOM and line endings. Run ArchTests. Commit, push. Then update `notes/011-batch-schema.md` (the audit item is closed). 2) 011 completion: TASK-INDEX ✅, POML status, data-model doc Draft→Current. 3) Tell uac-r2 and ontology-r1 that the audit flip is in. 4) 036c (items a–l in `tasks/036-BLOCKED.md`; (l) approval-outcome check is new from uac-r2), then 040–048. |
-
+| **Next Action** | Next candidate: **036c** (approve endpoint; must items a–l in `tasks/036-BLOCKED.md`, including (l): the approval record's outcome must be approve, with a rejection must-fire test). FULL rigor, auth; run through task-execute. Other open lines: 012 and 018 applies, the 021 role and user (owner OK each); 016 is startable now that 011 is done. |
 ### Verification after the merge (5c25417088)
 - ArchTests 3147/3147.
 - Affected unit tests 6440/6442. The 2 failures, in DataverseEntitySchemaTests (ModifiedByPersonId), are on master too; PR #3962 (quality-alert triage) fixes them.
