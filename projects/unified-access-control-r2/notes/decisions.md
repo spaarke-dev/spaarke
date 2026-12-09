@@ -1137,3 +1137,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Deploy order: `Set-IpRegardingSchema` before a C1 BFF (DEF-16).
   - **Open before master:** search. `DocumentIndexParentResolver` drops the IP links, so an M+F document must not be returned to a caller with Read on M only. Either it is filtered by its secure stamp, or it is held back from the index until 031/032; a test is required.
 - **2026-12-09: playbook run tables, a role privilege gap (pre-existing; details in private notes).** uac-r2 owns the fix: remove the end-user grants, add a guard, and a removal script. Being implemented in C:/wtrun on fix/playbook-run-app-only-read. Specialist task 021's storage must not deploy to an environment before the role change is live there.
+- **2026-12-09: #3987 task 155g (b20ecc5dcf..8eaeff585f): OK.**
+  - The classification is written at create with one writer, through internal `[JsonIgnore]` members.
+  - The standalone Attachment save takes the Email filing decision, with submission and add saves excluded.
+  - The linked D3 attachment gets Access Permission Standard through M6 (was null): confirmed.
+  - The approval covers head 8eaeff585f.
