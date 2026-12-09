@@ -1174,3 +1174,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Only O-6 written: Core User gets Read Global on sprk_procedure/sprk_procedureversion; the 3 business-unit copies follow.
   - -Verify PASS.
 - **2026-12-09: #4008 ETA.** It was blocked on 2 Client lint errors in its own file. intake-r1 is fixing them; it should land about 45 minutes after 22:15Z (auto-merge on).
+- **2026-12-09 ~22:35Z: candidate 71 BUILT = 5665e73d58 (live b929f9c416 + master 9e02a350e9) in C:/wtdep71 (owner: "yes build 71"). Not deployed.**
+  - **Carries:** #4004 (ebilling roll-up), #4009 (#3933), #3944 (consolidation), #3957, #4005/#4011/#4015 (arch tests), #4012 (accelerators). Does NOT carry #4008.
+  - **Edge precondition:** no Dataverse name, setting or queue is new in BFF code since 70.
+  - **Build:** Release build OK.
+  - **Test basis:** master CI Tier 1 passes at 4c6aa61476. Tier 2 of #4004 and #4009 passed every shard first time. #3944's final head failed 2 DataverseEntitySchemaTests methods on both tries (hidden by the advisory tier); on 71 that class passes 44/44 locally, so it is fixed on master.
+  - **Rollback:** b929f9c416 (C:/wtdep70).
+  - Deploy needs the owner's go for this exact SHA.
