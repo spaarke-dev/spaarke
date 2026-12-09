@@ -3338,3 +3338,31 @@ An invoice's core record (`sprk_matter` / `sprk_project`) can change after creat
 **Related**: D-96, task 203, task 199 (EB-D-274)
 
 ---
+
+### ISS-071 — Dependency audit fails on master's Microsoft.Identity.Web 4.14.2 (GHSA-699m-v2jh-245p, Moderate)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-09 |
+| **Source** | PR #4004 CI, job "Dependencies audit (dotnet, transitive)", run 48384453272 (2026-12-09 19:25Z) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4006 |
+
+**Description**
+
+The .NET dependency audit (`dotnet list Spaarke.sln package --vulnerable --include-transitive`, accepted-risk list empty) now fails. The cause is a newly published advisory against `Microsoft.Identity.Web` 4.14.2, which `Sprk.Bff.Api` references top-level and `Sprk.Bff.Api.Tests` and `Spe.Integration.Tests` pick up transitively. Master's audit passed at 18:56Z the same day, so this is a new advisory, not a change from any PR. Every BFF PR's audit job will now fail. The check is not a required check, so merges are not blocked, but the signal is red for everyone. This is an auth library (root CLAUDE.md §6: security-sensitive), so this project does not bump it in passing.
+
+**Entry-points**
+
+- `gh run view 48384453272 --repo spaarke-dev/spaarke --log-failed`
+- `dotnet list Spaarke.sln package --vulnerable --include-transitive`
+- `src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj` (or `Directory.Packages.props`) for the `Microsoft.Identity.Web` version
+
+**Suggested fix**: bump `Microsoft.Identity.Web` to the patched version named in the advisory, then run the auth tests and an OBO/MI smoke test on dev. Alternatively, record an ADR-029 accepted-risk entry with a reason.
+
+**Estimated effort**: 1-2 hours including the auth checks
+**Blockers**: none
+**Related**: ADR-029, ADR-028, `.github/workflows` dependency audit
+
+---
