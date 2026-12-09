@@ -10,8 +10,8 @@
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1`. |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Project Complete in README and `projects/INDEX.md`. |
 | **Merged** | #3917 (docs), #3923 (project close-out), #3922 (close-out fixes; reopened 2026-12-08 after #3923's "fixes: #3922" body line closed it unmerged). |
-| **Open PR** | #3975 (DI-013: remove the two multi-container backfill scripts; runbook notice; branch `fix/di-013-remove-stale-backfill-scripts`, worktree `C:\code_files\spaarke-wt-fm-di013`). Merge only on the owner's "merge when green"; then remove the worktree with `Remove-WorktreeSafe.ps1`. Earlier: #3936 (CI: NativeCreate, ThemeSwitch and solution-publish Pester suites in the Pester 5.7.1 job) merged 2026-12-08 at e9e9596a66; its worktree and branch are removed. SpaarkePackageScope stays out (#2594). |
-| **Worktrees left** | `C:\code_files\spaarke-wt-fm-di013` (PR #3975) besides this one. This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
+| **Open PR** | None. #3975 (DI-013: the two multi-container backfill scripts removed, runbook notice) merged 2026-12-08 at c73bc9803d; #2538 closed. #3936 merged earlier at e9e9596a66. SpaarkePackageScope stays out (#2594). |
+| **Worktrees left** | None besides this one (the #3975 worktree and branch are removed). This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
 | **Waiting on peers** | word-add-in-r1: #3879 (DI-062) PR link for review of the field-mapping side. data-onboarding-r1: task 015 diff (after its owner's WP-7 decision). |
 | **Dev state** | BFF candidate 68 (4db44d0870) LIVE + GATE PASS (uac-r2, 2026-12-08 ~22:02Z). The five standalone Create wizard pages (Matter, Project, Event, To Do, Work Assignment) are deployed from master d2b48b089e (2026-12-08 22:46Z, owner go). |
 | **Done 2026-12-08** | Matter re-time: MAT-000121, PostCreate 805 ms (was 6,378), total 3,319 ms (was 8,963), `MakerGrantSkipped` logged (`notes/create-latency-design-2026-12-07.md` §7). DI-063 and DI-064 verified on dev (`notes/defer-issues.md`). uac-r2 got the BEFORE and AFTER notices. |
@@ -19,7 +19,7 @@
 ## Open owner questions
 
 1. (Answered 2026-12-08: keep the test records — MAT-000121 (79168f39-e1b8-48ca-915b-46320e6a1cdc), document 9c973da9-35af-4df6-b0f3-3d1bb3c2a5da with its SPE file, and the sent-email record. They stay on dev like MAT-000117–120.)
-2. (Answered 2026-12-08: delete if not needed → removed in PR #3975, waiting on CI and the owner's merge go.)
+2. (Answered 2026-12-08: DI-013 scripts deleted; PR #3975 merged at c73bc9803d.)
 
 ## Peers
 

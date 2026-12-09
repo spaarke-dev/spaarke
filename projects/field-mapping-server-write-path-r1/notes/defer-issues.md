@@ -147,7 +147,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Out of scope, pre-existing: the scripts are run by hand and have not been run under 041 |
 | **Owner task** | Unassigned; the runbook note goes in task 062 |
 | **Failure** | `Backfill-MultiContainerMultiIndex-Documents.ps1` stamps the literal `spaarke-files-index`, which is wrong wherever `KnowledgeIndexName` differs. `…-ParentRecords.ps1` writes record index columns that FR-40 says have no writer |
-| **Status** | Owner decision 2026-12-08: delete them if not needed. They are not needed (since FR-40 no path writes or reads a record's index columns, and the pipeline stamps a document's index; both scripts were one-time 2026-06 migration tools). Removed in PR #3975 (branch `fix/di-013-remove-stale-backfill-scripts`), which also points the operator runbook away from them and marks its superseded index-routing sections. The read-only drift audit stays. |
+| **Status** | Owner decision 2026-12-08: delete them if not needed. They are not needed (since FR-40 no path writes or reads a record's index columns, and the pipeline stamps a document's index; both scripts were one-time 2026-06 migration tools). Removed in PR #3975, merged 2026-12-08 at c73bc9803d (#2538 closed); the PR also points the operator runbook away from them and marks its superseded index-routing sections. The read-only drift audit stays. |
 
 ## DI-014 — The DeliverToIndex playbook node reports an index it never uses
 
