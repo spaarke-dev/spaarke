@@ -171,7 +171,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
 
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(existing);
-        created.AccessPermission.Should().BeNull("the parent's communication was identified, so the document is not Restricted");
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
         store.LookedUpIds.Should().NotContain(ItemId, "an Exchange item id is never a Message-ID lookup key");
     }
 
@@ -208,7 +208,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
 
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(canonical);
-        created.AccessPermission.Should().BeNull("an identified email's attachment is not Restricted");
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
         graph.RequestedPaths.Should().BeEmpty("Graph cannot address a message by its RFC Message-ID");
         store.Inserts.Should().Be(0);
 
@@ -267,7 +267,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Inserts.Should().Be(1, "the parent email is captured, as an email save would capture it");
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(store.ByMessageId[RfcId]);
-        created.AccessPermission.Should().BeNull();
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
         graph.RequestedPaths.Should().ContainSingle().Which.Should().EndWith($"/me/messages/{ItemId}");
 
         // Captured as an email save would capture it: with its attachment list (read without the bytes).
@@ -294,7 +294,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         // Task 155b-2 (M6): the .eml's Access Permission is decided in its create (Standard here); the single attachment save is
         // unchanged (its own create decides none).
         world.CreatedDocumentRequests[0].AccessPermission.Should().Be(100000000);
-        world.CreatedDocumentRequests[1].AccessPermission.Should().BeNull();
+        world.CreatedDocumentRequests[1].AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
     }
 
     [Fact]
