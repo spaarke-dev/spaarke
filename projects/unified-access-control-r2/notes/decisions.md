@@ -1170,3 +1170,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Basis:** in Model 1, systemuser guests are the customer's workforce; external parties are SPA contacts. H11b (#3973) isn't on the Worker.
   - **Conditions:** the WhatIf must show no Entra group-team item (the switch must not mute that case). A fresh confirmation is needed once H11b deploys, ACME gets a flagged user, or ACME moves to Model 2.
   - Re-run or -Verify after every SpaarkeMaster import (agreed ACME rule). The real run is the owner's go in provisioning-r1's session.
+- **2026-12-09 ~22:20Z: ACME `Deploy-EbillingBillingAdminRole.ps1` applied by provisioning-r1 on its owner's go, with -FlaggedUserPlacementConfirmed. Condition 1 checked: 0 Entra group teams, and no group-team item in the WhatIf.**
+  - Only O-6 written: Core User gets Read Global on sprk_procedure/sprk_procedureversion; the 3 business-unit copies follow.
+  - -Verify PASS.
+- **2026-12-09: #4008 ETA.** It was blocked on 2 Client lint errors in its own file. intake-r1 is fixing them; it should land about 45 minutes after 22:15Z (auto-merge on).
