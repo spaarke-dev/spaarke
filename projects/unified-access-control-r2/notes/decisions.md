@@ -1201,3 +1201,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **CI:** Tier 1 Compile, Arch, Tenant Isolation pass; Tier 2 all 6 shards "All tests passed on first run". Only failure: the dependency audit (master's #4006).
   - **Not applied anywhere yet.** The dev run of `Remove-AppOnlyAiTableEndUserPrivileges.ps1` (dry run, -Apply, -Verify) needs a separate owner go.
 - **2026-12-09 22:37:28Z: candidate 71 (5665e73d58) deployed on dev.** Package 44.04 MB, 4 critical hashes match, /healthz 200. Gate pending.
+- **2026-12-09 ~22:45Z: candidate 71 GATE PASS.**
+  - Since startup at 22:37:28Z: 10 requests, 0 5xx.
+  - The only faults are the known membership-sync `sprk_containerid` faults on sprk_ipfamily/sprk_ipright (fixed by #3979).
+  - The window is early (about 3 minutes), and the job pattern matches 70. LIVE/GATE notices sent.
+- **#4008 (7547a2a13d) merged 22:29:55Z, just before 71 was cut from 9e02a350e9, so it is NOT in 71.** Its Console bundle auto-published at ~22:30Z, so dev Console intake submits get 400 INTAKE_IDEMPOTENCY_KEY_REQUIRED until the BFF carries #4008. Next candidate (72): master 27936c9f03 (#4008, #4013 role files, #4014, #4017).
