@@ -112,6 +112,31 @@ An Office save whose C is filed to records the caller lacks Read or AppendTo on 
 - M5 refuses any filing table that neither map resolves (fail closed); none are known today.
 - On the Filed path the pick's own association is not written; the documents take C's filing (owner Q3).
 
+**Review fixes (155e, 2026-12-09).** These came from one adversarial review (opus) and the code-review / adr-check, and a scoped re-check of the fix diff found no F-class finding.
+- **F1:** a Filed plan that names no record column falls back to D3 (`KeepThePickAsync`), and `FiledOwner` requires `IsFiled`.
+- **F2:** with no governing record, the container and `EmailFiledTo` come from the plan's first record. When the container cannot be determined, the save is refused before any write: OFFICE_014, not retryable for a 4xx or FailClosed, retryable for a 5xx or a read fault.
+- **F3:** an attachments add copies the existing .eml's filing (lookups, owner, and Access Permission with its record), carried as `Pick` plus `Targets`. No decision, M5 or after-create runs for an add.
+- **F4:** a null rights answer gives a retryable OFFICE_014.
+- **F6:** cancellation propagates in the linkers.
+- **F7:** the ArchTest `EmailDocumentFilingApplyCallerGuardTests` allow-lists the callers of `TryApply(CreateDocumentRequest, …)`.
+- **Taken to uac-r2 (F5):** the Office setter drops a decided Access Permission that has no `sprk_accessinheritance` record, because the typed stager (task 189) refuses a value without its record. `CreateFiling.CreateAsync` writes the value regardless.
+
+**Further known limits (from the re-check):**
+- An added child of a secure .eml gets no immediate secure-sharee mirror; the reconcile pass covers it.
+- An add copies the .eml's filing without an M5 probe. The child gets the .eml's container and access, so nothing new is exposed.
+- With several non-governing records, the first record follows `OwnedColumns` order.
+- An add copies only the 12 owned filing columns.
+- The F7 guard allow-lists by file, not by call site.
+- On an add, the .eml's team is used even when the pick's owner is refused.
+
+**ADR-008:** the M5 check runs inside `OfficeService`, not in a route filter, because the records to check are known only after the save has read C's filing. It returns the filter's own 403 body through `EntityAccessFilter.InsufficientRightsProblem`. This follows the existing in-service checks (`CallerRecordAccessProbe`, task 140's A1 instance) and is compliant.
+
+**§11 lines:**
+- `OfficeService` gains the existing scoped `EmailDocumentFilingMirror` dependency to call `CreateFiling`, the one create-time filing decision. Without it the save would compute filing a second way.
+- `CreateFiling.AfterCreateAsync` is the existing after-create step of `CreateAsync`, split out so a typed create can run it. Without it, a document created through `CreateDocumentRequest` would skip the marker and secure-sharee steps.
+
+**Publish size:** +0.03 MB against the merge-base build (42.21 → 42.24 MB zipped, 186 files, no package changes).
+
 **Open with the owner:** whether the standalone attachment save (task 143) follows C. Today it is hand-linked (`LinkedOnly`), so it stays on the pick with M6 access only. `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`.
 
 ## 5a. Questions as asked
