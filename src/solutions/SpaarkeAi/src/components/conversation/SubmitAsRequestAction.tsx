@@ -127,8 +127,8 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorBrandForeground2,
-    ...shorthands.border('1px', 'solid', tokens.colorBrandStroke2),
-    ...shorthands.padding(tokens.spacingVerticalSNudge, tokens.spacingHorizontalM),
+    border: `1px solid ${tokens.colorBrandStroke2}`,
+    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalM}`,
     fontWeight: tokens.fontWeightRegular,
     boxShadow: tokens.shadow2,
     ':hover': {
