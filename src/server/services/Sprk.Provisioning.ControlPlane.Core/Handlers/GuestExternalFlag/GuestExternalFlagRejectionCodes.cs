@@ -2,9 +2,9 @@
 // GuestExternalFlagRejectionCodes.cs
 //
 // P2 B (H11b) — rejection codes and gate ids of the Model 1 guest external flag step. Each failure is recorded as the
-// failure marker "h11b-{code}" (cleared when H11b later succeeds); the manual gates (three for the flag pass, two for the
+// failure marker "h11b-{code}" (cleared when H11b later succeeds); the manual gates (four for the flag pass, two for the
 // P2-C switch write) are real gates whose verifier is H11b, so POST /api/runs/{id}/gates/{gateId}/advance re-runs the step
-// once a person has acted.
+// once a person has acted (for h11b-other-tenant-guests-review the advance itself is the approval).
 // -----------------------------------------------------------------------------
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
@@ -133,10 +133,31 @@ public static class GuestExternalFlagGates
     /// P2-C manual gate: the stamp is not proven fresh (intake provisionedOn, a business record, or a discovery that cannot
     /// prove it), so H11b writes no external-access switch. A person follows deployment guide §7.7 (report-only heartbeats,
     /// then steps 5–8, each switch with the owner's go), then advances; the re-check (field security first) passes, writing
-    /// nothing, once all three switches read on, on both slots — and step 8 too when this run flagged a user (#3943).
-    /// Remedy: <see cref="ExternalAccessSwitches.OwnerGoRemedy"/>.
+    /// nothing, once all three switches read on, on both slots — and step 8 too whenever any guest holds the external flag
+    /// (#3943). Remedy: <see cref="ExternalAccessSwitches.OwnerGoRemedy"/>.
     /// </summary>
     public const string SwitchesOwnerGo = "h11b-external-access-switches-owner-go";
+
+    /// <summary>
+    /// Manual gate, stamps not proven fresh only: H11b would flag guests whose home directory resolves to a directory that
+    /// is neither a customer directory nor one already approved in this run. It stops BEFORE the first flag write of the
+    /// pass (nothing written); the evidence lists each such directory id with its guest count (ids and counts only). The
+    /// operator checks the directories (a customer directory missing from customerWorkforceTenantIds needs a new run with
+    /// it listed), then advances this gate: that advance — recorded on the gate entry, not a mere re-run of H11b — approves
+    /// exactly the listed directories, and the next pass flags their guests. A guest of a further directory gates again.
+    /// On a proven-fresh stamp no external grant can exist yet, so guests are flagged without this gate.
+    /// Remedy: <see cref="OtherTenantGuestsReviewRemedy"/>.
+    /// </summary>
+    public const string OtherTenantGuestsReview = "h11b-other-tenant-guests-review";
+
+    /// <summary>The remedy of <see cref="OtherTenantGuestsReview"/>.</summary>
+    public const string OtherTenantGuestsReviewRemedy =
+        "This stamp is not proven fresh, and H11b would flag guests as external whose home directory is not one of the run's " +
+        "customer directories (customerWorkforceTenantIds). Nothing was written. Check each listed directory id: if it is a " +
+        "customer directory, do NOT advance — start a new run with it in customerWorkforceTenantIds (and the stamp BFF's " +
+        "WorkforceIdentity__CustomerTenantIds__N). If every listed directory is an outside organisation, advance this gate: " +
+        "the advance approves exactly these directories for this run and the next pass flags their guests. A guest of any " +
+        "other directory stops the run here again.";
 
     /// <summary>
     /// P2-C manual gate (uac-r2 condition): an access-marker column is not field-secured, or the state could not be read.

@@ -5,7 +5,9 @@
 // flag step writes the switches, not H4b — H4b runs before H6 and has no Dataverse client, so it cannot prove a stamp
 // fresh). Checked IN THIS ORDER; nothing is written unless every check holds:
 //   1. the flag pass is clean (the caller runs this step only then; a Model 2 skip never reaches it);
-//   2. freshness, probed on EVERY pass (never cached): intake has no `provisionedOn` AND no business record in any table
+//   2. freshness, probed on EVERY pass (never cached across passes; H11b may probe before its flag writes and hand the
+//      same pass's verdict over): intake has neither `provisionedOn` nor `upgradeOfProvisionedOn` (either marks a run
+//      against an existing stamp, as in H2a and POST /api/runs) AND no business record in any table
 //      the metadata discovery finds carrying sprk_accesspermission (ExternalAccessSwitches.BusinessRecordTables is the
 //      must-include sanity set). A discovery that finds nothing or misses a sanity table is "not fresh"; a read that got
 //      no answer is the Resumable refusal external-flag-freshness-read-failed (never "fresh", never a gate);
@@ -13,8 +15,9 @@
 //      IsSecured check of Set-AccessMarkerFieldSecurity.ps1 -Verify), on BOTH paths, fresh or not. Unsecured, unverifiable
 //      or unreadable → the named manual gate h11b-access-marker-field-security-unverified (no write);
 //   4. not fresh → the owner-go re-check (no write): any of the three switches off on either slot → the named manual gate
-//      h11b-external-access-switches-owner-go; all three on → complete, except that when this run flagged a user external
-//      §7.7 step 8 must be on too, on both slots (#3943). Whether step 8 is on is always recorded.
+//      h11b-external-access-switches-owner-go; all three on → complete, except that whenever any guest holds
+//      sprk_isexternal = true (flagged in this run, an earlier run or by a person) §7.7 step 8 must be on too, on both
+//      slots (#3943). Whether step 8 is on is always recorded.
 // Fresh: the three switches are merged to "true" through H4b's IAppServiceSettingsWriter (production + staging; no PUT
 // when a slot already holds them, so a re-run is a no-op) and read back through IAppServiceSettingsReader. A read-back
 // that is not "true" on both slots is a Resumable refusal, never success.
@@ -56,7 +59,7 @@ public abstract record ExternalAccessSwitchOutcome
 
     /// <summary>
     /// Not proven fresh, field security verified, and a person has already turned on the three switches (and §7.7 step 8
-    /// when this run flagged a user): nothing to do, nothing written.
+    /// whenever any guest holds the external flag): nothing to do, nothing written.
     /// </summary>
     public sealed record OwnerGoComplete(object Evidence) : ExternalAccessSwitchOutcome;
 
@@ -65,6 +68,37 @@ public abstract record ExternalAccessSwitchOutcome
 
     /// <summary>A Resumable refusal (<paramref name="RejectionCode"/>).</summary>
     public sealed record Refused(string RejectionCode, string Diagnostic) : ExternalAccessSwitchOutcome;
+}
+
+/// <summary>The freshness verdict of one pass (check 2). Anything unclear is <see cref="NotFresh"/>; a failed read is <see cref="Refused"/>.</summary>
+public abstract record StampFreshness
+{
+    private StampFreshness()
+    {
+    }
+
+    /// <summary>Proven fresh: no existing-stamp intake key and no business record in <paramref name="TablesRead"/>.</summary>
+    public sealed record Fresh(IReadOnlyList<string> TablesRead) : StampFreshness;
+
+    /// <summary>Not proven fresh, with the operator-facing reason and the entity sets holding records (if any).</summary>
+    public sealed record NotFresh(string Reason, IReadOnlyList<string> RecordSets) : StampFreshness;
+
+    /// <summary>The probe got no answer: a Resumable refusal, never "fresh" and never a gate.</summary>
+    public sealed record Refused(string RejectionCode, string Diagnostic) : StampFreshness;
+}
+
+/// <summary>
+/// What the §7.7 step 8 condition of the owner-go re-check is decided from (a stamp not proven fresh only).
+/// </summary>
+/// <param name="FlaggedThisRun">H11b wrote a new <c>sprk_isexternal = true</c> in this run (any pass).</param>
+/// <param name="ExternalGuestCount">
+/// Guests of this pass whose stored flag is true — flagged by an earlier pass or run, by a person, or kept as a person's
+/// decision on an unresolved guest — plus the flags this pass wrote.
+/// </param>
+public sealed record Step8Basis(bool FlaggedThisRun, int ExternalGuestCount)
+{
+    /// <summary>Step 8 is required on a stamp not proven fresh whenever any guest holds the flag (#3943).</summary>
+    public bool Required => FlaggedThisRun || ExternalGuestCount > 0;
 }
 
 /// <summary>The external-access switch write (see the file header for the order of checks).</summary>
@@ -96,48 +130,80 @@ public sealed class ExternalAccessSwitchStep
     }
 
     /// <summary>
-    /// Runs checks 2–3, then the write and read-back (fresh) or the owner-go re-check (not fresh). The caller has already
-    /// established check 1. <paramref name="flaggedThisRun"/>: H11b wrote a new <c>sprk_isexternal = true</c> in this run
-    /// (this pass or an earlier pass of the same run) — on a stamp not proven fresh that requires §7.7 step 8 too.
+    /// Check 2 alone: proven fresh only when intake has neither <c>provisionedOn</c> nor <c>upgradeOfProvisionedOn</c>
+    /// (either one marks a run against an existing stamp, as in H2a and POST /api/runs) AND the business-record probe
+    /// finds no record. Probed on EVERY call (never cached across passes: a stamp that gained records while waiting at a
+    /// gate is existing). Anything unclear is not fresh; a read that got no answer is a Resumable refusal. H11b calls it
+    /// before the first flag write of a pass that would flag a guest of an unapproved other directory, and hands the
+    /// verdict to <see cref="RunAsync"/> for the same pass.
     /// </summary>
-    public async Task<ExternalAccessSwitchOutcome> RunAsync(
-        ProvisioningRun run, ExternalAccessSwitchTarget target, bool flaggedThisRun, CancellationToken cancellationToken)
+    public async Task<StampFreshness> ProbeFreshnessAsync(
+        ProvisioningRun run, ExternalAccessSwitchTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(target);
+        var parameters = run.Parameters.NonSecret;
+        if (parameters.TryGetValue(ProvisionedOnParameterKey, out var provisionedOn) && !string.IsNullOrWhiteSpace(provisionedOn))
+        {
+            return new StampFreshness.NotFresh("intake provisionedOn is set (a run against a provisioned stamp)", []);
+        }
+        if (parameters.TryGetValue(IntakeParameterCatalog.UpgradeOfProvisionedOn, out var upgradeOf)
+            && !string.IsNullOrWhiteSpace(upgradeOf))
+        {
+            return new StampFreshness.NotFresh("intake upgradeOfProvisionedOn is set (a run against a provisioned stamp)", []);
+        }
 
-        // (2) Proven fresh: no provisionedOn AND no business record, probed on EVERY pass (a stamp that gained records while
-        // waiting at a gate is existing). Anything unclear is "existing"; a read that got no answer is a Resumable refusal.
+        switch (await _dataverse.ProbeBusinessRecordsAsync(target.EnvironmentUrl, target.TenantId, cancellationToken)
+                    .ConfigureAwait(false))
+        {
+            case BusinessRecordProbeOutcome.None none:
+                return new StampFreshness.Fresh(none.EntitySetsRead);
+            case BusinessRecordProbeOutcome.Present present:
+                return new StampFreshness.NotFresh("the environment holds business records", present.EntitySets);
+            case BusinessRecordProbeOutcome.NotProven notProven:
+                return new StampFreshness.NotFresh(
+                    $"freshness cannot be proven, so the stamp is treated as existing: {notProven.Reason}", []);
+            case BusinessRecordProbeOutcome.Failure failure:
+                return new StampFreshness.Refused(GuestExternalFlagRejectionCodes.FreshnessReadFailed,
+                    $"The business-record (freshness) probe could not read the environment: {failure.Diagnostic} Nothing " +
+                    "was written. Resume probes again (the stamp is never treated as fresh on a failed read).");
+            default:
+                throw new System.Diagnostics.UnreachableException("BusinessRecordProbeOutcome union changed — update H11b.");
+        }
+    }
+
+    /// <summary>
+    /// Runs checks 2–3, then the write and read-back (fresh) or the owner-go re-check (not fresh). The caller has already
+    /// established check 1. <paramref name="step8"/>: on a stamp not proven fresh, §7.7 step 8 is required whenever any
+    /// guest holds <c>sprk_isexternal = true</c> (<see cref="Step8Basis.Required"/>). <paramref name="freshness"/>: this
+    /// pass's own verdict when the caller already probed (before its flag writes); null probes here.
+    /// </summary>
+    public async Task<ExternalAccessSwitchOutcome> RunAsync(
+        ProvisioningRun run, ExternalAccessSwitchTarget target, Step8Basis step8, StampFreshness? freshness,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(step8);
+
+        // (2) Proven fresh (ProbeFreshnessAsync, this pass's verdict).
+        freshness ??= await ProbeFreshnessAsync(run, target, cancellationToken).ConfigureAwait(false);
         string? notFresh = null;
         IReadOnlyList<string> recordSets = [];
         IReadOnlyList<string> tablesRead = [];
-        if (run.Parameters.NonSecret.TryGetValue(ProvisionedOnParameterKey, out var provisionedOn)
-            && !string.IsNullOrWhiteSpace(provisionedOn))
+        switch (freshness)
         {
-            notFresh = "intake provisionedOn is set (a run against a provisioned stamp)";
-        }
-        else
-        {
-            switch (await _dataverse.ProbeBusinessRecordsAsync(target.EnvironmentUrl, target.TenantId, cancellationToken)
-                        .ConfigureAwait(false))
-            {
-                case BusinessRecordProbeOutcome.None none:
-                    tablesRead = none.EntitySetsRead;
-                    break;
-                case BusinessRecordProbeOutcome.Present present:
-                    notFresh = "the environment holds business records";
-                    recordSets = present.EntitySets;
-                    break;
-                case BusinessRecordProbeOutcome.NotProven notProven:
-                    notFresh = $"freshness cannot be proven, so the stamp is treated as existing: {notProven.Reason}";
-                    break;
-                case BusinessRecordProbeOutcome.Failure failure:
-                    return new ExternalAccessSwitchOutcome.Refused(GuestExternalFlagRejectionCodes.FreshnessReadFailed,
-                        $"The business-record (freshness) probe could not read the environment: {failure.Diagnostic} Nothing " +
-                        "was written. Resume probes again (the stamp is never treated as fresh on a failed read).");
-                default:
-                    throw new System.Diagnostics.UnreachableException("BusinessRecordProbeOutcome union changed — update H11b.");
-            }
+            case StampFreshness.Fresh fresh:
+                tablesRead = fresh.TablesRead;
+                break;
+            case StampFreshness.NotFresh existing:
+                notFresh = existing.Reason;
+                recordSets = existing.RecordSets;
+                break;
+            case StampFreshness.Refused refused:
+                return new ExternalAccessSwitchOutcome.Refused(refused.RejectionCode, refused.Diagnostic);
+            default:
+                throw new System.Diagnostics.UnreachableException("StampFreshness union changed — update H11b.");
         }
 
         // (3) uac-r2 condition: access-marker field security verified first (read-only), on EVERY path — fresh or not —
@@ -150,7 +216,7 @@ public sealed class ExternalAccessSwitchStep
         var securedColumns = fieldSecurity.SecuredColumns;
         if (notFresh is not null)
         {
-            return await OwnerGoAsync(target, notFresh, recordSets, securedColumns, flaggedThisRun, cancellationToken)
+            return await OwnerGoAsync(target, notFresh, recordSets, securedColumns, step8, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -193,7 +259,7 @@ public sealed class ExternalAccessSwitchStep
             slotsWritten,
             readBack = "on, both slots",
             accessMarkerColumnsSecured = securedColumns,
-            freshness = "proven fresh: no provisionedOn and no business record",
+            freshness = "proven fresh: no provisionedOn, no upgradeOfProvisionedOn and no business record",
             businessRecordTablesRead = tablesRead,
         });
     }
@@ -238,14 +304,15 @@ public sealed class ExternalAccessSwitchStep
     /// <summary>
     /// The owner-go re-check of a stamp that is not proven fresh (field security already verified). Writes nothing:
     ///   - any of the three switches off (on either slot) → the owner-go gate;
-    ///   - all three on, and no new flag in this run → complete; whether step 8 is on is recorded, not required (§7.7 step 8:
-    ///     a stamp with no newly flagged user may leave it off until #3861);
-    ///   - all three on, and this run flagged a user → step 8 must be on, on both slots, else the owner-go gate (a later flag
-    ///     on an existing stamp: the newly flagged user may keep a secure-container role while step 8 is off, #3943).
+    ///   - all three on, and no guest holds the flag → complete; whether step 8 is on is recorded, not required (§7.7
+    ///     step 8: a stamp with no flagged user may leave it off until #3861);
+    ///   - all three on, and any guest holds the flag (flagged in this run, an earlier run or by a person) → step 8 must be
+    ///     on, on both slots, else the owner-go gate. On a stamp that is not fresh a flagged user may keep a secure-container
+    ///     role while step 8 is off (#3943), and a step 8 a redeploy wiped reads off again here.
     /// </summary>
     private async Task<ExternalAccessSwitchOutcome> OwnerGoAsync(
         ExternalAccessSwitchTarget target, string notFresh, IReadOnlyList<string> recordSets, int securedColumns,
-        bool flaggedThisRun, CancellationToken cancellationToken)
+        Step8Basis step8, CancellationToken cancellationToken)
     {
         var read = await ReadAsync(target, ExternalAccessSwitches.OwnerGoSettings, cancellationToken).ConfigureAwait(false);
         if (read is AppServiceSettingsReadResult.Failure readFailure)
@@ -257,7 +324,8 @@ public sealed class ExternalAccessSwitchStep
         var slots = ((AppServiceSettingsReadResult.Read)read).Slots;
         var switchesOwed = NotOnBothSlots(slots, ExternalAccessSwitches.WrittenByL2, ExternalAccessSwitches.IsOn);
         var step8On = NotOnBothSlots(slots, [ExternalAccessSwitches.Step8Setting], ExternalAccessSwitches.IsOn).Count == 0;
-        var step8Required = flaggedThisRun;
+        var step8Required = step8.Required;
+        var step8Reason = Step8Reason(step8);
         IReadOnlyList<string> owed = step8Required && !step8On
             ? [.. switchesOwed, ExternalAccessSwitches.Step8Setting]
             : switchesOwed;
@@ -275,9 +343,9 @@ public sealed class ExternalAccessSwitchStep
                 step8Setting = ExternalAccessSwitches.Step8Setting,
                 step8On,
                 step8Required,
-                step8Reason = step8Required
-                    ? "this run flagged a user external on a stamp that is not proven fresh (#3943): step 8 is required on"
-                    : "no user was newly flagged in this run: §7.7 step 8 lets the stamp leave it off until #3861",
+                step8Reason,
+                externalGuests = step8.ExternalGuestCount,
+                flaggedThisRun = step8.FlaggedThisRun,
                 accessMarkerColumnsSecured = securedColumns,
                 switchesWritten = 0,
             });
@@ -293,14 +361,29 @@ public sealed class ExternalAccessSwitchStep
             settingsOwed = owed,
             settingsOwedCount = owed.Count,
             step8Required,
-            step8Reason = step8Required
-                ? "this run flagged a user external on a stamp that is not proven fresh: §7.7 step 8 must be on (a later flag on " +
-                  "an existing stamp; #3943 known limit)"
-                : "no user was newly flagged in this run: step 8 is not required for this gate (§7.7 step 8, until #3861)",
+            step8Reason,
+            externalGuests = step8.ExternalGuestCount,
+            flaggedThisRun = step8.FlaggedThisRun,
             accessMarkerColumnsSecured = securedColumns,
             switchesWritten = 0,
             remedy = ExternalAccessSwitches.OwnerGoRemedy,
         });
+    }
+
+    /// <summary>Why §7.7 step 8 is, or is not, a condition of the owner-go re-check (names and counts only).</summary>
+    private static string Step8Reason(Step8Basis step8)
+    {
+        if (step8.FlaggedThisRun)
+        {
+            return "this run flagged a user external on a stamp that is not proven fresh: §7.7 step 8 must be on (a later " +
+                "flag on an existing stamp; #3943 known limit)";
+        }
+        if (step8.ExternalGuestCount > 0)
+        {
+            return $"{step8.ExternalGuestCount} guest(s) already hold the external flag on a stamp that is not proven fresh " +
+                "(flagged by an earlier run or by a person): §7.7 step 8 must be on (#3943 known limit)";
+        }
+        return "no guest holds the external flag: §7.7 step 8 is not required for this gate (§7.7 step 8, until #3861)";
     }
 
     private Task<AppServiceSettingsReadResult> ReadAsync(

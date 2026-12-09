@@ -522,6 +522,32 @@ public sealed class InterStepState
     public IList<string>? ExternalFlagWrittenSystemUserIds { get; set; }
 
     /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") of guests H11b would flag that are not
+    /// customer directories and that no operator has approved in this run — exactly the ids the pending manual gate
+    /// <c>h11b-other-tenant-guests-review</c> lists. Set when that gate is written Pending; null once the operator's
+    /// advance approves them (they move to <see cref="ExternalFlagApprovedOtherTenantIds"/>) or the gate's condition no
+    /// longer holds. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagOtherTenantsUnderReview")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagOtherTenantsUnderReview { get; set; }
+
+    /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") an operator approved in this run by
+    /// advancing <c>h11b-other-tenant-guests-review</c> (only an advance of that gate, recorded on its
+    /// <see cref="GateEntry.AdvanceRequestedAt"/>, approves). H11b flags a guest of such a directory without asking
+    /// again; a guest of any other non-customer directory stops the run at the gate again. Kept across passes; null until
+    /// the first approval. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagApprovedOtherTenantIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagApprovedOtherTenantIds { get; set; }
+
+    /// <summary>
     /// P2 (H7b, S30): the id (GUID "D") of the External Collaborators business unit H7b CREATED in this run. A resume after
     /// a partial write finishes that unit (removes the roles Dataverse gave its new default team) instead of quarantining
     /// it; a unit H7b did not create keeps the quarantine. Null when this run created none.

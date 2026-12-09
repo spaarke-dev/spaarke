@@ -46,8 +46,8 @@ public static class ExternalAccessSwitches
 
     /// <summary>
     /// The §7.7 step 8 setting, for the re-run gate's read (never written; see <see cref="FlaggedOfficeEditNeverWritten"/>).
-    /// On a stamp that is not proven fresh it is required ON only when this run flagged a user external (a later flag on an
-    /// existing stamp, #3943); §7.7 step 8 lets a stamp with no newly flagged user leave it off until #3861.
+    /// On a stamp that is not proven fresh it is required ON whenever any guest holds the external flag — flagged in this
+    /// run, by an earlier run or by a person (#3943); §7.7 step 8 lets a stamp with no flagged user leave it off until #3861.
     /// </summary>
     public static string Step8Setting => FlaggedOfficeEditNeverWritten;
 
@@ -117,8 +117,9 @@ public static class ExternalAccessSwitches
         "secure-container role from before while " + FlaggedOfficeEditNeverWritten + " is off, so step 8 must be turned on " +
         "by a person with the owner's go. Known limit until #3943 separates the flagged users' container-role sweep from " +
         "that setting. Then advance this gate: H11b re-reads the settings on both slots, writes nothing, and completes " +
-        "once the three switches are on, and step 8 too when this run flagged a user external (with no newly flagged " +
-        "user, §7.7 step 8 lets the stamp leave it off until #3861; the evidence records whether it is on).";
+        "once the three switches are on, and step 8 too whenever any guest holds the external flag (flagged by this run, " +
+        "an earlier run or a person; with no flagged user, §7.7 step 8 lets the stamp leave it off until #3861; the " +
+        "evidence records whether it is on).";
 
     /// <summary>The remedy of the field-security gate (<see cref="GuestExternalFlagGates.AccessMarkerFieldSecurity"/>).</summary>
     public const string FieldSecurityRemedy =

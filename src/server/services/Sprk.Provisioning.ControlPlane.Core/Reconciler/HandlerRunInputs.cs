@@ -307,6 +307,8 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
                 // P2-C: set on a run against a provisioned stamp — never proven fresh, so no switch is written.
                 RunInput.Intake("provisionedOn", required: false),
+                // P2-C: either key marks a run against an existing stamp (as in H2a and POST /api/runs) — never fresh.
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
             ],
             [HandlerIds.H12a] =
             [

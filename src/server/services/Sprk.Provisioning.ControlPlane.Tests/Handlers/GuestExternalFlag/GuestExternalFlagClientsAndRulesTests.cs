@@ -59,6 +59,25 @@ public sealed class GuestExternalFlagClientsAndRulesTests
         => GuestExternalFlagRules.EmailDomain(email).Should().Be(expected);
 
     [Theory]
+    [InlineData("eve@Kontoso.com")]        // KELVIN SIGN lower-cases to ASCII 'k' ("kontoso.com")
+    [InlineData("eve@İndustries.com")]     // LATIN CAPITAL I WITH DOT ABOVE lower-cases to ASCII 'i'
+    [InlineData("eve@contoso.com ")]       // a non-ASCII space Trim() would remove
+    public void EmailDomain_RefusesANonAsciiDomain_BeforeLowerCasing(string email)
+        => GuestExternalFlagRules.EmailDomain(email).Should().BeNull("a look-alike must never become an ASCII domain");
+
+    [Theory]
+    [InlineData("eve@Kontoso.com", "eve_kontoso.com#EXT#@x.onmicrosoft.com", "internalemailaddress holds a non-ASCII character")]
+    [InlineData("eve@kontoso.com", "eve_Kontoso.com#EXT#@x.onmicrosoft.com", "user principal name holds a non-ASCII character")]
+    [InlineData("eve@İndustries.com", "eve_İndustries.com#EXT#@x.onmicrosoft.com", "internalemailaddress holds a non-ASCII character")]
+    public void CheckDomains_ANonAsciiAddress_IsUnresolved_NeverADomain(string email, string upn, string reason)
+    {
+        var check = GuestExternalFlagRules.CheckDomains(new GuestSystemUser(UserId, ObjectId, upn, email, null, false, "W/\"1\""));
+
+        check.Domains.Should().BeEmpty();
+        check.UnresolvedReason.Should().Contain(reason);
+    }
+
+    [Theory]
     [InlineData("eve@lawfirm.com", "eve_lawfirm.com#EXT#@x.onmicrosoft.com", "lawfirm.com", null)]
     [InlineData("eve@LAWFIRM.com", "eve_lawfirm.COM#EXT#@x.onmicrosoft.com", "lawfirm.com", null)]
     [InlineData("eve@lawfirm.com", "eve_other.com#EXT#@x.onmicrosoft.com", "lawfirm.com,other.com", null)]   // both resolved, tenant ids compared

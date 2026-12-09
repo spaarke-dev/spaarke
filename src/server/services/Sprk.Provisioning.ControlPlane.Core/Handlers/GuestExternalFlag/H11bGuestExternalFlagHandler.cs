@@ -21,23 +21,32 @@
 //      h11b-guest-home-directory-unresolved unless a person already stored true, which is kept). A Graph lookup that got
 //      no answer (429, 5xx, timeout) is the Resumable refusal external-flag-graph-transient, never "unresolved".
 //   3. Refusals (the script's): customer directories absent, empty, malformed, holding the empty GUID or the stamp's own
-//      directory; and guests to flag while no guest resolves to a customer directory. Graph 403 fails closed with a
-//      remedy naming the missing role (the owner grants it — never L2).
+//      directory; and guests to flag while no guest resolves BY DOMAIN to a customer directory (a listed
+//      customerStaffSystemUserIds entry does not count: it would let a wrong directory list through). Graph 403 fails
+//      closed with a remedy naming the missing role (the owner grants it — never L2).
+//   3b. On a stamp NOT proven fresh (intake provisionedOn or upgradeOfProvisionedOn, a business record, or a probe that
+//      cannot prove it), a guest to flag whose directory no operator has approved in this run stops the run BEFORE the
+//      first write at the manual gate h11b-other-tenant-guests-review (directory ids and counts). Only the operator's
+//      advance of that gate (GateEntry.AdvanceRequestedAt) approves the listed directories
+//      (InterStepState.ExternalFlagApprovedOtherTenantIds); a guest of a further directory gates again. A proven-fresh
+//      stamp flags directly.
 //   4. Never clears a stored true. In Dataverse it writes nothing but sprk_isexternal = true. A customer staffer already
 //      flagged true stops the run at the manual gate h11b-customer-guest-flagged-external (no switch is written).
 //   5. P2-C, only after a clean Model 1 pass (ExternalAccessSwitchStep): the access-marker field security is checked on
 //      every path; on a PROVEN-fresh stamp the three external-access switches (ExternalAccessSwitches.WrittenByL2) are
 //      turned on on the stamp BFF's two slots through H4b's settings writer, then read back. A stamp not proven fresh
 //      stops at the manual gate h11b-external-access-switches-owner-go until a person has turned them on (and §7.7 step 8
-//      when this run flagged a user); an unsecured or unreadable marker lock stops at
-//      h11b-access-marker-field-security-unverified. Neither writes. The §7.7 step 8 setting is never written by L2
-//      (held until #3861).
+//      whenever any guest holds the flag — written by this run, an earlier run or a person); an unsecured or unreadable
+//      marker lock stops at h11b-access-marker-field-security-unverified. Neither writes. The §7.7 step 8 setting is
+//      never written by L2 (held until #3861).
 //
 // CLEAN PASS: InterStepState.ExternalFlagCleanPass = true only when H11b completes a Model 1 pass with no unresolved
 //   guest left for review, no missing systemuser, no flagged customer staffer and no refusal; false on a Model 2 skip and
 //   on every stop (a switch gate included). Read it through GuestExternalFlagCleanPass.IsClean(run).
 //   InterStepState.ExternalFlagWrittenSystemUserIds keeps every flag written in the run, across passes. It is recorded
 //   and saved BEFORE the PATCH (fail closed): an id whose write never landed only makes §7.7 step 8 required.
+//   InterStepState.ExternalFlagOtherTenantsUnderReview / ExternalFlagApprovedOtherTenantIds: the directory ids the
+//   pending other-directory review lists, and those an operator's advance approved (kept across passes).
 //
 // DAG: [H11b] = { H11 } (through H11: H6/H7, so the package's tables exist). H13 names H11b directly.
 // MODEL 2: skipped with a logged reason (completes, not clean). No other Model 2 behaviour.
@@ -278,6 +287,10 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
     {
         var tenantId = switchTarget.TenantId;
         var environmentUrl = switchTarget.EnvironmentUrl;
+        // An operator's advance of the other-directory review gate approves the directories it listed (saved with this
+        // pass's outcome, whatever it is).
+        ConsumeOtherTenantApproval(run);
+
         // (3) Every #EXT# systemuser of the environment.
         var listed = await _store.ListGuestSystemUsersAsync(environmentUrl, tenantId, cancellationToken).ConfigureAwait(false);
         if (listed is GuestSystemUserListOutcome.Failure listFailure)
@@ -443,15 +456,52 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         }
 
         var toSet = rows.Where(r => r.Action == GuestAction.SetExternal).ToList();
-        var customerCount = rows.Count(r => r.Class == GuestClass.Customer);
+        // Only a guest whose home directory RESOLVED (by domain) to a listed customer directory proves the list right. A
+        // customerStaffSystemUserIds entry is Customer by a person's word, not by resolution: counted here, one listed id
+        // would let a wrong customerWorkforceTenantIds flag every real customer staffer.
+        var customerCount = rows.Count(r => r.Class == GuestClass.Customer && r.HomeTenantId is not null);
+        var review = rows.Where(r => r.Action == GuestAction.ReviewUnresolved).ToList();
+        var customerFlagged = rows.Count(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal);
 
         // (6) The script's -Apply guard: guests to flag but none resolves to a customer directory — the list is likely wrong.
         if (toSet.Count > 0 && customerCount == 0)
         {
             return await FailAsync(run, etag, GuestExternalFlagRejectionCodes.NoCustomerMatch,
-                $"{toSet.Count} guest(s) would be flagged external, yet no guest belongs to the listed customer directories. " +
-                "Check customerWorkforceTenantIds against the stamp BFF's WorkforceIdentity__CustomerTenantIds__N. Nothing was written.",
+                $"{toSet.Count} guest(s) would be flagged external, yet no guest's home directory resolves (by domain) to the " +
+                "listed customer directories (customerStaffSystemUserIds entries do not count). Check customerWorkforceTenantIds " +
+                "against the stamp BFF's WorkforceIdentity__CustomerTenantIds__N. Nothing was written.",
                 Evidence(rows, missing, staff, written: []), cancellationToken).ConfigureAwait(false);
+        }
+
+        // (6b) On a stamp NOT proven fresh, a guest of a non-customer directory no operator has approved in this run is
+        //      reviewed BEFORE the first write of the pass (the gate h11b-other-tenant-guests-review; nothing written). Fresh
+        //      is probed only when such a guest exists; a probe with no answer is a Resumable refusal (never fresh). On a
+        //      proven-fresh stamp no external grant can exist yet, so the guest is flagged directly, as before.
+        StampFreshness? freshness = null;
+        var approvedTenants = ApprovedOtherTenants(run);
+        var toReview = toSet
+            .GroupBy(r => r.HomeTenantId)
+            .Where(g => g.Key is not { } homeTenant || !approvedTenants.Contains(homeTenant))
+            .Select(g => new OtherTenantCount(g.Key?.ToString("D") ?? "unknown", g.Count()))
+            .OrderBy(t => t.TenantId, StringComparer.Ordinal)
+            .ToList();
+        if (toReview.Count > 0)
+        {
+            freshness = await _switches.ProbeFreshnessAsync(run, switchTarget, cancellationToken).ConfigureAwait(false);
+            switch (freshness)
+            {
+                case StampFreshness.Refused probeRefused:
+                    return await FailAsync(run, etag, probeRefused.RejectionCode, probeRefused.Diagnostic,
+                        Evidence(rows, missing, staff, written: []), cancellationToken).ConfigureAwait(false);
+                case StampFreshness.NotFresh notFresh:
+                    stopwatch.Stop();
+                    _logger.LogWarning(
+                        "H11b stopped at the other-directory review gate: runId={RunId} directories={Directories} guests={Guests} written=0 durationMs={DurationMs}",
+                        envelope.RunId, toReview.Count, toReview.Sum(t => t.Guests), stopwatch.ElapsedMilliseconds);
+                    return await GateAsync(run, etag, idempotencyKey, review.Count > 0, missing.Count > 0, customerFlagged > 0,
+                        Evidence(rows, missing, staff, written: []), cancellationToken,
+                        new OtherTenantReview(toReview, notFresh.Reason)).ConfigureAwait(false);
+            }
         }
 
         // (7) Write sprk_isexternal = true on each outsider not yet flagged (If-Match the listed row), then read it back.
@@ -522,9 +572,6 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             written.Add(user.SystemUserId);
         }
 
-        var review = rows.Where(r => r.Action == GuestAction.ReviewUnresolved).ToList();
-        var customerFlagged = rows.Count(r => r.Action == GuestAction.ReviewCustomerFlaggedExternal);
-
         var evidence = Evidence(rows, missing, staff, written);
         stopwatch.Stop();
         // A customer staffer already flagged true is a finding, not a clean pass: with the placement switch on, the flag
@@ -543,9 +590,14 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             envelope.RunId, rows.Count, written.Count, stopwatch.ElapsedMilliseconds);
 
         // (8) P2-C: the flag pass is clean (check 1) — now the external-access switches (freshness, field security, then the
-        //     write or the owner-go re-check). "Flagged this run" spans every pass of the run, not only this one.
+        //     write or the owner-go re-check). "Flagged this run" spans every pass of the run, not only this one. On a stamp
+        //     not proven fresh §7.7 step 8 is required whenever ANY guest holds the flag — a row already true (an earlier run,
+        //     a person, a kept decision) as much as one this run wrote — so a later run, a hand-set flag or a step 8 a
+        //     redeploy wiped never lets the owner-go re-check complete without it.
         var flaggedThisRun = run.InterStepState.ExternalFlagWrittenSystemUserIds is { Count: > 0 };
-        var switches = await _switches.RunAsync(run, switchTarget, flaggedThisRun, cancellationToken).ConfigureAwait(false);
+        var externalGuests = rows.Count(r => r.User.IsExternal == true) + written.Count;
+        var switches = await _switches.RunAsync(run, switchTarget, new Step8Basis(flaggedThisRun, externalGuests), freshness,
+            cancellationToken).ConfigureAwait(false);
         switch (switches)
         {
             case ExternalAccessSwitchOutcome.Gate gate:
@@ -600,6 +652,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, now);
         SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, now);
         SetReviewGate(run, GuestExternalFlagGates.CustomerGuestFlaggedExternal, pending: false, element, now);
+        ClearOtherTenantReview(run, element, now);
         if (string.Equals(gate.GateId, GuestExternalFlagGates.AccessMarkerFieldSecurity, StringComparison.Ordinal))
         {
             SetReviewGate(run, GuestExternalFlagGates.AccessMarkerFieldSecurity, pending: true, element, now);
@@ -671,7 +724,8 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         bool missingSystemUsers,
         bool customerFlaggedExternal,
         object evidence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OtherTenantReview? otherTenants = null)
     {
         var now = _timeProvider.GetUtcNow();
         var element = ToElement(evidence);
@@ -687,6 +741,27 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                 ? ToElement(new { remedy = GuestExternalFlagGates.CustomerFlaggedExternalRemedy, switchesWritten = 0, pass = evidence })
                 : element,
             now);
+        if (otherTenants is not null)
+        {
+            // A NEW Pending entry (so no earlier advance mark carries over), listing directory ids and counts only (D15).
+            // The run records exactly these ids: the operator's advance of this entry approves them and nothing else.
+            run.InterStepState.ExternalFlagOtherTenantsUnderReview = otherTenants.Tenants.Select(t => t.TenantId).ToList();
+            SetReviewGate(run, GuestExternalFlagGates.OtherTenantGuestsReview, pending: true, ToElement(new
+            {
+                remedy = GuestExternalFlagGates.OtherTenantGuestsReviewRemedy,
+                notFresh = otherTenants.NotFresh,
+                otherTenants = otherTenants.Tenants.Select(t => new { tenantId = t.TenantId, guests = t.Guests }).ToList(),
+                otherTenantCount = otherTenants.Tenants.Count,
+                guestsToFlag = otherTenants.Tenants.Sum(t => t.Guests),
+                approvedOtherTenantIds = run.InterStepState.ExternalFlagApprovedOtherTenantIds?.ToList() ?? [],
+                written = 0,
+                switchesWritten = 0,
+            }), now);
+        }
+        else
+        {
+            ClearOtherTenantReview(run, element, now);
+        }
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)
@@ -703,6 +778,71 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         // Not a completion: no CompletedPhase. The operator acts, then advances the gate, which re-runs H11b.
         return new HandlerResult.Success(idempotencyKey);
     }
+
+    /// <summary>
+    /// The other-directory review gate's condition does not hold in this pass (every guest to flag is of an approved
+    /// directory, the stamp is proven fresh, or there is none): an earlier Pending entry is Verified and the run no longer
+    /// records ids under review.
+    /// </summary>
+    private static void ClearOtherTenantReview(ProvisioningRun run, JsonElement evidence, DateTimeOffset now)
+    {
+        SetReviewGate(run, GuestExternalFlagGates.OtherTenantGuestsReview, pending: false, evidence, now);
+        run.InterStepState.ExternalFlagOtherTenantsUnderReview = null;
+    }
+
+    /// <summary>
+    /// Consumes an operator's approval of <see cref="GuestExternalFlagGates.OtherTenantGuestsReview"/>. Approves ONLY when
+    /// the gate is still Pending, an operator advanced THAT gate (<see cref="GateEntry.AdvanceRequestedAt"/>, set by
+    /// POST /api/runs/{id}/gates/{gateId}/advance; H11b's next Pending write resets it) and the run records the directory
+    /// ids the gate listed. A re-dispatch of H11b alone — a crash recovery, a resume, the advance of another gate — never
+    /// approves (fail closed): the pass re-checks and gates again. Approved ids are kept for the rest of the run.
+    /// </summary>
+    private void ConsumeOtherTenantApproval(ProvisioningRun run)
+    {
+        if (!run.GateStates.TryGetValue(GuestExternalFlagGates.OtherTenantGuestsReview, out var gate)
+            || gate.Status != GateState.Pending
+            || gate.AdvanceRequestedAt is not { } advancedAt
+            || run.InterStepState.ExternalFlagOtherTenantsUnderReview is not { Count: > 0 } underReview)
+        {
+            return;
+        }
+        var approved = run.InterStepState.ExternalFlagApprovedOtherTenantIds ??= new List<string>();
+        var newlyApproved = new List<string>();
+        foreach (var id in underReview)
+        {
+            if (!approved.Contains(id, StringComparer.OrdinalIgnoreCase))
+            {
+                approved.Add(id);
+                newlyApproved.Add(id);
+            }
+        }
+        run.InterStepState.ExternalFlagOtherTenantsUnderReview = null;
+        gate.Status = GateState.Verified;
+        gate.VerifiedAt = _timeProvider.GetUtcNow();
+        gate.VerifierHandler = HandlerIdentifier;
+        gate.Evidence = ToElement(new
+        {
+            outcome = "approved by the operator's advance of this gate",
+            advanceRequestedAt = advancedAt,
+            approvedNow = newlyApproved,
+            approvedOtherTenantIds = approved.ToList(),
+        });
+        _logger.LogInformation("H11b other-directory review approved by advance: runId={RunId} directories={Count}",
+            run.RunId, newlyApproved.Count);
+    }
+
+    /// <summary>The directories approved in this run (unparsable entries are ignored, so never approve anything).</summary>
+    private static HashSet<Guid> ApprovedOtherTenants(ProvisioningRun run)
+        => (run.InterStepState.ExternalFlagApprovedOtherTenantIds ?? [])
+            .Select(id => Guid.TryParse(id, out var g) ? g : Guid.Empty)
+            .Where(g => g != Guid.Empty)
+            .ToHashSet();
+
+    /// <summary>One non-customer directory whose guests H11b would flag, by id, with its guest count (D15).</summary>
+    private sealed record OtherTenantCount(string TenantId, int Guests);
+
+    /// <summary>The other-directory review this pass stops at (stamp not proven fresh).</summary>
+    private sealed record OtherTenantReview(IReadOnlyList<OtherTenantCount> Tenants, string NotFresh);
 
     /// <summary>Pending when the condition holds; an earlier Pending gate whose condition no longer holds is Verified.</summary>
     private static void SetReviewGate(ProvisioningRun run, string gateId, bool pending, JsonElement evidence, DateTimeOffset now)
@@ -797,6 +937,7 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
             SetReviewGate(run, GuestExternalFlagGates.GuestUnresolved, pending: false, element, completedAt);
             SetReviewGate(run, GuestExternalFlagGates.GuestSystemUserMissing, pending: false, element, completedAt);
             SetReviewGate(run, GuestExternalFlagGates.CustomerGuestFlaggedExternal, pending: false, element, completedAt);
+            ClearOtherTenantReview(run, element, completedAt);
         }
         run.GateStates[GuestExternalFlagGates.ExternalFlag] = new GateEntry
         {

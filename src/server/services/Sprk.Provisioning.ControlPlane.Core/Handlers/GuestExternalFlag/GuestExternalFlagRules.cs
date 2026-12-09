@@ -6,7 +6,8 @@
 // tightening: a guest is classified from BOTH its internalemailaddress domain and its UPN domain (each must be present and
 // a valid DNS name), each resolved to its directory; when either is missing or invalid, a lookup finds no directory, or
 // the two resolve to DIFFERENT directories, the guest is UNRESOLVED (never "customer"). Two domains of one directory
-// classify normally (the script compares tenant ids, not domain strings).
+// classify normally (the script compares tenant ids, not domain strings). An address holding any non-ASCII character is
+// unresolved, checked before any lower-casing (U+212A and U+0130 lower-case to ASCII letters).
 //
 //   class        decision
 //   customer     home directory listed, or the systemuser is listed in intake customerStaffSystemUserIds (the script's
@@ -119,7 +120,11 @@ public static class GuestExternalFlagRules
         return encoded[..u] + "@" + encoded[(u + 1)..];
     }
 
-    /// <summary>The lower-case domain of an email address; null when blank, malformed or itself an #EXT# name.</summary>
+    /// <summary>
+    /// The lower-case domain of an email address; null when blank, malformed, itself an #EXT# name, or holding any
+    /// non-ASCII character. The ASCII check runs BEFORE trimming and lower-casing: the Kelvin sign (U+212A) and U+0130
+    /// lower-case to the ASCII letters 'k' and 'i', so a look-alike domain would otherwise become a customer domain.
+    /// </summary>
     public static string? EmailDomain(string? email)
     {
         if (string.IsNullOrWhiteSpace(email) || email.Contains(ExtMarker, StringComparison.OrdinalIgnoreCase))
@@ -131,8 +136,12 @@ public static class GuestExternalFlagRules
         {
             return null;
         }
-        return email[(at + 1)..].Trim().ToLowerInvariant();
+        var domain = email[(at + 1)..];
+        return HasNonAscii(domain) ? null : domain.Trim().ToLowerInvariant();
     }
+
+    /// <summary>True when <paramref name="value"/> holds any character outside 7-bit ASCII.</summary>
+    internal static bool HasNonAscii(string? value) => value is not null && value.Any(c => c > '\u007F');
 
     /// <summary>
     /// The domain of internalemailaddress and the domain of the UPN must BOTH be present and be valid DNS names; otherwise
@@ -143,6 +152,15 @@ public static class GuestExternalFlagRules
     public static GuestDomainCheck CheckDomains(GuestSystemUser user)
     {
         ArgumentNullException.ThrowIfNull(user);
+        // Any non-ASCII character in either address is unresolved (reviewed), never lower-cased into an ASCII domain.
+        if (HasNonAscii(user.InternalEmailAddress))
+        {
+            return Unresolved("internalemailaddress holds a non-ASCII character");
+        }
+        if (HasNonAscii(user.DomainName))
+        {
+            return Unresolved("the user principal name holds a non-ASCII character");
+        }
         var emailDomain = EmailDomain(user.InternalEmailAddress);
         var upnDomain = EmailDomain(UpnEmail(user.DomainName));
         if (emailDomain is null && upnDomain is null)
@@ -171,6 +189,12 @@ public static class GuestExternalFlagRules
     }
 
     /// <summary>The class of a resolved home directory.</summary>
+    /// <remarks>
+    /// KNOWN LIMIT: the class is decided by the DOMAIN of the guest's addresses, not by the directory the guest actually
+    /// signs in from. An email one-time-passcode or Microsoft-account guest whose address is on a customer domain is
+    /// classed Customer, so it is left unflagged — the error is toward unflagged, never toward flagging customer staff.
+    /// The BFF's member sign-in check (WorkforceIdentity__CustomerTenantIds__N) is the backstop for that guest.
+    /// </remarks>
     public static GuestClass ClassOf(Guid homeTenantId, IReadOnlySet<Guid> customerTenantIds)
     {
         ArgumentNullException.ThrowIfNull(customerTenantIds);
