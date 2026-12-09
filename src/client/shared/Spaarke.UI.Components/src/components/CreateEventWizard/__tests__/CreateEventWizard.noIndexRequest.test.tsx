@@ -38,16 +38,17 @@ jest.mock('../eventService', () => ({
 
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: jest.fn().mockImplementation(() => ({
-    uploadFilesToSpe: jest.fn().mockImplementation(async (_e: string, _id: string, files: unknown[]) => {
-      mockCalls.push('upload');
-      return { uploadedFiles: files.map((_, i) => ({ id: `f${i}`, name: `f${i}.pdf` })), errors: [] };
-    }),
-    createDocumentRecords: jest.fn().mockImplementation(async () => {
-      mockCalls.push('document-records');
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    uploadAndCreateDocuments: jest.fn().mockImplementation(async (_target: unknown, files: unknown[]) => {
+      mockCalls.push('upload-and-document-records');
       return {
-        warnings: [],
-        createdDocumentIds: ['doc-1', 'doc-2'],
-        documentIdByClientFileId: { u1: 'doc-1', u2: 'doc-2' },
+        upload: { uploadedFiles: files.map((_, i) => ({ id: `f${i}`, name: `f${i}.pdf` })), errors: [] },
+        documents: {
+          warnings: [],
+          createdDocumentIds: ['doc-1', 'doc-2'],
+          documentIdByClientFileId: { u1: 'doc-1', u2: 'doc-2' },
+        },
+        documentProfile: Promise.resolve(),
       };
     }),
     indexUploadedFiles: jest.fn().mockImplementation(async (...args: unknown[]) => {
@@ -95,7 +96,7 @@ describe('CreateEventWizard — Finish asks for no indexing (bff-performance-r1 
 
     const success = await mockShell.config!.onFinish(context);
 
-    expect(mockCalls).toEqual(['upload', 'document-records']);
+    expect(mockCalls).toEqual(['upload-and-document-records']);
     expect(mockIndexCalls).toHaveLength(0);
     // The result is the plain success screen, not the "with warnings" one.
     expect(success.title).toBe('Event created!');

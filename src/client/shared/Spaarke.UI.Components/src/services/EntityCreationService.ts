@@ -29,8 +29,13 @@
  * // container from that same record (task 076). There is no container parameter. A matter is created through the
  * // BFF (POST /api/v1/child-records/sprk_matter): the server decides its owner and applies field mapping.
  * const matterId = await service.createEntityRecord('sprk_matter', matterData);
- * const uploadResult = await service.uploadFilesToSpe('sprk_matter', matterId, files);
- * await service.createDocumentRecords('sprk_matters', matterId, 'sprk_Matter', uploadResult.uploadedFiles);
+ * // One chain per file: its upload, then its document create, then its attach (bff-performance-r1 FR-03).
+ * const { upload, documents, documentProfile } = await service.uploadAndCreateDocuments(
+ *   { entityLogicalName: 'sprk_matter', recordId: matterId },
+ *   files,
+ *   { parentEntityName: 'sprk_matters', parentEntityId: matterId, navigationProperty: 'sprk_Matter' }
+ * );
+ * await documentProfile; // the Document Profile requests, before the Finish ends
  * ```
  */
 
@@ -487,6 +492,83 @@ export class EntityCreationService {
   }
 
   /**
+   * Upload files and file each one as a `sprk_document`, ONE CHAIN PER FILE: that file's upload, then its document
+   * create, then its attach (bff-performance-r1 FR-03, task 033). A file's document is created as soon as its own
+   * upload finishes, without waiting for the other files' uploads, which {@link uploadFilesToSpe} followed by
+   * {@link createDocumentRecords} cannot do.
+   *
+   * The same rules as those two methods hold: at most {@link FILE_CHAIN_CONCURRENCY} chains at once; a file bigger than
+   * {@link LARGE_UPLOAD_BYTES} uploads with no other upload in flight; files that share a name run one after another in
+   * the order chosen; results, errors and warnings are in input order with the same texts; a failed upload gets no
+   * document; an attach the server refuses removes that file's row. `onProgress` reports the uploads exactly as
+   * {@link IUploadProgress} describes.
+   *
+   * `navigationProperty` may be a promise, so a caller can discover it while the uploads run; a document create waits
+   * for it. A rejected promise is that file's create failure (a warning), like any other create failure.
+   *
+   * The Document Profile (`/analyze`) requests start once every chain has finished, at most {@link ANALYZE_CONCURRENCY}
+   * at once, and are NOT awaited here: `documentProfile` settles when they are done (it never rejects; a failure is only
+   * logged, as in {@link createDocumentRecords}). So a caller can start a step that needs the documents (an email that
+   * attaches them) while the requests go out, and awaits `documentProfile` before it finishes.
+   *
+   * @param upload the owning record to upload against (`PUT /api/obo/records/...`, as {@link uploadFilesToSpe}), or
+   *   `null` for files with no owning record yet (`PUT /api/obo/me/files/...`, as {@link uploadFilesWithoutRecord})
+   * @param files the wizard's files, in the order the user chose them
+   * @param link the document rows' parent and options, as {@link createDocumentRecords} takes them
+   * @param onProgress optional upload progress callback
+   * @returns `upload` as {@link uploadFilesToSpe} returns it; `documents` as {@link createDocumentRecords} returns it for
+   *   the uploaded files; `documentProfile` (see above). Never rejects.
+   */
+  async uploadAndCreateDocuments(
+    upload: { entityLogicalName: string; recordId: string } | null,
+    files: IUploadedFile[],
+    link: {
+      parentEntityName: string;
+      parentEntityId: string;
+      navigationProperty: string | Promise<string>;
+      options?: Parameters<EntityCreationService['createDocumentRecords']>[4];
+    },
+    onProgress?: (progress: IUploadProgress) => void
+  ): Promise<{ upload: IFileUploadResult; documents: IDocumentLinkResult; documentProfile: Promise<void> }> {
+    const uploadOne = upload
+      ? (() => {
+          const cleanRecordId = EntityCreationService._cleanGuid(upload.recordId);
+          // `conflictBehavior` omitted, as in uploadFilesToSpe: a same-named file is refused, never overwritten.
+          return (file: File) =>
+            this._getSdapClient().uploadFileForRecord(upload.entityLogicalName, cleanRecordId, file);
+        })()
+      : (file: File) => this._getSdapClient().uploadFileWithoutRecord(file);
+
+    // A promise nobody has awaited yet must not surface as an unhandled rejection; each create awaits it itself.
+    const navigationProperty = Promise.resolve(link.navigationProperty);
+    navigationProperty.catch(() => undefined);
+
+    const { upload: uploadResult, after } = await this._runFileChains(files, uploadOne, onProgress, uploaded =>
+      this._createAndAttachDocument(
+        uploaded,
+        link.parentEntityName,
+        link.parentEntityId,
+        navigationProperty,
+        link.options
+      )
+    );
+
+    // The uploaded files' document outcomes, in input order (a failed upload has none).
+    const outcomes: Array<{ documentId: string | undefined; warnings: string[] }> = [];
+    after.forEach(outcome => {
+      if (outcome) outcomes.push(outcome);
+    });
+    const documents = EntityCreationService._collectDocumentOutcomes(uploadResult.uploadedFiles, outcomes);
+
+    const documentProfile =
+      documents.createdDocumentIds.length > 0
+        ? this._triggerDocumentAnalysis(documents.createdDocumentIds, documents.warnings)
+        : Promise.resolve();
+
+    return { upload: uploadResult, documents, documentProfile };
+  }
+
+  /**
    * Shared per-file upload for both upload contracts.
    *
    * Extracted with the record-keyed cutover so the two cannot drift in progress reporting, error
@@ -503,18 +585,41 @@ export class EntityCreationService {
     uploadOne: (file: File) => Promise<DriveItem>,
     onProgress?: (progress: IUploadProgress) => void
   ): Promise<IFileUploadResult> {
+    return (await this._runFileChains(files, uploadOne, onProgress, undefined)).upload;
+  }
+
+  /**
+   * The per-file chains behind {@link _uploadEach} and {@link uploadAndCreateDocuments}: each file's upload, then — when
+   * `afterUpload` is given and the upload succeeded — `afterUpload` for that file, in the same chain. At most
+   * {@link FILE_CHAIN_CONCURRENCY} chains at once; a file bigger than {@link LARGE_UPLOAD_BYTES} uploads with no other
+   * upload in flight (chains past their upload carry on); files that share a name run their whole chains one after
+   * another in input order.
+   *
+   * `after[i]` is `afterUpload`'s result for file `i`, or `undefined` when that file's upload failed (or there is no
+   * `afterUpload`). `afterUpload` must not reject: it returns its own failure.
+   */
+  private async _runFileChains<R>(
+    files: IUploadedFile[],
+    uploadOne: (file: File) => Promise<DriveItem>,
+    onProgress: ((progress: IUploadProgress) => void) | undefined,
+    afterUpload: ((uploaded: ISpeFileMetadata) => Promise<R>) | undefined
+  ): Promise<{ upload: IFileUploadResult; after: Array<R | undefined> }> {
     if (files.length === 0) {
       return {
-        success: true,
-        successCount: 0,
-        failureCount: 0,
-        uploadedFiles: [],
-        errors: [],
+        upload: {
+          success: true,
+          successCount: 0,
+          failureCount: 0,
+          uploadedFiles: [],
+          errors: [],
+        },
+        after: [],
       };
     }
 
     // One slot per input file, filled as uploads finish, read back in input order (bff-performance-r1 FR-03).
     const slots = new Array<{ uploaded: ISpeFileMetadata } | { error: string }>(files.length);
+    const after = new Array<R | undefined>(files.length).fill(undefined);
     let finished = 0;
     const gate = createUploadGate();
 
@@ -566,6 +671,11 @@ export class EntityCreationService {
         currentFileName: file.name,
         ...('uploaded' in slot ? { status: 'complete' as const } : { status: 'failed' as const, error: slot.error }),
       });
+
+      // The rest of this file's chain (its document create and attach) runs in the same lane, right after its upload.
+      if (afterUpload && 'uploaded' in slot) {
+        after[i] = await afterUpload(slot.uploaded);
+      }
     };
 
     // Files that share a name (SharePoint compares names case-insensitively) upload one after another in the order the
@@ -590,11 +700,14 @@ export class EntityCreationService {
     });
 
     return {
-      success: uploadedFiles.length > 0,
-      successCount: uploadedFiles.length,
-      failureCount: errors.length,
-      uploadedFiles,
-      errors,
+      upload: {
+        success: uploadedFiles.length > 0,
+        successCount: uploadedFiles.length,
+        failureCount: errors.length,
+        uploadedFiles,
+        errors,
+      },
+      after,
     };
   }
 
@@ -680,106 +793,138 @@ export class EntityCreationService {
       additionalBinds?: IAdditionalBind[];
     }
   ): Promise<IDocumentLinkResult> {
-    const containerId = options?.containerId;
-
     // Each file's create → attach chain runs concurrently with the others, at most FILE_CHAIN_CONCURRENCY at once
     // (bff-performance-r1 FR-03). Each chain returns its own outcome; the outcomes are read back in input order below.
-    const outcomes = await mapInInputOrder(uploadedFiles, FILE_CHAIN_CONCURRENCY, async file => {
-      const fileWarnings: string[] = [];
-      try {
-        // 🔴 `sprk_graphdriveid` MUST record where the bytes ACTUALLY landed, which is the drive the
-        // SERVER chose and reported back on the upload response — not a container the caller picked.
-        //
-        // Before task 076's cutover this read `containerId ?? null`, i.e. the container the wizard
-        // resolved when it OPENED. That was survivable only while the client also named the upload
-        // destination, so the two happened to agree. Under the record-keyed contract the server
-        // resolves the container from the owning record, so for a SECURE record they provably
-        // DISAGREE: the bytes go to the record's own container while this column would have pointed
-        // at the shared business-unit one — a dangling pointer that 404s on every subsequent
-        // download, on exactly the records that matter most.
-        //
-        // `driveId` is always populated server-side (`ParentReference?.DriveId ?? containerId`), so
-        // the `options.containerId` fallback below is retained only for callers that build document
-        // rows for files they did not upload through `uploadFilesToSpe`.
-        const driveId = file.driveId ?? containerId ?? undefined;
+    const outcomes = await mapInInputOrder(uploadedFiles, FILE_CHAIN_CONCURRENCY, file =>
+      this._createAndAttachDocument(file, parentEntityName, parentEntityId, navigationProperty, options)
+    );
+    const result = EntityCreationService._collectDocumentOutcomes(uploadedFiles, outcomes);
 
-        // Payload aligned with canonical DocumentRecordService fields.
-        //
-        // 🔴 NO SPE POINTER IN THE CREATE PAYLOAD (unified-access-control-r2 task 166 f1; owner round 21 item 1 (i)).
-        // `sprk_graphitemid` / `sprk_graphdriveid` are the pointer the BFF follows AS THE APPLICATION on every
-        // download, so they are field-secured and writable by the BFF identity only. The row is created without them
-        // (and without `sprk_hasfile` / `sprk_filepath`, which the BFF writes WITH the pointer so "has a file" and
-        // "points at a file" never disagree), then {@link attachUploadedFile} asks the BFF to verify and stamp them.
-        const documentEntity: Record<string, unknown> = {
-          sprk_documentname: file.name,
-          sprk_filename: file.name,
-          sprk_filesize: file.size ?? null,
-        };
+    // Queue Document Profile analysis for each created document via BFF Service Bus
+    if (result.createdDocumentIds.length > 0) {
+      await this._triggerDocumentAnalysis(result.createdDocumentIds, result.warnings);
+    }
 
-        // Add @odata.bind navigation property to link document to parent entity.
-        // GUID normalization (strip braces, lowercase) mirrors the convention used
-        // by PolymorphicResolverService.applyResolverFields — defensive against a
-        // caller passing a brace-wrapped GUID (e.g. sourced from an Xrm lookup
-        // control) straight through to the OData bind URL.
-        const usedNavProps = new Set<string>();
-        if (navigationProperty) {
-          const cleanParentId = EntityCreationService._cleanGuid(parentEntityId);
-          documentEntity[`${navigationProperty}@odata.bind`] = `/${parentEntityName}(${cleanParentId})`;
-          usedNavProps.add(navigationProperty);
-        }
+    return result;
+  }
 
-        // Additional binds (design.md §5.8 multi-parent dual-bind — e.g. bind the
-        // same document to both the Visual Host launch's host record and the
-        // newly-created child record). Backward compatible: omitting
-        // `options.additionalBinds` leaves this loop a no-op and the payload
-        // identical to the pre-existing single-bind shape. A duplicate nav-prop
-        // (incl. one colliding with the primary bind) is skipped + warned rather
-        // than silently overwriting an already-set bind.
-        for (const bind of options?.additionalBinds ?? []) {
-          if (usedNavProps.has(bind.navProp)) {
-            const msg = `Skipped duplicate additionalBinds nav-prop "${bind.navProp}" for "${file.name}" — a bind for this nav-prop was already set on the payload.`;
-            console.warn(`[EntityCreationService] ${msg}`);
-            fileWarnings.push(msg);
-            continue;
-          }
-          const cleanBindId = EntityCreationService._cleanGuid(bind.id);
-          documentEntity[`${bind.navProp}@odata.bind`] = `/${bind.entitySet}(${cleanBindId})`;
-          usedNavProps.add(bind.navProp);
-        }
+  /**
+   * One file's document chain: create its `sprk_document` row under the parent, then attach the uploaded file (removing
+   * the row if the attach is refused). Never rejects: a failure is returned as that file's warning,
+   * `Failed to create document record for "<name>": <message>`.
+   */
+  private async _createAndAttachDocument(
+    file: ISpeFileMetadata,
+    parentEntityName: string,
+    parentEntityId: string,
+    navigationPropertyOrPromise: string | Promise<string>,
+    options: Parameters<EntityCreationService['createDocumentRecords']>[4]
+  ): Promise<{ documentId: string | undefined; warnings: string[] }> {
+    const fileWarnings: string[] = [];
+    try {
+      // A caller may still be discovering the nav-prop (uploadAndCreateDocuments); a failure there is this file's.
+      const navigationProperty = await navigationPropertyOrPromise;
 
-        console.info('[EntityCreationService] createDocumentRecord payload:', JSON.stringify(documentEntity, null, 2));
-        // UAC-r2 task 147 r1 (owner round 28 item 1): the document row is created through the BFF (G5) — the server
-        // decides its owner (the Secure Record Owners team when its parent is secure) and records the caller as its
-        // creator person; a refusal is this file's warning.
-        const documentId = await createChildRecordViaBff(
-          this._authenticatedFetch,
-          this._bffBaseUrl,
-          'sprk_document',
-          documentEntity
-        );
+      // 🔴 `sprk_graphdriveid` MUST record where the bytes ACTUALLY landed, which is the drive the
+      // SERVER chose and reported back on the upload response — not a container the caller picked.
+      //
+      // Before task 076's cutover this read `containerId ?? null`, i.e. the container the wizard
+      // resolved when it OPENED. That was survivable only while the client also named the upload
+      // destination, so the two happened to agree. Under the record-keyed contract the server
+      // resolves the container from the owning record, so for a SECURE record they provably
+      // DISAGREE: the bytes go to the record's own container while this column would have pointed
+      // at the shared business-unit one — a dangling pointer that 404s on every subsequent
+      // download, on exactly the records that matter most.
+      //
+      // `driveId` is always populated server-side (`ParentReference?.DriveId ?? containerId`), so
+      // the `options.containerId` fallback below is retained only for callers that build document
+      // rows for files they did not upload through `uploadFilesToSpe`.
+      const driveId = file.driveId ?? options?.containerId ?? undefined;
 
-        // The BFF stamps the pointer after verifying the file (task 166 f1). A row whose file could not be attached
-        // is removed rather than left looking like a document with no file.
-        try {
-          await this.attachUploadedFile(documentId, { id: file.id, driveId });
-        } catch (attachErr) {
-          await this._deleteUnattachedDocument(documentId);
-          throw attachErr;
-        }
+      // Payload aligned with canonical DocumentRecordService fields.
+      //
+      // 🔴 NO SPE POINTER IN THE CREATE PAYLOAD (unified-access-control-r2 task 166 f1; owner round 21 item 1 (i)).
+      // `sprk_graphitemid` / `sprk_graphdriveid` are the pointer the BFF follows AS THE APPLICATION on every
+      // download, so they are field-secured and writable by the BFF identity only. The row is created without them
+      // (and without `sprk_hasfile` / `sprk_filepath`, which the BFF writes WITH the pointer so "has a file" and
+      // "points at a file" never disagree), then {@link attachUploadedFile} asks the BFF to verify and stamp them.
+      const documentEntity: Record<string, unknown> = {
+        sprk_documentname: file.name,
+        sprk_filename: file.name,
+        sprk_filesize: file.size ?? null,
+      };
 
-        return { documentId, warnings: fileWarnings };
-      } catch (err) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errObj = err as any;
-        const message = errObj?.message || (err instanceof Error ? err.message : 'Unknown error');
-        console.error('[EntityCreationService] createDocumentRecord failed:', message, err);
-        fileWarnings.push(`Failed to create document record for "${file.name}": ${message}`);
-        return { documentId: undefined, warnings: fileWarnings };
+      // Add @odata.bind navigation property to link document to parent entity.
+      // GUID normalization (strip braces, lowercase) mirrors the convention used
+      // by PolymorphicResolverService.applyResolverFields — defensive against a
+      // caller passing a brace-wrapped GUID (e.g. sourced from an Xrm lookup
+      // control) straight through to the OData bind URL.
+      const usedNavProps = new Set<string>();
+      if (navigationProperty) {
+        const cleanParentId = EntityCreationService._cleanGuid(parentEntityId);
+        documentEntity[`${navigationProperty}@odata.bind`] = `/${parentEntityName}(${cleanParentId})`;
+        usedNavProps.add(navigationProperty);
       }
-    });
 
-    // Input order, whatever order the chains finished in: callers read createdDocumentIds[0] as the first file chosen
-    // (the Analysis wizard's primary document). A failed file has no id but its warning keeps its place.
+      // Additional binds (design.md §5.8 multi-parent dual-bind — e.g. bind the
+      // same document to both the Visual Host launch's host record and the
+      // newly-created child record). Backward compatible: omitting
+      // `options.additionalBinds` leaves this loop a no-op and the payload
+      // identical to the pre-existing single-bind shape. A duplicate nav-prop
+      // (incl. one colliding with the primary bind) is skipped + warned rather
+      // than silently overwriting an already-set bind.
+      for (const bind of options?.additionalBinds ?? []) {
+        if (usedNavProps.has(bind.navProp)) {
+          const msg = `Skipped duplicate additionalBinds nav-prop "${bind.navProp}" for "${file.name}" — a bind for this nav-prop was already set on the payload.`;
+          console.warn(`[EntityCreationService] ${msg}`);
+          fileWarnings.push(msg);
+          continue;
+        }
+        const cleanBindId = EntityCreationService._cleanGuid(bind.id);
+        documentEntity[`${bind.navProp}@odata.bind`] = `/${bind.entitySet}(${cleanBindId})`;
+        usedNavProps.add(bind.navProp);
+      }
+
+      console.info('[EntityCreationService] createDocumentRecord payload:', JSON.stringify(documentEntity, null, 2));
+      // UAC-r2 task 147 r1 (owner round 28 item 1): the document row is created through the BFF (G5) — the server
+      // decides its owner (the Secure Record Owners team when its parent is secure) and records the caller as its
+      // creator person; a refusal is this file's warning.
+      const documentId = await createChildRecordViaBff(
+        this._authenticatedFetch,
+        this._bffBaseUrl,
+        'sprk_document',
+        documentEntity
+      );
+
+      // The BFF stamps the pointer after verifying the file (task 166 f1). A row whose file could not be attached
+      // is removed rather than left looking like a document with no file.
+      try {
+        await this.attachUploadedFile(documentId, { id: file.id, driveId });
+      } catch (attachErr) {
+        await this._deleteUnattachedDocument(documentId);
+        throw attachErr;
+      }
+
+      return { documentId, warnings: fileWarnings };
+    } catch (err) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const errObj = err as any;
+      const message = errObj?.message || (err instanceof Error ? err.message : 'Unknown error');
+      console.error('[EntityCreationService] createDocumentRecord failed:', message, err);
+      fileWarnings.push(`Failed to create document record for "${file.name}": ${message}`);
+      return { documentId: undefined, warnings: fileWarnings };
+    }
+  }
+
+  /**
+   * The document outcomes of `uploadedFiles` (same order, one each) as an {@link IDocumentLinkResult}, in input order
+   * whatever order the chains finished in: callers read `createdDocumentIds[0]` as the first file chosen (the Analysis
+   * wizard's primary document). A failed file has no id but its warning keeps its place.
+   */
+  private static _collectDocumentOutcomes(
+    uploadedFiles: ISpeFileMetadata[],
+    outcomes: Array<{ documentId: string | undefined; warnings: string[] }>
+  ): IDocumentLinkResult {
     const warnings: string[] = [];
     let linkedCount = 0;
     const createdDocumentIds: string[] = [];
@@ -792,11 +937,6 @@ export class EntityCreationService {
       if (clientFileId) documentIdByClientFileId[clientFileId] = outcome.documentId;
       linkedCount++;
     });
-
-    // Queue Document Profile analysis for each created document via BFF Service Bus
-    if (createdDocumentIds.length > 0) {
-      await this._triggerDocumentAnalysis(createdDocumentIds, warnings);
-    }
 
     return {
       success: linkedCount > 0 || uploadedFiles.length === 0,

@@ -152,16 +152,12 @@ describe('MatterService — Finish sends no index-file request (bff-performance-
       { id: 'item-1', name: 'a.pdf', size: 10, webUrl: 'https://x/a.pdf', driveId: 'b!drive' },
       { id: 'item-2', name: 'b.pdf', size: 10, webUrl: 'https://x/b.pdf', driveId: 'b!drive' },
     ];
-    jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-      success: true,
-      successCount: 2,
-      failureCount: 0,
-      uploadedFiles: files,
-      errors: [],
-    } as never);
-    const link = jest
-      .spyOn(EntityCreationService.prototype, 'createDocumentRecords')
-      .mockResolvedValue({ success: true, linkedCount: 2, createdDocumentIds: ['doc-1', 'doc-2'], warnings: [] });
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    const link = jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+      upload: { success: true, successCount: 2, failureCount: 0, uploadedFiles: files, errors: [] },
+      documents: { success: true, linkedCount: 2, createdDocumentIds: ['doc-1', 'doc-2'], warnings: [] },
+      documentProfile: Promise.resolve(),
+    });
     const fetchMock = makeFetch();
 
     const result = await new MatterService(

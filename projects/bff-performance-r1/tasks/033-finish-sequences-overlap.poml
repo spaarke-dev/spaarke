@@ -4,7 +4,7 @@
     <title>Overlap steps in every Create wizard Finish sequence</title>
     <phase>3 Wizard Finish</phase>
     <gate>after 032; uac-r2 review before merge</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx across 6 consumers of a shared helper</rigor-reason>
     <model-tier>opus</model-tier>
@@ -114,6 +114,17 @@
     <criterion testable="true">Shared libraries build; tests pass.</criterion>
     <criterion testable="true">Test scope: the criteria above per wizard; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Implementation, tests and the independent review (with its fix round) done 2026-12-09; status stays in-progress
+    only for the uac-r2 review, which the coordinating session requests with the concurrency summary in
+    notes/task-033-notes.md. New `EntityCreationService.uploadAndCreateDocuments` runs one chain per file (upload →
+    create → attach) under task 032's cap, large-file and same-name rules; every Finish starts its email and other
+    sends as soon as their inputs exist, keeps warning texts and order, and ends after the Document Profile requests.
+    TASK-INDEX.md and current-task.md are updated by the coordinating session (parallel run). Detail, before/after
+    sequences, tests, fail-before evidence and verification: notes/task-033-notes.md.
+    rework: none task 033
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

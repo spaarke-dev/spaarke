@@ -476,3 +476,283 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     expect(docs).toMatchObject({ success: true, linkedCount: 0, createdDocumentIds: [], warnings: [] });
   });
 });
+
+/**
+ * Task 033: `uploadAndCreateDocuments` runs ONE chain per file (upload → document create → attach), so a file's document
+ * is created as soon as its own upload finishes — task 032 ran all uploads first, then all document chains.
+ */
+describe('EntityCreationService.uploadAndCreateDocuments: one chain per file (FR-03, task 033)', () => {
+  let spies: jest.SpyInstance[];
+  beforeEach(() => {
+    spies = (['info', 'error', 'warn'] as const).map(m => jest.spyOn(console, m).mockImplementation(() => {}));
+  });
+  afterEach(() => spies.forEach(s => s.mockRestore()));
+
+  const link = { parentEntityName: 'sprk_matters', parentEntityId: 'm-1', navigationProperty: 'sprk_Matter' };
+  const onMatter = { entityLogicalName: 'sprk_matter', recordId: 'm-1' };
+  const nameOf = (p: IPending) => decodeURIComponent(p.url.split('/').pop()!);
+  const isAnyUpload = (url: string) => url.includes('/files/');
+
+  it("creates a file's document as soon as its own upload finishes, while the other uploads are in flight", async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const run = service.uploadAndCreateDocuments(onMatter, ['a.pdf', 'b.pdf', 'c.pdf'].map(wizardFile), link);
+    await settle();
+    ctl.take(isUpload('a.pdf')).answer(uploadAnswer('a.pdf'));
+    await settle();
+
+    // a.pdf's create is in flight while b.pdf and c.pdf are still uploading.
+    expect(ctl.pending.filter(p => isAnyUpload(p.url)).map(nameOf)).toEqual(['b.pdf', 'c.pdf']);
+    const create = takeCreate(ctl, 'a.pdf');
+    expect(JSON.parse(String(create.init?.body))['sprk_Matter@odata.bind']).toBe('/sprk_matters(m-1)');
+    create.answer(response(201, { id: 'doc-a' }));
+    await settle();
+    // ...and its attach too, still before the other uploads answer.
+    expect(ctl.pending.some(p => isAttachOf('doc-a')(p.url))).toBe(true);
+    expect(ctl.pending.filter(p => isAnyUpload(p.url))).toHaveLength(2);
+
+    await answerAllNewestFirst(ctl);
+    const result = await run;
+    await result.documentProfile;
+    expect(result.documents.createdDocumentIds).toEqual(['doc-a', 'doc-b', 'doc-c']);
+  });
+
+  it('never has more than 3 chains in flight; results and progress keep their contracts', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const names = ['1.pdf', '2.pdf', '3.pdf', '4.pdf', '5.pdf', '6.pdf', '7.pdf'];
+    const events: IUploadProgress[] = [];
+
+    const run = service.uploadAndCreateDocuments(onMatter, names.map(wizardFile), link, p => events.push({ ...p }));
+    // Each chain has at most one request pending, so before any /analyze goes out the pending count is the chains in
+    // flight. Answering newest first makes the chains finish out of input order.
+    let maxChains = 0;
+    for (let guard = 0; guard < 300; guard++) {
+      await settle();
+      if (ctl.pending.some(p => isAnalyze(p.url)) || ctl.pending.length === 0) break;
+      maxChains = Math.max(maxChains, ctl.pending.length);
+      const next = ctl.pending.pop()!;
+      if (isAnyUpload(next.url)) next.answer(uploadAnswer(nameOf(next)));
+      else if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else next.answer(response(200, {}));
+    }
+    await answerAllNewestFirst(ctl);
+    const result = await run;
+    await result.documentProfile;
+
+    expect(maxChains).toBe(3);
+    expect(result.upload.uploadedFiles.map(f => f.name)).toEqual(names);
+    expect(result.documents.createdDocumentIds).toEqual(names.map(n => `doc-${n.replace('.pdf', '')}`));
+    expect(result.documents.documentIdByClientFileId).toEqual(
+      Object.fromEntries(names.map(n => [`f-${n}`, `doc-${n.replace('.pdf', '')}`]))
+    );
+    const counts = events.map(e => e.current);
+    expect(counts).toEqual([...counts].sort((x, y) => x - y));
+    expect(events.filter(e => e.status === 'complete').map(e => e.current)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('a failed upload gets no document, a failed create keeps its warning text, and both keep their place', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const run = service.uploadAndCreateDocuments(onMatter, ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map(wizardFile), link);
+    for (let guard = 0; guard < 300; guard++) {
+      await settle();
+      const next = ctl.pending.pop();
+      if (!next) break;
+      if (isAnyUpload(next.url)) {
+        if (nameOf(next) === 'b.pdf') next.fail(new Error('network down'));
+        else next.answer(uploadAnswer(nameOf(next)));
+      } else if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        if (name === 'c.pdf') next.fail(new Error('create refused'));
+        else next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else next.answer(response(200, {}));
+    }
+    const result = await run;
+    await result.documentProfile;
+
+    expect(result.upload.errors).toEqual([{ fileName: 'b.pdf', error: 'network down' }]);
+    expect(result.upload.uploadedFiles.map(f => f.name)).toEqual(['a.pdf', 'c.pdf', 'd.pdf']);
+    expect(ctl.started.filter(isDocumentCreate)).toHaveLength(3); // none for the failed upload
+    expect(result.documents.createdDocumentIds).toEqual(['doc-a', 'doc-d']);
+    expect(result.documents.warnings).toEqual(['Failed to create document record for "c.pdf": create refused']);
+  });
+
+  it('a large file uploads with no other upload in flight; chains past their upload carry on', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const names = ['a.pdf', 'big.pdf', 'b.pdf', 'c.pdf'];
+    const files = names.map(name => {
+      const f = wizardFile(name);
+      if (name === 'big.pdf') Object.defineProperty(f.file, 'size', { value: 50 * 1024 * 1024 });
+      return f;
+    });
+
+    const run = service.uploadAndCreateDocuments(onMatter, files, link);
+    const uploadsWhileBig: string[][] = [];
+    let otherWorkWhileBig = false;
+    for (let guard = 0; guard < 300; guard++) {
+      await settle();
+      if (ctl.pending.length === 0) break;
+      const uploads = ctl.pending.filter(p => isAnyUpload(p.url)).map(nameOf);
+      if (uploads.includes('big.pdf')) {
+        uploadsWhileBig.push(uploads);
+        if (ctl.pending.some(p => !isAnyUpload(p.url))) otherWorkWhileBig = true;
+      }
+      // Answer everything but the large upload first, so another chain's create/attach can run beside it.
+      const next = ctl.pending.find(p => nameOf(p) !== 'big.pdf') ?? ctl.pending[0];
+      ctl.pending.splice(ctl.pending.indexOf(next), 1);
+      if (isAnyUpload(next.url)) next.answer(uploadAnswer(nameOf(next)));
+      else if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else next.answer(response(200, {}));
+    }
+    const result = await run;
+    await result.documentProfile;
+
+    expect(uploadsWhileBig.length).toBeGreaterThan(0);
+    expect(uploadsWhileBig.every(u => u.length === 1)).toBe(true);
+    expect(otherWorkWhileBig).toBe(true);
+    expect(result.documents.createdDocumentIds).toEqual(['doc-a', 'doc-big', 'doc-b', 'doc-c']);
+  });
+
+  it('files with the same name run their chains one after another in the order chosen', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const first = wizardFile('scan.pdf');
+    const second = { ...wizardFile('SCAN.pdf'), id: 'f-second' };
+
+    const run = service.uploadAndCreateDocuments(onMatter, [first, wizardFile('other.pdf'), second], link);
+    await settle();
+    expect(ctl.pending.map(nameOf)).toEqual(['scan.pdf', 'other.pdf']);
+    ctl.take(isUpload('scan.pdf')).answer(uploadAnswer('scan.pdf'));
+    await settle();
+    // scan.pdf's chain is on its create: the second "scan" still waits.
+    expect(ctl.started.some(isUpload('SCAN.pdf'))).toBe(false);
+    takeCreate(ctl, 'scan.pdf').answer(response(201, { id: 'doc-scan' }));
+    await settle();
+    ctl.take(isAttachOf('doc-scan')).answer(response(200, {}));
+    await settle();
+    expect(ctl.started.some(isUpload('SCAN.pdf'))).toBe(true);
+    await answerAllNewestFirst(ctl);
+
+    const result = await run;
+    expect(result.upload.uploadedFiles.map(f => f.clientFileId)).toEqual(['f-scan.pdf', 'f-other.pdf', 'f-second']);
+  });
+
+  it('a nav-prop promise holds back the creates, not the uploads', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    let resolveNavProp!: (v: string) => void;
+    const navigationProperty = new Promise<string>(resolve => (resolveNavProp = resolve));
+
+    const run = service.uploadAndCreateDocuments(onMatter, ['a.pdf', 'b.pdf'].map(wizardFile), {
+      ...link,
+      navigationProperty,
+    });
+    await settle();
+    ctl.take(isUpload('a.pdf')).answer(uploadAnswer('a.pdf'));
+    ctl.take(isUpload('b.pdf')).answer(uploadAnswer('b.pdf'));
+    await settle();
+    expect(ctl.started.some(isDocumentCreate)).toBe(false);
+
+    resolveNavProp('sprk_Matter');
+    await settle();
+    expect(ctl.pending.filter(p => isDocumentCreate(p.url))).toHaveLength(2);
+    const create = takeCreate(ctl, 'a.pdf');
+    expect(JSON.parse(String(create.init?.body))['sprk_Matter@odata.bind']).toBe('/sprk_matters(m-1)');
+    create.answer(response(201, { id: 'doc-a' }));
+    await answerAllNewestFirst(ctl);
+    expect((await run).documents.createdDocumentIds).toEqual(['doc-a', 'doc-b']);
+  });
+
+  it('a nav-prop that cannot be found is each file’s create failure, with today’s warning text', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const navigationProperty = Promise.reject(new Error('metadata down'));
+    navigationProperty.catch(() => undefined); // the test's own handle; the service sees the rejection when it awaits
+    const run = service.uploadAndCreateDocuments(onMatter, ['a.pdf', 'b.pdf'].map(wizardFile), {
+      ...link,
+      navigationProperty,
+    });
+    await answerAllNewestFirst(ctl);
+    const result = await run;
+    await result.documentProfile;
+
+    expect(result.upload.successCount).toBe(2);
+    expect(ctl.started.some(isDocumentCreate)).toBe(false);
+    expect(result.documents.createdDocumentIds).toEqual([]);
+    expect(result.documents.warnings).toEqual([
+      'Failed to create document record for "a.pdf": metadata down',
+      'Failed to create document record for "b.pdf": metadata down',
+    ]);
+  });
+
+  it('returns once the documents exist; the /analyze requests go out after the last attach and settle documentProfile', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const run = service.uploadAndCreateDocuments(onMatter, ['a.pdf', 'b.pdf'].map(wizardFile), link);
+    // Answer every chain request; leave the /analyze requests pending.
+    for (let guard = 0; guard < 200; guard++) {
+      await settle();
+      const next = ctl.pending.find(p => !isAnalyze(p.url));
+      if (!next) break;
+      expect(ctl.started.some(isAnalyze)).toBe(false); // none before the last attach
+      ctl.pending.splice(ctl.pending.indexOf(next), 1);
+      if (isAnyUpload(next.url)) next.answer(uploadAnswer(nameOf(next)));
+      else if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else next.answer(response(200, {}));
+    }
+
+    const result = await run; // resolves with both /analyze requests still in flight
+    expect(result.documents.createdDocumentIds).toEqual(['doc-a', 'doc-b']);
+    expect(ctl.pending.filter(p => isAnalyze(p.url))).toHaveLength(2);
+    let profiled = false;
+    void result.documentProfile.then(() => (profiled = true));
+    await settle();
+    expect(profiled).toBe(false);
+
+    ctl.pending.splice(0).forEach(p => p.answer(response(200, {})));
+    await settle();
+    expect(profiled).toBe(true);
+  });
+
+  it('Analysis wizard flow: record-less uploads; the first file chosen stays the primary when it finishes last', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const run = service.uploadAndCreateDocuments(null, ['first.pdf', 'b.pdf', 'c.pdf'].map(wizardFile), {
+      parentEntityName: '',
+      parentEntityId: '',
+      navigationProperty: '',
+    });
+    await answerAllNewestFirst(ctl); // newest first: first.pdf's chain finishes last
+    const result = await run;
+
+    expect(ctl.started.filter(isAnyUpload).every(url => url.startsWith(`${BFF}/api/obo/me/files/`))).toBe(true);
+    expect(result.upload.uploadedFiles[0]?.clientFileId).toBe('f-first.pdf');
+    expect(result.documents.createdDocumentIds[0]).toBe('doc-first');
+    expect(result.documents.documentIdByClientFileId?.['f-first.pdf']).toBe('doc-first');
+  });
+
+  it('with no files nothing is sent', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const result = await service.uploadAndCreateDocuments(onMatter, [], link);
+    await result.documentProfile;
+
+    expect(ctl.fetch).not.toHaveBeenCalled();
+    expect(result.upload).toMatchObject({ success: true, uploadedFiles: [], errors: [] });
+    expect(result.documents).toMatchObject({ success: true, createdDocumentIds: [], warnings: [] });
+  });
+});

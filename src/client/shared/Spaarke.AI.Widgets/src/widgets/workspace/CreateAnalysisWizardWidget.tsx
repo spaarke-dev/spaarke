@@ -18,9 +18,9 @@
  *
  * On Finish:
  *   1. Resolves the Step-1 document — either the shared `EntityCreationService`
- *      upload path (here `uploadFilesWithoutRecord` → `PUT /api/obo/me/files/{path}`,
- *      because the `sprk_analysis` row does not exist yet when the bytes move
- *      → `createDocumentRecords` → durable `sprk_document` + Document Profile), the
+ *      upload path (here `uploadAndCreateDocuments(null, …)`: per file
+ *      `PUT /api/obo/me/files/{path}`, because the `sprk_analysis` row does not exist yet
+ *      when the bytes move, → durable `sprk_document` → attach; then Document Profile), the
  *      SAME proven path every Create*Wizard uses (WORKSPACE-ENTITY-CREATION-GUIDE.md),
  *      OR the Step-1 existing-record pick.
  *   2. Creates the `sprk_analysis` record: name / description / work-type /
@@ -735,8 +735,11 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
 
       // Task 220: the Send Email step's uploads are held from the first moment of Finish (record creation runs before
       // the send), so closing during "Creating…" cannot delete what the send is about to carry.
-      onFinish: (context: IFinishContext): Promise<IWizardSuccessConfig> =>
-        holdComposedEmailUploadsDuring(emailRef.current, async (): Promise<IWizardSuccessConfig> => {
+      onFinish: (context: IFinishContext): Promise<IWizardSuccessConfig> => {
+        // The uploaded files' Document Profile requests (bff-performance-r1 FR-03): they go out once the documents exist,
+        // and the Finish ends after them whatever its outcome, so none is left running behind a failed Finish.
+        let documentProfile: Promise<void> = Promise.resolve();
+        return holdComposedEmailUploadsDuring(emailRef.current, async (): Promise<IWizardSuccessConfig> => {
           const finishName = nameRef.current.trim();
           if (!finishName) {
             throw new Error('Please enter a name for the analysis.');
@@ -785,23 +788,32 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
             // Reuse the shared EntityCreationService — the SAME proven upload path every other
             // Create*Wizard uses (Matter/Project/Event/Invoice/WorkAssignment). See
             // docs/guides/WORKSPACE-ENTITY-CREATION-GUIDE.md §Step 4:
-            //   uploadFilesWithoutRecord → PUT /api/obo/me/files/{path}   (record-less)
-            //   createDocumentRecords    → durable sprk_document + Document Profile analysis (auto)
+            //   uploadAndCreateDocuments(null, …) → per file: PUT /api/obo/me/files/{path} (record-less),
+            //   then a durable sprk_document + attach; then Document Profile analysis (auto)
             // This REPLACES a bespoke POST /api/documents/upload call that targeted a NON-EXISTENT
             // BFF endpoint (§11 reuse violation caught in the 2026-07-29 duplicate-component audit).
             const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
 
-            const uploadResult = await entityService.uploadFilesWithoutRecord(context.uploadedFiles);
+            // One chain per file (upload → STANDALONE sprk_document → attach), several at once
+            // (bff-performance-r1 FR-03): each file's document is created as soon as its own upload
+            // finishes. `null` = the record-less upload route. Empty navigationProperty → no parent
+            // @odata.bind: the Analysis is the SUBJECT-owner via its sprk_documentid lookup (ADR-007),
+            // not a parent of the document — so no child binding. No `containerId` option —
+            // `sprk_graphdriveid` is taken from the drive the SERVER reported on the upload response
+            // (the same value `speDriveId` below reads).
+            const filed = await entityService.uploadAndCreateDocuments(null, context.uploadedFiles, {
+              parentEntityName: '',
+              parentEntityId: '',
+              navigationProperty: '',
+            });
+            const uploadResult = filed.upload;
+            const docResult = filed.documents;
+            // The Document Profile requests overlap the analysis create below; the Finish ends after them.
+            documentProfile = filed.documentProfile;
             if (uploadResult.uploadedFiles.length === 0) {
               const firstErr = uploadResult.errors[0]?.error ?? 'unknown error';
               throw new Error(`Document upload failed: ${firstErr}`);
             }
-            // Create a STANDALONE sprk_document (empty navigationProperty → createDocumentRecords
-            // skips the parent @odata.bind). The Analysis is the SUBJECT-owner via its
-            // sprk_documentid lookup (ADR-007), not a parent of the document — so no child binding.
-            // No `containerId` option — `sprk_graphdriveid` is taken from the drive the SERVER
-            // reported on the upload response (the same value `speDriveId` below reads).
-            const docResult = await entityService.createDocumentRecords('', '', '', uploadResult.uploadedFiles);
 
             // The PRIMARY document is the first file the user chose that has a document. The result
             // lists drop a file whose upload or create failed, so position 0 of `uploadedFiles`,
@@ -1118,6 +1130,10 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
             });
           }
 
+          // The Document Profile requests for the uploaded files went out when their documents existed; they never fail
+          // the Finish (a failure is only logged), but the Finish does not end before them.
+          await documentProfile;
+
           setCompletedName(finishName);
 
           const hasWarnings = warnings.length > 0;
@@ -1153,7 +1169,8 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
               </Button>
             ),
           };
-        }),
+        }).finally(() => documentProfile);
+      },
     };
   }, [
     dataService,

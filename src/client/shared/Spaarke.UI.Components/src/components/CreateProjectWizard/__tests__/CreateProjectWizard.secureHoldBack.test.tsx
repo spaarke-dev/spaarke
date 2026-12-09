@@ -59,15 +59,26 @@ jest.mock('../projectService', () => ({
 
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: jest.fn().mockImplementation(() => ({
-    uploadFilesToSpe: jest.fn().mockImplementation(async (_e: string, _id: string, files: unknown[]) => {
-      mockCalls.push('upload');
-      return { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] };
-    }),
-    createDocumentRecords: jest.fn().mockImplementation(async (...args: unknown[]) => {
-      mockDocumentCalls.push(args);
-      mockCalls.push('document-records');
-      return { warnings: [], createdDocumentIds: [] };
-    }),
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call. It is
+    // logged as both steps so the "everything is added" lists stay as they were.
+    uploadAndCreateDocuments: jest
+      .fn()
+      .mockImplementation(
+        async (
+          _target: unknown,
+          files: unknown[],
+          link: { parentEntityName: string; parentEntityId: string; navigationProperty: string }
+        ) => {
+          mockCalls.push('upload');
+          mockDocumentCalls.push([link.parentEntityName, link.parentEntityId, link.navigationProperty]);
+          mockCalls.push('document-records');
+          return {
+            upload: { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] },
+            documents: { warnings: [], createdDocumentIds: [] },
+            documentProfile: Promise.resolve(),
+          };
+        }
+      ),
     indexUploadedFiles: jest.fn().mockImplementation(async (...args: unknown[]) => {
       mockIndexCalls.push(args);
       return [];

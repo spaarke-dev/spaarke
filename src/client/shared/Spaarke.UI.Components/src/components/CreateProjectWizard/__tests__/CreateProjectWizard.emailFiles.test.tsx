@@ -43,14 +43,18 @@ jest.mock('../projectService', () => ({
 // u2 never uploaded: only u1 and u3 have documents, so by position doc-for-u3 would be taken for u2.
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: jest.fn().mockImplementation(() => ({
-    uploadFilesToSpe: jest.fn().mockResolvedValue({
-      uploadedFiles: [{ id: 'item-1' }, { id: 'item-3' }],
-      errors: [{ fileName: 'terms.docx', error: 'refused' }],
-    }),
-    createDocumentRecords: jest.fn().mockResolvedValue({
-      warnings: [],
-      createdDocumentIds: ['doc-for-u1', 'doc-for-u3'],
-      documentIdByClientFileId: { u1: 'doc-for-u1', u3: 'doc-for-u3' },
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    uploadAndCreateDocuments: jest.fn().mockResolvedValue({
+      upload: {
+        uploadedFiles: [{ id: 'item-1' }, { id: 'item-3' }],
+        errors: [{ fileName: 'terms.docx', error: 'refused' }],
+      },
+      documents: {
+        warnings: [],
+        createdDocumentIds: ['doc-for-u1', 'doc-for-u3'],
+        documentIdByClientFileId: { u1: 'doc-for-u1', u3: 'doc-for-u3' },
+      },
+      documentProfile: Promise.resolve(),
     }),
   })),
 }));

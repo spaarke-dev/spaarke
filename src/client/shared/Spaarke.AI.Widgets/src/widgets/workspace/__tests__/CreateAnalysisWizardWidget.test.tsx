@@ -337,6 +337,132 @@ describe('CreateAnalysisWizardWidget', () => {
     );
   });
 
+  it('uploaded files (bff-performance-r1 FR-03): a file’s document is created while later files upload, the analysis while /analyze runs; the first file stays primary', async () => {
+    // Task 033: one chain per file (upload → document → attach), so the first file's document does not wait for the
+    // third file's upload; the analysis record is created once the documents exist, while the Document Profile requests
+    // are still in flight; the Finish ends only after those requests.
+    const events: string[] = [];
+    let releaseThirdUpload!: () => void;
+    const thirdUpload = new Promise<void>(resolve => (releaseThirdUpload = resolve));
+    let releaseAnalyze!: () => void;
+    const analyze = new Promise<void>(resolve => (releaseAnalyze = resolve));
+    const dataService = buildDataService();
+    (dataService.createRecord as jest.Mock).mockImplementation(
+      async (entityName: string, payload: Record<string, unknown>) => {
+        if (entityName !== 'sprk_document') {
+          events.push(entityName);
+          return 'new-analysis-id';
+        }
+        const name = String(payload.sprk_documentname);
+        events.push(`document ${name}`);
+        return `doc-${name.replace('.pdf', '')}`;
+      }
+    );
+    const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(url);
+      let body: Record<string, unknown> = {};
+      if (upload && init?.method === 'PUT') {
+        const name = decodeURIComponent(upload[1]);
+        if (name === 'third.pdf') await thirdUpload;
+        events.push(`uploaded ${name}`);
+        body = { id: `item-${name}`, name, size: 1, driveId: 'b!drive' };
+      } else if (url.endsWith('/analyze')) {
+        events.push('analyze start');
+        await analyze;
+        events.push('analyze end');
+      }
+      return { ok: true, status: 200, json: async () => body, text: async () => '' } as unknown as OkResponse;
+    });
+
+    const { container } = renderWidget(buildData({ dataService, authenticatedFetch }));
+    skipAssociateTo();
+    const input = container.ownerDocument.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, {
+        target: {
+          files: ['first.pdf', 'second.pdf', 'third.pdf'].map(n => new File(['1'], n, { type: 'application/pdf' })),
+        },
+      });
+      await Promise.resolve();
+    });
+    clickPrimary('Next');
+    fireEvent.change(screen.getByLabelText('Analysis name'), { target: { value: 'Three files' } });
+    clickPrimary('Next');
+    await act(async () => {
+      clickPrimary('Finish');
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    // first.pdf's document exists while third.pdf is still uploading.
+    await waitFor(() => expect(events).toContain('document first.pdf'));
+    expect(events).not.toContain('uploaded third.pdf');
+
+    await act(async () => releaseThirdUpload());
+    // The analysis is created while the /analyze requests are in flight, and the Finish has not ended.
+    await waitFor(() => expect(events).toContain('sprk_analysis'));
+    expect(events).toContain('analyze start');
+    expect(events).not.toContain('analyze end');
+    expect(screen.queryByTestId('view-analysis-button')).toBeNull();
+    const [, analysisPayload] = (dataService.createRecord as jest.Mock).mock.calls.find(
+      ([e]: [string]) => e === 'sprk_analysis'
+    ) as [string, Record<string, unknown>];
+    expect(analysisPayload['sprk_documentid@odata.bind']).toBe('/sprk_documents(doc-first)');
+
+    await act(async () => releaseAnalyze());
+    expect(await screen.findByTestId('view-analysis-button')).toBeInTheDocument();
+  });
+
+  it('uploaded files (bff-performance-r1 FR-03): when the analysis create fails, the Finish still ends only after /analyze', async () => {
+    const events: string[] = [];
+    let releaseAnalyze!: () => void;
+    const analyze = new Promise<void>(resolve => (releaseAnalyze = resolve));
+    const dataService = buildDataService();
+    (dataService.createRecord as jest.Mock).mockImplementation(
+      async (entityName: string, payload: Record<string, unknown>) => {
+        if (entityName === 'sprk_analysis') throw new Error('analysis refused');
+        return `doc-${String(payload.sprk_documentname).replace('.pdf', '')}`;
+      }
+    );
+    const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(url);
+      let body: Record<string, unknown> = {};
+      if (upload && init?.method === 'PUT') {
+        const name = decodeURIComponent(upload[1]);
+        body = { id: `item-${name}`, name, size: 1, driveId: 'b!drive' };
+      } else if (url.endsWith('/analyze')) {
+        events.push('analyze start');
+        await analyze;
+      }
+      return { ok: true, status: 200, json: async () => body, text: async () => '' } as unknown as OkResponse;
+    });
+
+    const { container } = renderWidget(buildData({ dataService, authenticatedFetch }));
+    skipAssociateTo();
+    const input = container.ownerDocument.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['1'], 'only.pdf', { type: 'application/pdf' })] } });
+      await Promise.resolve();
+    });
+    clickPrimary('Next');
+    fireEvent.change(screen.getByLabelText('Analysis name'), { target: { value: 'Refused' } });
+    clickPrimary('Next');
+    await act(async () => {
+      clickPrimary('Finish');
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    await waitFor(() => expect(events).toContain('analyze start'));
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText(/analysis refused/)).toBeNull(); // the Finish has not ended
+
+    await act(async () => releaseAnalyze());
+    expect(await screen.findByText(/analysis refused/)).toBeInTheDocument();
+  });
+
   it('on finish, binds the selected agreement type (sprk_agreementtype lookup) into the create payload', async () => {
     const dispatchMock = jest.fn();
     (useDispatchPaneEvent as jest.Mock).mockReturnValue(dispatchMock);

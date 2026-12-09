@@ -61,16 +61,12 @@ describe('WorkAssignmentService.createWorkAssignment — document parent bind (t
     _resetNavPropCacheForTests();
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
-    jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-      success: true,
-      successCount: 1,
-      failureCount: 0,
-      uploadedFiles: [FILE],
-      errors: [],
-    } as never);
-    createDocs = jest
-      .spyOn(EntityCreationService.prototype, 'createDocumentRecords')
-      .mockResolvedValue({ success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] });
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    createDocs = jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+      upload: { success: true, successCount: 1, failureCount: 0, uploadedFiles: [FILE], errors: [] },
+      documents: { success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] },
+      documentProfile: Promise.resolve(),
+    });
   });
 
   afterEach(() => {
@@ -96,7 +92,13 @@ describe('WorkAssignmentService.createWorkAssignment — document parent bind (t
     );
     expect(result.status).not.toBe('error');
     expect(createDocs).toHaveBeenCalledTimes(1);
-    return createDocs.mock.calls[0];
+    // The nav-prop is discovered while the uploads run, so it is passed as a promise.
+    const link = createDocs.mock.calls[0][2] as {
+      parentEntityName: string;
+      parentEntityId: string;
+      navigationProperty: string | Promise<string>;
+    };
+    return [link.parentEntityName, link.parentEntityId, await link.navigationProperty];
   }
 
   it.each([
