@@ -1,11 +1,13 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
-> **Last Updated**: 2026-12-08 ~18:30Z (E1 done: NDA v1.3 live on dev)
+> **Last Updated**: 2026-12-08 ~22:10Z (E1 done; acclerator-r1 told; dev BFF candidate 68)
 > **Phase**: Phase 1. Done: 001–007, 009–017, 019–025. 018 🔄 (folded into 029 step 6). 008 🔄. **Active: task 029 (Phase 1 dev deploy + end-to-end), opus/high; every live step needs its own owner go.**
 
 > **STATE 2026-12-08 ~18:30Z.**
 > - **NDA v1.3 is live on dev (E1 done).** #3857 merged 07807aec50. BFF candidate 67 (875882bc14) LIVE 18:16Z, GATE PASS 18:20Z (uac-r2). Action rows agreement-edit-plan/replan re-seeded from `C:\wtv13` 18:24:22Z–18:24:32Z (plan 10164→13777, replan 9595→12263 chars); dry run afterwards: Changed 0. uac-r2 told.
-> - **acclerator-r1 NOT yet told** that E1 is done: the send was held because a session on this machine now claims the name `acclerator-r1 [f6bbed]` (earlier it was a session elsewhere). Owner asked to confirm that [f6bbed] is theirs; then send. The message unblocks its v1.2 delete (E2), which needs its own owner go.
+> - **acclerator-r1 told** E1 is done (2026-12-08, after the owner confirmed `acclerator-r1 [f6bbed]` on this machine is theirs). The message unblocks its v1.2 delete (E2), which needs its own owner go.
+> - Dev BFF since ~22:02Z: candidate 68 (4db44d0870 = 875882bc14 + master d2b48b089e), gate pass (uac-r2); no intake/agreement/engine change; rollback 875882bc14.
+> - Reviews done 2026-12-08 (detail in decisions.md): specialist 014-B approved; consolidation D7-2 engine-image guard approved; durable-runner guard approved, with task 040 carrying the Allowed-list condition.
 > - Done earlier today: #3926 merged f0fdc10792 (C:\wtsec removed); #3937 merged baa406cea4; #3945 (schema sides, both copies) owner go, auto-merge pinned 47fad2fb1e; owner confirmed the `IAgreementAi` new-method shape (specialist task 010 closed); task 014 + 014-A follow-up b3353071a6 approved (decisions.md). Nothing merges under Services/Intake before our Phase 1 closes.
 > - **Next intake PR TODO:** move the `Mutual v1.2` fixture strings in tests/unit/domain/Dataverse/{AnalysisCreateBuilderTests,DocumentIntakeFieldsStagingTests}.cs to v1.3.
 > - `C:\wtv13` (#3857 head, merged) can be removed via Remove-WorktreeSafe.ps1 once nothing more is run from it.
