@@ -96,3 +96,5 @@
 - 2026-12-09, owner (this session): "Yes, reuse it". contracts-r2 task 021 (redline summary: markup, then summary) reuses the contract-review follow-up job (same sender, handler, marker, one job per run); operation set closed at review-segment and markup. Condition: the never-sends guard and behavioural test cover the markup path. Guard doc paragraph and 063 criterion widened.
 
 - 2026-12-09, acclerator-r1 notice 3 PR #4002 open: two git renames (renderer and its test into core/engines) plus the README listing; ArchTests 3126/3126 and our D7 guard (temporary copy from cffe602870) 9/9 on the branch. Checked by consolidation: no copy left in build/. Merge waits for the owner's go.
+
+- 2026-12-09, owner: #4002 merge go (it was already merged, 7c6dfc81f9); #3944 merge go, merged 7ec565ee5d (two office-scope shards cancelled at the 20-minute cap, as on master; required checks green). contracts-r2 told to rebase; our guards are still in unpushed local commits. 043: owner chose option 1 (profile completion queues a re-index); agent building it.
