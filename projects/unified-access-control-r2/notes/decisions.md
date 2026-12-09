@@ -1058,3 +1058,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Accepted:** the census as `kind: root`. Known limits K1 (the right's access columns are caller-writable), K2, DEF-5/6/9 are each a task 031 entry condition.
   - **Next:** a scoped check of the fix diff, then a second Opus pass, then the `UAC-r2 review:` PR line.
 - **2026-12-09 — #3995 MERGED f1c93b7fb8** (owner go in this session: "Yes, after CI"; head 476b64a093; Router + Client lint green; all 6 Tier 2 unit shards "passed on first run"). Not on dev yet: it rides candidate 70, which needs a build go and then a deploy go. Follow-up: #3979's membership sync can switch to `GetSecurableContainerOwnersAsync`.
+- **2026-12-09 — IP task 030 + fix (59969ed87a..e6a7b1dcc3, test d29d89c0e7): APPROVED with conditions** (two Opus passes; my scoped check of the fix).
+  - **C1, before the IP branch reaches master or 031:** documents linked through `sprk_relatedipfamily`/`sprk_relatedipright` are hidden externally and refused storage via `DocumentLinkFields`. If that waits for 032, no app may expose the family/right→document relationship until then.
+  - **C2, this round:** the document-pointer log names the IP refusal code.
+  - **C3:** the DEF-10 release gate stands.
+  - **Filed:** #4000 (external visibility ignores a pair-only parent; it predates 030).
