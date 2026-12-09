@@ -314,3 +314,18 @@ Supersedes §10's last known limit ("(c) is not built").
 
 ### Seeding proof
 - Replaced `OwnAccessPermission = source.OwnAccessPermission` at the materializer call with `null`. **4 failed** (all four new tests), 18 passed. Restored, hash-checked, re-dated, rebuilt.
+- Main session, after the 2026-12-08 restart: re-verified. The agent had been stopped before its report; its edits matched its plan. Disabled the materializer's `StageEmbeddedAttachmentNarrowing` call → the same 4 tests failed (the mixed-send test fails on its Restricted copy) → restored (no diff against 50cc32ce05), 22/22.
+- Full run: `dotnet build` of the BFF 0 errors; filter Communication | RecordContainerResolver | UnifiedAccessControl 4324 passed / 0 failed / 2 skipped; `tests/Spaarke.ArchTests` 3088 / 0.
+
+## 12. BFF hygiene (root CLAUDE.md §10), pre-merge measurement, 2026-12-09
+
+- Publish size: `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/ -r linux-x64 --self-contained false` (framework-dependent linux-x64, Release), from fresh worktrees at short paths. Zipped with `Compress-Archive -CompressionLevel Optimal`, PDBs included (4).
+  - master `905dd6309f` (`C:\r4m5`): 186 files, 42.21 MB.
+  - branch `50cc32ce05` (`C:\r4b5`): 186 files, 42.10 MB.
+  - Delta −0.11 MB. The branch is 349 commits behind master, so most of that is master's own change. No package was added. Re-measure after the master merge.
+- `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
+- `/conflict-check`:
+  - Open PR #3973 (provisioning L2 P2) also edits `tests/Spaarke.ArchTests/DocumentAccessPermissionWriterGuardTests.cs`.
+  - Master changed `CommunicationService.cs` 7 times since the merge-base (#3907, task 158), including "a secure source's copy is left as built" in the email-archive placement that this task moved into `DecideSourceSecurityAsync`. Expect a conflict there at the master merge.
+  - `RecordContainerResolver`, `CommunicationContainerResolver` and `MessageAttachmentMaterializer` are unchanged on master. #3880 is NOT on master yet.
+- Placement: in the BFF, inside the existing Message pre-flight. The check is request-bound, runs before the send, and has no queue, schedule or AI dependency. It adds no endpoint, DI registration or package. New surface: one internal resolver entry and one `CommunicationContainerResolver` method (§11 answers in §9).
