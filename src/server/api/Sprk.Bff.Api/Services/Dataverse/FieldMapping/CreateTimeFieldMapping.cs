@@ -66,6 +66,63 @@ internal static class CreateTimeFieldMapping
             "sprk_regardingrecordnumber",
         };
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23; owner and rules engine agreed 2026-12-08,
+    /// <c>projects/spaarke-ip-module-r1/notes/purpose-key-proposal.md</c>): the closed list of purposes a creating flow may name.
+    /// A profile's <c>sprk_purposekey</c> holds one of these, or is blank (the general profile for its pair). The spelling is
+    /// the shared contract: the IP fact contract's <c>purpose</c> and the rules engine's <c>CreateFamilyMembers</c> use the
+    /// same codes. Adding a purpose is a change here.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> KnownPurposes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "paris-filing",
+        "pct-national-entry",
+        "pct-regional-entry",
+        "ep-validation",
+        "unitary-effect",
+        "madrid-designation",
+        "hague-designation",
+        "divisional",
+        "continuation",
+        "continuation-in-part",
+    };
+
+    /// <summary>
+    /// Task 034: the purpose a flow named, as its code (trimmed, lower case), when it is on <see cref="KnownPurposes"/>.
+    /// <see langword="false"/> for anything else, an empty or whitespace value included: a named purpose is never ignored.
+    /// </summary>
+    internal static bool TryNormalizePurpose(string? purpose, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? code)
+    {
+        code = purpose?.Trim().ToLowerInvariant();
+        if (code is not null && KnownPurposes.Contains(code))
+            return true;
+
+        code = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Task 034: the profile a create applies when its flow names <paramref name="purposeCode"/> (a code from
+    /// <see cref="TryNormalizePurpose"/>), from the pair's purpose read: the first profile whose purpose key is that code; else
+    /// the first whose purpose key is blank; else none (nothing is mapped, as for a pair with no profile). A profile with any
+    /// other purpose key is never chosen. A flow that names no purpose never comes here: it reads the blank profile only.
+    /// </summary>
+    internal static FieldMappingProfileEntity? SelectProfile(IEnumerable<FieldMappingProfileEntity> candidates, string purposeCode)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        FieldMappingProfileEntity? blank = null;
+        foreach (var profile in candidates)
+        {
+            var key = profile.PurposeKey?.Trim();
+            if (string.Equals(key, purposeCode, StringComparison.OrdinalIgnoreCase))
+                return profile;
+            if (string.IsNullOrEmpty(key))
+                blank ??= profile;
+        }
+
+        return blank;
+    }
+
     /// <summary>The <c>{field}</c> placeholder token shared by Concat and Template (one resolver serves both).</summary>
     private static readonly Regex PlaceholderPattern =
         new(@"\{([^{}]+)\}", RegexOptions.CultureInvariant | RegexOptions.Compiled);

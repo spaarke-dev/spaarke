@@ -23,6 +23,14 @@ internal static class FieldMappingColumns
         "sprk_fieldmappingprofileid,sprk_name,_sprk_sourcerecordtype_value,_sprk_targetrecordtype_value,"
         + "sprk_capabilitymode,sprk_defaultvalue,sprk_description,statecode";
 
+    /// <summary>
+    /// The profile's purpose key (spaarke-ip-module-r1 task 034, owner 2026-12-08). Not in <see cref="ProfileSelect"/>: the
+    /// pair reads only FILTER on it (blank), and the purpose read selects it beside <see cref="ProfileSelect"/>, so
+    /// <c>FieldMappingSelectColumnsTests</c> keeps checking the select against the solution source until task 046 syncs the
+    /// column into it. The column must exist in every environment this BFF reads (owner decision, option (a)).
+    /// </summary>
+    internal const string PurposeKey = "sprk_purposekey";
+
     /// <summary>The first value of the global option set <c>sprk_fieldmappingtypes</c> (Text = 100000000).</summary>
     internal const int FieldTypeOptionSetBase = 100000000;
 

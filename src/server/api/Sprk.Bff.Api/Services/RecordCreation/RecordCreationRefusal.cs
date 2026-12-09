@@ -85,6 +85,13 @@ internal sealed record RecordCreationRefusal
     /// </summary>
     internal const string MappingSourceSecureFilingCode = "record_creation.mapping_source_secure_filing";
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034: the create named a field-mapping purpose that is not on the closed list
+    /// (<c>CreateTimeFieldMapping.KnownPurposes</c>), or named one with no mapping to apply it to. Refused (400) before anything
+    /// is read or written; the REST route and an in-process caller (<c>CreateFamilyMembers</c>) get this same refusal.
+    /// </summary>
+    internal const string MappingPurposeUnknownCode = "record_creation.mapping_purpose_unknown";
+
     /// <summary>The owner decision faulted: nothing was created (UAC-r2 condition (b), "faulted → 503 owner_unavailable").</summary>
     internal const string OwnerUnavailableCode = "record_creation.owner_unavailable";
 

@@ -799,10 +799,11 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 return null;
             }
 
-            // Step 2: query the profile filtered by resolved lookup GUIDs.
+            // Step 2: query the profile filtered by resolved lookup GUIDs. Task 034: the pair's BLANK-purpose profile only.
             var url =
                 $"sprk_fieldmappingprofiles?" +
-                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0&" +
+                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+                $" and {FieldMappingColumns.PurposeKey} eq null&" +
                 $"$select={FieldMappingColumns.ProfileSelect}";
 
             var response = await SendGetAsync(url, ct);
@@ -2150,15 +2151,13 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             // Step 2: query profile + expand rules in one round-trip filtered by resolved GUIDs.
             // sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile is the 1:N navigation property name.
-            var ruleSelect = $"$select={FieldMappingColumns.RuleSelect}";
-            var ruleFilter = activeRulesOnly ? ";$filter=sprk_isactive eq true" : "";
-            var ruleOrderBy = ";$orderby=sprk_executionorder asc";
-
+            // Task 034: the pair's BLANK-purpose profile only (a purpose-keyed profile is read by the purpose read).
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+                $" and {FieldMappingColumns.PurposeKey} eq null" +
                 $"&$select={FieldMappingColumns.ProfileSelect}" +
-                $"&$expand=sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile({ruleSelect}{ruleFilter}{ruleOrderBy})";
+                $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -2175,26 +2174,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
-
-            // Extract expanded rules from the response
-            if (data.Value[0].TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
-                && rulesElement.ValueKind == JsonValueKind.Array)
-            {
-                var rules = new List<FieldMappingRuleEntity>();
-                foreach (var ruleJson in rulesElement.EnumerateArray())
-                {
-                    var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
-                    if (ruleDict != null)
-                    {
-                        rules.Add(MapToFieldMappingRuleEntity(ruleDict));
-                    }
-                }
-                profile.Rules = rules;
-            }
-            else
-            {
-                profile.Rules = new List<FieldMappingRuleEntity>();
-            }
+            profile.Rules = ExpandedRules(data.Value[0]);
 
             _logger.LogDebug(
                 "Retrieved profile {ProfileName} with {RuleCount} rules via $expand",
@@ -2210,6 +2190,82 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             return await GetFieldMappingProfileAsync(sourceEntity, targetEntity, ct);
         }
+    }
+
+    /// <summary>The purpose code shape the purpose read accepts (lower-case kebab), so a key never breaks the OData literal.</summary>
+    private static readonly System.Text.RegularExpressions.Regex PurposeKeyShape =
+        new(@"^[a-z0-9]+(-[a-z0-9]+)*\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <inheritdoc />
+    /// <remarks>spaarke-ip-module-r1 task 034. One round trip ($expand of the rules), like the pair read; no sequential fallback:
+    /// a failure propagates, and the BFF's create maps nothing with its "configuration could not be read" warning.</remarks>
+    public async Task<FieldMappingProfileEntity[]> GetFieldMappingProfilesForPurposeWithRulesAsync(
+        string sourceEntity,
+        string targetEntity,
+        string purposeKey,
+        bool activeRulesOnly = true,
+        CancellationToken ct = default)
+    {
+        if (purposeKey is null || !PurposeKeyShape.IsMatch(purposeKey))
+            throw new ArgumentException("A purpose key is a lower-case code of letters, digits and hyphens.", nameof(purposeKey));
+
+        _logger.LogDebug("Getting field mapping profiles for purpose {Purpose}: {Source} -> {Target}", purposeKey, sourceEntity, targetEntity);
+
+        var idMap = await LookupRecordTypeIdsAsync(new[] { sourceEntity, targetEntity }, ct);
+        if (!idMap.TryGetValue(sourceEntity, out var sourceRefId) || !idMap.TryGetValue(targetEntity, out var targetRefId))
+            return [];
+
+        var url =
+            $"sprk_fieldmappingprofiles?" +
+            $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+            $" and ({FieldMappingColumns.PurposeKey} eq '{purposeKey}' or {FieldMappingColumns.PurposeKey} eq null)" +
+            $"&$select={FieldMappingColumns.ProfileSelect},{FieldMappingColumns.PurposeKey}" +
+            $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
+
+        var response = await SendGetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+
+        var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
+        if (data == null || data.Value.Count == 0)
+            return [];
+
+        var idToName = new Dictionary<Guid, string> { [sourceRefId] = sourceEntity, [targetRefId] = targetEntity };
+        return data.Value
+            .Select(row =>
+            {
+                var profile = MapToFieldMappingProfileEntity(row, idToName);
+                profile.Rules = ExpandedRules(row);
+                return profile;
+            })
+            .ToArray();
+    }
+
+    /// <summary>The profile→rules <c>$expand</c> clause (the 1:N navigation property, the rule columns, active rules only when
+    /// asked, in execution order).</summary>
+    private static string ProfileRulesExpand(bool activeRulesOnly) =>
+        "sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile(" +
+        $"$select={FieldMappingColumns.RuleSelect}" +
+        (activeRulesOnly ? ";$filter=sprk_isactive eq true" : "") +
+        ";$orderby=sprk_executionorder asc)";
+
+    /// <summary>The rules expanded inline on one profile row (empty when the row carries none).</summary>
+    private List<FieldMappingRuleEntity> ExpandedRules(Dictionary<string, JsonElement> row)
+    {
+        var rules = new List<FieldMappingRuleEntity>();
+        if (row.TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
+            && rulesElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ruleJson in rulesElement.EnumerateArray())
+            {
+                var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
+                if (ruleDict != null)
+                {
+                    rules.Add(MapToFieldMappingRuleEntity(ruleDict));
+                }
+            }
+        }
+
+        return rules;
     }
 
     // ========================================
@@ -2369,7 +2425,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             SyncMode = 0,
             IsActive = isActive,
             Description = data.TryGetValue("sprk_description", out var desc) && desc.ValueKind != JsonValueKind.Null
-                ? desc.GetString() : null
+                ? desc.GetString() : null,
+            // Task 034: present only on the purpose read, which selects it.
+            PurposeKey = data.TryGetValue(FieldMappingColumns.PurposeKey, out var purpose) && purpose.ValueKind == JsonValueKind.String
+                ? purpose.GetString() : null,
         };
     }
 

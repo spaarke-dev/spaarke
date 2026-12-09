@@ -4,7 +4,7 @@
     <title>Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23)</title>
     <phase>1 Patents end to end (wizard)</phase>
     <gate>021 complete; purpose key agreed with Field Mapping owners and the rules engine</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the shared Field Mapping Framework (.cs) and its schema.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -109,6 +109,13 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    2026-12-08: Step 1 done: notes/drafts/purpose-key-proposal.md. Stopped under the first escalation trigger. notes/decisions.md records no agreement from the Field Mapping owners and the rules engine, and README lists the Field Mapping owners as "Pending". Rules engine design D-DK-23 says "purpose key on the mapping profile, selected by the rule; agree with the framework's owners", which is consistent with the proposal. No framework code, schema or dev change was made. Open decisions are in proposal §3 (value list, continuation-in-part) and §6 (deployment order).
+    2026-12-08 (resumed): agreed by the owner (Field Mapping, with continuation-in-part and deployment option (a)) and the rules engine (unknown purpose in-process = the same typed refusal as REST 400). Proposal moved to notes/purpose-key-proposal.md with status "agreed 2026-12-08". Built: dev column sprk_purposekey (scripts/Set-FieldMappingPurposeSchema.ps1, -Verify PASS); pair reads filter the blank purpose; purpose read GetFieldMappingProfilesForPurposeWithRulesAsync; CreateTimeFieldMapping.KnownPurposes / TryNormalizePurpose / SelectProfile; RecordCreationMapping.Purpose; refusal record_creation.mapping_purpose_unknown before anything is read or written; route query mappingPurpose; docs. Details, deviations (KEEP test paths, sibling read, ProfileSelect unchanged until task 046, SpaarkeMaster) and known limits: notes/task-034-notes.md. Per the coordinator brief, /conflict-check was not run and TASK-INDEX.md and notes/decisions.md are left to the main session (it recorded the agreement there). Publish size +0.027 MB (42.117 vs 42.090 MB).
+    Review: code-review and adr-check found no F-class issue. The adversarial pass (opus) found no F1. Fix round 1 fixed its three fix-now items: the Dataverse filters were not pinned (new seam test FieldMappingProfilePurposeReadSeamTests; removing the eq-null clause makes 3 of its tests fail); the publish size was not recorded in the notes; the script header named the wrong list. The deploy order is filed as DEF-7 (task 046). Found in passing: DEF-8, the RecordTableRulesTests failures from task 021. ArchTests: only DEF-4 fails.
+    rework: fix-round-1 task 034
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

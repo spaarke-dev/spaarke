@@ -176,6 +176,11 @@ internal sealed partial class RecordCreationService
         var table = request.Table.Trim().ToLowerInvariant();
         var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
 
+        // spaarke-ip-module-r1 task 034: a mapping purpose not on the closed list is refused before anything is read or written
+        // (before the one-member family below too). The route renders it 400; an in-process caller gets this same refusal.
+        if (MappingPurposeRefusal(request) is { } purposeRefused)
+            return new StepTrace(table, correlationId, _logger).Refused(purposeRefused);
+
         // spaarke-ip-module-r1 task 021 (FR-09; owner 2026-12-08, E2): a caller's IP right that names no family gets a one-member
         // family first, through this same pipeline; the family is removed again if the right is not created. A system principal
         // is refused by the right's pre-write rules (caller only), so it never reaches here with a family made.
@@ -3056,12 +3061,17 @@ internal enum AssignedAccessGrantor
 /// to hold the system reader (which skips the Read probe).</remarks>
 internal sealed class RecordCreationMapping
 {
-    private RecordCreationMapping(MappingSourceReader reader, string? sourceTable, Guid? sourceId)
+    private RecordCreationMapping(MappingSourceReader reader, string? sourceTable, Guid? sourceId, string? purpose)
     {
         Reader = reader;
         SourceTable = sourceTable;
         SourceId = sourceId;
+        Purpose = purpose;
     }
+
+    /// <summary>spaarke-ip-module-r1 task 034: the field-mapping purpose the creating flow named, as given (null: none). The
+    /// service refuses one not on <see cref="CreateTimeFieldMapping.KnownPurposes"/> before anything is read or written.</summary>
+    internal string? Purpose { get; }
 
     /// <summary>Who reads the source: always the caller (Read-as-caller first, FR-04).</summary>
     internal MappingSourceReader Reader { get; }
@@ -3079,10 +3089,11 @@ internal sealed class RecordCreationMapping
     /// <param name="sourceId">The explicit source id, if the caller named one.</param>
     /// <param name="documentShown">Task 043: the route's answer to the external document narrowing for a <c>sprk_document</c>
     /// source (<see cref="MappingSourceReader.DocumentShown"/>); none means a document source maps nothing.</param>
+    /// <param name="purpose">Task 034: the field-mapping purpose the creating flow names, if any.</param>
     internal static RecordCreationMapping ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, string? sourceTable = null, Guid? sourceId = null,
-        Func<Guid, CancellationToken, Task<bool>>? documentShown = null) =>
-        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown), sourceTable, sourceId);
+        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null) =>
+        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown), sourceTable, sourceId, purpose);
 }
 
 /// <summary>
