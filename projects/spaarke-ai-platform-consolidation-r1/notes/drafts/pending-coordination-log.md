@@ -81,3 +81,10 @@
 - 021 (local 446013817e): facades ratchet notice sent to mcp-r2 and intake-r1. Deny-list = IRagService and its search types; baseline 4 handlers (task 050); Api/Mcp has 0 violations. Replies: pending.
 - mcp-r2 reply (021): no open branch adds IRagService under Api/Mcp (master has 0; their only open PR #3976 changes the list_tasks and create_task input schema). OK to land after #3944. Condition: notice before 051/052 add deny-list entries.
 - acclerator-r1: D7-1 complete. #3974 merged (9331227165, 2026-12-09 01:28Z) and deleted Mutual v1.2; the declared standard and the BFF pin are v1.3, live on dev. FYI: intake's "Build Intake Engine Image" workflow fails on master at the Trivy SARIF upload ("Resource not accessible by integration", likely the repo going private). Reported to intake as theirs.
+
+## 2026-12-09: contracts-r2 task 020, durable-host guard exception (owner decision)
+
+- Store review of 1c97a7423d (PlaybookRunRecordStore additions): approved. Two notes: outcome rows will check Running before writing (contracts-r2 taking it); dispatch passes the guard only while no job delivery reaches DispatchAsync. The store file merges cleanly with #3944; only projects/INDEX.md conflicts.
+- Intake-r1 objected to building the plan inline on its completion processor (2 slots, 5-minute lock, model call up to 300 s plus retries).
+- Owner (2026-12-09, this session): "Yes, allow it". Contracts-r2 sends one contract-review follow-up job per run from the completion; the handler and the sending method become **Baseline** entries in NoThirdDurableHostGuardTests (not Allowed), with reason, ADR-052, and "folds into the runner core at task 063".
+- Conditions: a test that the follow-up handler builds no job and sends nothing; one job per run (key contract-review-{runId}, marker after send); this session reviews the guard diff before the PR merges. Task 063 must absorb these Baseline entries.
