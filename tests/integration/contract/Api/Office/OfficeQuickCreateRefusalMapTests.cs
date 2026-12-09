@@ -81,6 +81,10 @@ public class OfficeQuickCreateRefusalMapTests
         Add(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.InvalidPayloadCode, InternalError, ServerError);
         Add(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.TableUnsupportedCode, InternalError, ServerError);
 
+        // spaarke-ip-module-r1 task 034: an unknown Field Mapping purpose key. Office quick-create names no purpose (the general
+        // profile), so this can only be a server defect: the generic 500, as the other adapter-built payload codes.
+        Add(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.MappingPurposeUnknownCode, InternalError, ServerError);
+
         // Task 022 fix round 3: a value copied from a secure source files the row — the service's code and words, 400.
         Add(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.MappingSourceSecureFilingCode,
             RecordCreationRefusal.MappingSourceSecureFilingCode, StatusCodes.Status400BadRequest);

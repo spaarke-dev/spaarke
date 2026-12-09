@@ -259,3 +259,5 @@ Planned: task 032.
 **Failure scenario if dropped**: the stamp column is editable on forms; a BFF on an environment without the IP schema faults on restamps naming IP lookups; a secure family's owner team cannot read its rows.
 
 **Owner of the next step**: the release / deploy of the IP module (main session with the owner).
+
+**Added 2026-12-09 (uac-r2 C1):** every `sprk_document` read now selects `sprk_relatedipfamily` and `sprk_relatedipright`. Run `scripts/Set-IpRegardingSchema.ps1 -Apply` in an environment BEFORE this BFF is deployed there, or document reads fail. Dev already has the columns (task 015 `-Verify` PASS). The form library `sprk_accesspermission_inherited.js` and the TypeScript mirror `PolymorphicResolverService.ts` changed in source only; deploy them with the IP schema.
