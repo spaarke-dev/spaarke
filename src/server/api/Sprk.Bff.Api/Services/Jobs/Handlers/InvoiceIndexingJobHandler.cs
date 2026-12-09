@@ -22,8 +22,8 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// reads the current rows, so jobs from two changes that run out of order still converge on the latest state, and an at-least-once
 /// re-delivery rewrites the same document (<c>MergeOrUpload</c> keyed by the invoice id; ADR-004).</para>
 /// <para><b>Enqueue keys carry the change.</b> <see cref="BuildJob"/> puts the change in the idempotency key, which
-/// <see cref="JobSubmissionService"/> uses as the Service Bus <c>MessageId</c> for duplicate detection. A fixed per-invoice key would drop
-/// every re-index after the first.</para>
+/// <see cref="JobSubmissionService"/> uses as the Service Bus <c>MessageId</c>: one identity per change. Duplicate detection is off on the job
+/// queues (<c>JobQueueDuplicateDetectionOffGuardTests</c>), so the broker does not de-duplicate on it; the handler's rebuild is idempotent.</para>
 /// <para><b>Registered unconditionally</b> (FinanceModule flag-off rule), so a queued message never dead-letters <c>NoHandler</c>. It degrades by
 /// completing: <c>Ebilling:Enabled</c> off does nothing; no <see cref="SearchIndexClient"/> (search not configured) logs one warning; no
 /// <see cref="IInvoiceAi"/> embedding indexes the document without a vector.</para>
