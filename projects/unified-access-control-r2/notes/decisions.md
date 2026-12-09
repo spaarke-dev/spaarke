@@ -1063,3 +1063,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **C2, this round:** the document-pointer log names the IP refusal code.
   - **C3:** the DEF-10 release gate stands.
   - **Filed:** #4000 (external visibility ignores a pair-only parent; it predates 030).
+- **2026-12-09 — ACME BFF SHA named: 87838be08e (candidate 69), rollback 4db44d0870 (68).** provisioning-r1's post-1.3.8.0 checks (a)–(d) pass: edge probe 162 columns / 35 tables present; unknown access permission 0; no IP tables; both settings unset. Neither SHA carries the import-batch edge, so the ACME onboarding hold doesn't apply. The move and latest.json are the owner's go in provisioning-r1. Candidate 70 (b929f9c416) is not for ACME until it gets a dev GATE PASS.
