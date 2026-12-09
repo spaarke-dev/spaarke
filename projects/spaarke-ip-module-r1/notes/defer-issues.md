@@ -176,7 +176,9 @@ Task 021 (`33f6d7fb81`) added those declarations to `RecordTableRules.cs` and le
 
 **Also reported by task 022** (same two tests). **Fixed by task 030 (2026-12-08)**: both pinned lists now name the IP tables, each with a comment citing the task that added it (021 key fields and reference tables, 030 the family stamp and family lookups); checked at the wave-5 merge. No GitHub issue: fixed the same day.
 
-## DEF-11 — Atomic family + right create (E2) not built: needs a decision on how the right is decided over a family that does not exist yet
+## DEF-11 — Atomic family + right create (E2) not built — RESOLVED 2026-12-09: owner chose (c), keep family-first with compensation
+
+**Resolution (owner, 2026-12-09)**: keep task 021's family-first create with compensation; no atomic create is built. The family is its own wizard step in both flows (family wizard adds members; patent create picks or creates a family first), and the right takes the family's access. Accepted gap: a crash between the two creates leaves an empty one-member family, owned by the unit team and never secure (uac-r2 accepted this in its 030 review). Task 030's E2 criterion is closed by this decision.
 
 **Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session. **Escalation** (root CLAUDE.md §6: security-sensitive, a contract change to a uac-r2 component).
 

@@ -30,7 +30,7 @@
 | 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | ✅ [done] | 021, 014 | W5 |
 | 027 | IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27) | 1 | 🔲 [open] | 024, 016 | W6 |
 | 028 | IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25) | 1 | 🔲 [open] | 022, 026 | W7 |
-| 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | 🟡 [merged; atomic create waits on owner (DEF-11), access-column FLS on 046 (DEF-12); uac-r2 review pending] | 021, 015 | W5 |
+| 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | 🟡 [merged with uac-r2 fixes; owner kept family-first create (DEF-11 closed); access-column FLS on 046 (DEF-12); uac-r2 fix check + second review pending] | 021, 015 | W5 |
 | 031 | Ethical walls on the family, external grants, per-child revocation (FR-16) | 1 | 🔲 [open] | 030 | W7 |
 | 032 | Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17) | 1 | 🔲 [open] | 015, 030 | W7 |
 | 033 | Inbound office-mail rung: office + normalised number to a right (FR-18) | 1 | 🔲 [open] | 032, 020 | W8 |
