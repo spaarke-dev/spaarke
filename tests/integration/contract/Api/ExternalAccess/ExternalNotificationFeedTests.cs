@@ -1524,7 +1524,7 @@ public class ExternalNotificationFeedTests
             "sprk_isinternalonly,sprk_privilegeclassification,statuscode,_sprk_communicationthread_value," +
             "_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value," +
             "_sprk_regardinganalysis_value,_sprk_regardingbudget_value,_sprk_regardingevent_value," +
-            "_sprk_regardinginvoice_value,_sprk_regardingreportcard_value," +
+            "_sprk_regardinginvoice_value,_sprk_regardingipright_value,_sprk_regardingreportcard_value," +
             // ebilling-r1 task 130-0b F3b fix round 1: the one filing edge the invoice ancestor walk follows that is not selected above.
             "_sprk_regardingservicerequest_value");
         select.Should().NotContain("sprk_body").And.NotContain("sprk_subject");

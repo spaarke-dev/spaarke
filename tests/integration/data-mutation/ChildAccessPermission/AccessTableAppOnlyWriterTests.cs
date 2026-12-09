@@ -177,7 +177,9 @@ public class AccessTableAppOnlyWriterTests
         null,
     };
 
-    private static readonly string[] Roots = ["sprk_matter", "sprk_project", "sprk_workassignment"];
+    // spaarke-ip-module-r1 task 030: the IP family is a registry root (a secure root), so its secure flag, access columns and
+    // container are refused to an app-only generic writer like a matter's.
+    private static readonly string[] Roots = ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_ipfamily"];
 
     private static readonly string[] RootColumns =
         ["sprk_issecure", "sprk_accesspermission", "sprk_accessinheritance", "sprk_securitybu", "sprk_containerid"];

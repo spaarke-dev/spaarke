@@ -36,6 +36,24 @@ The IP family is a core record and a secure ROOT that grants no external access 
 | `RecordFamilyEdgesGuardTests` | `PinnedAccessRows` +20 IP rows (ordinal order); `KnownDisagreements` +2 SecureChildLineage `Only` (right's `sprk_parentrightid`, link's `sprk_torightid`), +14 `Only` "CoreAncestorResolver children" = `IpModelOnly` | The parent-right and to-right lookups are lineage-only (never a stamp source, see above); the 14 are IP rows' matter/project/work-assignment/service-request regarding columns that exist in the model but are not stamp sources on IP rows. **UAC-r2 review pending.** |
 | ArchTests never-table lists | `ExternalCollaboratorRoleGuardTests.NeverTables`, `ExternalDocumentNarrowingGuardTests` (+5 task-030 files) | Lockstep with the config. |
 
+## 2b. Lockstep copies and pins updated after the full unit suite
+
+The full unit suite found copies of the lists above that the focused runs did not reach. Each was brought into line; none changes a rule.
+
+| Where | Change | Why |
+|---|---|---|
+| `SecureBuRoleDepthAssertionTests` (two pins) | `sprk_ipfamily` stays `kind: root` in `config/secure-record-owner-role.json` but is NOT added to `SecureBuRoleDepthAssertion.GuardedPrivileges`; the pins now say: every guarded root is in the set, the ONE extra root is the family, and clause 1 grades it through `GuardedChildTables` | A guarded name that does not resolve STOPS the census, so an environment without the IP schema would lose clauses 1-4. Graded with the codified tables, the family's Read is a finding at the same severity, and a missing privilege is one clause-5 finding. `kind: child` was tried and refused by the task-182 guard (a child needs a lineage row). **Known limit:** the finding names the family among "codified child tables". Reviewer: confirm, or ask for the family in `GuardedPrivileges` (then every environment needs the IP schema before this BFF). No production code changed. |
+| `sprk_accesspermission_inherited.js` `PARENT_LOOKUPS` (+ SpaarkeMaster mirror) | communication, event, to-do + `sprk_regardingipfamily`, `sprk_regardingipright` | Same map as `ParentLineage.ChildFiling` (the form locks Access Permission while an IP parent is set). Web resource redeploy: DEF-10. |
+| `scripts/Set-FieldMappingRuleSyncMode.ps1` filing block | the IP edges of `RecordFamilyEdges.All` | Pinned by `SyncModeMigrationClassDataTests`. |
+| `RecordFamilyReader.NameColumnsBeyondTheRegardingMap` | the five IP tables -> `sprk_name` | Family view shows a name for each IP row. |
+| `docs/data-model/sprk_event-related-tables.md` | `sprk_regardingipfamily`, `sprk_regardingipright` rows | The external events query selects the right's lookup (live-parent check); the doc pins every selected column. |
+| External query pins (feed, messages, events, live-parent bound) | `_sprk_regardingipright_value` selected | The live-parent check withholds a row under a right (its root is the family, no grant root). |
+| `ExternalVisibilityTests` refused tables | + right, right link, inventor link, ownership | `SecureChildLineage.NeverExternalTables` now holds them, so the assistant refuses them for an external caller. |
+| `ChildRecordContainerResolutionTests` | IP-rooted stamp sources fail closed (DEF-8) instead of resolving a BU | No container for the family until task 032. |
+| Writer-only pins (165d, DEF-061) | + `sprk_ipfamily`, `sprk_ipright` | Failed at the branch base already (task 021's writer-only reference number and lifecycle). |
+| `RecordFamilyEdgesTests` Entity.xml check | IP tables exempt until in SpaarkeMaster (DEF-7, task 046), with a ratchet that fails once a folder appears | The tables exist in dev only. |
+| Dangling-pair walkable tables, decision core types, app-only writer roots | + the IP tables / family | Derived lists. |
+
 ## 3. Family-stamp derivation (§3a, §3b)
 
 - **One hop only.** A right's stamp is a copy of its own `sprk_familyid` (CoreCopy). Every row on a right takes the right's stamp (StampSource → intermediate root). No path reads a right's right or a family's family. The escalation trigger "a second hop" did not fire: a link's to-right in another family is not a stamp source.

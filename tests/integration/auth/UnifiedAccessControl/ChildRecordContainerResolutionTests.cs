@@ -622,13 +622,15 @@ public partial class ChildRecordContainerResolutionTests
     };
 
     [Theory(DisplayName = "Task 155 f3: the ONE record read requests EXACTLY every column whose target is or can hang off a root, plus the polymorphic pair — pinned against the live lookup sweep")]
+    // spaarke-ip-module-r1 task 030: todo, event, memo, communication and analysis also carry task 015's IP regarding lookups
+    // (sprk_regardingipfamily > sprk_ipfamily, a root; sprk_regardingipright > sprk_ipright, an intermediate; live spaarkedev1 2026-12-08).
     [InlineData("sprk_todo", "both",
         "createdby>systemuser;createdonbehalfby>systemuser;modifiedby>systemuser;modifiedonbehalfby>systemuser;"
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
         + "sprk_assignedto>contact;sprk_regardingagreement>sprk_agreement;sprk_regardinganalysis>sprk_analysis;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
         + "sprk_regardingcontact>contact;sprk_regardingdocument>sprk_document;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingreportcard>sprk_reportcard;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
@@ -645,7 +647,7 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_regardingaccount>account;sprk_regardingagreement>sprk_agreement;"
         + "sprk_regardinganalysis>sprk_analysis;sprk_regardingbudget>sprk_budget;"
         + "sprk_regardingcommunication>sprk_communication;sprk_regardingcontact>contact;"
-        + "sprk_regardingevent>sprk_event;sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardingevent>sprk_event;sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingreportcard>sprk_reportcard;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
@@ -710,7 +712,7 @@ public partial class ChildRecordContainerResolutionTests
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
         + "sprk_communicationthread>sprk_communicationthread;sprk_regardingaccount>account;"
         + "sprk_regardinganalysis>sprk_analysis;sprk_regardingbudget>sprk_budget;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingperson>contact;"
         + "sprk_regardingproject>sprk_project;sprk_regardingrecordtype>sprk_recordtype_ref;"
         + "sprk_regardingreportcard>sprk_reportcard;sprk_regardingservicerequest>sprk_servicerequest;"
@@ -725,7 +727,7 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_assignedattorney2>contact;sprk_assignedparalegal1>contact;sprk_assignedparalegal2>contact;"
         + "sprk_documentid>sprk_document;sprk_outputfileid>sprk_document;sprk_playbook>sprk_analysisplaybook;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
-        + "sprk_regardingdocument>sprk_document;sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardingdocument>sprk_document;sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingproject>sprk_project;sprk_regardingrecordtype>sprk_recordtype_ref;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
         + "sprk_reviewerby>systemuser")]
@@ -762,7 +764,7 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_regardingagreement>sprk_agreement;sprk_regardinganalysis>sprk_analysis;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
         + "sprk_regardingcontact>contact;sprk_regardingdocument>sprk_document;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingservicerequest>sprk_servicerequest;"
         + "sprk_regardingtimekeeper>sprk_timekeeper;sprk_regardingworkassignment>sprk_workassignment;"

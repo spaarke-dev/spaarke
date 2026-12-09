@@ -117,7 +117,9 @@ public class BillingExportClaimWriterOnlyTests
         RecordTableRules.Get(Invoice).WriterOnlyColumns.Should().BeEquivalentTo([Claim]);
         RecordTableRules.Get(Invoice).MappingProtectedColumns.Should().Contain(Claim);
         // DEF-061 added the Procedure Version's publish stamp; the claim is still the invoice's only (ProcedureVersionPublishedOnWriterOnlyTests).
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().Equal(Invoice, "sprk_procedureversion");
+        // spaarke-ip-module-r1 tasks 021/030: an IP family's and right's reference number (and a right's lifecycle) are writer-only too.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+            .Should().Equal(Invoice, "sprk_procedureversion", "sprk_ipfamily", "sprk_ipright");
 
         RecordTableRules.RefuseWriterOnlyColumns(Invoice, ["sprk_description"]).Should().BeNull();
         RecordTableRules.RefuseWriterOnlyColumns(null, [Claim]).Should().BeNull();

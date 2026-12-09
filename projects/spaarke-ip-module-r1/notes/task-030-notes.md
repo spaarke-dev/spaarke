@@ -35,24 +35,29 @@ Removing `"sprk_ipfamily"` from `RecordOwnershipResolver.OwnershipParentEntities
 - Adversarial pass 2 (opus, scoped to the fix diff): F1 fixed (a family move asks AppendTo on the new family as the caller before the reparent; a denial is the uniform 404; route ledger updated); F4 fixed (after-re-file step observed on success and absent on refusal, reason codes pinned, 412 no restamp, agree case marked as the control); K4 fixed (no restamp after a definite 4xx); K2 recorded as a merge-order rule in DEF-10 (task 026 with or before 030).
 - Pass-1/2 test fallout fixed: seam fixture registers IP families in the ownership world and binds sprk_RegardingIPFamily; 042b parity drops the right (a core copy, not a stamp-source child).
 
-## Checkpoint state before the restart (2026-12-08, WIP commit)
+## Final state (2026-12-09, after the restart)
 
 **Acceptance criteria**
-- Done: family is a core record and secure (non-grant) root; the right is a one-hop intermediate; family stamp on create (core copy) and on a family move (reparent + restamp + after-re-file step); rows on a right stamped and owned through the right; underivable stamps refused; Repair refuses IP key fields; census entries; external paths fail closed; seeding proof.
-- Held / escalated: E2 atomic family + right create (DEF-5, needs an owner decision; compensation stays). Field security on the family's and right's `sprk_issecure`, `sprk_accesspermission`, `sprk_securitybu` (DEF-6, not written). Document regarding a right (DEF-8, task 032).
+- Done: family is a core record and secure (non-grant) root; the right is a one-hop intermediate; family stamp on create (core copy) and on a family move (AppendTo on the new family, reparent, restamp, after-re-file step); rows on a right stamped and owned through the right; underivable stamps refused; Repair refuses IP key fields; census entries; external paths fail closed; seeding proof.
+- Held for decisions: E2 atomic family + right create (DEF-5); field security on the family's and right's access columns (DEF-6). Storage under a family or right: task 032 (DEF-8).
 
-**Reviews and fixes done**
-- Adversarial pass 1 (opus): every F-class fixed; F1 schema-absent sweep → release gate DEF-10.
-- Adversarial pass 2 (opus, fix diff): F1 fixed (AppendTo on the new family as the caller before the reparent, 404 on denial, route ledger text); F4 test gaps fixed; K4 fixed (no restamp after a definite 4xx); K2 → merge-order rule in DEF-10 (026 with or before 030).
-- Last verified run (before the pass-2 fixes): focused suite 3793/3793 pass; ArchTests fail only on the expected three (022b, Core User linking: DEF-7; ISS-039: before this task).
-- code-review / adr-check: not yet run as separate passes (findings so far are covered by the two adversarial passes).
+**Full-suite fallout (fixed; packet section 2b)**
+- Lockstep copies of the IP lists: form library PARENT_LOOKUPS and its SpaarkeMaster mirror, sync-mode script filing block, family reader name columns, sprk_event data-model doc, external query pins (the right's lookup), refused-table pin, dangling-pair walkable tables, decision core types, app-only writer roots, container sweep InlineData; IP-rooted container stamps fail closed (DEF-8); Entity.xml check exempts the IP tables until task 046, with a ratchet.
+- Writer-only pins 165d and DEF-061 (failing at the branch base already) now list the IP family and right.
+- Census: the family stays kind: root in the owner-role json but is NOT a GuardedPrivileges name (an unresolved guarded name stops the census where the IP schema is absent); clause 1 grades it with the codified tables. kind: child was tried and refused by the task-182 guard. Two SecureBuRoleDepth pins restated; flagged for uac-r2 in the packet.
 
-**What remains**
-1. Build the BFF, then re-run the focused tests. The pass-2 fixes in `IpKeyFieldChange.cs`, `IpKeyFieldChangeTests.cs`, `IpFamilyStampTests.cs` and `RouteAuthorizationGuardTests.Ledger.cs` have NOT been compiled or run yet. Check: `AfterRefileIds()` contains RightId on success. If the reconciler's queries do not carry the id as a condition value, assert on the query shape instead.
-2. Run the full ArchTests (expected failures: 022b, Core User linking, ISS-039) and the FULL unit suite (`dotnet test tests/unit/Sprk.Bff.Api.Tests/Sprk.Bff.Api.Tests.csproj`). The first full-suite run was stopped by the restart.
-3. Measure the publish-size delta. Master merge base e2be1b02a9 is already measured at **42.090 MB** (186 files), zip in the session scratchpad: worktree `C:\wtm30`, which still exists. Remove it with `scripts/worktree/Remove-WorktreeSafe.ps1`. Then run `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o <out>` in `C:\wt\ip030`, zip it with Compress-Archive Optimal, and compare. Expect about 0 (no csproj or package change).
-4. Run a short code-review and adr-check pass on the full branch diff.
-5. Finish the uac-r2 packet (`task-030-uac-review-packet.md`): add the final commit range and the AppendTo line, which is already in.
-6. Commit the result as "feat(ip-module-r1): task 030 …" (message draft is in the session scratchpad, `t030msg2.txt`; add the pass-2 lines), then write the final report.
+**Tests**
+- Focused filter (IP, stamps, key fields, Repair, seam, 042b, census, route guard): 3794/3794 pass.
+- Previously failing classes + census + container resolution: 2352/2352, then 430/430 after the last fixes.
+- Seven slow tests from the full run (load timeouts): 123 pass, 1 skipped (pre-existing skip), 0 fail.
+- ArchTests: 3088/3091; the three expected failures (022b and Core User linking: DEF-7; ISS-039: before this task).
+- Full unit suite (85 min, under load): 52 failures, all classified: 45 deterministic, now fixed (above); 7 load timeouts, pass when run alone. Not re-run in full (coordinator: about 40-minute limit).
 
-**Exact next step:** from `C:\wt\ip030`, run `dotnet build src/server/api/Sprk.Bff.Api/`, then the focused filter `IpFamilyStampTests|IpKeyFieldChangeTests|RecordRepair|Ip.|WriterBuilderOwnershipParity|SecureChildOwnershipAiToolTests|RecordCreationService|CoreAncestor`.
+**Reviews**
+- Adversarial passes 1 and 2 (opus): every F-class fixed (see Review above).
+- code-review + adr-check (sonnet, branch diff): six checks pass, no F-class. K1: the PR needs the line UAC-r2 review: <reviewer, date> (RecordFamilyEdgesGuardTests says pending).
+- Scoped re-check of the fallout diff (sonnet): no F1/F2; F4 (prefix match on sprk_ip) fixed with an explicit table set.
+
+**Publish size**: branch 42.124 MB vs master merge base 42.090 MB (186 files each): **+0.033 MB**. Temp worktrees C:\wtm30, C:\wtb30 removed with Remove-WorktreeSafe.ps1.
+
+**Open items**: DEF-5 (E2, owner decision), DEF-6 (field security), DEF-7 (SpaarkeMaster, task 046), DEF-8 (storage, task 032), DEF-9 (CoreCopy outside the BFF), DEF-10 (IP schema before this BFF; owner runs Set-SecureRecordOwnerRolePrivileges.ps1 -Apply/-Verify; form library web resource redeploy; merge 026 with or before 030); uac-r2 review line on the PR.
