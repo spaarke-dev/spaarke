@@ -1073,3 +1073,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - **C3:** it is keyed on a typed `EngineRunRoute`, never on the payload.
     - **C4:** a run acting for a person checks that person's create rights first (G5).
     - **C5:** tests cover a secure parent, a Restricted parent, and the non-engine refusal.
+- **2026-12-09: word-add-in, a standalone Outlook attachment follows its email (owner decision in their session; PR #3987 extension).**
+  - **(a) Agreed:** an `EmailAttachment` follower of C on the .eml's 155 path. R2-S4, M5, C2, F2, C1 and M6 as approved.
+  - **(b) Write the source type at create:** an internal `[JsonIgnore]` member, and the same for the .eml. A failed follow-up update would leave the document LinkedOnly, so a later secure or Restricted re-file of C would leave it on the looser record.
+  - **Fallback if create can't take it:** an Error log plus repair by the 158 sweep or the reconcile.
+  - **Next:** I check the new commits myself before the merge go.
