@@ -1090,3 +1090,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The job is app-only and update-only on the existing roll-up columns; no route, owner write or share. No census entry is needed. Full ArchTests must pass in CI before the merge go.
   - A dev bulk recalculation is fine on their owner's go, with BEFORE/AFTER notices and a start time sent to me.
   - **Gap (pre-existing):** a generic re-file of an invoice triggers no roll-up, so the old parent keeps the moved invoice's amounts. Fix by recalculating the old and new parent, or file it.
+- **2026-12-09 ~19:10Z — candidate 70 (b929f9c416) test basis.**
+  - **Local ArchTests:** 3,126/3,126.
+  - **Local full unit suite:** STOPPED by me after 80 min. 166 failures scattered across unrelated classes while 6 test hosts ran machine-wide: starvation, not signal. No result is taken from it.
+  - **Taken instead:** master a44741cf09's CI run 48356770738 is a success, with all 6 Tier 2 unit shards "passed on first run" (a failed Master CI Alert run 48358339879 broke at runner setup; later runs passed). Candidate 70 = master + the specialist spike code already live on dev since 68, merged cleanly.
+  - Deploy waits on the owner's deploy go.
