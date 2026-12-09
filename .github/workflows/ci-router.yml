@@ -48,6 +48,11 @@ name: CI
 on:
   pull_request:
     branches: [master]
+    # ready_for_review: draft PRs skip Tier 1 and Tier 2 (cost, 2026-12-09; see `tier1`), so
+    # marking a PR ready must start the run that decides the required check. The other three
+    # are GitHub's default types. A draft cannot be merged, so its green Router (Tier 1
+    # skipped) never lets anything in; the ready_for_review run replaces it.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
   merge_group:
@@ -302,11 +307,18 @@ jobs:
   # ==========================================================================
   # Reusable workflow call. Skipped only on docs_only diffs. Tier 1 IS the
   # blocking surface. Per spec NFR-01: p95 ≤ 3 min.
+  #
+  # DRAFT PRs SKIP IT (2026-12-09, owner decision on Actions cost after the repo went
+  # private). Sessions push to open PRs many times while work is in progress, and each push
+  # started a full run that the next push cancelled: half of all billed minutes on
+  # 2026-12-08 were cancelled runs. A draft cannot be merged, and marking it ready
+  # (`ready_for_review`, see `on:`) starts the run that decides the required check.
+  # `github.event.pull_request` is null on push / merge_group, so those always run.
   # ==========================================================================
   tier1:
     name: Tier 1 (Blocking)
     needs: classify
-    if: needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
     uses: ./.github/workflows/ci-tier1-blocking.yml
     secrets: inherit
     with:
@@ -355,11 +367,22 @@ jobs:
   # (non-blocking) per spec FR-A03 — handled by `allowed-skips: tier2` in
   # the router-result gate below, so Tier 2 failures or skips DO NOT block.
   # Per spec NFR-02: p95 ≤ 8 min.
+  #
+  # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
+  # became billed — ~23,000 runner-minutes on 2026-12-08):
+  #   * Not on push to master. Every change already ran Tier 2 on its PR; re-running the
+  #     advisory tier after each merge doubled it. Master pushes keep classify + Tier 1,
+  #     which master-ci-alert.yml's `router-master` alert reads.
+  #   * Not on draft PRs (see `tier1`).
+  #   * `run-unit-tests` is off (below): the six Windows unit-test shards were ~9,000
+  #     billed minutes a day. nightly-health.yml runs the same shards every night
+  #     (flake-hunt-run x3 + coverage-shard, filters kept identical by
+  #     TestShardFilterSyncGuardTests) and raises `nightly-health/flake-hunt` on failures.
   # ==========================================================================
   tier2:
     name: Tier 2 (Advisory)
     needs: classify
-    if: needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.docs_only != 'true' && github.event_name != 'push' && github.event.pull_request.draft != true
     uses: ./.github/workflows/ci-tier2-advisory.yml
     secrets: inherit
     with:
@@ -378,8 +401,13 @@ jobs:
       # expression).
       run-lint: ${{ (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
       run-format: ${{ 'true' }}
-      # dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
-      run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
+      # OFF since 2026-12-09 (cost; see the comment above `tier2`): the full unit suite runs
+      # nightly in nightly-health.yml instead. The shard job stays defined in
+      # ci-tier2-advisory.yml (its filters are the reference the nightly matrices are checked
+      # against). To turn PR runs back on, restore:
+      #   ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
+      # `dotnet_tests` is still classified, so the step summary shows what the suite would cover.
+      run-unit-tests: ${{ 'false' }}
       run-adr-compliance: ${{ 'true' }}
       run-markdown: ${{ 'true' }}
       run-last-reviewed: ${{ 'true' }}

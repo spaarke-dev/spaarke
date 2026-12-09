@@ -70,6 +70,9 @@ name: CI Standalone Checks
 
 on:
   pull_request:
+    # ready_for_review: draft PRs skip the heavy jobs below (cost, 2026-12-09), so marking a PR
+    # ready must start a run. The other three are GitHub's default types.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [master]
     # Same docs-only exclusions sdap-ci.yml used. Safe here because this workflow is not a
     # required check: a skipped run can never leave a required status pending.
@@ -121,6 +124,7 @@ jobs:
   # clean. Here a non-zero exit is a failure.
   # --------------------------------------------------------------------------
   dependency-audit:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Dependencies audit (dotnet, transitive)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -197,6 +201,7 @@ jobs:
   # downloads it (`package: ./artifacts/api`).
   # --------------------------------------------------------------------------
   release-build:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Release build + BFF publish
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -260,6 +265,7 @@ jobs:
   # so a red here still blocks nothing; it shows red and, on master, raises an alert.
   # --------------------------------------------------------------------------
   compose-client-gate:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Compose Client Gate (Save-Contract Suite)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -331,6 +337,7 @@ jobs:
   # The Prettier + ESLint half is NOT copied: Tier 2's `lint` job runs the same two commands.
   # --------------------------------------------------------------------------
   client-typecheck:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Client typecheck (shared libs + AI.Widgets)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -429,6 +436,7 @@ jobs:
   # pcf-eslint: the PCF ESLint step of sdap-ci's Client Quality job, same command.
   # --------------------------------------------------------------------------
   pcf-eslint:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: PCF ESLint
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -458,6 +466,7 @@ jobs:
   # scripts/ci/summarize-mutation-report.py (the mutation-nightly verdict). Fake gh, no network.
   # --------------------------------------------------------------------------
   verdict-script-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: CI verdict script tests (Pester + unittest)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -496,6 +505,7 @@ jobs:
   # Check-TaskStatusDrift.Tests.ps1 (ebilling-r1 ISS-047 / iss015): the task-completion drift gate scripts/check-task-status-drift.ps1 and its id grammar, run in a child pwsh over a temp repo; no network.
   # --------------------------------------------------------------------------
   ontology-script-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Ontology script tests (Pester)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -543,6 +553,7 @@ jobs:
   # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Owner teams script tests (Pester)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -576,6 +587,7 @@ jobs:
   # about NTFS junctions. Added after the 2026-10-13 incident (FAILURE-MODES G-20).
   # --------------------------------------------------------------------------
   agent-guard-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Agent guard tests (hooks + safe worktree removal)
     runs-on: windows-latest
     timeout-minutes: 15
@@ -624,6 +636,7 @@ jobs:
   # fails if any .docx under src/accelerators is still a pointer after the pull.
   # --------------------------------------------------------------------------
   accelerator-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Accelerator tests (build + engines)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -677,6 +690,7 @@ jobs:
   # step is continue-on-error and warns, so a missing permission is not a red check.
   # --------------------------------------------------------------------------
   trivy-fs:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Trivy filesystem scan (SARIF)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -721,7 +735,7 @@ jobs:
   summary:
     name: Summary
     needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
-    if: always()
+    if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

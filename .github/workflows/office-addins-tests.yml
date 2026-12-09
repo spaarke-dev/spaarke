@@ -115,6 +115,9 @@ name: Office Add-ins Tests (Gate)
 
 on:
   pull_request:
+    # ready_for_review: draft PRs skip the heavy jobs below (cost, 2026-12-09), so marking a PR
+    # ready must start a run. The other three are GitHub's default types.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Path pair copied from deploy-office-addins.yml: the add-ins consume
       # @spaarke/auth as a `file:` dependency and build it from source, so a
@@ -216,6 +219,7 @@ concurrency:
 
 jobs:
   gated-jest:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
     runs-on: ubuntu-latest
     # The gated set runs in ~16s on a cold from-scratch tree. 15 minutes is a
@@ -421,6 +425,7 @@ jobs:
   # AND N consecutive green runs on ubuntu-latest (see :39-54).
   # ============================================================================
   typecheck:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -699,6 +704,7 @@ jobs:
   # `notes/070-pr-time-runner.md` rather than silently omitted.
   # ============================================================================
   server-tests:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Server tests (office scope) (${{ matrix.leg }})
     runs-on: ubuntu-latest
     strategy:
@@ -896,6 +902,7 @@ jobs:
   # short. If type-aware rules are ever added, this job must gain that build step.
   # ============================================================================
   lint:
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15
