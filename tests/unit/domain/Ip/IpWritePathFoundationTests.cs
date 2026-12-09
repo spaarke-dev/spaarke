@@ -110,14 +110,13 @@ public class IpWritePathFoundationTests
         var row = Right(("sprk_name", "Widget"));
         IpRuleRow.Check[] seams =
         [
-            IpClassificationRules.CheckAsync, IpStatusRules.CheckAsync, IpLinkRules.CheckAsync, IpPartyRules.CheckAsync,
-            IpReferenceNumberAllocator.AllocateAsync,
+            IpStatusRules.CheckAsync, IpLinkRules.CheckAsync, IpPartyRules.CheckAsync, IpReferenceNumberAllocator.AllocateAsync,
         ];
 
         foreach (var seam in seams)
         {
             var result = await seam(row, null, CancellationToken.None);
-            result.Refusal.Should().BeNull("a seam admits until its task (022 to 026) fills it");
+            result.Refusal.Should().BeNull("a seam admits until its task (023 to 026) fills it (classification is task 022's, tested in IpClassificationRulesTests)");
             result.AdditionalColumns.Should().BeEmpty();
         }
     }
@@ -266,7 +265,7 @@ public class IpWritePathFoundationTests
     public void ParseChange_EveryKeyFieldOfARight_ParsesToItsKind()
     {
         var (change, refusal) = IpKeyFieldChange.ParseChange("sprk_ipright", Json($$"""
-            {"sprk_officeid":"{{Office:D}}","sprk_iptype":100000001,"sprk_filingtypeid":null,"sprk_applicationnumber":" 17/123,456 ",
+            {"sprk_officeid":"{{Office:D}}","sprk_iptype":100000001,"sprk_filingtypeid":"{{FilingType:D}}","sprk_applicationnumber":" 17/123,456 ",
              "sprk_internationalnumber":"","sprk_familyid":"{{Family:D}}"}
             """));
 
@@ -275,11 +274,21 @@ public class IpWritePathFoundationTests
         {
             ["sprk_officeid"] = Office,
             ["sprk_iptype"] = 100000001L,
-            ["sprk_filingtypeid"] = null,
+            ["sprk_filingtypeid"] = FilingType,
             ["sprk_applicationnumber"] = "17/123,456",
             ["sprk_internationalnumber"] = null,
             ["sprk_familyid"] = Family,
         });
+    }
+
+    [Fact]
+    public void ParseChange_ClearingTheFilingType_IsRefused_SoTheClassificationCannotBeSteppedAround()
+    {
+        // Task 022: a right that names no filing type is not classified, so a key change cannot clear it.
+        var (change, refusal) = IpKeyFieldChange.ParseChange("sprk_ipright", Json("""{"sprk_filingtypeid":null}"""));
+
+        change.Should().BeNull();
+        refusal!.Code.Should().Be(IpErrorCodes.KeyChangeInvalid);
     }
 
     // =====================================================================================

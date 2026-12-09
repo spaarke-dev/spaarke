@@ -61,7 +61,21 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             var owner = Text(fields, "ownerid@odata.bind");
             var team = owner is null ? Directory.ChildTeam : Guid.Parse(owner[(owner.IndexOf('(') + 1)..owner.IndexOf(')')]);
             _world.WithRecord(table, id, Directory.ChildBu, isSecure: false, owningTeam: team);
-        }; _scripted.RowValues[IpFilingType] = new Dictionary<string, object?> { [IpIdentity.FilingTypeDiscriminatorColumn] = "UP" };
+        };
+
+        // Task 022: the classification rules read the filing type and the office. This filing type is for a patent at any national
+        // office, takes no parent and requires nothing; its identity discriminator part is UP.
+        _scripted.RowValues[IpFilingType] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "TEST-PAT-APP",
+            ["sprk_iptype"] = Patent,
+            ["sprk_officecodes"] = null,
+            ["sprk_treatygroup"] = 659490005,
+            ["sprk_parentrule"] = 659490000,
+            ["sprk_parentsameoffice"] = false,
+            [IpIdentity.FilingTypeDiscriminatorColumn] = "UP",
+        };
+        _scripted.RowValues[IpOffice] = new Dictionary<string, object?> { ["sprk_st3code"] = "TT", ["sprk_officekind"] = 100000000, ["sprk_treatypct"] = true };
         _scripted.MissingRows.Add(IpMissingFilingType);
         _readBack
             .Setup(e => e.RetrieveAsync(IpIdentity.FilingTypeTable, IpMissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))

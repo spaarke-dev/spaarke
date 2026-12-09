@@ -56,6 +56,23 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
         return new IpRuleRow(table.Trim().ToLowerInvariant(), values);
     }
 
+    /// <summary>
+    /// Task 022: the link-type codes (<c>sprk_iplinktype_ref.sprk_code</c>) of the links the right will have, for the one check that
+    /// needs them (a filing type's required links, FR-08). <c>null</c> = none supplied: the create path's row carries no links
+    /// (links are rows of another table), and a right that needs a link is then created Planned; the key-field change loads the
+    /// stored right's links.
+    /// </summary>
+    internal IReadOnlyCollection<string>? LinkTypeCodes { get; init; }
+
+    /// <summary>
+    /// Task 022: a query for the filing types of one IP type, route and filing kind (<see cref="IpFilingTypeReader.CallerSiblings"/>),
+    /// for the one check that lists rows instead of reading one by id (a generic filing type where the office has its own,
+    /// <see cref="IpErrorCodes.FilingTypeGenericShadowed"/>). <c>null</c> = none: that check then fails closed. The create path sets it
+    /// from the pre-write row's caller (<see cref="Rule"/>); the key-field change from the caller it acts for. Like <see cref="LinkTypeCodes"/>
+    /// it is context the row's values cannot carry.
+    /// </summary>
+    internal IpFilingTypeReader.FilingTypeSiblings? FilingTypeSiblings { get; init; }
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 
@@ -84,7 +101,11 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(check);
-        return new PreWriteRule(name, (row, ct) => check(FromMapped(row.Table, row.Item), row.Records, ct));
+        return new PreWriteRule(name, (row, ct) =>
+            check(FromMapped(row.Table, row.Item) with
+            {
+                FilingTypeSiblings = row.Caller is null ? null : IpFilingTypeReader.CallerSiblings(row.Caller),
+            }, row.Records, ct));
     }
 
     /// <summary>What a check's read of a record the row names came to.</summary>
