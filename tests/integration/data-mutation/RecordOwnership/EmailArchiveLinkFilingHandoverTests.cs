@@ -5,13 +5,15 @@
 //     (CrossPathLink.FindAndLinkArchiveDocumentsAsync and EmailArchiveCommunicationLinkSweepJob's Apply) hand an archive they link
 //     to a Resolved communication C over to task 158's machinery: the mirror's child stamp (sprk_relatedcommunication only) and the
 //     create helper's "unfiled at create" entry, which the */2 retry files with C's filing under the write switch. The linkers
-//     write no filing lookup themselves.
+//     write no filing lookup themselves. Decision (b): the inbound processor hands the archives its link step linked over again
+//     after step 4.5 (CrossPathLink.HandOverLinkedArchivesAsync), for a capture whose status arrives after the link.
 //
 // The REAL linkers, the REAL mirror, its create helper, the REAL alignment job and the REAL association engine run over
 // EmailFilingMirrorWorld (Dataverse, the index queue and the caller's rights are the only doubles, ADR-038 §4). The linkers' and
 // the job's own queries are answered from the world's rows by the query's own conditions.
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -178,9 +180,14 @@ public sealed class EmailArchiveLinkFilingHandoverTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     /// <summary>The capture-side link, as the inbound processor calls it (the mirror from a scope of its own).</summary>
-    private Task<int> CrossPathLinkAsync() =>
+    private Task<int> CrossPathLinkAsync(ICollection<Guid>? linkedArchiveIds = null) =>
         CrossPathLink.FindAndLinkArchiveDocumentsAsync(
-            _world.AppOnly.Object, Rfc, CommunicationId, _linkLog, CancellationToken.None, _world.NewMirror());
+            _world.AppOnly.Object, Rfc, CommunicationId, _linkLog, CancellationToken.None, _world.NewMirror(), linkedArchiveIds);
+
+    /// <summary>The inbound processor's second look after step 4.5, over the archives its link step linked (a fresh scope's mirror).</summary>
+    private Task<CrossPathLink.FilingHandover> HandOverAgainAsync(IReadOnlyCollection<Guid> linkedArchiveIds) =>
+        CrossPathLink.HandOverLinkedArchivesAsync(
+            _world.AppOnly.Object, _world.NewMirror(), CommunicationId, linkedArchiveIds, _linkLog, CancellationToken.None);
 
     /// <summary>The sweep job's Apply run, composed as the host composes it (app-only entity service and the Scoped mirror).</summary>
     private async Task<JsonElement> SweepAsync()
@@ -453,17 +460,19 @@ public sealed class EmailArchiveLinkFilingHandoverTests
     };
 
     [Fact]
-    public async Task T8_CKeepsItsCreator_TheLinkAddsNoEntry_ThenStep45sConfirm_FilesTheArchiveAndItsStampedChild()
+    public async Task T8_CKeepsItsCreator_TheLinkAddsNoEntry_Step45Confirms_TheSecondHandOverEnters_AndTheNextRetryFilesBoth()
     {
         // The inbound processor links before step 4.5. A capture that keeps its creator is created with no status, so the entry
-        // is answered CommunicationNotResolved; the association engine's plain write at step 4.5 then runs 158's mirror session,
-        // which files every follower of C filed to nothing.
+        // is answered CommunicationNotResolved. Step 4.5's plain write runs 158's no-person pass, which does not vouch for a
+        // document of a C filed to nothing before (uac-r2 gate F1 F-2/F-3), so the processor hands the linked archives over again.
         Communication(status: null, filed: false);
         UnlinkedArchive();
         ChildOf(Child, Archive);
+        var linkedArchiveIds = new List<Guid>();
 
-        await CrossPathLinkAsync();
+        await CrossPathLinkAsync(linkedArchiveIds);
 
+        linkedArchiveIds.Should().Equal([Archive], "the link step carries what it linked");
         Held(_world.Row(Archive), "sprk_relatedcommunication").Should().Be(CommunicationId);
         Held(_world.Row(Child), "sprk_relatedcommunication").Should().Be(CommunicationId, "stamped whatever C's status");
         _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("CommunicationNotResolved: no entry");
@@ -475,8 +484,27 @@ public sealed class EmailArchiveLinkFilingHandoverTests
 
         _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
             .Should().Be(AssociationStatusCodes.Resolved);
-        ShouldHoldTheCommunicationsFiling(Archive);
-        ShouldHoldTheCommunicationsFiling(Child);
+        ShouldBeFiledToNothing(Archive);
+        ShouldBeFiledToNothing(Child);
+
+        var again = await HandOverAgainAsync(linkedArchiveIds);
+
+        again.Entries.Should().Equal(new Dictionary<EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome, int>
+        {
+            [EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome.Marked] = 2,
+        });
+        again.Faults.Should().Be(0);
+        StoredMarker().Created.Keys.Should().BeEquivalentTo([Archive, Child], "C is Resolved now: each is entered");
+        var planned = await PlannedAccessAsync(Archive);
+
+        var pass = await RetryPassAsync();
+
+        pass.GetProperty("aligned").GetInt32().Should().Be(1);
+        foreach (var document in new[] { Archive, Child })
+        {
+            ShouldHoldTheCommunicationsFiling(document);
+            _world.StampedAccess("sprk_document", document).Should().Be(planned);
+        }
     }
 
     [Fact]
@@ -497,5 +525,41 @@ public sealed class EmailArchiveLinkFilingHandoverTests
         StoredMarker().Created.Keys.Should().BeEquivalentTo([Archive, Child], "entries only for the linked archive and its own children");
         EmailDocumentFilingMirror.FiledRecordsOf(_world.Row(OtherChild)).Should().BeEquivalentTo(filingBefore);
         Held(_world.Row(OtherArchive), "sprk_matter").Should().Be(NewMatter, "the other archive is not touched");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // 10: the hand-over runs twice for a C already Resolved at link time
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task T10_TheHandOverRunsTwice_ForACResolvedAtLinkTime_OneEntryPerDocument_AndOneRetryFilesThem()
+    {
+        Communication();
+        UnlinkedArchive();
+        ChildOf(Child, Archive);
+        var linkedArchiveIds = new List<Guid>();
+        await CrossPathLinkAsync(linkedArchiveIds);
+        var markerAfterLink = _world.CommunicationRow.GetAttributeValue<string>(Marker);
+        markerAfterLink.Should().NotBeNull();
+
+        var again = await HandOverAgainAsync(linkedArchiveIds);
+
+        again.ChildrenStamped.Should().Be(0, "the stamp is conditional: the child holds C's link already");
+        again.Faults.Should().Be(0);
+        var marker = _world.CommunicationRow.GetAttributeValue<string>(Marker);
+        foreach (var document in new[] { Archive, Child })
+        {
+            Regex.Matches(marker!, document.ToString("D")).Count.Should().Be(1, $"one entry for {document}, not two");
+        }
+
+        marker.Should().Be(markerAfterLink, "the second hand-over re-writes the same entries, bound to the same filing");
+        StoredMarker().State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+
+        var pass = await RetryPassAsync();
+
+        pass.GetProperty("aligned").GetInt32().Should().Be(1);
+        ShouldHoldTheCommunicationsFiling(Archive);
+        ShouldHoldTheCommunicationsFiling(Child);
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 }

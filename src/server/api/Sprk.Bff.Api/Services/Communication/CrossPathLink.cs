@@ -60,7 +60,8 @@ public static class CrossPathLink
     /// <see cref="EmailMessageIdAttribute"/> matches <paramref name="internetMessageId"/> and links each to
     /// <paramref name="communicationId"/>. A no-op when no archive document was uploaded before capture (the common
     /// capture-then-upload order is handled from the office side instead). Best-effort / non-fatal (NFR-04): a query
-    /// failure logs and returns <c>0</c>. Returns the number of documents newly linked.
+    /// failure logs and returns <c>0</c>. Returns the number of documents newly linked; each one's id is added to
+    /// <paramref name="linkedArchiveIds"/> when given (task 155d: the inbound processor hands them over again after step 4.5).
     /// </summary>
     public static async Task<int> FindAndLinkArchiveDocumentsAsync(
         IGenericEntityService dataverse,
@@ -68,7 +69,8 @@ public static class CrossPathLink
         Guid communicationId,
         ILogger logger,
         CancellationToken ct,
-        EmailDocumentFilingMirror? filingMirror = null)
+        EmailDocumentFilingMirror? filingMirror = null,
+        ICollection<Guid>? linkedArchiveIds = null)
     {
         if (string.IsNullOrWhiteSpace(internetMessageId) || communicationId == Guid.Empty)
             return 0;
@@ -117,15 +119,215 @@ public static class CrossPathLink
                         ct)
                     .ConfigureAwait(false);
                 linked++;
+                linkedArchiveIds?.Add(row.Id);
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex,
                     "FR-C4 cross-path link failed (non-fatal) for archive document {DocumentId} → communication {CommunicationId}.",
                     row.Id, communicationId);
+                continue;
             }
+
+            // Task 155d: the linked archive and its own children go to task 158's filing machinery. Never fails the link.
+            var handover = await HandOverToCommunicationFilingAsync(dataverse, filingMirror, communicationId, row.Id, logger, ct)
+                .ConfigureAwait(false);
+            logger.LogInformation(
+                "FR-C4: archive document {DocumentId} linked to communication {CommunicationId}; children stamped={ChildrenStamped}, "
+                + "filing entries={FilingEntries}, faults={Faults}.",
+                row.Id, communicationId, handover.ChildrenStamped, handover.Describe(), handover.Faults);
         }
 
         return linked;
+    }
+
+    /// <summary>
+    /// Task 155d (coordinator decision b): the inbound processor's second look. The capture-side link runs before step 4.5, so a
+    /// capture that keeps its creator is linked while C has no status and the first hand-over is answered "not resolved". Once
+    /// step 4.5 has filed C, the processor hands the archives that link step linked (<paramref name="linkedArchiveIds"/>, carried
+    /// from <see cref="FindAndLinkArchiveDocumentsAsync"/>; no new query for them) over again through
+    /// <see cref="HandOverToCommunicationFilingAsync"/>, whose helper outcomes decide: a Resolved C gets the entries, any other
+    /// status writes nothing. Idempotent: an entry is keyed by its document in C's marker, so a second hand-over of a document
+    /// already entered re-writes that one entry (bound to C's filing as read then), never a second; the child stamp is conditional,
+    /// so a second stamp writes nothing. Never throws (cancellation aside) and never fails the inbound processing: a fault is a
+    /// Warning with the ids.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="HandOverToCommunicationFilingAsync"/>, which it
+    /// only calls per archive. (2) Extension — the link step itself cannot look again after step 4.5, as it runs before it, and
+    /// moving it is a reorder of a 158-routed path. (3) Cost of doing nothing — an archive saved before its capture, linked to a
+    /// capture that keeps its creator, stays filed to nothing after step 4.5 confirms C, as 158's no-person pass at 4.5 does not
+    /// vouch for it (C was filed to nothing before).</remarks>
+    internal static async Task<FilingHandover> HandOverLinkedArchivesAsync(
+        IGenericEntityService dataverse, EmailDocumentFilingMirror? mirror, Guid communicationId,
+        IReadOnlyCollection<Guid> linkedArchiveIds, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(linkedArchiveIds);
+        var total = new FilingHandover();
+        foreach (var archiveId in linkedArchiveIds)
+        {
+            try
+            {
+                total.Add(await HandOverToCommunicationFilingAsync(dataverse, mirror, communicationId, archiveId, logger, ct)
+                    .ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                total.Faults++;
+                logger.LogWarning(
+                    "FR-C4: archive document {DocumentId} was not handed to the filing of communication {CommunicationId} again after "
+                    + "its filing step ({ExceptionType}); the link stands.", archiveId, communicationId, ex.GetType().Name);
+            }
+        }
+
+        logger.LogInformation(
+            "FR-C4: {Archives} archive document(s) linked to communication {CommunicationId} handed over again after its filing step; "
+            + "children stamped={ChildrenStamped}, filing entries={FilingEntries}, faults={Faults}.",
+            linkedArchiveIds.Count, communicationId, total.ChildrenStamped, total.Describe(), total.Faults);
+        return total;
+    }
+
+    /// <summary>The most children of one archive handed to the filing retry; more are left to the backfill (logged).</summary>
+    internal const int MaxChildrenHandedOver = 200;
+
+    private const string ParentDocumentAttribute = "sprk_parentdocument";
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 155d (#3879; coordinator decision A1): after a linker (<see cref="FindAndLinkArchiveDocumentsAsync"/>,
+    /// <c>EmailArchiveCommunicationLinkSweepJob</c>'s Apply) linked <paramref name="archiveId"/> to <paramref name="communicationId"/>, the
+    /// archive and its own children are handed to task 158's machinery, which alone writes their filing:
+    /// <list type="number">
+    /// <item>the mirror's child stamp (<see cref="EmailDocumentFilingMirror.StampArchiveChildrenAsync"/>, apply): it writes ONLY
+    /// <c>sprk_relatedcommunication</c> = C, the column the linkers write, on every parent-only child of an archive of C (R9, uac-r2
+    /// condition 4). Stated behaviour: when C has other archives, their parent-only children are stamped too. It runs whatever the
+    /// write switch, as the link itself does;</item>
+    /// <item>for the archive and each of its own children, the create helper's "unfiled at create" entry
+    /// (<see cref="EmailDocumentFilingMirror.CreateFiling.AddCreateEntryAsync"/>), whose own outcome decides: only a Resolved email
+    /// C with a pair, and a document filed to nothing that the classifier calls a follower, gets one. The */2 alignment job's
+    /// retry files those documents with C's filing while <c>EmailDocumentFilingAlignment:WritesEnabled</c> is true.</item>
+    /// </list>
+    /// Never throws (cancellation aside) and never fails the link: a fault is a Warning with the ids. No mirror composed: a
+    /// Warning, nothing handed over.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — the mirror's child stamp and the create helper's entry
+    /// writer, task 158's own; the linkers wrote only the link. (2) Extension — this only calls those two, so there is one writer
+    /// of the filing lookups (the retry's) and no second decision. (3) Cost of doing nothing — an archive saved before its
+    /// communication existed, and its attachments, stay filed to nothing after they are linked to a Resolved email, so the record's
+    /// grids never show them (owner rule 2026-11-27: an email and its documents are always filed alike).</remarks>
+    internal static async Task<FilingHandover> HandOverToCommunicationFilingAsync(
+        IGenericEntityService dataverse, EmailDocumentFilingMirror? mirror, Guid communicationId, Guid archiveId, ILogger logger,
+        CancellationToken ct)
+    {
+        var handover = new FilingHandover();
+        if (mirror is null)
+        {
+            logger.LogWarning(
+                "FR-C4: no email-document filing mirror is composed here, so archive document {DocumentId} linked to communication "
+                + "{CommunicationId} is not handed to its filing; the link stands.", archiveId, communicationId);
+            handover.Faults++;
+            return handover;
+        }
+
+        try
+        {
+            handover.ChildrenStamped = (await mirror.StampArchiveChildrenAsync(communicationId, apply: true, ct).ConfigureAwait(false))
+                .Stamped;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            handover.Faults++;
+            logger.LogWarning(
+                "FR-C4: the children of the archives of communication {CommunicationId} were not linked to it after archive document "
+                + "{DocumentId} was linked ({ExceptionType}); the link stands.", communicationId, archiveId, ex.GetType().Name);
+        }
+
+        IReadOnlyList<Guid> children = [];
+        try
+        {
+            var page = await dataverse.RetrieveMultipleAsync(BuildArchiveChildQuery(archiveId), ct).ConfigureAwait(false);
+            children = page.Entities.Select(e => e.Id).Where(id => id != Guid.Empty).ToArray();
+            if (children.Count >= MaxChildrenHandedOver)
+            {
+                logger.LogWarning(
+                    "FR-C4: archive document {DocumentId} has at least {Max} children; only that many are handed to the filing of "
+                    + "communication {CommunicationId}, the rest are left to the backfill.", archiveId, MaxChildrenHandedOver, communicationId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            handover.Faults++;
+            logger.LogWarning(
+                "FR-C4: the children of archive document {DocumentId} could not be read ({ExceptionType}), so they are not handed to the "
+                + "filing of communication {CommunicationId}; the link stands.", archiveId, ex.GetType().Name, communicationId);
+        }
+
+        var helper = mirror.AtCreate;
+        foreach (var documentId in children.Prepend(archiveId))
+        {
+            EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome outcome;
+            try
+            {
+                outcome = await helper.AddCreateEntryAsync(communicationId, documentId, raceCheck: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                handover.Faults++;
+                logger.LogWarning(
+                    "FR-C4: document {DocumentId} was not handed to the filing of communication {CommunicationId} ({ExceptionType}); "
+                    + "the link stands.", documentId, communicationId, ex.GetType().Name);
+                continue;
+            }
+
+            handover.Count(outcome);
+            if (outcome == EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome.NotMarked)
+            {
+                logger.LogWarning(
+                    "FR-C4: document {DocumentId} could not be marked for the filing retry of communication {CommunicationId}; the link "
+                    + "stands and the document stays filed to nothing.", documentId, communicationId);
+            }
+        }
+
+        return handover;
+    }
+
+    /// <summary>The documents (any state) saved directly under <paramref name="archiveId"/>, at most <see cref="MaxChildrenHandedOver"/>.</summary>
+    internal static QueryExpression BuildArchiveChildQuery(Guid archiveId)
+    {
+        var query = new QueryExpression(DocumentLogicalName)
+        {
+            ColumnSet = new ColumnSet(DocumentIdAttribute),
+            TopCount = MaxChildrenHandedOver,
+        };
+        query.Criteria.AddCondition(ParentDocumentAttribute, ConditionOperator.Equal, archiveId);
+        query.AddOrder(DocumentIdAttribute, OrderType.Ascending);
+        return query;
+    }
+
+    /// <summary>What <see cref="HandOverToCommunicationFilingAsync"/> did: counts only (ids are in the Warnings).</summary>
+    internal sealed class FilingHandover
+    {
+        /// <summary>Children of C's archives whose <c>sprk_relatedcommunication</c> was set to C.</summary>
+        public int ChildrenStamped { get; set; }
+
+        /// <summary>Steps that faulted (each logged as a Warning with the ids), or no mirror composed.</summary>
+        public int Faults { get; set; }
+
+        /// <summary>Each entry outcome, by kind.</summary>
+        public Dictionary<EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome, int> Entries { get; } = new();
+
+        public void Count(EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome outcome) =>
+            Entries[outcome] = Entries.GetValueOrDefault(outcome) + 1;
+
+        /// <summary>Adds <paramref name="other"/> into this one (a run's total).</summary>
+        public void Add(FilingHandover other)
+        {
+            ArgumentNullException.ThrowIfNull(other);
+            ChildrenStamped += other.ChildrenStamped;
+            Faults += other.Faults;
+            foreach (var (outcome, count) in other.Entries)
+                Entries[outcome] = Entries.GetValueOrDefault(outcome) + count;
+        }
+
+        public string Describe() =>
+            Entries.Count == 0 ? "none" : string.Join(",", Entries.OrderBy(e => e.Key).Select(e => $"{e.Key}:{e.Value}"));
     }
 }
