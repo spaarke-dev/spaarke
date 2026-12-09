@@ -211,7 +211,7 @@ public class ImportBatchStore
     /// <summary><c>sprk_triggerpolicyhash</c> (D-ON-23).</summary>
     public const string TriggerPolicyHashColumn = "sprk_triggerpolicyhash";
 
-    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request, written by task 048's route, never with a status move.</summary>
+    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request (canonical <see cref="TriggerPolicyRequest"/>), written by task 048's routes. Its only status move is Validated → Staged in the same write (<see cref="SetTriggerPolicyRequestAsync"/>).</summary>
     public const string TriggerPolicyRequestColumn = "sprk_triggerpolicyrequest";
 
     /// <summary><c>ownerid</c>: never written by a status move (the owner is the resolver's, set at create).</summary>

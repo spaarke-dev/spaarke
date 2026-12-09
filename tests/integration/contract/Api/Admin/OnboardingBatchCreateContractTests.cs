@@ -270,6 +270,8 @@ public sealed class OnboardingBatchCreateContractTests : IClassFixture<Onboardin
         { "kind", "main", "ONBOARDING_BATCH_KIND_INVALID", "kind" },
         { "cutoverDate", "15/01/2027", "ONBOARDING_INVALID_REQUEST", "cutoverDate" },
         { "cutoverDate", "today", "ONBOARDING_INVALID_REQUEST", "cutoverDate" },
+        { "cutoverDate", "0001-01-01", "ONBOARDING_INVALID_REQUEST", "cutoverDate" },
+        { "cutoverDate", "1752-12-31", "ONBOARDING_INVALID_REQUEST", "cutoverDate" },
         { "triggerPolicyRequest", new { preset = "weekly" }, "ONBOARDING_INVALID_REQUEST", "triggerPolicyRequest.preset" },
         { "triggerPolicyRequest", new { preset = "initial-import", recordCutoff = "-30d" }, "ONBOARDING_INVALID_REQUEST", "triggerPolicyRequest.recordCutoff" },
         { "triggerPolicyRequest", new { preset = "delta", recordCutoff = "2026-12-01" }, "ONBOARDING_INVALID_REQUEST", "triggerPolicyRequest.recordCutoff" },

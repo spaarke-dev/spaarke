@@ -41,6 +41,11 @@ public sealed class OnboardingBatchCreateServiceTests
         public Exception? CreateFault { get; set; }
         public Exception? UpdateFault { get; set; }
         public Entity? Stored { get; set; }
+
+        /// <summary>A row another request created between this create's read and its write (the race).</summary>
+        public Entity? StoredByARace { get; set; }
+
+        public int CreateCalls { get; private set; }
         public RecordOwnerResolution Owner { get; set; } = RecordOwnerResolution.Owned(Team);
         public OnboardingBatchCreateService Service { get; }
 
@@ -55,6 +60,13 @@ public sealed class OnboardingBatchCreateServiceTests
             Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
                 .Returns((Entity entity, CancellationToken _) =>
                 {
+                    CreateCalls++;
+                    if (StoredByARace is { } raced)
+                    {
+                        Stored = raced;
+                        return Task.FromException<Guid>(DuplicateKey);
+                    }
+
                     if (CreateFault is { } fault) return Task.FromException<Guid>(fault);
                     Creates.Add(entity);
                     return Task.FromResult(entity.Id);
@@ -149,6 +161,21 @@ public sealed class OnboardingBatchCreateServiceTests
         result.Outcome.Should().Be(OnboardingBatchCreateOutcome.Existing);
         result.Status.Should().Be(ImportBatchStatus.Staged);
         rig.Updates.Should().BeEmpty();
+        rig.CreateCalls.Should().Be(0, "a repeat is answered from the read, so Dataverse never sees (and logs) a failed create");
+    }
+
+    [Theory(DisplayName = "048 must-fire: a repeat that races the read fails on the key and is answered from the row (Existing or Conflict)")]
+    [InlineData(false, OnboardingBatchCreateOutcome.Existing)]
+    [InlineData(true, OnboardingBatchCreateOutcome.Conflict)]
+    public async Task Create_ARacingRepeat_IsAnsweredFromTheRow(bool differs, OnboardingBatchCreateOutcome expected)
+    {
+        var rig = new Rig { StoredByARace = ExistingRow(differs ? Input with { Kind = ImportBatchKind.Delta } : Input) };
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(expected);
+        rig.CreateCalls.Should().Be(1);
+        rig.Creates.Should().BeEmpty();
     }
 
     public static TheoryData<string> Differences() => new() { "source", "kind", "cutover", "request", "owner" };
@@ -303,6 +330,7 @@ public sealed class OnboardingBatchCreateServiceTests
 
     [Theory(DisplayName = "048: a request is stored in one canonical spelling whatever its property order or spacing")]
     [InlineData("""{ "preset" : "delta" }""", """{"preset":"delta"}""")]
+    [InlineData("""{"preset":"initial-import","recordCutoff":"1753-01-01"}""", """{"preset":"initial-import","recordCutoff":"1753-01-01"}""")]
     [InlineData("""{"recordCutoff":"2026-12-01","preset":"initial-import"}""", """{"preset":"initial-import","recordCutoff":"2026-12-01"}""")]
     public void TheRequest_IsCanonical(string json, string canonical)
     {
@@ -328,6 +356,7 @@ public sealed class OnboardingBatchCreateServiceTests
     [Theory(DisplayName = "048 must-fire: a malformed request is refused naming the field")]
     [InlineData("""{"preset":"initial-import","recordCutoff":"2026-02-30"}""", "recordCutoff")]
     [InlineData("""{"preset":"initial-import","recordCutoff":"2026-12-01T00:00:00"}""", "recordCutoff")]
+    [InlineData("""{"preset":"initial-import","recordCutoff":"1752-12-31"}""", "recordCutoff")]
     [InlineData("""{"preset":"custom","document":"{}"}""", "document")]
     [InlineData("""{"preset":"custom","document":{"schemaVersion":99}}""", "document")]
     [InlineData("""{"preset":"custom","document":{"schemaVersion":1},"recordCutoff":"2026-12-01"}""", "recordCutoff")]

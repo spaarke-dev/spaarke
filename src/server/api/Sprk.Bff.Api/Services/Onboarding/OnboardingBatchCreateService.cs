@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.ServiceModel;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -161,6 +160,13 @@ public class OnboardingBatchCreateService
         entity["ownerid"] = new EntityReference("team", teamId);
         RecordCreatorPerson.Stamp(entity, callingPerson);
 
+        // A repeat is answered from a read, so the usual retry never reaches Dataverse as a failed create (which logs as an error).
+        // A repeat that races this read still fails on the primary key and is answered in the catch below.
+        if (await ReadExistingAsync(batchId, ct).ConfigureAwait(false) is { } prior)
+        {
+            return Repeat(prior, input, teamId, batchId);
+        }
+
         try
         {
             await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
@@ -183,18 +189,23 @@ public class OnboardingBatchCreateService
                 throw;
             }
 
-            var status = ImportBatchStatuses.TryFromOptionValue(existing.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn)?.Value, out var s)
-                ? s
-                : (ImportBatchStatus?)null;
-            if (!SameBatch(existing, input, teamId))
-            {
-                _logger.LogInformation("Import batch {BatchId} exists with other fields or another owner; not created", batchId);
-                return new OnboardingBatchCreateResult(OnboardingBatchCreateOutcome.Conflict, batchId, status);
-            }
-
-            _logger.LogInformation("Import batch {BatchId} already exists with these fields; nothing written", batchId);
-            return new OnboardingBatchCreateResult(OnboardingBatchCreateOutcome.Existing, batchId, status);
+            return Repeat(existing, input, teamId, batchId);
         }
+    }
+
+    private OnboardingBatchCreateResult Repeat(Entity existing, OnboardingBatchCreateInput input, Guid teamId, Guid batchId)
+    {
+        var status = ImportBatchStatuses.TryFromOptionValue(existing.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn)?.Value, out var s)
+            ? s
+            : (ImportBatchStatus?)null;
+        if (!SameBatch(existing, input, teamId))
+        {
+            _logger.LogInformation("Import batch {BatchId} exists with other fields or another owner; not created", batchId);
+            return new OnboardingBatchCreateResult(OnboardingBatchCreateOutcome.Conflict, batchId, status);
+        }
+
+        _logger.LogInformation("Import batch {BatchId} already exists with these fields; nothing written", batchId);
+        return new OnboardingBatchCreateResult(OnboardingBatchCreateOutcome.Existing, batchId, status);
     }
 
     /// <summary>Stores <paramref name="requestJson"/> (canonical) as the batch's trigger policy request for <paramref name="callingPerson"/>.</summary>
@@ -236,9 +247,13 @@ public class OnboardingBatchCreateService
         {
             return await _entities.RetrieveAsync(BatchEntity, batchId, ExistingColumns, ct).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ImportBatchStore.IsRecordNotFoundFault(ex))
+        {
+            return null;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The read decides only whether the failed create was a duplicate; if it cannot tell, the create's own failure surfaces.
+            // The read decides only whether the batch already exists; if it cannot tell, the create runs and its own outcome surfaces.
             _logger.LogWarning("Import batch {BatchId}: the duplicate check could not read the row ({ExceptionType})", batchId, ex.GetType().Name);
             return null;
         }
@@ -270,15 +285,6 @@ public static partial class OnboardingBatchRequests
     /// <summary>A kind the create route does not accept, Correction included (400; only the correction builder creates those).</summary>
     public const string KindInvalidCode = "ONBOARDING_BATCH_KIND_INVALID";
 
-    /// <summary>The preset names a request may carry (task 040's two presets and a custom document).</summary>
-    public const string PresetInitialImport = TriggerPolicyPresets.InitialImportName;
-
-    /// <summary>The delta preset.</summary>
-    public const string PresetDelta = TriggerPolicyPresets.DeltaName;
-
-    /// <summary>A custom document (validated against the job's descriptors at validate, not here).</summary>
-    public const string PresetCustom = "custom";
-
     [GeneratedRegex("^[a-z][a-z0-9]{2,7}$", RegexOptions.CultureInvariant)]
     private static partial Regex CustomerIdPattern();
 
@@ -286,7 +292,6 @@ public static partial class OnboardingBatchRequests
     private static partial Regex NamePattern();
 
     private static readonly string[] CreateProperties = ["cutoverDate", "customerId", "kind", "name", "sourceSystem", "triggerPolicyRequest"];
-    private static readonly string[] RequestProperties = ["document", "preset", "recordCutoff"];
 
     /// <summary>A refusal: the code and the field it names.</summary>
     public sealed record Refusal(string Code, string Field);
@@ -349,80 +354,15 @@ public static partial class OnboardingBatchRequests
     }
 
     /// <summary>
-    /// Parses a trigger policy request into its canonical text (ordinal keys, no whitespace): <c>{"preset":"delta"}</c>,
-    /// <c>{"preset":"initial-import","recordCutoff":"yyyy-MM-dd"}</c> or <c>{"document":{…canonical policy…},"preset":"custom"}</c>. Checks
-    /// structure only (D-ON-23 §1): the preset is one of the three, a cutoff is an absolute date and only on initial-import, a document is
-    /// only on custom and passes the policy's strict parse; its column names are checked by the job at validate.
+    /// Parses a trigger policy request into its canonical text through the ONE shared definition (<see cref="TriggerPolicyRequest"/>,
+    /// which the onboarding job reads the stored column with).
     /// </summary>
     public static (string? Canonical, Refusal? Refusal) ParsePolicyRequest(JsonElement element)
     {
-        if (ReadObject(element, RequestProperties) is not { } properties)
-        {
-            return (null, new Refusal(InvalidRequestCode, "request"));
-        }
-
-        var preset = Text(properties, "preset");
-        var hasCutoff = properties.ContainsKey("recordCutoff");
-        var hasDocument = properties.ContainsKey("document");
-        switch (preset)
-        {
-            case PresetInitialImport:
-                if (hasDocument)
-                {
-                    return (null, new Refusal(InvalidRequestCode, "document"));
-                }
-
-                if (!TryDate(properties, "recordCutoff", out var cutoff))
-                {
-                    return (null, new Refusal(InvalidRequestCode, "recordCutoff"));
-                }
-
-                return (Serialize(w =>
-                {
-                    w.WriteString("preset", PresetInitialImport);
-                    w.WriteString("recordCutoff", cutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                }), null);
-
-            case PresetDelta:
-                if (hasCutoff || hasDocument)
-                {
-                    return (null, new Refusal(InvalidRequestCode, hasCutoff ? "recordCutoff" : "document"));
-                }
-
-                return (Serialize(w => w.WriteString("preset", PresetDelta)), null);
-
-            case PresetCustom:
-                if (hasCutoff)
-                {
-                    return (null, new Refusal(InvalidRequestCode, "recordCutoff"));
-                }
-
-                if (!properties.TryGetValue("document", out var document) || document.ValueKind != JsonValueKind.Object)
-                {
-                    return (null, new Refusal(InvalidRequestCode, "document"));
-                }
-
-                ImportTriggerPolicy policy;
-                try
-                {
-                    policy = ImportTriggerPolicy.Parse(document.GetRawText());
-                }
-                catch (TriggerPolicyException)
-                {
-                    return (null, new Refusal(InvalidRequestCode, "document"));
-                }
-
-                var canonical = policy.ToCanonicalJson();
-                return (Serialize(w =>
-                {
-                    w.WritePropertyName("document");
-                    w.WriteRawValue(canonical, skipInputValidation: true);
-                    w.WriteString("preset", PresetCustom);
-                }), null);
-
-            default:
-                return (null, new Refusal(InvalidRequestCode, "preset"));
-        }
+        var parsed = TriggerPolicyRequest.Parse(element);
+        return parsed.Request is { } request
+            ? (request.Canonical, null)
+            : (null, new Refusal(InvalidRequestCode, parsed.InvalidField ?? "request"));
     }
 
     /// <summary>The object's properties, or null when it is not an object, holds a duplicate, or holds a property not in <paramref name="allowed"/>.</summary>
@@ -470,24 +410,7 @@ public static partial class OnboardingBatchRequests
         }
     }
 
-    /// <summary>An absolute <c>yyyy-MM-dd</c> date; anything relative ("today", "-30d") or malformed is false.</summary>
-    private static bool TryDate(Dictionary<string, JsonElement> properties, string name, out DateOnly date)
-    {
-        date = default;
-        return Text(properties, name) is { } text
-            && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
-    }
-
-    private static string Serialize(Action<Utf8JsonWriter> write)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
-        {
-            writer.WriteStartObject();
-            write(writer);
-            writer.WriteEndObject();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
-    }
+    /// <summary>An absolute <c>yyyy-MM-dd</c> date a Dataverse date column holds (<see cref="TriggerPolicyRequest.TryParseDate"/>).</summary>
+    private static bool TryDate(Dictionary<string, JsonElement> properties, string name, out DateOnly date) =>
+        TriggerPolicyRequest.TryParseDate(Text(properties, name), out date);
 }

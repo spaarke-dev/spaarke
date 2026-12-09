@@ -22,7 +22,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 
 | Display name | Logical name | Type | Writer | Description |
 |---|---|---|---|---|
-| Name | `sprk_name` | Text (200), primary name | BFF | Batch name built from ids: customer id, kind, sequence. Never a source label or file name. |
+| Name | `sprk_name` | Text (200), primary name | BFF | The operator's batch label (task 048: 1–200 characters; letters, digits, space, `.`, `_`, `-`). The batch id is derived from customer id + name. Never a source label, a file name or a customer record value. |
 | Customer Id | `sprk_customerid` | Text (8) | BFF at creation | The customerId (`docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md`). |
 | Source System | `sprk_sourcesystem` | Text (50) | BFF at creation | Short code of the source system; same meaning as the landing column of the same name. |
 | Batch Kind | `sprk_batchkind` | Choice (local) | BFF at creation | 100000000 Pre-load, 100000001 Main, 100000002 Delta, 100000003 Correction. |
@@ -92,7 +92,7 @@ All cascades other than delete are NoCascade; no relationship is parental. Relat
 
 ## No content (ADR-015)
 
-Every text and multiline column on this table holds **ids, codes, hashes, counts and metrics only**. Never customer row data, labels taken from the source system, source file names, or any text the customer supplied. `sprk_name` is built from the customer id, the kind and a sequence. `sprk_tablecounts` and `sprk_runmetrics` hold numbers keyed by table logical name. The same rule applies to the report file's `sprk_name` on the stored-file row (the BFF names it from ids).
+Every text and multiline column on this table holds **ids, codes, hashes, counts and metrics only**. Never customer row data, labels taken from the source system, source file names, or any text the customer supplied. `sprk_name` is an operator label (letters, digits, space, `.`, `_`, `-`), never a source label, a file name or a customer record value. `sprk_tablecounts` and `sprk_runmetrics` hold numbers keyed by table logical name. The same rule applies to the report file's `sprk_name` on the stored-file row (the BFF names it from ids).
 
 ## Verification (after the live run)
 
