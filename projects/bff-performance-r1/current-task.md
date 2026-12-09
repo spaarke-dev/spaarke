@@ -1,9 +1,9 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08
+> **Last Updated**: 2026-12-08 (late, checkpoint at 86% context)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
-> **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB. Standing directives and gotchas go to the project `CLAUDE.md`, decisions to notes, history to commit messages (`.claude/skills/context-handoff/SKILL.md` "State, not history").
+> **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ---
 
@@ -11,65 +11,29 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Waves 1–2 (coordinator). Agents run in their own worktree branches; their commits are cherry-picked onto work/bff-performance-r1 |
-| **Step** | Running: fix-020 (pin sent attachment versions, copy step cancellation, old-payload test), fix-030 (parent not cleared, enqueue timeout + bell, deleted-row bell, budget baseline +1 job), 031 (wizards + Document Upload wizard drop index-file). Waiting: uac-r2 review of 011 (requested 2026-12-08). |
+| **Task** | Waves 1–3 (coordinator session). Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
+| **Step** | Running agents: **fix-020** (opus), **fix-030** (opus), **wave3-032** (opus), **fix-031** (sonnet). |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | On each finish: cherry-pick, mark done in TASK-INDEX. Then 021 (after fix-020 merged), 034 (after 021), 010 (after 021 + 003), 032 (after 031). Still owed: an independent review of 012 and 003/002 (test-only, lower priority); a uac-r2 review of 011; file the grid-overview metadata-name issue via /project-defer-issue-tracking; merge origin/master (≥123 commits, one known conflict at `ArchiveExistingAsync` from PR #3907 — keep master's form, add the two attachment args). 001 waits on the owner's two Create Matter Finish runs (baseline-2026-12.md §5). |
+| **Next Action** | On each agent report: verify, cherry-pick its commit(s), update TASK-INDEX.md. Then: (1) after fix-020 + fix-030 land → merge origin/master into the work branch (known conflict: `ArchiveExistingAsync` `ArchiveToSpeAsync(...)` call from PR #3907 — keep master's form, add the two attachment args), build BFF, run scoped tests; (2) launch **021** (defer interactive send tail, opus) after fix-020 merged — it must move the enqueue after the attachment rows and use the pinned-version payload; (3) **034** (poll backoff, sonnet) after 021; **010** (owner-lookup cache, opus) after 021 → uac-r2 review; (4) 032 done → send its concurrency summary to uac-r2 (SendMessage to `uac-r2`), then **033** (opus) after 032 → uac-r2 review; (5) **004** after 010. |
 
-### Files Modified This Session
-*None*
+## Task status (see tasks/TASK-INDEX.md)
 
-### Critical Context
-Rulings R1–R3 and the design-to-spec clarifications are recorded in `design.md` §3 and `notes/decisions.md`. DEV deploys only through the uac-r2 session's gate. P3 and P6 need a uac-r2 review before merge.
+- ✅ 002, 003, 005, 011 (uac-r2 OK 2026-12-08 with two conditions, pinned by tests eed1d3ca83), 012 (reviewed clean; K: fast-window polling ignores Retry-After for 3 s — fine on S0 unless ~15+ analyses start at once).
+- 🟡 001 blocked on the owner: two Create Matter Finish runs on dev (with and without wizard files attached) — hand steps `notes/baseline-2026-12.md` §5; dev now runs **candidate 69** (87838be08e), which changes the send path, so the baseline is on 69.
+- 🔄 020 merged (efee95072b, b129bc4629); fix round running (review findings 1,3,4,5,8 + owner decision #archive-pin).
+- 🔄 030 merged (f9b7e55b4f, 6ea4e2851d); fix round running (parent not cleared, enqueue 5–10 s timeout + immediate bell, deleted-row bell, poison-bell + replay tests, attach budget baseline +1 Service Bus job).
+- 🔄 031 merged (2c8e39c4ec); review found no runtime defect; fix-031 removes the dead `SdapApiClient.indexFile`, corrects two comments and the POML text.
+- 🔄 032 running. 🔲 021, 034, 010, 004, 033, 040, 041, 090.
 
----
+## Owner decisions this session (all in notes/decisions.md)
 
-## Active Task (Full Details)
+- Task 005 key use approved (done). #archive-pin: job archives exactly the sent attachment versions; unreadable version → archive-failed bell. #upload-wizard: Document Upload wizard also drops index-file (spec FR-02 amended). #enqueue-fail (coordinator, R2): attach-time enqueue failure → immediate bell. Find Similar keeps its own index request (coordinator call, reported).
 
-| Field | Value |
-|-------|-------|
-| **Task ID** | none |
-| **Task File** | — |
-| **Title** | — |
-| **Phase** | — |
-| **Status** | none |
-| **Started** | — |
+## Open items / owed
 
----
+- File the pre-existing grid-overview issue via `/project-defer-issue-tracking`: `GridOverviewHandler` uses a saved grid's root entity name in a metadata read without the logical-name normalisation the other chat handlers apply (describe as behaviour; public repo).
+- Full `tsc --noEmit` for Spaarke.UI.Components and the Document Upload wizard (031 agent's typecheck ran on a partial install).
+- Machine is very slow: git/gh/dotnet in the background. Never `python -` heredocs (Windows store stub spins).
 
-## Progress
-
-### Completed Steps
-*No steps completed yet*
-
-### Files Modified (All Task)
-*No files modified yet*
-
-### Decisions Made
-*No decisions recorded yet*
-
----
-
-## Blockers
-
-**Status**: None
-
----
-
-## Quick Reference
-
-### Project Context
-- **Project**: bff-performance-r1
-- **Project CLAUDE.md**: `CLAUDE.md` (in the project folder)
-- **Task Index**: `tasks/TASK-INDEX.md` (in the project folder)
-
-### Applicable ADRs
-- ADR-004, ADR-007, ADR-009, ADR-010, ADR-012, ADR-021, ADR-028, ADR-038, ADR-052
-
----
-
-## Recovery Instructions
-
-1. Read "Quick Recovery" above.
-2. Load the task file `tasks/{NNN}-*.poml` and its `<knowledge>` files.
-3. Resume from "Next Action".
+## Applicable ADRs
+ADR-004, ADR-007, ADR-009, ADR-010, ADR-012, ADR-021, ADR-028, ADR-038, ADR-052
