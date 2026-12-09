@@ -298,17 +298,16 @@ public sealed class ThreadResolver : IThreadResolver
             return null; // no anchor, or a party anchor (account / contact / organization): keeps its creator
 
         // UAC task 194b R3b-2: through the one builder, keyed by the typed regarding lookup the thread holds (its one parent).
-        var owner = await _ownership.ResolveOwnerAsync(
-            Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForRow(
-                "sprk_communicationthread",
-                new[]
-                {
-                    KeyValuePair.Create(
-                        RegardingFieldMap.FieldFor(anchor.RecordType) ?? anchor.RecordType,
-                        (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
-                            anchor.RecordType, recordId)),
-                }) with { LookupCache = ownerLookups },
-            ct);
+        var threadContext = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForRow(
+            "sprk_communicationthread",
+            new[]
+            {
+                KeyValuePair.Create(
+                    RegardingFieldMap.FieldFor(anchor.RecordType) ?? anchor.RecordType,
+                    (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
+                        anchor.RecordType, recordId)),
+            });
+        var owner = await _ownership.ResolveOwnerAsync(threadContext with { LookupCache = ownerLookups }, ct);
 
         if (!owner.IsOwned)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communicationthread", owner);

@@ -1302,8 +1302,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     {
         // bff-performance-r1 task 010 (FR-06): the post-send job run's configuration cache, when the job passed one.
         var owner = await _ownership.ResolveOwnerAsync(
-            Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId)
-                with { LookupCache = ownerLookups },
+            Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with { LookupCache = ownerLookups },
             ct).ConfigureAwait(false);
         if (owner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_emailreviewlog", owner);

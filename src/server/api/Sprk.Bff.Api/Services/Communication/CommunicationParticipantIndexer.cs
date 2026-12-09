@@ -101,8 +101,7 @@ public sealed class CommunicationParticipantIndexer
                     continue; // already present (an existing row, or a duplicate within this call)
 
                 owner ??= await _ownership.ResolveOwnerAsync(
-                    Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId)
-                        with { LookupCache = ownerLookups },
+                    Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with { LookupCache = ownerLookups },
                     ct);
                 if (owner.IsRefused)
                 {
