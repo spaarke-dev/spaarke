@@ -16,6 +16,9 @@ namespace Spaarke.ArchTests;
 /// <c>.EntitySet</c>) AND has a write shape (<c>new Entity(...)</c>, a Create / Update / Upsert / Delete / Associate call, an
 /// Organization request of those kinds, or an HTTP POST / PATCH / PUT / DELETE) is a violation. Reads (<c>QueryExpression</c>) and the
 /// access and lineage registries that only list the table name do not match.</para>
+/// <para><b>Known limit.</b> The scan is statement-level: a write through a constant declared in another statement
+/// (<c>const string T = "sprk_procedureassignment";</c> ... <c>new Entity(T)</c>) is not caught. Accepted with ebilling-r1 (review of
+/// task 302, 2026-12-09); code review covers that shape.</para>
 /// <para><b>Controls.</b> <see cref="Violations"/> is pure: seeded writes MUST be reported (must fire); a read, a registry entry and a
 /// write inside the sanctioned folder MUST NOT be (must not fire).</para>
 /// <para><b>Maintenance.</b> When this fails, a module outside the billing Procedure code writes override rows. Move the write into
