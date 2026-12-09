@@ -511,8 +511,9 @@ public sealed class InterStepState
     /// <summary>
     /// P2-C (H11b): the systemuser ids (GUID "D") on which H11b wrote <c>sprk_isexternal = true</c> in THIS run, in any
     /// pass — kept across gate re-runs so a later pass still knows the run flagged someone. On a stamp not proven fresh a
-    /// non-empty list makes §7.7 step 8 a condition of the owner-go re-check (#3943). Ids only (D15). Null until H11b
-    /// first writes a flag.
+    /// non-empty list makes §7.7 step 8 a condition of the owner-go re-check (#3943). Ids only (D15). Recorded and saved
+    /// BEFORE each write is attempted (fail closed: a write that committed but answered an error is still counted). Null
+    /// until H11b first has a flag to write.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
     [JsonPropertyName("externalFlagWrittenSystemUserIds")]

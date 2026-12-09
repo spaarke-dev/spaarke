@@ -36,7 +36,8 @@
 // CLEAN PASS: InterStepState.ExternalFlagCleanPass = true only when H11b completes a Model 1 pass with no unresolved
 //   guest left for review, no missing systemuser, no flagged customer staffer and no refusal; false on a Model 2 skip and
 //   on every stop (a switch gate included). Read it through GuestExternalFlagCleanPass.IsClean(run).
-//   InterStepState.ExternalFlagWrittenSystemUserIds keeps every flag written in the run, across passes.
+//   InterStepState.ExternalFlagWrittenSystemUserIds keeps every flag written in the run, across passes. It is recorded
+//   and saved BEFORE the PATCH (fail closed): an id whose write never landed only makes §7.7 step 8 required.
 //
 // DAG: [H11b] = { H11 } (through H11: H6/H7, so the package's tables exist). H13 names H11b directly.
 // MODEL 2: skipped with a logged reason (completes, not clean). No other Model 2 behaviour.
@@ -454,6 +455,32 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         }
 
         // (7) Write sprk_isexternal = true on each outsider not yet flagged (If-Match the listed row), then read it back.
+        //     Every id is recorded for the run and the record SAVED before the first PATCH (fail closed): a PATCH that commits
+        //     in Dataverse but answers a timeout or 5xx, a cancellation mid-PATCH or a lost worker would otherwise leave the
+        //     flag unrecorded, and the next pass — reading the row true, so writing nothing — would let the owner-go re-check
+        //     complete without §7.7 step 8 (#3943). An id recorded for a write that never landed only makes step 8 required.
+        if (toSet.Count > 0)
+        {
+            foreach (var row in toSet)
+            {
+                RecordFlagWritten(run, row.User.SystemUserId);
+            }
+            var recorded = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
+            switch (recorded)
+            {
+                case ReplaceRunResult.Success saved:
+                    etag = saved.ETag;
+                    break;
+                case ReplaceRunResult.Conflict conflict:
+                    return new HandlerResult.Failure(FailureClass.Resumable, GuestExternalFlagRejectionCodes.ConcurrentWriteConflict,
+                        $"Concurrent write advanced run '{run.RunId}' before H11b could record the flags it is about to write. " +
+                        $"Winning status: {conflict.Current.Run.Status}. Nothing was written. Resume re-runs H11b.");
+                case ReplaceRunResult.NotFound:
+                    return new HandlerResult.Failure(FailureClass.Resumable, GuestExternalFlagRejectionCodes.RunDeletedDuringWrite,
+                        $"ProvisioningRun '{run.RunId}' was deleted before H11b could record the flags it is about to write. " +
+                        "Nothing was written.");
+            }
+        }
         var written = new List<Guid>();
         foreach (var row in toSet)
         {
@@ -479,9 +506,6 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
                         Evidence(rows, missing, staff, written), cancellationToken).ConfigureAwait(false);
             }
 
-            // Recorded for the run as soon as Dataverse accepted the write (before the read-back, fail closed): a later pass
-            // of this run — a gate re-run included — still knows the run flagged someone (§7.7 step 8 on an existing stamp).
-            RecordFlagWritten(run, user.SystemUserId);
             var readBack = await _store.GetAsync(environmentUrl, tenantId, user.SystemUserId, cancellationToken).ConfigureAwait(false);
             if (readBack is not GuestSystemUserLookupOutcome.Found { User.IsExternal: true })
             {
@@ -540,7 +564,10 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         }
     }
 
-    /// <summary>Adds <paramref name="systemUserId"/> to the run's record of flags H11b wrote (ids only, no duplicates).</summary>
+    /// <summary>
+    /// Adds <paramref name="systemUserId"/> to the run's record of flags H11b wrote (ids only, no duplicates) — called
+    /// before the write is attempted, so the record may hold an id whose write did not land (fail closed).
+    /// </summary>
     private static void RecordFlagWritten(ProvisioningRun run, Guid systemUserId)
     {
         var id = systemUserId.ToString("D");

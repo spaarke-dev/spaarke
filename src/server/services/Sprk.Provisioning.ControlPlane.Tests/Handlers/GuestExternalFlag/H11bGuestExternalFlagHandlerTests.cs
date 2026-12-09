@@ -900,6 +900,79 @@ public sealed class H11bGuestExternalFlagHandlerTests
     }
 
     [Fact]
+    public async Task AFlagWriteThatCommittedButAnsweredAFailure_StillRequiresStep8_OnTheNextPass()
+    {
+        // The PATCH committed in Dataverse but answered a timeout / 5xx (the store maps that to Failure). The next pass reads
+        // the row true and writes nothing — the run must still count the flag, so the owner-go re-check requires step 8.
+        var existing = BuildRun(SwitchStaff, SwitchOutsider);
+        existing.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x";
+        var (handler, repo, store, _, dataverse, settings) = BuildWithSwitches(existing, SwitchStaff, SwitchOutsider);
+        foreach (var name in ExternalAccessSwitches.WrittenByL2)
+        {
+            settings.SetEverywhere(name, "true");   // a person turned on the three switches; step 8 is off
+        }
+        store.WriteOutcome = new ExternalFlagWriteOutcome.Failure("PATCH systemusers timed out.");
+
+        var first = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        first.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(GuestExternalFlagRejectionCodes.WriteFailed);
+        repo.LastWrittenRun!.Status.Should().Be(RunStatus.Failed);
+        repo.PersistedFlagIds.Last().Should().Equal([SwitchOutsider.SystemUserId.ToString("D")],
+            "the refusal's save keeps the id recorded before the PATCH");
+
+        store.WriteOutcome = null;
+        store.SetByPerson(SwitchOutsider.SystemUserId, true);   // the PATCH had landed
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        store.Writes.Should().BeEmpty("the row already reads true on the second pass");
+        dataverse.ProbeCalls.Should().Be(0, "provisionedOn alone makes the stamp existing");
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate, "the run flagged a user, so step 8 is owed (#3943)");
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b);
+        run.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Evidence!.Value.GetProperty("settingsOwed").EnumerateArray()
+            .Select(e => e.GetString()).Should().Equal([ExternalAccessSwitches.FlaggedOfficeEditNeverWritten]);
+        Evidence(run, GuestExternalFlagGates.SwitchesOwnerGo).Should().Contain("#3943").And.Contain("step 8");
+    }
+
+    [Fact]
+    public async Task ACancellationMidPatch_LeavesTheFlagRecorded_SavedBeforeThePatch()
+    {
+        var existing = BuildRun(SwitchStaff, SwitchOutsider);
+        existing.Parameters.NonSecret[ExternalAccessSwitchStep.ProvisionedOnParameterKey] = "x";
+        var (handler, repo, store, _, _, _) = BuildWithSwitches(existing, SwitchStaff, SwitchOutsider);
+        using var cts = new CancellationTokenSource();
+        store.BeforeWrite = ct =>
+        {
+            cts.Cancel();   // the worker is stopped while the PATCH is in flight
+            ct.ThrowIfCancellationRequested();
+        };
+
+        var act = () => handler.HandleAsync(Envelope(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        repo.PersistedFlagIds.Should().ContainSingle("one save, before the PATCH")
+            .Which.Should().Equal([SwitchOutsider.SystemUserId.ToString("D")]);
+    }
+
+    [Fact]
+    public async Task ASuccessfulFlagWrite_IsUnchanged_AndItsRecordIsSavedBeforeThePatch()
+    {
+        var (handler, repo, store, _, _, settings) = BuildWithSwitches(BuildRun(SwitchStaff, SwitchOutsider), SwitchStaff, SwitchOutsider);
+        IReadOnlyList<string>? savedAtPatch = null;
+        store.BeforeWrite = _ => savedAtPatch = repo.PersistedFlagIds.LastOrDefault();
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        savedAtPatch.Should().Equal([SwitchOutsider.SystemUserId.ToString("D")]);
+        store.Writes.Should().Equal(SwitchOutsider.SystemUserId);
+        settings.Writes.Should().ContainSingle("fresh and secured: the three switches are written as before");
+        var run = repo.LastWrittenRun!;
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeTrue();
+        run.InterStepState.ExternalFlagWrittenSystemUserIds.Should().Equal(SwitchOutsider.SystemUserId.ToString("D"));
+        Evidence(run, GuestExternalFlagGates.ExternalFlag).Should().Contain(SwitchOutsider.SystemUserId.ToString("D"));
+    }
+
+    [Fact]
     public async Task TheOwnerGoGate_ReChecksWithoutWriting_AndWithANewFlagPassesOnlyOnceStep8IsOnOnBothSlots()
     {
         var (handler, repo, dataverse, settings) = CleanPass();
@@ -1144,6 +1217,9 @@ public sealed class H11bGuestExternalFlagHandlerTests
 
         public ProvisioningRun? LastWrittenRun { get; private set; }
 
+        /// <summary>A copy of InterStepState.ExternalFlagWrittenSystemUserIds as each save stored it, in order.</summary>
+        public List<IReadOnlyList<string>?> PersistedFlagIds { get; } = [];
+
         public Task<ProvisioningRunReadResult?> ReadRunAsync(string customerId, string runId, CancellationToken ct)
             => Task.FromResult<ProvisioningRunReadResult?>(new ProvisioningRunReadResult(_run, _etag));
 
@@ -1153,6 +1229,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
         public Task<ReplaceRunResult> ReplaceRunAsync(ProvisioningRun run, string ifMatchEtag, CancellationToken ct)
         {
             LastWrittenRun = run;
+            PersistedFlagIds.Add(run.InterStepState.ExternalFlagWrittenSystemUserIds?.ToList());
             _run = run;
             _etag = ifMatchEtag + "-next";
             return Task.FromResult<ReplaceRunResult>(new ReplaceRunResult.Success(run, _etag));
@@ -1171,6 +1248,10 @@ public sealed class H11bGuestExternalFlagHandlerTests
         public string? ListFailure { get; set; }
         public ExternalFlagWriteOutcome? WriteOutcome { get; set; }
         public bool IgnoreWrites { get; set; }
+
+        /// <summary>Runs at the start of every PATCH (a cancellation mid-PATCH, or a look at what was saved before it).</summary>
+        public Action<CancellationToken>? BeforeWrite { get; set; }
+
         public int ListCalls { get; private set; }
         public List<Guid> Writes { get; } = [];
         public List<string> WrittenEtags { get; } = [];
@@ -1215,6 +1296,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
 
         public Task<ExternalFlagWriteOutcome> SetExternalAsync(string environmentUrl, string tenantId, Guid systemUserId, string etag, CancellationToken ct)
         {
+            BeforeWrite?.Invoke(ct);
             if (WriteOutcome is { } forced)
             {
                 return Task.FromResult(forced);

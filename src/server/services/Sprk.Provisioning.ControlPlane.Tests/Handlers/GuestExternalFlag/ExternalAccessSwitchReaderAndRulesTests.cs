@@ -8,9 +8,11 @@
 //           IsOn as the BFF parses it, and the two-slot check (a missing slot is "not on").
 //   Client  business records: a metadata discovery of every table carrying sprk_accesspermission (nothing found, a
 //           must-include table missing or an unsafe name = NotProven), then one $top=1 GET per discovered table; any row =
-//           present, any failure = Failure (never "none");
+//           present; a 400/404 on a discovered table OUTSIDE the must-include set = NotProven (it can never be read); any
+//           other failure, and a 400/404 on a must-include table = Failure (never "none");
 //           field security: the discovery query per column, then one strong-consistency IsSecured GET per pair; a
-//           non-boolean IsSecured or a failed read is a Failure (never "secured"). Every request is a GET.
+//           non-boolean IsSecured, a failed read or a carrying table with an unsafe logical name is a Failure (never
+//           "secured"; the name is never put in a URL). Every request is a GET.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -208,6 +210,74 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
         (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
             .Should().BeOfType<BusinessRecordProbeOutcome.Failure>().Which.Diagnostic.Should().Contain("sprk_projects");
     }
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task Probe_A400Or404OnADiscoveredTableOutsideTheSanitySet_IsNotProven_NeverARefusal(HttpStatusCode status)
+    {
+        var http = new FakeHttp(r => IsDiscovery(r)
+            ? Json(HttpStatusCode.OK, Discovery())
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_newthings", StringComparison.Ordinal)
+                ? Json(status, "{\"error\":{}}")
+                : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+
+        var outcome = await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None);
+
+        outcome.Should().BeOfType<BusinessRecordProbeOutcome.NotProven>().Which.Reason.Should().Contain("sprk_newthings")
+            .And.Contain(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        http.Requests.Should().HaveCount(1 + ExternalAccessSwitches.BusinessRecordTables.Count + 1, "every other table is still read");
+    }
+
+    [Fact]
+    public async Task Probe_AnUnreadableDiscoveredTable_AndARowElsewhere_IsPresent()
+    {
+        var http = new FakeHttp(r => IsDiscovery(r)
+            ? Json(HttpStatusCode.OK, Discovery())
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_newthings", StringComparison.Ordinal)
+                ? Json(HttpStatusCode.NotFound, "{\"error\":{}}")
+                : r.RequestUri!.AbsolutePath.EndsWith("/sprk_todos", StringComparison.Ordinal)
+                    ? Json(HttpStatusCode.OK, "{\"value\":[{\"sprk_todoid\":\"aaaaaaaa-0000-4000-8000-000000000001\"}]}")
+                    : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.Present>().Which.EntitySets.Should().Equal("sprk_todos");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task Probe_AnyOtherFailureOnADiscoveredTableOutsideTheSanitySet_IsStillFailure(HttpStatusCode status)
+    {
+        var http = new FakeHttp(r => IsDiscovery(r)
+            ? Json(HttpStatusCode.OK, Discovery())
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_newthings", StringComparison.Ordinal)
+                ? Json(status, "{\"error\":{}}")
+                : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.Failure>().Which.Diagnostic.Should().Contain("sprk_newthings");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task Probe_A400Or404OnASanityTable_IsStillFailure(HttpStatusCode status)
+    {
+        var http = new FakeHttp(r => IsDiscovery(r)
+            ? Json(HttpStatusCode.OK, Discovery())
+            : r.RequestUri!.AbsolutePath.EndsWith("/sprk_matters", StringComparison.Ordinal)
+                ? Json(status, "{\"error\":{}}")
+                : Json(HttpStatusCode.OK, "{\"value\":[]}"));
+
+        (await Reader(http).ProbeBusinessRecordsAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<BusinessRecordProbeOutcome.Failure>("the must-include tables must be readable")
+            .Which.Diagnostic.Should().Contain("sprk_matters");
+    }
+
     [Fact]
     public async Task Probe_NoToken_IsFailure()
     {
@@ -259,6 +329,28 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
 
         (await Reader(http).ReadAccessMarkerFieldSecurityAsync(EnvUrl, TenantId, CancellationToken.None))
             .Should().BeOfType<AccessMarkerFieldSecurityReadOutcome.Failure>();
+    }
+
+    [Theory]
+    [InlineData("\"sprk_bad')/x?y\"")]
+    [InlineData("\"\"")]
+    [InlineData("null")]
+    public async Task FieldSecurity_ACarryingTableWithAnUnsafeLogicalName_IsFailure_AndIsNeverPutInAUrl(string logicalName)
+    {
+        var http = new FakeHttp(r =>
+        {
+            var uri = Uri.UnescapeDataString(r.RequestUri!.PathAndQuery);
+            if (uri.Contains("/Attributes(LogicalName=", StringComparison.Ordinal) || !uri.Contains("'sprk_accesspermission'", StringComparison.Ordinal))
+            {
+                return MetadataResponse(r, (_, _) => "true");
+            }
+            return Json(HttpStatusCode.OK, "{\"value\":[{\"LogicalName\":\"sprk_matter\",\"Attributes\":[{\"LogicalName\":\"sprk_accesspermission\"}]}," +
+                $"{{\"LogicalName\":{logicalName},\"Attributes\":[{{\"LogicalName\":\"sprk_accesspermission\"}}]}}]}}");
+        });
+
+        (await Reader(http).ReadAccessMarkerFieldSecurityAsync(EnvUrl, TenantId, CancellationToken.None))
+            .Should().BeOfType<AccessMarkerFieldSecurityReadOutcome.Failure>().Which.Diagnostic.Should().Contain("logical name");
+        http.Requests.Should().NotContain(r => r.Uri.Contains("/Attributes(LogicalName="), "no IsSecured read is made after the unsafe name");
     }
 
     [Fact]

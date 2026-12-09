@@ -21,6 +21,11 @@
 //   whole (az CLI's `appsettings set` does the same internally).
 //
 // NAME COMPARISON: ordinal, as az CLI's merge (a Python dict) compared them.
+//
+// NEVER WRITTEN (fail closed, before any ARM call): a merge that names a setting a person sets with the owner's go per
+// environment (NeverWrittenSettings — case-insensitive, ':' read as '__', as the BFF binds it), or whose exclusive list
+// key would remove one, is a Failure and nothing is read or written. This file names those settings only to refuse them
+// (FlaggedOfficeEditNeverWrittenGuardTests allows it for that).
 // -----------------------------------------------------------------------------
 
 using Azure;
@@ -58,6 +63,15 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
     /// <summary>Name used for the production site in results and diagnostics.</summary>
     internal const string ProductionSlotName = "production";
 
+    /// <summary>
+    /// Settings a person sets with the owner's go per environment and L2 NEVER writes: H4b merges every catalog entry on
+    /// every run and H11b writes only its three switches, so a write here would reset that go on the next L2 run.
+    /// ExternalAccess__FlaggedOfficeEdit__Enabled is customer deployment guide §7.7 step 8 (held until #3861);
+    /// EmailDocumentFilingAlignment__WritesEnabled is off (report-only) until a person turns it on (#3876).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> NeverWrittenSettings =
+        ["ExternalAccess__FlaggedOfficeEdit__Enabled", "EmailDocumentFilingAlignment__WritesEnabled"];
+
     private readonly ArmClient _armClient;
     private readonly ILogger<ArmAppServiceSettingsWriter> _logger;
 
@@ -80,6 +94,18 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ResourceGroupName);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.AppServiceName);
         ArgumentNullException.ThrowIfNull(request.Settings);
+
+        var neverWritten = NeverWrittenNamedBy(request);
+        if (neverWritten.Count > 0)
+        {
+            _logger.LogError(
+                "App-settings merge refused: it names a setting L2 never writes: appService={AppService} names={Names}",
+                request.AppServiceName, string.Join(",", neverWritten));
+            return new AppServiceSettingsWriteResult.Failure(
+                $"Refused before any ARM call: the merge into App Service '{request.AppServiceName}' names " +
+                $"{string.Join(", ", neverWritten)}, which a person sets with the owner's go per environment and L2 never " +
+                "writes (or removes). Remove it from the request. Nothing was read or written.");
+        }
 
         var site = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
             request.SubscriptionId, request.ResourceGroupName, request.AppServiceName));
@@ -124,6 +150,20 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
         }
 
         return new AppServiceSettingsWriteResult.Success(written);
+    }
+
+    /// <summary>
+    /// The <see cref="NeverWrittenSettings"/> a request would write or remove: a requested name equal to one
+    /// (case-insensitive, ':' read as '__'), or an exclusive list key that one falls under (<see cref="IsUnderListKey"/>).
+    /// </summary>
+    internal static IReadOnlyList<string> NeverWrittenNamedBy(AppServiceSettingsWriteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return NeverWrittenSettings.Where(never =>
+                request.Settings.Keys.Any(key => string.Equals(
+                    key.Replace(":", "__", StringComparison.Ordinal), never, StringComparison.OrdinalIgnoreCase))
+                || (request.ExclusiveListKeys ?? []).Any(listKey => IsUnderListKey(never, listKey)))
+            .ToList();
     }
 
     /// <inheritdoc/>

@@ -8,10 +8,14 @@
 //   Business records:  GET EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute
 //                        &$expand=Attributes($select=LogicalName;$filter=LogicalName eq 'sprk_accesspermission')
 //                      (every table carrying it; none found, or one of ExternalAccessSwitches.BusinessRecordTables missing,
-//                      = not proven fresh), then GET {entityset}?$select={primarykey}&$top=1 for each table found
+//                      = not proven fresh), then GET {entityset}?$select={primarykey}&$top=1 for each table found. A
+//                      400/404 on a discovered table OUTSIDE that must-include set (e.g. a virtual table) cannot ever be
+//                      read, so it makes the stamp not proven fresh rather than a refusal on every pass; on a must-include
+//                      table, and any 401/403/408/429/5xx/timeout anywhere, the read is still a Failure.
 //   Field security:    GET EntityDefinitions?$select=LogicalName&$expand=Attributes($select=LogicalName;$filter=LogicalName eq '{column}')
 //                      per access-marker column (the tables that carry it — the script's (p9) query), then
 //                      GET EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=IsSecured
+//                      (a carrying table whose logical name is not a safe OData name is a Failure, never put in a URL)
 //                      per pair, with Consistency: Strong (attribute metadata is cached per server; the script's
 //                      2026-11-14 lesson: plain reads right after a change came back stale).
 //
@@ -69,7 +73,7 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
             var token = await AcquireTokenAsync(envUri, tenantId, cancellationToken).ConfigureAwait(false);
 
             // Every table carrying sprk_accesspermission, with its entity set and primary key from the same metadata call.
-            var (found, discovery, discoveryError) = await GetJsonAsync(envUri, token,
+            var (found, discovery, discoveryError, _) = await GetJsonAsync(envUri, token,
                 "/api/data/v9.2/EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute" +
                 $"&$expand=Attributes($select=LogicalName;$filter=LogicalName%20eq%20'{AccessPermissionColumn}')",
                 strong: false, cancellationToken).ConfigureAwait(false);
@@ -117,10 +121,20 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
 
             var present = new List<string>();
             var read = new List<string>();
+            var unreadable = new List<string>();
             foreach (var (entitySet, primaryKey) in tables.Distinct().OrderBy(t => t.EntitySet, StringComparer.Ordinal))
             {
-                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                var (ok, root, diagnostic, status) = await GetJsonAsync(envUri, token,
                     $"/api/data/v9.2/{entitySet}?$select={primaryKey}&$top=1", strong: false, cancellationToken).ConfigureAwait(false);
+                if (!ok && status is (400 or 404)
+                    && !ExternalAccessSwitches.BusinessRecordTables.Any(t => string.Equals(t.EntitySet, entitySet, StringComparison.Ordinal)))
+                {
+                    // A discovered table outside the must-include set that answers 400/404 cannot be read on any pass
+                    // (e.g. a virtual table): its rows are unknown, so freshness is not proven — never "fresh", never a
+                    // refusal that would repeat on every pass with no gate.
+                    unreadable.Add($"{entitySet} ({status})");
+                    continue;
+                }
                 if (!ok)
                 {
                     return new BusinessRecordProbeOutcome.Failure($"GET {entitySet} ($top=1) failed: {diagnostic}");
@@ -135,7 +149,15 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
                     present.Add(entitySet);
                 }
             }
-            return present.Count == 0 ? new BusinessRecordProbeOutcome.None(read) : new BusinessRecordProbeOutcome.Present(present);
+            if (present.Count > 0)
+            {
+                return new BusinessRecordProbeOutcome.Present(present);
+            }
+            return unreadable.Count > 0
+                ? new BusinessRecordProbeOutcome.NotProven(
+                    $"{unreadable.Count} discovered table(s) carrying {AccessPermissionColumn} cannot be read with $top=1: " +
+                    string.Join(", ", unreadable))
+                : new BusinessRecordProbeOutcome.None(read);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -162,7 +184,7 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
             var pairs = new List<(string Table, string Column)>();
             foreach (var column in ExternalAccessSwitches.AccessMarkerColumns)
             {
-                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                var (ok, root, diagnostic, _) = await GetJsonAsync(envUri, token,
                     "/api/data/v9.2/EntityDefinitions?$select=LogicalName" +
                     $"&$expand=Attributes($select=LogicalName;$filter=LogicalName%20eq%20'{column}')",
                     strong: true, cancellationToken).ConfigureAwait(false);
@@ -176,19 +198,28 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
                 }
                 foreach (var table in tables.EnumerateArray())
                 {
-                    if (table.TryGetProperty("Attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Array
-                        && attributes.GetArrayLength() > 0
-                        && table.TryGetProperty("LogicalName", out var name) && name.GetString() is { Length: > 0 } tableName)
+                    if (!table.TryGetProperty("Attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Array
+                        || attributes.GetArrayLength() == 0)
                     {
-                        pairs.Add((tableName, column));
+                        continue;
                     }
+                    var tableName = table.TryGetProperty("LogicalName", out var name) && name.ValueKind == JsonValueKind.String
+                        ? name.GetString()
+                        : null;
+                    if (!IsODataName(tableName))
+                    {
+                        // It goes into a request path: an unusable name is never sent, and the check fails closed.
+                        return new AccessMarkerFieldSecurityReadOutcome.Failure(
+                            $"A table carrying {column} has no usable logical name in the metadata ('{Truncate(tableName ?? string.Empty, 64)}').");
+                    }
+                    pairs.Add((tableName!, column));
                 }
             }
 
             var states = new List<AccessMarkerColumnState>(pairs.Count);
             foreach (var (table, column) in pairs.Distinct().OrderBy(p => p.Table, StringComparer.Ordinal).ThenBy(p => p.Column, StringComparer.Ordinal))
             {
-                var (ok, root, diagnostic) = await GetJsonAsync(envUri, token,
+                var (ok, root, diagnostic, _) = await GetJsonAsync(envUri, token,
                     $"/api/data/v9.2/EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=IsSecured",
                     strong: true, cancellationToken).ConfigureAwait(false);
                 if (!ok)
@@ -213,7 +244,7 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
         }
     }
 
-    private async Task<(bool Ok, JsonElement Root, string? Diagnostic)> GetJsonAsync(
+    private async Task<(bool Ok, JsonElement Root, string? Diagnostic, int? Status)> GetJsonAsync(
         Uri envUri, AccessToken token, string relative, bool strong, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(envUri, relative));
@@ -229,10 +260,10 @@ public sealed class DataverseWebApiExternalAccessSwitchReader : IExternalAccessS
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            return (false, default, $"{(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(body, 300)}");
+            return (false, default, $"{(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(body, 300)}", (int)response.StatusCode);
         }
         using var doc = JsonDocument.Parse(body);
-        return (true, doc.RootElement.Clone(), null);
+        return (true, doc.RootElement.Clone(), null, (int)response.StatusCode);
     }
 
     private async Task<AccessToken> AcquireTokenAsync(Uri envUri, string tenantId, CancellationToken cancellationToken)

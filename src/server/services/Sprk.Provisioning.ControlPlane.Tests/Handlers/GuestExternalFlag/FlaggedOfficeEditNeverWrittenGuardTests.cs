@@ -12,10 +12,17 @@
 //      Two scans for each:
 //        a. the H4b catalog (scripts/canonical-secret-catalog/manifest.yaml and everything the generator emits) never
 //           names it outside a comment line;
-//        b. no L2 production source names it in CODE (comments may mention it). The Office-edit setting has one allowed
-//           file, ExternalAccessSwitches.cs, where it is a read-only constant (read at H11b's re-run gate).
+//        b. no L2 production source names it in CODE (comments may mention it). Allowed files: ExternalAccessSwitches.cs
+//           (the Office-edit setting's read-only constant, read at H11b's re-run gate) and ArmAppServiceSettingsWriter.cs
+//           (its NeverWrittenSettings list, which the writer REFUSES — see 3). The Office-edit setting's aliases
+//           (ExternalAccessSwitches.Step8Setting and OwnerGoSettings, which contains it) are allowed only in
+//           ExternalAccessSwitches.cs and ExternalAccessSwitchStep.cs, where they are read, never written.
 //   2. H11b's switch set is exactly the three switches, and the H4b catalog names none of them (design decision 1: the
 //      flag step writes them, behind its freshness and field-security checks; H4b would write them on every stamp).
+//
+//   3. Runtime: ArmAppServiceSettingsWriter.MergeAsync refuses (a Failure, before any ARM call) a merge naming either
+//      setting, in any case or ':' spelling, or an exclusive list key that would remove one — the backstop for a write
+//      the scans miss (ArmAppServiceSettingsWriterTests holds the wire-level cases).
 //
 // Each scan has a must-fire seed and a must-not-fire control. (H11bGuestExternalFlagHandlerTests' FakeSettings also
 // fails any write that names more than the three switches, on every handler path.)
@@ -23,6 +30,7 @@
 
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Xunit;
 
@@ -31,9 +39,11 @@ namespace Sprk.Provisioning.ControlPlane.Tests.Handlers.GuestExternalFlag;
 public sealed class FlaggedOfficeEditNeverWrittenGuardTests
 {
     private const string OfficeEditAllowedFile = "ExternalAccessSwitches.cs";
+    private const string SwitchStepFile = "ExternalAccessSwitchStep.cs";
+    private const string SettingsWriterFile = "ArmAppServiceSettingsWriter.cs";
 
-    /// <summary>A setting L2 never writes, the token that spells it (any form: __, : or a constant), and its one allowed code file.</summary>
-    public sealed record PersonSetSetting(string Name, string Pattern, string? AllowedSourceFile)
+    /// <summary>A setting L2 never writes, the token that spells it (any form: __, :, a constant or an alias), and the code files allowed to name it.</summary>
+    public sealed record PersonSetSetting(string Name, string Pattern, params string[] AllowedSourceFiles)
     {
         public Regex Token { get; } = new(Pattern, RegexOptions.CultureInvariant);
 
@@ -41,12 +51,19 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
     }
 
     private static readonly PersonSetSetting OfficeEdit =
-        new("ExternalAccess__FlaggedOfficeEdit__Enabled", "(?i)FlaggedOfficeEdit", OfficeEditAllowedFile);
+        new("ExternalAccess__FlaggedOfficeEdit__Enabled", "(?i)FlaggedOfficeEdit", OfficeEditAllowedFile, SettingsWriterFile);
+
+    /// <summary>The Office-edit setting under another name: Step8Setting returns it, OwnerGoSettings contains it (C# names, case-sensitive).</summary>
+    private static readonly PersonSetSetting OfficeEditAliases =
+        new("ExternalAccessSwitches.Step8Setting / OwnerGoSettings", @"\b(Step8Setting|OwnerGoSettings)\b", OfficeEditAllowedFile, SwitchStepFile);
 
     private static readonly PersonSetSetting EmailFilingAlignment =
-        new("EmailDocumentFilingAlignment__WritesEnabled", "(?i)EmailDocumentFilingAlignment(__|:)WritesEnabled", null);
+        new("EmailDocumentFilingAlignment__WritesEnabled", "(?i)EmailDocumentFilingAlignment(__|:)WritesEnabled", SettingsWriterFile);
 
     public static TheoryData<PersonSetSetting> PersonSetSettings => new() { OfficeEdit, EmailFilingAlignment };
+
+    /// <summary>The source scan's tokens: each setting, and the Office-edit setting's aliases.</summary>
+    public static TheoryData<PersonSetSetting> SourceTokens => new() { OfficeEdit, OfficeEditAliases, EmailFilingAlignment };
 
     // ---- 1a. the H4b catalog ----------------------------------------------------------------------------------------
 
@@ -86,15 +103,18 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
     // ---- 1b. L2 production source -----------------------------------------------------------------------------------
 
     [Theory]
-    [MemberData(nameof(PersonSetSettings))]
-    public void NoL2ProductionCode_NamesAPersonSetSetting_OutsideItsAllowedFile(PersonSetSetting setting)
+    [MemberData(nameof(SourceTokens))]
+    public void NoL2ProductionCode_NamesAPersonSetSetting_OutsideItsAllowedFiles(PersonSetSetting setting)
     {
         var files = L2ProductionSourceFiles().Select(f => (Path.GetFileName(f), File.ReadAllText(f))).ToList();
-        files.Should().Contain(f => f.Item1 == OfficeEditAllowedFile, "the scan must see the L2 source");
+        foreach (var allowed in setting.AllowedSourceFiles)
+        {
+            files.Should().Contain(f => f.Item1 == allowed, "the scan must see the L2 source, {0} included", allowed);
+        }
 
         SourceHits(files, setting).Should().BeEmpty(
-            $"{setting.Name} is set by a person, never by L2" +
-            (setting.AllowedSourceFile is null ? string.Empty : $" (only {setting.AllowedSourceFile} names it, read-only)"));
+            $"{setting.Name} is set by a person, never by L2 (only {string.Join(" and ", setting.AllowedSourceFiles)} name it: " +
+            "read-only, or the writer's refusal list)");
     }
 
     [Theory]
@@ -107,11 +127,39 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
     [Theory]
     [InlineData("settings[\"EmailDocumentFilingAlignment__WritesEnabled\"] = \"false\";")]
     [InlineData("const string Key = \"EmailDocumentFilingAlignment:WritesEnabled\";")]
-    public void SourceRule_FiresOnCodeNamingTheEmailFilingSetting_InAnyFile(string seed)
+    public void SourceRule_FiresOnCodeNamingTheEmailFilingSetting_OutsideTheWritersRefusalList(string seed)
     {
         SourceHits([("H4bBulkAppSettingsHandler.cs", seed)], EmailFilingAlignment).Should().ContainSingle("must-fire seed: {0}", seed);
-        SourceHits([(OfficeEditAllowedFile, seed)], EmailFilingAlignment).Should().ContainSingle("it has no allowed file: {0}", seed);
+        SourceHits([(OfficeEditAllowedFile, seed)], EmailFilingAlignment).Should().ContainSingle("its only allowed file is the writer: {0}", seed);
+        SourceHits([(SettingsWriterFile, seed)], EmailFilingAlignment).Should().BeEmpty("must-not-fire control: the refusal list");
     }
+
+    [Theory]
+    [InlineData("var settings = ExternalAccessSwitches.OwnerGoSettings.ToDictionary(n => n, _ => \"true\");")]
+    [InlineData("settings[ExternalAccessSwitches.Step8Setting] = ExternalAccessSwitches.OnValue;")]
+    [InlineData("    [Step8Setting] = bool.TrueString,")]
+    public void SourceRule_FiresOnAnAliasOfTheOfficeEditSetting_OutsideTheSwitchFiles(string seed)
+    {
+        SourceHits([("H4bBulkAppSettingsHandler.cs", seed)], OfficeEditAliases).Should().ContainSingle("must-fire seed: {0}", seed);
+        SourceHits([(SettingsWriterFile, seed)], OfficeEditAliases).Should().ContainSingle("must-fire seed in the writer: {0}", seed);
+        SourceHits([("H11bGuestExternalFlagHandler.cs", seed)], OfficeEditAliases).Should().ContainSingle("must-fire seed in H11b: {0}", seed);
+    }
+
+    [Theory]
+    [InlineData("var read = await ReadAsync(target, ExternalAccessSwitches.OwnerGoSettings, cancellationToken);")]
+    [InlineData("var step8On = NotOnBothSlots(slots, [ExternalAccessSwitches.Step8Setting], ExternalAccessSwitches.IsOn).Count == 0;")]
+    public void SourceRule_DoesNotFireOnAnAliasRead_InTheSwitchFiles(string control)
+    {
+        SourceHits([(SwitchStepFile, control)], OfficeEditAliases).Should().BeEmpty("must-not-fire control: {0}", control);
+        SourceHits([(OfficeEditAllowedFile, control)], OfficeEditAliases).Should().BeEmpty("must-not-fire control: {0}", control);
+    }
+
+    [Theory]
+    [InlineData("// ExternalAccessSwitches.Step8Setting is never written here.")]
+    [InlineData("step8Setting = \"recorded\",")]
+    [InlineData("var x = ExternalAccessSwitches.Step8Settings2;")]
+    public void SourceRule_DoesNotFireOnACommentOrAnotherName_ForTheAliases(string control)
+        => SourceHits([("H4bBulkAppSettingsHandler.cs", control)], OfficeEditAliases).Should().BeEmpty("must-not-fire control: {0}", control);
 
     [Theory]
     [InlineData("// ExternalAccess__FlaggedOfficeEdit__Enabled is never written by L2 (held until #3861).")]
@@ -125,9 +173,22 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
     }
 
     [Fact]
-    public void SourceRule_DoesNotFireInTheOfficeEditConstantsFile()
-        => SourceHits([(OfficeEditAllowedFile, "public const string X = \"ExternalAccess__FlaggedOfficeEdit__Enabled\";")], OfficeEdit)
+    public void SourceRule_DoesNotFireInTheOfficeEditConstantsFile_OrTheWritersRefusalList()
+    {
+        SourceHits([(OfficeEditAllowedFile, "public const string X = \"ExternalAccess__FlaggedOfficeEdit__Enabled\";")], OfficeEdit)
             .Should().BeEmpty("must-not-fire control: the read-only constant");
+        SourceHits([(SettingsWriterFile, "    [\"ExternalAccess__FlaggedOfficeEdit__Enabled\", \"EmailDocumentFilingAlignment__WritesEnabled\"];")], OfficeEdit)
+            .Should().BeEmpty("must-not-fire control: the refusal list");
+        SourceHits([(SwitchStepFile, "settings[\"ExternalAccess__FlaggedOfficeEdit__Enabled\"] = \"true\";")], OfficeEdit)
+            .Should().ContainSingle("the switch step may read the aliases, never spell the setting itself");
+    }
+
+    // ---- 3. the settings writer refuses them at run time ------------------------------------------------------------
+
+    [Fact]
+    public void TheSettingsWritersRefusalList_IsExactlyThePersonSetSettings()
+        => ArmAppServiceSettingsWriter.NeverWrittenSettings.Should().BeEquivalentTo(
+            [OfficeEdit.Name, EmailFilingAlignment.Name], "the runtime refusal covers every setting this guard pins");
 
     // ---- 2. the switch set ------------------------------------------------------------------------------------------
 
@@ -166,7 +227,7 @@ public sealed class FlaggedOfficeEditNeverWrittenGuardTests
             .ToList();
 
     private static List<string> SourceHits(IEnumerable<(string Name, string Text)> files, PersonSetSetting setting)
-        => files.Where(f => !string.Equals(f.Name, setting.AllowedSourceFile, StringComparison.Ordinal))
+        => files.Where(f => !setting.AllowedSourceFiles.Contains(f.Name, StringComparer.Ordinal))
             .SelectMany(f => f.Text.Split('\n').Select((line, i) => (f.Name, line, i)))
             .Where(x => !IsComment(x.line, "//") && setting.Token.IsMatch(x.line))
             .Select(x => $"{x.Name}:{x.i + 1}: {x.line.Trim()}")
