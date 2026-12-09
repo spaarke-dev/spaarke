@@ -3,7 +3,7 @@
   <metadata>
     <title>`sprk_rulesimulation` and docketing settings rows</title>
     <phase>1 Phase 1 build - data and schema</phase>
-    <gate>ontology sign-off (U-06)</gate>
+    <gate>ontology sign-off (U-06) - approved by the owner 2026-12-09 with the reviewers' conditions (notes/policy-store-fit.md §10)</gate>
     <status>not-started</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Additive schema script, data-model doc and a settings file; no code surface and no live change (task-create Step 3.5.5).</rigor-reason>

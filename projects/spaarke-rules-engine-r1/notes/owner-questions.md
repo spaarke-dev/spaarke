@@ -1,6 +1,8 @@
 # Owner questions — spaarke-rules-engine-r1
 
-> **Owner answers 2026-12-08:** U-06 **hold** (302/303 stay blocked) · #3933 / 305 **hold** · 005 schema gaps MS-01..MS-24 **accepted as proposed** · D-DK-17 = JPS **yes** · U-11 calibration gate **yes**. U-22 (relayed by ip-module-r1, IP commit 23c4aa427a): walled records are evaluated like any other unless a user switches them off; every output shows each person only what they can access, **no aggregate count**. Section B working decisions and section C remain open.
+> **Owner answer 2026-12-09:** U-06 **approved** with the reviewers' conditions (`notes/policy-store-fit.md` §10) — 302/303 unblocked.
+
+> **Owner answers 2026-12-08:** U-06 hold (superseded 2026-12-09) · #3933 / 305 **hold** · 005 schema gaps MS-01..MS-24 **accepted as proposed** · D-DK-17 = JPS **yes** · U-11 calibration gate **yes**. U-22 (relayed by ip-module-r1, IP commit 23c4aa427a): walled records are evaluated like any other unless a user switches them off; every output shows each person only what they can access, **no aggregate count**. Section B working decisions and section C remain open.
 
 > Consolidated 2026-12-08 after Waves 1–3a. Ranked: what blocks work first, then decisions already taken with a working default (confirm or override), then content/legal questions for later. Detail lives in the note named on each row.
 

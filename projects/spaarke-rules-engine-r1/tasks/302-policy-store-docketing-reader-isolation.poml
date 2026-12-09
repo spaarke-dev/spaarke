@@ -3,7 +3,7 @@
   <metadata>
     <title>Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation</title>
     <phase>1 Phase 1 build - data and schema</phase>
-    <gate>ontology sign-off (U-06)</gate>
+    <gate>ontology sign-off (U-06) - approved by the owner 2026-12-09 with the reviewers' conditions (notes/policy-store-fit.md §10)</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Cross-domain coupling on a policy store shared with another project, with an isolation guarantee and BFF changes (task-create Step 3.5.5, BFF + shared-code triggers).</rigor-reason>
