@@ -39,7 +39,6 @@ public static class OnboardingAdminEndpoints
 
         group.MapPost("/batches/{batchId:guid}/approve", ApproveBatchAsync)
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch)
-            .Accepts<OnboardingApproveBatchRequest>("application/json")
             .WithName("AdminOnboardingBatchApprove")
             .WithSummary("Approve a validated import batch")
             .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team (403 ONBOARDING_CAPABILITY_REQUIRED otherwise). The batch must exist and be readable by the caller (404 ONBOARDING_BATCH_NOT_FOUND, one answer for both), be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). With four-eyes on, an approver who staged or validated the batch is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and an unknown stager refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
@@ -66,8 +65,9 @@ public static class OnboardingAdminEndpoints
             return ImportBatchAuthorizationFilter.Refusal(http);
         }
 
-        // The body is read here, not bound by the framework, so EVERY unreadable body (not JSON, malformed, a value of the wrong type such
-        // as {"mappingVersion":"x"}) gets this route's own 400 with errorCode and correlationId (ADR-019; review pass 1, F4).
+        // The body is read here, not bound by the framework, and the route declares no Accepts metadata (which would let routing answer a
+        // bare 415 first), so EVERY unreadable body (another content type, an unknown charset, malformed, a value of the wrong type such
+        // as {"mappingVersion":"x"}) gets this route's own 400 with errorCode and correlationId (ADR-019; review passes 1 and 2).
         var request = await ReadBodyAsync(http, cancellationToken).ConfigureAwait(false);
         if (request is null
             || !IsHash(request.ReportHash) || !IsHash(request.TriggerPolicyHash)
@@ -108,7 +108,9 @@ public static class OnboardingAdminEndpoints
         {
             return await http.Request.ReadFromJsonAsync<OnboardingApproveBatchRequest>(ct).ConfigureAwait(false);
         }
-        catch (JsonException)
+        // As IntakeRunsAdminEndpoints: a malformed body, an unknown charset (InvalidOperationException) and an unreadable or oversized body
+        // (BadHttpRequestException) are all this route's 400, never the global 500 (review pass 2, finding 1).
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
         {
             return null;
         }

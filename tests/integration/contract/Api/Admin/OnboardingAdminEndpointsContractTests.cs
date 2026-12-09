@@ -240,6 +240,36 @@ public sealed class OnboardingAdminEndpointsContractTests : IClassFixture<Onboar
         _fixture.Calls.Should().BeEmpty();
     }
 
+    public static TheoryData<string?> BadContentTypes() => new()
+    {
+        "text/plain",                       // review pass 2, finding 2: was the routing layer's bare 415
+        "application/json; charset=bogus",  // review pass 2, finding 1: was the global 500
+        null,                               // no Content-Type at all
+    };
+
+    [Theory(DisplayName = "036c must-fire: a body that is not readable JSON is this route's 400, with errorCode, and nothing runs")]
+    [MemberData(nameof(BadContentTypes))]
+    public async Task ABodyThatIsNotReadableJson_Is400(string? contentType)
+    {
+        _fixture.Reset(Granted);
+        using var client = _fixture.CreateNonAdminClient();
+        var valid = "{\"reportHash\":\"" + new string('a', 64) + "\",\"mappingVersion\":3,\"triggerPolicyHash\":\"" + new string('b', 64) + "\"}";
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(valid));
+        if (contentType is not null)
+        {
+            content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        }
+
+        using var response = await client.PostAsync(Route(Batch), content);
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = JsonDocument.Parse(text).RootElement;
+        body.GetProperty("errorCode").GetString().Should().Be(OnboardingApprovalService.InvalidRequestCode);
+        body.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        _fixture.Calls.Should().BeEmpty();
+    }
+
     // ── The outcome map ────────────────────────────────────────────────────────────────────────────────────────────────
 
     public static TheoryData<OnboardingApprovalOutcome, string, int> Outcomes() => new()
