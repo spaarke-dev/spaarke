@@ -1,8 +1,23 @@
 # Task 033 notes — delete AutoEnqueueAi and AutoIndexToRag (#3654, FR-17)
 
-Date: 2026-12-08. Status: **BLOCKED at step 1 (stamp check). No file outside this note was changed; nothing deleted.**
+Date: 2026-12-08. Status: **DONE after the owner's decision (below).** The earlier "blocked" sections are kept as the record of why it stopped.
 
-## Why it stopped
+## Stamp-check answer (owner decision, 2026-12-08, relayed by the coordinator)
+
+owner: delete regardless; demo app settings left in place (ignored keys); no customer-stamp read performed by the session
+
+## What changed
+
+- `src/server/api/Sprk.Bff.Api/Configuration/EmailProcessingOptions.cs`: removed `AutoEnqueueAi` and `AutoIndexToRag` with their doc comments; every other member, the section name and validation are untouched.
+- `src/server/api/Sprk.Bff.Api/appsettings.template.json`: removed the two keys under `EmailProcessing`.
+- `docs/guides/AI-DEPLOYMENT-GUIDE.md`: removed the §7.2 row and the §1014 row; removed §7.3 "RAG Integration" (it described only the `true` case of the removed setting) and renumbered "Verify Email Processing" 7.3 (no link or anchor referenced 7.3/7.4). Edits limited to rows/sections naming the setting.
+- `docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md`, `docs/guides/CONFIGURATION-MATRIX.md`: removed the rows.
+- `docs/architecture/sdap-document-processing-architecture.md`: removed the two keys from the JSON sample (fixed the trailing comma) and the two feature-flag rows.
+- `docs/notes/rag-indexing-configuration.md`: removed the table row and the "Currently ... was enabled" sentence.
+- Deviation note: the COMMUNICATION guide's closing sentence still says "All 17 settings were discovered during Phase 5" (a historical statement about the demo cutover); left unchanged.
+- Placement Justification (for the PR): deletion only, in the existing BFF `EmailProcessingOptions`; no new BFF code, no new DI registration; publish-size delta about 0 MB (two properties removed), well within 60 MB.
+
+## Why it stopped (superseded)
 
 The POML (constraint, step 1, escalation) requires the owner's answer on whether `EmailProcessing__AutoEnqueueAi` or `EmailProcessing__AutoIndexToRag` is set on any customer stamp's BFF App Service, and to stop if either is `false`. The live App Service settings are not in the repo, and no repo file records the answer (`notes/pipeline-findings.md:34` already lists it as an owner item; `decisions.md`, `current-task.md`, `coordination/` hold no stamp answer). This session may not sign in or read settings (project CLAUDE.md §5). So the check cannot be settled from the repo.
 
@@ -33,13 +48,19 @@ For each customer stamp's BFF App Service, state by name only whether either of 
 4. Record the stamp answer, the Placement Justification (config-only deletion; no new BFF code, publish-size delta about 0 MB, ≤ 60 MB) in the PR description.
 5. Main session: TASK-INDEX status cell and the POML status.
 
-## Checks run
+## Checks run (2026-12-08)
 
-None beyond the searches above (no build or test run, since no code changed).
+- `git grep -E "AutoEnqueueAi|AutoIndexToRag"` over src, docs, scripts, config, infrastructure, tests, .github (excluding bin/obj): no matches. `projects/**` history notes still name them (outside the acceptance scope).
+- `scripts/validate-markdown-links.ps1 -NoNetwork` on docs/guides, docs/architecture, docs/notes: 0 broken links.
+- Template still parses as JSON after the placeholders are replaced.
+- `dotnet build tests/unit/Sprk.Bff.Api.Tests` (builds the BFF): 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests` filtered to Services.Email, OptionsValidation, OfficeEmailClientContent and EmailProcessing, in-repo: 225 passed, 0 failed. (With `--artifacts-path` outside the repo, three `SystemSenderMailboxConfigurationTests` fail because they walk up from the test bin folder to find repo files; that is a path artifact, not a regression.)
+- Old keys in an appsettings file: `ConfigurationBinder` ignores unknown keys and no `ErrorOnUnknownConfiguration` is set in src or tests, so the old demo app settings do not fail ValidateOnStart.
+- `tests/Spaarke.ArchTests` final run in-repo (Debug, no --artifacts-path): 3139 passed, 0 failed, 0 skipped (with task 043 edits present on disk).
 
 ## Deviations
 
-None from the POML; the task stopped at its own step 1 gate.
+The stamp check was answered by the owner decision above rather than by a per-stamp setting list. The docs edit in `docs/data-model/sprk_document-search-index-lifecycle.md` and the `UnindexedDocumentCatchUp` block in `appsettings.template.json` belong to task 043 and are not part of this commit.
 
 ## Owed notices
 

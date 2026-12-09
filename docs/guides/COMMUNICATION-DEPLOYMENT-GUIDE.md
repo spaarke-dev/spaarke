@@ -266,8 +266,6 @@ The Phase 5 demo cutover (sdap-bff-api-remediation-fix project) discovered that 
 | `EmailProcessing__EnableWebhook` | boolean |
 | `EmailProcessing__EnablePolling` | boolean |
 | `EmailProcessing__PollingIntervalMinutes` | e.g., `5` |
-| `EmailProcessing__AutoEnqueueAi` | boolean; recommend `false` initially |
-| `EmailProcessing__AutoIndexToRag` | boolean; recommend `false` initially — opt-in |
 | `EmailProcessing__DefaultContainerId` | Key Vault reference to SPE container ID — typically same as `Communication__ArchiveContainerId` |
 | `EmailProcessing__WebhookSigningKey` | Key Vault reference to `Email-WebhookSigningKey` |
 
