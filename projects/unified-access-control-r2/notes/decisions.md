@@ -1213,3 +1213,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Build:** Release build OK.
   - **Test basis:** #4008, #4017 and #4014 each passed Tier 1 (Compile, Arch, Tenant Isolation) and Tier 2 on every shard first time.
   - **Rollback:** 5665e73d58 (C:/wtdep71).
+- **2026-12-09 ~23:20Z: data-onboarding 048 F1 ruling (B) WITHDRAWN (Opus pass on 49b573dba2).**
+  - **Why:** 042's validate start overwrites sprk_stagedby, so a Staged PUT author written only there is erased on the path every batch takes. The author could then approve their own request.
+  - **Revised ruling:** record the PUT author durably, either as (A) a field-secured `sprk_triggerpolicyrequestedby` column (DEV schema, owner OK) or as (A') an immutable person record the approval reads (a terminal type-8 run row). (A') holds only if run rows can't be deleted by the person they name.
+  - Required must-fire test: the full flow including the validate start.
+  - **K2:** the writer's backstop must require CreatedBy.
+  - **K3:** Office Add In User has Delete Basic on sprk_processingjob; the owner of the run rows decides whether that's fix-now.
+  - **K1:** 034 binds its row-version guard with a test.
+  - Accepted as implemented: condition 4, the Draft rule, the server-only person, the run query, and Decision Record createdBy.
