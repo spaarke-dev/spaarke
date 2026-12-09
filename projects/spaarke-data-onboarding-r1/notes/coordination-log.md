@@ -552,3 +552,8 @@ The master merge is gated on this answer.
 - **Condition 9 ("edge present ⇒ column live"):** PR #3963 (`fix/bff-deploy-edge-column-probe`) adds a pre-deploy probe to `Deploy-BffApi.ps1`. uac-r2 APPROVED it at 4e8ca365e5; the merge waits on the owner. The read-only check on DEV with a master build found 162/162 columns present.
 - **ACME hold (agreed with uac-r2, accepted by provisioning-r1):** no BFF build carrying the import-batch edge goes to ACME until (a) SpaarkeMaster with the batch columns is imported there and (b) `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes against ACME. uac-r2 holds it at its ACME gate. Issue #3965 (provisioning-r1, ISS-080) covers the two deploy paths without the probe: the control plane's H9 and `deploy-bff-api.yml`.
 - **SpaarkeMaster version:** provisioning-r1's 1.3.8.0 (PR #3966) does NOT carry the batch columns. Our DEV export lands in a later version; line up the version with provisioning-r1 before the export.
+
+## 2026-12-09 — rules-engine-r1: job type 9 is theirs; gate on 040
+
+- rules-engine-r1 writes `sprk_processingjob` rows with `sprk_jobtype` = 9 (Rules evaluation); our 8 (Onboarding stage) is live on DEV. We never take 9.
+- Their evaluation job has no import trigger-policy gate; `sprk_event` has no import-batch link. When 040 lands we tell them the column/link and the call to gate on (040 constraint added).

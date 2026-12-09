@@ -51,6 +51,7 @@
     <constraint source="ADR-010">Scope: DI. Nothing is registered: the types are static or plain records. No interface other than `ITriggerPolicyColumnCatalog`, which has two implementers (job descriptors, stored-policy columns).</constraint>
     <constraint source="bff-extensions">Scope: this task's PR. Placement Justification: `Spaarke.Dataverse` because the job, the BFF and the docket build host share it. No new package. State the BFF publish-size delta against a fresh master build.</constraint>
     <constraint source="ADR-038">Scope: tests. `tests/unit/domain/Dataverse/`; no live Dataverse; table-driven cases.</constraint>
+    <constraint source="rules-engine-r1 2026-12-09">Scope: the consumer gate. rules-engine-r1's evaluation job (`sprk_processingjob` type 9 "Rules evaluation", theirs; ours is 8 "Onboarding stage", never take 9) has no import trigger-policy gate yet, and `sprk_event` carries no import-batch link, so it does not feed imported Actions to the job until this task lands. Step 6 must tell rules-engine-r1 exactly which column or link identifies an imported row's batch (and so its stored policy) and which call decides it (`IsLive` on the batch's policy), so they can add the gate where their task 401 notes say. If an imported event needs a new column or lookup for that, STOP and report it: that is a schema change with owner OK.</constraint>
   </constraints>
 
   <knowledge>
