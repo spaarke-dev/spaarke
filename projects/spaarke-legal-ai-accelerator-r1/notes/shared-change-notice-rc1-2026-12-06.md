@@ -121,3 +121,5 @@ Agreed in outline with specialist-legal-agents-r1 and intake-pipeline-r1 (2026-1
 
 **Asked:** reply OK or changes, from intake, consolidation and specialist. accelerator-claude-r2: FYI only (no reference to the renderer outside `src/accelerators`).
 **Replies (2026-12-09):** intake OK (python-docx pin reviewed with the specialist's export operation). Consolidation OK, with one change: move the README.md:48 line to the core/engines listing, and run tests/Spaarke.ArchTests on the PR branch once it has the D7-2 guard. Specialist/contracts-r2 OK (task 014-C calls the CLI). Clarified: --topic-ids defaults to none; --check writes OUT.docx, re-reads it with check_table, and on problems deletes it and exits 3.
+
+**Notice 3 outcome (2026-12-09):** #4002 merged (7c6dfc81) after OKs from intake, consolidation and specialist/contracts-r2 and the owner's go; every check was green. The specialist's export-playbook operation (014-C) can start.
