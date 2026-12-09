@@ -997,3 +997,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - (5) non-ASCII is rejected before lowercasing.
   - All five were accepted. Known limit: classification is by domain.
 - **bff-performance task 011: OK.** Conditions: nothing that outlives the request uses the shared store, and a cached metadata answer never replaces an access check.
+- **Candidate 69 (`87838be08e`) LIVE on dev, 2026-12-09.** Owner go in this session. GATE PASS at ~01:45Z: 0 5xx, known failures only. Rollback 4db44d0870.
