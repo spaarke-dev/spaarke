@@ -4,8 +4,9 @@
 > the opt-in host-start ledger used to measure the baseline (§2.3), which does nothing unless an environment
 > variable is set.
 > **Scope**: `tests/unit/Sprk.Bff.Api.Tests` (and the KEEP folders compiled into it); the CI shard settings in
-> `.github/workflows/ci-tier2-advisory.yml` and `nightly-health.yml`; the arch-test step of
-> `scripts/quality/task-quality-gate.sh`.
+> `.github/workflows/ci-tier2-advisory.yml` and `nightly-health.yml`; and, as its own workstream (§13, W-ARCH, added
+> 2026-12-09 at the owner's request), `tests/Spaarke.ArchTests`, its jobs in `ci-tier1-blocking.yml` and
+> `ci-tier2-advisory.yml`, and the arch-test step of `scripts/quality/task-quality-gate.sh`.
 > **Owner decision behind it (2026-12-09)**: change the process so tests share a server and start far fewer hosts,
 > and sharing must not create a single shared resource that sessions queue or conflict on.
 
@@ -86,13 +87,13 @@ use 8,738 test-seconds (61 % of the suite) and are estimated at ~1,825 at one ho
 A second, smaller cost: the first test of a class that shares a fixture pays a cold, contended first host start —
 12 tests took 40–117 s each (788 s in all) in the first minute of their shard.
 
-### 2.2 Arch tests (Tier 1, run 48205144273)
+### 2.2 Arch tests
 
-3,126 tests, 1,920 test-seconds, 11.8 min of test wall. **This is not host time.** The top classes re-scan the
-BFF assembly's IL on every test (`IlCallScan.MethodReferences` resolves every metadata token of every method, with no
-cache): `ExternalDocumentNarrowingGuardTests` 398 s / 30 tests, `InvoiceFamilyFieldLockGuardTests` 389 s / 10,
-`ClientDocumentPointerWriteGuardTests` 202 s / 60, `ExternalInvoiceVisibilityGuardTests` 140 s / 12. The booted-BFF
-arch tests already share one host per environment through `BootedBffCollection`. See §6.3.
+3,126 tests. Tier 1 run 48205144273: 1,920 test-seconds, 11.8 min of test wall; Tier 1 run 48329624235: 1,658
+test-seconds, 7.5 min. **This is not host time** — the booted-BFF arch tests already share one host per environment
+through `BootedBffCollection`. The causes are measured in §13 (workstream W-ARCH): one reflection lookup repeated
+per IL reference, source files re-read by every guard, the same full suite run twice per PR, and TRX durations of
+the pwsh-parity tests that are queueing, not work.
 
 ### 2.3 Local — host-start ledger, full `Sprk.Bff.Api.Tests` run
 
@@ -330,11 +331,7 @@ a flake-hunt leg replacing one of the three identical repeats.
 
 ### 6.3 Stop hook (`scripts/quality/task-quality-gate.sh`) and arch tests
 
-The hook's 150 s arch-test timeout is hit because of the IL re-scans (§2.2), not hosts. A separate, small change in
-this project: memoize `IlCallScan`'s per-method token resolution (one `ConcurrentDictionary<MethodBase, …>` per process)
-so every guard reuses the first scan. Expected: the top four guard classes (1,129 s of 1,920 CI test-seconds) drop to
-roughly one scan each. Then measure the hook end to end and set its arch-test cap from the measurement. The arch
-tests' must-fire controls are their existing negative-control tests, which must stay green and still fire.
+The hook's 150 s arch-test timeout is not caused by hosts. Causes and fixes: §13 (W-ARCH), items R1, R3 and R5.
 
 ### 6.4 Desktop
 
@@ -348,7 +345,8 @@ review of the first PR of Phase 1 before the rest of Phase 1 proceeds.
 
 | Phase | Scope | Est. CI test-seconds saved |
 |---|---|---:|
-| 0 | Building blocks (§4.3 `SharedHost`), the ledger (already written), leak-check orderer, guards (§4.6, §4.7) with controls, IL-scan memo (§6.3), authoring-rule doc update. No test converted. | 0 (arch tests: est. ~1,000) |
+| W-ARCH | Independent of the host work and first in line: §13 items R1 → R3 → R4/R5 → cap lowering, one small PR each | arch suite: local serial 8 m 43 s → 5 m 25 s after R1 (measured) |
+| 0 | Building blocks (§4.3 `SharedHost`), the ledger (already written), leak-check orderer, guards (§4.6, §4.7) with controls, authoring-rule doc update. No test converted. | 0 |
 | 1 | `Integration.DataMutation.OfficeVersionSave` (`OfficeVersionSaveTestWebAppFactory`, 212 sites) — the pilot | ~1,960 |
 | 2 | `Api.Office` (`OfficeQuickCreateTestWebAppFactory`, `TodoRegardingTestWebAppFactory`, `NoTargetSaveFactory`, …) | ~2,220 |
 | 3 | `Api.Insights`, `Api.Documents`, `Api.Memory`, `Api.Workspace`, `Integration.*` remainder | ~1,970 |
@@ -381,8 +379,8 @@ follows `.claude/constraints/bff-extensions.md`.
 <hot-path-declaration>
 BFF: N (tests only; any production seam needed is declared in its task)
 SpaarkeAi: N
-CI Workflows: Y (`ci-tier2-advisory.yml`, `nightly-health.yml` shard matrices and caps)
-Skill Directives: N (`tests/CLAUDE.md` and `docs/standards/TEST-ARCHITECTURE.md` authoring template only)
+CI Workflows: Y (`ci-tier2-advisory.yml`, `nightly-health.yml` shard matrices and caps; `ci-tier1-blocking.yml` arch-test cap, §13)
+Skill Directives: N (`tests/CLAUDE.md` and `docs/standards/TEST-ARCHITECTURE.md` authoring template only; the Stop hook script `task-quality-gate.sh`, §13 R5)
 </hot-path-declaration>
 
 ## 10. Risks and known limits
@@ -401,7 +399,11 @@ Skill Directives: N (`tests/CLAUDE.md` and `docs/standards/TEST-ARCHITECTURE.md`
    no process-wide parallel shared host in R1.
 2. **Phase 1 pilot = OfficeVersionSave**, owner review of its PR before Phase 1 continues into other namespaces.
 3. **Guards**: ledger budget nightly (not per PR); ratchet on `WithWebHostBuilder` in tests.
-4. **Include the arch-test IL memo (§6.3)** in this project (it is the actual cause of the Stop-hook timeout).
+4. **Arch tests (§13)**: (a) land R1 (the `IlCallScan.SourceMethod` memo, prototyped and measured) as its own PR
+   now; (b) R3 per-process source snapshot, landing only if its measured saving holds; (c) R4 — stop running the
+   full arch suite a second time in Tier 2 `adr-compliance` and report Tier 1's result instead; (d) R5 — Stop gate
+   builds ArchTests in Gate 1 and runs them `--no-build`, cap set from measurement; (e) lower the Tier 1 arch cap
+   from 30 min (#3997) to 15 min after 7 days of measured green runs.
 
 ## 12. Success criteria
 
@@ -409,4 +411,99 @@ Skill Directives: N (`tests/CLAUDE.md` and `docs/standards/TEST-ARCHITECTURE.md`
 - CI test-seconds for `Sprk.Bff.Api.Tests`: 14,314 → ≤ 8,000 after Phase 4 (estimate ~7,400).
 - No shard cancelled at its cap on master for 7 consecutive days; caps lowered to ~2× measured.
 - Stop hook arch-test step completes within its cap after one BFF `.cs` edit.
+- Arch tests (§13.4): Tier 1 arch test step ≤ 5 min of test wall in CI, job cap back to 15 min; one full arch run
+  per PR, not two; all 3,126 arch tests (and every negative control) unchanged and green.
 - Test count unchanged except for owner-approved changes; every phase PR shows equal must-fire lists.
+
+---
+
+## 13. Workstream W-ARCH — `tests/Spaarke.ArchTests`
+
+Added 2026-12-09 at the owner's request (via the coordinating session). Independent of the host-sharing work: no
+file overlaps, so it can land first.
+
+### 13.1 Facts
+
+| Measure | Value |
+|---|---|
+| Tier 1 `Arch Tests (full suite, blocking)` | 13–17 min when passing (build ~3.5 min, tests 10–13 min); 7 of ~45 runs on 2026-12-09 cancelled at the 20-min cap (3 on master). Cap history 5 → 10 (#2009) → 20 (#2527); stopgap #3997 → 30. |
+| Tier 1 TRX, run 48329624235 | 3,126 tests, 1,658 test-seconds, 7.5 min test wall |
+| Tier 2 `ADR Compliance (NetArchTest)` | Runs the **same full suite again** on every PR (own restore and build; `continue-on-error`; 20-min cap). One run measured: 2,111 test-seconds, 12.7 min test wall. |
+| Local, single-threaded (`xUnit.MaxParallelThreads=1`) | 8 min 43 s before; **5 min 25 s with R1**; 3,126 / 3,126 passed |
+| Local, default parallelism | **3 min 17 s with R1**; 3,126 / 3,126 passed |
+| Stop gate | `run_capped 150 dotnet test tests/Spaarke.ArchTests/` (no `--no-build`), times out on every BFF edit |
+
+### 13.2 Why each slow guard is slow
+
+Three different causes, plus one measurement artefact. None is a host.
+
+**R1 — one reflection lookup repeated per IL reference (the IL guards).** `IlCallScan.SourceMethod` maps a reference
+made from compiler-generated code (lambda closures, async and iterator state machines) back to the source method
+that owns it. For a state machine it did that by reading `StateMachineAttribute` off **every method of the
+outermost type**, again for **every reference**, in every test. Classes with large partial types and many async
+methods (`ExternalDocumentNarrowingGuardTests`, `ExternalInvoiceVisibilityGuardTests`,
+`CoreRecordPairUpdateCheckGuardTests`, `InvoiceFamilyCoreLookupWriterGuardTests`) paid it thousands of times. The
+fix memoizes the answer per state-machine type in one `ConcurrentDictionary` inside the test process — same
+function, same inputs, same answer; the lookup is deterministic over loaded types. Measured (prototype in this
+branch, not yet merged): those three classes 178 s → 39 s single-threaded; full suite 8 m 43 s → 5 m 25 s; all
+3,126 tests pass, including every negative control. An earlier hypothesis — memoizing token resolution — was
+measured and gave no gain, so it was dropped.
+
+**R2 — the pwsh-parity "slow" tests are not slow (no fix; do not misread).** `InvoiceFamilyFieldLockGuardTests`
+(232 s for one test) and `ClientDocumentPointerWriteGuardTests` (97 s for one test) top every TRX. Run alone, both
+classes — 70 tests including the pwsh detector runs — finish in **19 s**. Their tests `await` a pwsh process; while
+they wait, xUnit's synchronization context runs other classes' tests on the same threads, and the awaiting test's
+continuation queues behind them. The TRX duration is that wait. Nothing to fix; future triage must not chase these
+numbers. (In CI they show 138–617 s for the same reason.)
+
+**R3 — source files re-read by every guard.** 173 test classes call `SourceScan.ServerSourceFiles()` /
+`TestSourceFiles()` and read the files themselves; each class re-walks `src/server` and re-reads ~2,737 `.cs` files.
+Those classes account for ~173 of the ~308 real test-seconds left after R1 (single-threaded), ~1 s each. Fix: a
+lazily loaded, read-only, per-process snapshot in `SourceScan` (path → text and lines, loaded once on first use);
+guards filter the snapshot instead of the disk. The scan rules do not change. Estimated saving 120–150 s
+single-threaded — an estimate until measured, and R3 lands only if the measurement holds.
+
+**R4 — the same suite runs twice per PR.** Tier 1 `arch-tests` (blocking) and Tier 2 `adr-compliance` (advisory)
+both run all 3,126 tests, each with its own restore and build. Tier 2's job feeds only the PR summary comment
+(`ADR_RESULT`). Fix: Tier 2 reports Tier 1's arch result (or the job is removed and the summary reads Tier 1),
+saving one full suite run — ~15 runner-minutes — per PR. A workflow change, so it is an owner decision.
+
+**R5 — the Stop gate builds inside the test cap.** Gate 4 runs `dotnet test` without `--no-build`, so the
+ArchTests build (which compiles against the BFF) is charged to the 150 s cap on a desktop shared by ~20 sessions.
+Fix: build `tests/Spaarke.ArchTests` in Gate 1 when a server `.cs` changes, run Gate 4 with `--no-build`, and set its
+cap from a measured p90 after R1 and R3. **No test filtering in the gate** — a filtered gate would check less.
+
+**R6 — the remaining tail.** After R1 the largest real class costs are single-digit to ~18 s
+(`RouteAuthorizationGuardTests` 18 s, `ADR001_MinimalApiTests` 12 s, `ContactCreateOwnerPolicyGuardTests` 11 s,
+`GateCombinationConstructibilityTests` 10 s, `ADR013_AiBoundaryTests` 10 s, `ADR009_CachingTests` 9 s). Each is
+checked for the same shape (whole-assembly or whole-tree work repeated per test → once per class via a class
+fixture or a static `Lazy<T>`), and changed only where the measurement shows it.
+
+### 13.3 The owner's concern holds here too
+
+R1's memo and R3's snapshot are static fields inside the test process. Nothing is written to disk, nothing is
+shared between `dotnet test` processes, sessions, worktrees or CI jobs; two sessions running arch tests at once each
+build their own in memory. No file cache, no shared service.
+
+### 13.4 Proving no guard is weakened
+
+- Every existing negative control (the seeded-violation tests that make each guard fire) stays in place, runs and
+  passes — test count before = after = 3,126, same names.
+- R1 ships with an equivalence test: for every compiler-generated type in the BFF assembly, the memoized
+  `SourceMethod` equals the uncached lookup; must-fire control — a seeded wrong owner makes it fail.
+- R3 ships with an equivalence test: the snapshot's file set and content hashes equal a direct disk walk;
+  must-fire control — a file added after the snapshot is detected (or, if the snapshot is per process by design, a
+  file missing from it fails the comparison).
+- Each PR shows the before/after TRX and the local single-threaded and parallel times.
+
+### 13.5 Targets and cap plan
+
+| Target | Today | After R1 + R3 (estimate; measured per PR) |
+|---|---|---|
+| Tier 1 arch test step (CI test wall) | 7.5–13 min | ≤ 5 min |
+| Tier 1 arch job cap | 30 min (#3997) | 15 min, after 7 days of measured green runs (≈ 2× the measured job) |
+| Full arch runs per PR | 2 | 1 (R4) |
+| Stop gate arch step (local, after one BFF edit) | times out at 150 s | completes inside its cap (R5) |
+
+Order: R1 PR (small, prototyped) → R3 PR (measure first) → R4 and R5 (owner-approved workflow / hook changes) →
+cap lowering once the 7-day numbers exist. R6 items ride in R3's PR or a follow-up, by measurement.
