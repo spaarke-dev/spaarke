@@ -4,34 +4,25 @@
 
 > **ACTIVE: TASK 155 (FULL, opus @ high, directional) — started 2026-12-08 on owner's "Yes, start #3879".** POML `tasks/155-email-documents-copy-filing-at-create.poml`. Worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create` from origin/master d2b48b089e. Step 0.5 done: conflict-check silent pass (no open PR touches the Office-save/linker files); fm task 080 (email-document lookups refused as mapping targets) merged #3685 + live → escalation trigger 2 clear. Step 8 step 0 (inventory): 158 already routes inbound (`IncomingCommunicationProcessor` ~1611) and send-time attachments + outbound/on-demand archive (`CommunicationService.CreateEmailDocumentAsync` ~4157) through `EmailDocumentFilingMirror.CreateFiling` → remaining scope = Office save (#3879: OfficeService / OfficeDocumentPersistence / UploadFinalizationWorker fallback + children / ReconciledEmailFiling), CrossPathLink, EmailArchiveCommunicationLinkSweepJob. Mapping done; `notes/155-notes.md` (in C:\wt155) holds the re-scope, design, NotPermitted definition and test scope. **Owner D3 (2026-12-08): "Keep the user's pick"** — unconfirmed C → documents stay on the pick; recorded in the project CLAUDE.md Decisions. D4 (response names X when Filed elsewhere and readable, S16) proceeds under Q3.
 >
-> **CHECKPOINT 2026-12-09 (context 85%).** Task 155 runs as sequential parts in C:\wt155, one implementer at a time. The part briefs are kept durably in `notes/155-briefs/` (brief155-impl, a, b, b1, b2, b2-F1 is in the scratchpad, c, d). Nothing is pushed.
-> - **Committed locally in C:\wt155:**
->   - 155a create contract: bf3c8db96f, 6bd87990d0.
->   - 155b-1 Office test host: 4c9dd4569c (`OfficeEmailFilingFacts` seeding).
->   - 155b-2 Outlook .eml save: 70fe232e1e, 868364ff66, plus **F1 8870fd5963**. The M5 probe now resolves organization and service request through the `RegardingNameFields` fallback. Gates: Office 1496/0/7, ArchTests 3127.
->   - **155c** (attachment children + worker fallback take the .eml's decided filing via `UploadFinalizationPayload.EmailFilingDecision`, incl. `PlannedOn` for the re-filed-meanwhile check): c51e0774a1, ae740bdce6, plus 24e068a470. The last fixes a false positive in `SubmissionMarkerWriterGuardTests`: a named `linkedAccess:` argument is not the flag. Flag it to the guard's owner and uac-r2 in review. Gates: Office 1501/0/7, ArchTests 3127.
->   - 155d tests: 8f65fa1217.
-> - **RUNNING: 155d implementation** (agent impl155d, uncommitted in C:\wt155: `CrossPathLink.cs`, `IncomingCommunicationProcessor.cs`, `EmailArchiveCommunicationLinkSweepJob.cs`, `CommunicationIntegrationTests.cs`):
->   - Both linkers call `CrossPathLink.HandOverToCommunicationFilingAsync`. It runs the mirror's `StampArchiveChildrenAsync(C, apply:true)` (writes only the C link; may also stamp children of C's OTHER archives: accepted, option A1), then `AddCreateEntryAsync(raceCheck:true)` for the linked archive and its own children. 158's 2-minute retry then files them, while WritesEnabled is on.
->   - Late status: a second hand-over runs after step 4.5 (`HandOverLinkedArchivesAsync`), option (b); the link is not moved.
->   - Tests T1–T10 are green.
->   - 5 `CommunicationIntegrationTests` broke because their mocked scope factory returned null. Their setup now uses a real empty container (the agent asked whether that's acceptable; it's a test-only change, accept it).
->   - Still to do: the filter re-run, ArchTests, format, the implementation commit and the report.
-> - **OWNER QUESTION OPEN (asked 2026-12-09):** should the standalone Outlook attachment save (task 143) follow its email's filing?
->   - Today it is hand-linked (no sourcetype, no isemailarchive, no parentdocument), so it is `LinkedOnly` and stays on the pick.
->   - Option 1 (my lean): write `sprk_sourcetype` = Email Attachment 659490004 at its create, so it becomes a follower. It then gets the same decision as the .eml (extend `DecideEmailSaveFilingAsync`), the M5 probe and `EmailFiledTo`, and it moves on C's re-file. Needs uac-r2's agreement (it widens the follower set).
->   - Option 2: keep it on the pick, with M6 access only.
->   - Found: `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`, a dead member. Option 1 must fix that.
-> - **After 155d:**
->   - Record in `155-notes.md`: the uac-r2 rulings (M6 roots value + `ExternalDocumentNarrowing`; Resolved undecided → refuse; D3 undecided → provisional Restricted through the one setter; a new capture is never refused), the 155c/155d design choices, and the known limits (legacy child with no sourcetype; Message-ID-only C takes the D3 path; M5 needs a type in `EntityAccessFilter` or `RegardingNameFields`).
->   - The standalone save per the owner's answer.
->   - Full 155 gates.
->   - code-review + adr-check.
->   - One adversarial review (opus).
->   - Peer reviews: field-mapping-r1 (Office save + archive) and uac-r2 (access, linkers, the census waiver, the `SubmissionMarkerWriterGuardTests` change; they want the PR + head SHA).
->   - The PR, the publish-size delta vs a fresh master build, and the owner's go to merge.
->
-> **Last Updated**: 2026-12-09. **TASK 158 ✅ MERGED** — PR [#3907](https://github.com/spaarke-dev/spaarke/pull/3907) merged 2026-12-08 15:54Z as merge commit `77481bba14` (head 2d8648f0f0; uac-r2 APPROVED that head; Router + Client lint pass, 52/0/0; owner go "Merge when approved" 2026-12-07). TASK-INDEX + POML marked done. Plan and owner action list: `notes/status-report-2026-12-06.md`.
+> **CHECKPOINT 2026-12-09 (PR open).** Task 155 is complete in code. **PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987)**, branch `task/wai-155-email-docs-filing-at-create`, head `2249ffa0fd`, bound to this session. It merges cleanly with master 905dd6309f. Worktree `C:\wt155` (keep it until the merge).
+> - **Parts, all committed:**
+>   - 155a: create contract.
+>   - 155b-1: test host.
+>   - 155b-2 + F1: the `.eml` save + M5.
+>   - 155c: the worker carries the decision.
+>   - 155d: linkers hand over to 158's retry, plus a second hand-over after step 4.5.
+>   - 155e: review fixes F1–F4, F6, F7, plus F3 "an add copies the .eml's filing" and the F2 retry class.
+> - **Reviews and gates:**
+>   - One adversarial review (opus), code-review and adr-check were done; the re-check of the fix diff found no F-class finding.
+>   - Gates: Office 1513/0/7; six other filters 4663/0/2; ArchTests 3130; build clean.
+>   - Publish size +0.03 MB (42.24 MB).
+>   - Known limits and the ADR-008 reading are in `155-notes.md` §7.
+> - **WAITING:**
+>   - **uac-r2 review** (sent 2026-12-09 with the head SHA). It asks them to rule on F5 (the Office setter drops a decided Access Permission without its inheritance record, because their task 189 stager refuses it), the census waiver, the `SubmissionMarkerWriterGuardTests` change, the linker reach, and the known limits.
+>   - **field-mapping-r1 review** (sent): the 030b guards and the related-filing staging.
+>   - **The owner question (open):** does the standalone Outlook attachment save (task 143) follow its email's filing? Option 1 (lean): write `sprk_sourcetype` = Email Attachment so it becomes a follower (also fixes the never-staged `CreateDocumentRequest.SourceType`); it needs uac-r2's agreement and lands as more commits on this PR. Option 2: it stays on the pick.
+> - **Then:** CI (Router) green, the owner's go to merge (`gh pr merge 3987 --merge`, no `--delete-branch`), and TASK-INDEX / POML marked done. The dev deploy goes via uac-r2 on the owner's go. Remove `C:\wt155` with `Remove-WorktreeSafe.ps1` after the merge.
+>> **Last Updated**: 2026-12-09. **TASK 158 ✅ MERGED** — PR [#3907](https://github.com/spaarke-dev/spaarke/pull/3907) merged 2026-12-08 15:54Z as merge commit `77481bba14` (head 2d8648f0f0; uac-r2 APPROVED that head; Router + Client lint pass, 52/0/0; owner go "Merge when approved" 2026-12-07). TASK-INDEX + POML marked done. Plan and owner action list: `notes/status-report-2026-12-06.md`.
 
 ## Task 158: after the merge
 - **Told (merge SHA):** uac-r2 (folds it into candidate 67, building once #3942 lands: live 5e9f2c610c + master, Release; BEFORE / LIVE / GATE notices to come); provisioning-r1 (add `EmailDocumentFilingAlignment__WritesEnabled` to the H4b catalog, default off); field-mapping-r1 (acknowledged; project complete, nothing to rebase; will review #3879's field-mapping side — send the PR link); ontology-r1 (FYI).
