@@ -1,10 +1,20 @@
 # Multi-Container Multi-Index Routing — Operator Runbook
 
-> **Status**: Active
-> **Last Updated**: 2026-06-07
+> **Status**: Active; index routing partly superseded (see the notice below)
+> **Last Updated**: 2026-12-08
 > **Owner**: Spaarke Operations / Platform Dev Team
 > **Project**: `spaarke-multi-container-multi-index-r1`
-> **Related Scripts**: `scripts/backfill-multi-container-multi-index/Backfill-MultiContainerMultiIndex-ParentRecords.ps1`, `Backfill-MultiContainerMultiIndex-Documents.ps1`, `Audit-MultiContainerMultiIndex-Drift.ps1`
+> **Related Scripts**: `scripts/backfill-multi-container-multi-index/Audit-MultiContainerMultiIndex-Drift.ps1` (read-only)
+
+> **Index routing changed (FR-40, #2502, field-mapping-server-write-path-r1 task 041).** The search index now follows
+> the content type, never the record or its business unit. No indexing path reads a record's or a business unit's
+> index columns (`sprk_searchindexname`, `sprk_ai_search_index`). The create path writes no value into them on the
+> search-indexed tables and drops a client's value. The indexing pipeline stamps `sprk_document.sprk_searchindexname`
+> with the index it actually wrote (`AiSearch:KnowledgeIndexName`). The guidance below about per-record and per-BU
+> index values (§1–§4, §7) therefore no longer routes anything. Container guidance (§6) and the search-time
+> allow-list (§5: the `AiSearch.AllowedIndexes` setting plus the active `sprk_aisearchindex` rows) still apply. Current
+> rule: `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md` (I-5). The two backfill scripts this runbook used to
+> cite were removed on 2026-12-08 for the same reason.
 
 ---
 
@@ -154,7 +164,7 @@ Expected: at minimum, Spaarke Demo and Spaarke show non-NULL `sprk_searchindexna
    - `sprk_containerid` = (the SPE container id)
    - `sprk_searchindexname` = (the index name)
 4. Save.
-5. For records that already had Documents uploaded under the OLD routing, run the Document backfill script if you want their `sprk_searchindexname` field updated — note that the existing documents will REMAIN indexed where they were originally indexed (no automatic re-index). Production re-indexing is a future epic — out of scope for R1.
+5. For records that already had Documents uploaded under the OLD routing, there is no backfill to run (removed 2026-12-08, FR-40): a document's `sprk_searchindexname` is stamped by the indexing pipeline when it indexes the file. Note that the existing documents will REMAIN indexed where they were originally indexed (no automatic re-index). Production re-indexing is a future epic — out of scope for R1.
 
 ### Verification
 
@@ -247,7 +257,7 @@ If you want to verify the system is correctly applying INV-3:
 
 3. **Redeploy the BFF** via the `/bff-deploy` skill (production-mode publish, framework-dependent linux-x64 — see [spec.md NFR-12](../../projects/spaarke-multi-container-multi-index-r1/spec.md)).
 4. **Verify the allow-list at runtime**: BFF startup logs the allow-list at INFO level (per [FR-BFF-06](../../projects/spaarke-multi-container-multi-index-r1/spec.md)). Confirm the new value appears.
-5. **Extend the §5.1 container → index map** in the backfill scripts at `scripts/backfill-multi-container-multi-index/` — add the row `(new-container-id, new-index-name)`. Without this, future backfill runs will halt loud on the new container.
+5. *(Removed 2026-12-08.)* There is no backfill container → index map to extend: the backfill scripts were removed (FR-40, see the notice at the top).
 6. **Optionally extend this runbook** — add the new container + index to the canonical BU value table in [§1](#1-pre-deploy-bu-value-setup) if a BU will use it as a default.
 7. **Set the BU `sprk_searchindexname`** to the new value per [§2 How to assign a new index to a BU](#2-how-to-assign-a-new-index-to-a-bu).
 8. **Smoke test**: create one new record via the wizard; verify the new record persists the new index value; run a search; confirm the BFF log shows the issued Azure Search URL pointing to the new index.
@@ -299,14 +309,14 @@ Both fields hold the same kind of value (an SPE container id like `b!yLRdWEOAdka
 - The Dynamics 365 mobile app
 - A future data import job
 
-These paths **bypass the wizard's default-fill logic**. The record will have empty `sprk_searchindexname` (and possibly empty `sprk_containerid`) — the operator must either set the fields manually OR rely on the one-time backfill to populate them from existing-data evidence.
+These paths **bypass the wizard's default-fill logic**. The record will have empty `sprk_searchindexname` (and possibly empty `sprk_containerid`). Since FR-40 an empty index value needs no action (see the notice at the top); an empty `sprk_containerid` is set manually (Option A).
 
 **Why this is acceptable in R1**: the BFF resolver chain (per **INV-7**) falls back to the tenant default when a record's field is empty, so search still works — it just routes to the tenant default index instead of the BU-preferred index. Acceptable in dev/test environments. Production handling (e.g., backfill-on-create plugin or scheduled reconciliation job) is a future epic — explicitly out of scope for R1.
 
 ### What to do if you discover such a record
 
 1. **Option A — set the fields manually** (one-off): edit the record in Power Apps maker, set `sprk_containerid` + `sprk_searchindexname` per the BU's defaults (or an explicit override).
-2. **Option B — run the backfill** (batch): execute `Backfill-MultiContainerMultiIndex-ParentRecords.ps1` and `Backfill-MultiContainerMultiIndex-Documents.ps1`. The scripts derive correct values from existing-data evidence (child Documents' `sprk_graphdriveid` for parent records; the Document's own `sprk_graphdriveid` for documents) and NEVER overwrite explicit non-null values (**INV-5**).
+2. *(Removed 2026-12-08.)* The batch backfill scripts were removed. An empty index value no longer needs filling: no path reads a record's index columns, and the indexing pipeline stamps a document's index when it indexes the file (FR-40, see the notice at the top).
 
 ### Detection
 
@@ -314,7 +324,7 @@ Periodically run the drift audit script. Records with empty `sprk_searchindexnam
 
 ### Cross-references
 
-- **Spec**: [spec.md FR-BF-01..04](../../projects/spaarke-multi-container-multi-index-r1/spec.md) — backfill scripts cover non-wizard-create gaps, [Out of Scope: Re-indexing API](../../projects/spaarke-multi-container-multi-index-r1/spec.md)
+- **Spec**: [spec.md FR-BF-01..04](../../projects/spaarke-multi-container-multi-index-r1/spec.md) — the backfill scripts it describes were removed on 2026-12-08 (FR-40), [Out of Scope: Re-indexing API](../../projects/spaarke-multi-container-multi-index-r1/spec.md)
 - **Design**: [§4.2.4 Non-wizard create paths](../../projects/spaarke-multi-container-multi-index-r1/design.md#424-non-wizard-create-paths), [§3 INV-5, INV-7, INV-8](../../projects/spaarke-multi-container-multi-index-r1/design.md#3-invariants-binding-contracts)
 
 ---
@@ -327,11 +337,9 @@ Periodically run the drift audit script. Records with empty `sprk_searchindexnam
 - [`projects/spaarke-multi-container-multi-index-r1/spec.md`](../../projects/spaarke-multi-container-multi-index-r1/spec.md) — AI-implementation spec; FR-OPS-01, FR-WIZ-01..08, FR-BFF-01..07, FR-BF-01..04, FR-DOC-01
 - [`projects/spaarke-multi-container-multi-index-r1/README.md`](../../projects/spaarke-multi-container-multi-index-r1/README.md) — project overview
 
-### Backfill + audit scripts
+### Audit script
 
-- `scripts/backfill-multi-container-multi-index/Backfill-MultiContainerMultiIndex-ParentRecords.ps1`
-- `scripts/backfill-multi-container-multi-index/Backfill-MultiContainerMultiIndex-Documents.ps1`
-- `scripts/backfill-multi-container-multi-index/Audit-MultiContainerMultiIndex-Drift.ps1`
+- `scripts/backfill-multi-container-multi-index/Audit-MultiContainerMultiIndex-Drift.ps1` (read-only). The two backfill scripts were removed on 2026-12-08 (FR-40).
 
 ### Applicable ADRs
 
