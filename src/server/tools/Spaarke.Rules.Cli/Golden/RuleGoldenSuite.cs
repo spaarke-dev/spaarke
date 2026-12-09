@@ -23,11 +23,14 @@ namespace Spaarke.Rules.Cli.Golden;
 /// <c>action</c> (<c>typeCode</c>, <c>baseDate</c>), optional <c>facts</c> (merged over the file's), <c>omitFacts</c> (names made
 /// missing), <c>links</c> (<c>linkTypeCode</c>, <c>date</c>), <c>openBlocks</c> (<c>blockId</c>, <c>ruleKey</c>,
 /// <c>ruleVersion</c>, optional <c>baseDate</c>), <c>asOf</c>, <c>calendarKnownAt</c>, and <c>expect</c> (<c>tasks</c>,
-/// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none). A RaiseRenewal (CycleSchedule rules)
-/// passes only when <c>renewals</c> lists it with the same fields (task 206, D-206-2). A fact value that is an ISO date is a date; other
+/// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none; optional boolean <c>notStarted</c>,
+/// absent meaning false). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
+/// D-206-2). An informational NotStarted diagnostic (a cycle start refused by its stage gate, review R4c-7) passes only when the case
+/// sets <c>notStarted: true</c>, and such a case fails when the plan has none. A fact value that is an ISO date is a date; other
 /// strings are text; a list of strings is a code list; null is a read null fact.</para>
 /// <para>Fails closed: a rule of the release with no case, a case file for a rule the release does not have or in another folder,
-/// a case without a source, an unexpected or missing intent, a diagnostic of the rule other than the expected missing facts, an
+/// a case without a source, an unexpected or missing intent, a diagnostic of the rule other than the expected missing facts (and the
+/// expected NotStarted), an expected NotStarted the plan does not have, an
 /// invalid or non-deterministic plan, and an explanation (of the rule, or of a plan with this rule's intents) that does not carry
 /// <see cref="AssuranceText.NotVerified"/>.</para>
 /// </remarks>
@@ -258,7 +261,21 @@ internal static class RuleGoldenSuite
         var diagnostics = plan.Diagnostics.Where(d => string.Equals(d.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
         var actualMissing = diagnostics.Where(d => d.Kind == PlanDiagnosticKind.MissingFact).SelectMany(d => d.MissingFacts).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         Compare("missingFacts", expectedMissing, actualMissing, problems);
-        foreach (var diagnostic in diagnostics.Where(d => d.Kind != PlanDiagnosticKind.MissingFact))
+
+        // An informational NotStarted (R4c-7) passes only when the case expects it; a case that expects it fails without one.
+        var expectNotStarted = expect["notStarted"] switch
+        {
+            null => false,
+            JsonValue flag when flag.GetValueKind() == JsonValueKind.True => true,
+            JsonValue flag when flag.GetValueKind() == JsonValueKind.False => false,
+            _ => throw new InvalidDataException("'notStarted' is not a boolean"),
+        };
+        if (expectNotStarted && !diagnostics.Any(d => d.Kind == PlanDiagnosticKind.NotStarted))
+        {
+            problems.Add("notStarted expected, but the plan has no NotStarted diagnostic of the rule");
+        }
+
+        foreach (var diagnostic in diagnostics.Where(d => d.Kind != PlanDiagnosticKind.MissingFact && !(expectNotStarted && d.Kind == PlanDiagnosticKind.NotStarted)))
         {
             problems.Add("unexpected " + diagnostic.Kind + " diagnostic: " + diagnostic.Message);
         }

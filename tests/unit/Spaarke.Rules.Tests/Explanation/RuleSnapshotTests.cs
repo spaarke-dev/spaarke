@@ -32,6 +32,26 @@ public class RuleSnapshotTests
         Snapshot.Assert("rule.no-release-no-sources-with-hash", text);
     }
 
+    [Fact(DisplayName = "R4c-7: the grace and window sentences name the origin the cycle counts from (anchor or absent: the base date; due: the unrolled due date)")]
+    public void ExplainRule_GraceAndWindow_NameTheOrigin()
+    {
+        var rule = Load("rule.valid.cycle-schedule-helios");
+        string Explain(ParametersCycleDateOrigin? origin) =>
+            RuleExplainer.ExplainRule(rule with { Cycle = rule.Cycle! with { GraceAndWindowFrom = origin } }, Release);
+
+        foreach (var anchor in new[] { Explain(ParametersCycleDateOrigin.Anchor), Explain(null) })
+        {
+            Assert.Contains("Grace: 6 months after the due date, counted from the base date in one step", anchor, StringComparison.Ordinal);
+            Assert.Contains("Payment opens 3 months before the due date, counted from the base date in one step", anchor, StringComparison.Ordinal);
+            Assert.DoesNotContain("after the unrolled due date", anchor, StringComparison.Ordinal);
+        }
+
+        var due = Explain(ParametersCycleDateOrigin.Due);
+        Assert.Contains("Grace: 6 months after the unrolled due date (counted from the due date itself)", due, StringComparison.Ordinal);
+        Assert.Contains("Payment opens 3 months before the unrolled due date (counted from the due date itself)", due, StringComparison.Ordinal);
+        Assert.DoesNotContain("counted from the base date", due, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "FR-09: every rule type has an example that is explained (so a new rule type needs a snapshot)")]
     public void ExplainRule_EveryRuleType_HasAnExample()
     {

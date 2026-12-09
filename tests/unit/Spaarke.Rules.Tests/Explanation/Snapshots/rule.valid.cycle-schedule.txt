@@ -23,8 +23,8 @@ Recurring obligation: maintenance fees, one series for the right
   First due date: 3 years and 6 months after the base date; the first term is number 1
   Each later due date is 4 years after the previous period's unrolled due date
   The series stops: after 3 terms
-  Grace: 6 months after the unrolled due date, as its own Task (a second tier)
-  Payment opens 6 months before the unrolled due date
+  Grace: 6 months after the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over), as its own Task (a second tier)
+  Payment opens 6 months before the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over)
   Due date, grace end and instruction deadline roll forward to the next open day of the USPTO calendar (the payment opening is not rolled); the unrolled date drives the next cycle
   The series starts only once the right is at one of the stages GRANTED
   The fee depends on the entity size (a label on the Task; fees are not computed)

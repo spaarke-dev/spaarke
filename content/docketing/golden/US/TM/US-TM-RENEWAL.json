@@ -192,7 +192,7 @@
         "asset.status.stageCode": "PUBLISHED_FOR_OPPOSITION",
         "asset.renewal": null
       },
-      "expect": { "tasks": [], "renewals": [] }
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
     },
     {
       "key": "neg-after-abandon",
@@ -213,7 +213,7 @@
       "source": "15 U.S.C. 1058(e); rule US-TM-RENEWAL startStageCodes",
       "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2026-11-03" },
       "facts": { "asset.dates.registration": "2026-11-03", "asset.status.stageCode": "CLOSED", "asset.renewal": null },
-      "expect": { "tasks": [], "renewals": [] }
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
     },
     {
       "key": "neg-madrid-extension",

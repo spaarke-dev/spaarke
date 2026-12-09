@@ -32,7 +32,7 @@ The folders on disk, and which of them the content CLI (`src/server/tools/Spaark
 | `signal-map/{JUR}-{AREA}.json` | signal maps, checked against the catalogs | upper-case, hyphenated name (`LAYOUT-SIGNALMAP-NAME`) |
 | `calendars/**/*.json` | all office calendars, loaded as one set | — |
 | `parameters/*.json` | parameter sets | — |
-| `golden/` | `golden`: `date-edge-cases/case-*.json` and `facts/*.json`; per-rule cases under `golden/{JUR}/{AREA}/{ruleKey}.json` (format `rule-golden-v1`) are run by the per-rule suite (`RuleGoldenSuite`): each case's `expect` lists the rule's `tasks` and, optionally, its `closes`, `renewals` (RaiseRenewal intents of CycleSchedule rules; an absent list expects none) and `missingFacts`; every rule needs at least one case | the date corpus and the fact fixtures must exist |
+| `golden/` | `golden`: `date-edge-cases/case-*.json` and `facts/*.json`; per-rule cases under `golden/{JUR}/{AREA}/{ruleKey}.json` (format `rule-golden-v1`) are run by the per-rule suite (`RuleGoldenSuite`): each case's `expect` lists the rule's `tasks` and, optionally, its `closes`, `renewals` (RaiseRenewal intents of CycleSchedule rules; an absent list expects none) and `missingFacts`, and the boolean `notStarted` (a CycleSchedule start refused by its stage gate reports an informational NotStarted diagnostic: a case passes it only with `notStarted: true`, and a case with `notStarted: true` fails without it); every rule needs at least one case | the date corpus and the fact fixtures must exist |
 | `releases/` | not read (built bundles, task 201 onward) | — |
 | `drafts/` | not read: drafts are not release content | — |
 | `migration/` | not read: migration reports | — |

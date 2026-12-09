@@ -47,13 +47,13 @@ internal static class CycleText
 
         if (cycle.Grace is { } grace)
         {
-            lines.Add("Grace: " + ExplanationFormat.Period(grace.Period) + " after the unrolled due date, "
+            lines.Add("Grace: " + ExplanationFormat.Period(grace.Period) + " after the " + Origin(cycle) + ", "
                 + (grace.AsTier ? "as its own Task (a second tier)" : "shown as the grace end date only"));
         }
 
         if (cycle.WindowOpenBefore is { } windowOpen)
         {
-            lines.Add("Payment opens " + ExplanationFormat.Period(windowOpen) + " before the unrolled due date");
+            lines.Add("Payment opens " + ExplanationFormat.Period(windowOpen) + " before the " + Origin(cycle));
         }
 
         if (cycle.EndOfMonth)
@@ -116,6 +116,17 @@ internal static class CycleText
 
         return lines.ToList();
     }
+
+    /// <summary>
+    /// Where the grace end and the window opening count from (<c>graceAndWindowFrom</c>, review R4c-3): the unrolled due date itself,
+    /// or by default (anchor) the base date in one step with the due offset, so a due date clamped to a month end does not carry over.
+    /// </summary>
+    private static string Origin(ParametersCycleSchedule cycle) => cycle.GraceAndWindowFrom switch
+    {
+        ParametersCycleDateOrigin.Due => "unrolled due date (counted from the due date itself)",
+        null or ParametersCycleDateOrigin.Anchor => "due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over)",
+        _ => throw new ExplanationException("The grace and window origin is not one of anchor or due."),
+    };
 
     private static string Base(ParametersCycleBase baseDate)
     {

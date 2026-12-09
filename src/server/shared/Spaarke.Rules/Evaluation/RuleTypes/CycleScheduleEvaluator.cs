@@ -21,7 +21,9 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
 /// </list>
 /// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
-/// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why.</para>
+/// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
+/// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
+/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7).</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
@@ -59,8 +61,13 @@ internal static class CycleScheduleEvaluator
                     result.Period is { } p ? PeriodKey(p) : null));
                 return;
 
+            case CyclePlanKind.NotStarted:
+                // Decided, and said (R4c-7): the start Action came while the right is outside the start stages. Information only.
+                plan.Add(Diagnostics.NotStarted(rule.RuleKey, run.Context.Action.TypeCode, result.Stage!, cycle.StartStageCodes));
+                return;
+
             case CyclePlanKind.Nothing:
-                return; // decided: not started, abandoned, complete, or another regime's cycle date
+                return; // decided: abandoned, complete, or another regime's cycle date
         }
 
         var period = result.Period!;

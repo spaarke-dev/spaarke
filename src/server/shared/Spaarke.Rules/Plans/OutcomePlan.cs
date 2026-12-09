@@ -16,6 +16,10 @@ public sealed record PlanSource
 }
 
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
+/// <remarks>
+/// Every kind but <see cref="NotStarted"/> means "no intent, review this": a host shows it for review. <see cref="NotStarted"/> is
+/// informational: a host must not treat it as a review item or as blocking (review R4c-7).
+/// </remarks>
 public enum PlanDiagnosticKind
 {
     /// <summary>A fact the rule needs is missing: "cannot evaluate", naming it, with no intent and no default (FR-03).</summary>
@@ -36,9 +40,21 @@ public enum PlanDiagnosticKind
     /// hand-off); no intent.
     /// </summary>
     ContentDefect,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: a CycleSchedule rule was triggered by its start Action while the right was at a
+    /// stage outside the rule's start stages, so the series did not start and nothing is planned for it (parameter 10; review R4c-7,
+    /// G207-15). Carries the rule, the start Action type, the right's stage and the start stages
+    /// (<see cref="PlanDiagnostic.ActionTypeCode"/>, <see cref="PlanDiagnostic.StageCode"/>,
+    /// <see cref="PlanDiagnostic.StartStageCodes"/>), so a reader can see why. Used only for a start refused by its stage gate.
+    /// </summary>
+    NotStarted,
 }
 
-/// <summary>A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03).</summary>
+/// <summary>
+/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Hosts treat every kind as
+/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/>, which is information only and never blocks.
+/// </summary>
 public sealed record PlanDiagnostic
 {
     /// <summary>What happened.</summary>
@@ -55,6 +71,18 @@ public sealed record PlanDiagnostic
 
     /// <summary>The missing facts, in the order they were asked for. At least one for <see cref="PlanDiagnosticKind.MissingFact"/>.</summary>
     public required IReadOnlyList<string> MissingFacts { get; init; }
+
+    /// <summary>The start Action type code. Set for <see cref="PlanDiagnosticKind.NotStarted"/> only; absent otherwise.</summary>
+    public string? ActionTypeCode { get; init; }
+
+    /// <summary>The right's stage when the start was refused. Set for <see cref="PlanDiagnosticKind.NotStarted"/> only; absent otherwise.</summary>
+    public string? StageCode { get; init; }
+
+    /// <summary>
+    /// The stages the rule starts at, in the rule's order. Set (at least one) for <see cref="PlanDiagnosticKind.NotStarted"/> only;
+    /// absent otherwise.
+    /// </summary>
+    public IReadOnlyList<string>? StartStageCodes { get; init; }
 }
 
 /// <summary>
@@ -92,7 +120,10 @@ public sealed record OutcomePlan
     /// <summary>The intents in declared order. The executor applies them in this order (design 8.2).</summary>
     public required IReadOnlyList<PlanIntent> Intents { get; init; }
 
-    /// <summary>Why the run decided nothing, or less, where it could not.</summary>
+    /// <summary>
+    /// Why the run decided nothing, or less, where it could not; and, information only, where a cycle did not start
+    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review). In evaluation order, so the same inputs give the same list.
+    /// </summary>
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
 
     /// <summary>
@@ -142,11 +173,40 @@ public sealed record OutcomePlan
             }
 
             RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
+            ValidateNotStarted(diagnostic, pointer);
         }
 
         // Each element, not only the count: a null or blank entry would pass here and be refused by PlanJson.Parse, or render as an
         // empty name in an explanation (Wave 3a review).
         RequireEach(CalendarVersions, "/calendarVersions");
+    }
+
+    /// <summary>A not-started diagnostic names its rule, start Action, stage and start stages; no other kind carries the last three.</summary>
+    private static void ValidateNotStarted(PlanDiagnostic diagnostic, string pointer)
+    {
+        if (diagnostic.Kind != PlanDiagnosticKind.NotStarted)
+        {
+            if (diagnostic.ActionTypeCode is not null || diagnostic.StageCode is not null || diagnostic.StartStageCodes is not null)
+            {
+                throw new PlanModelException(pointer, "actionTypeCode, stageCode and startStageCodes belong to a NotStarted diagnostic only.");
+            }
+
+            return;
+        }
+
+        RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
+        RequireText(diagnostic.ActionTypeCode, pointer + "/actionTypeCode");
+        RequireText(diagnostic.StageCode, pointer + "/stageCode");
+        if (diagnostic.StartStageCodes is not { Count: > 0 } stages)
+        {
+            throw new PlanModelException(pointer + "/startStageCodes", "A NotStarted diagnostic names at least one start stage.");
+        }
+
+        RequireEach(stages, pointer + "/startStageCodes");
+        if (diagnostic.MissingFacts.Count > 0)
+        {
+            throw new PlanModelException(pointer + "/missingFacts", "A NotStarted diagnostic names no missing fact.");
+        }
     }
 
     private void ValidateIntent(PlanIntent intent, string pointer)

@@ -206,6 +206,54 @@ public class OutcomePlanValidationTests
         PlanSamples.Plan([], [diagnostic with { Kind = PlanDiagnosticKind.HitPolicyConflict }]).Validate();
     }
 
+    private static PlanDiagnostic NotStarted() => new()
+    {
+        Kind = PlanDiagnosticKind.NotStarted,
+        Message = "Not started.",
+        RuleKey = "US-TM-RENEWAL",
+        MissingFacts = [],
+        ActionTypeCode = "US.TM.REGISTERED",
+        StageCode = "PUBLISHED_FOR_OPPOSITION",
+        StartStageCodes = ["REGISTERED", "IN_GRACE_PERIOD"],
+    };
+
+    [Fact(DisplayName = "R4c-7: an informational NotStarted diagnostic validates and survives a JSON round trip")]
+    public void ANotStartedDiagnosticIsAccepted()
+    {
+        var plan = PlanSamples.Plan([], [NotStarted()]);
+
+        plan.Validate();
+        var back = PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan)));
+        var diagnostic = Assert.Single(back.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.NotStarted, diagnostic.Kind);
+        Assert.Equal("PUBLISHED_FOR_OPPOSITION", diagnostic.StageCode);
+        Assert.Equal(["REGISTERED", "IN_GRACE_PERIOD"], diagnostic.StartStageCodes);
+        Assert.Equal("US.TM.REGISTERED", diagnostic.ActionTypeCode);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(back));
+    }
+
+    [Fact(DisplayName = "R4c-7 (negative): a NotStarted diagnostic without its rule, Action, stage or start stages, or with a missing fact, is refused")]
+    public void ANotStartedDiagnosticIsChecked()
+    {
+        Assert.Equal("/diagnostics/0/ruleKey", Refused(PlanSamples.Plan([], [NotStarted() with { RuleKey = null }])).Pointer);
+        Assert.Equal("/diagnostics/0/actionTypeCode", Refused(PlanSamples.Plan([], [NotStarted() with { ActionTypeCode = " " }])).Pointer);
+        Assert.Equal("/diagnostics/0/stageCode", Refused(PlanSamples.Plan([], [NotStarted() with { StageCode = null }])).Pointer);
+        Assert.Equal("/diagnostics/0/startStageCodes", Refused(PlanSamples.Plan([], [NotStarted() with { StartStageCodes = [] }])).Pointer);
+        Assert.Equal("/diagnostics/0/startStageCodes/1", Refused(PlanSamples.Plan([], [NotStarted() with { StartStageCodes = ["REGISTERED", ""] }])).Pointer);
+        Assert.Equal("/diagnostics/0/missingFacts", Refused(PlanSamples.Plan([], [NotStarted() with { MissingFacts = ["asset.status.stageCode"] }])).Pointer);
+    }
+
+    [Fact(DisplayName = "R4c-7 (negative): only a NotStarted diagnostic carries a stage, start stages or an Action type")]
+    public void TheNotStartedFieldsBelongToNotStartedOnly()
+    {
+        var defect = new PlanDiagnostic { Kind = PlanDiagnosticKind.ContentDefect, Message = "Defect.", MissingFacts = [] };
+
+        PlanSamples.Plan([], [defect]).Validate();
+        Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [defect with { StageCode = "FILED" }])).Pointer);
+        Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [defect with { StartStageCodes = ["GRANTED"] }])).Pointer);
+        Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [defect with { ActionTypeCode = "US.PAT.GRANTED" }])).Pointer);
+    }
+
     [Fact(DisplayName = "Negative: a wrong schema version, a blank source or a blank engine version is refused")]
     public void TheHeaderIsChecked()
     {

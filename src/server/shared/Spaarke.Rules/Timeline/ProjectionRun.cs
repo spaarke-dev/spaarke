@@ -405,6 +405,12 @@ internal sealed class ProjectionRun
 
         foreach (var diagnostic in plan.Diagnostics)
         {
+            if (diagnostic.Kind == PlanDiagnosticKind.NotStarted)
+            {
+                // Information only (R4c-7): the projection plans nothing for that start, as the evaluator decided; never a defect.
+                continue;
+            }
+
             _diagnostics.Add(new ProjectionDiagnostic
             {
                 Kind = diagnostic.Kind switch

@@ -75,7 +75,7 @@ public class ExplanationCoverageTests
         foreach (var name in RollReasonSnapshotTests.Cases.Keys) { expectedNames.Add(name); }
         foreach (var name in new[]
         {
-            "rule.no-release-no-sources-with-hash", "trace.full", "trace.missing-anchor", "plan.full", "plan.only-diagnostics",
+            "rule.no-release-no-sources-with-hash", "trace.full", "trace.missing-anchor", "plan.full", "plan.only-diagnostics", "plan.not-started",
             "intent.variant.system-action", "intent.variant.supersede", "intent.variant.code-write",
         })
         {

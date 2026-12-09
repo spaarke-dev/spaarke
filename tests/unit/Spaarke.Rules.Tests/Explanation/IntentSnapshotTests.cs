@@ -63,6 +63,31 @@ public class IntentSnapshotTests
         Snapshot.Assert("plan.only-diagnostics", RuleExplainer.ExplainPlan(plan, _ => null));
     }
 
+    [Fact(DisplayName = "R4c-7 snapshot: an informational NotStarted diagnostic is explained as information only")]
+    public void ExplainPlan_NotStarted_MatchesItsSnapshot()
+    {
+        var plan = PlanSamples.Plan(
+            [],
+            [
+                new PlanDiagnostic
+                {
+                    Kind = PlanDiagnosticKind.NotStarted,
+                    Message = "Not started: the Action US.TM.REGISTERED arrived while the right is at stage PUBLISHED_FOR_OPPOSITION, and the series starts only at REGISTERED, IN_GRACE_PERIOD. Nothing is planned for it; information only.",
+                    RuleKey = "US-TM-RENEWAL",
+                    MissingFacts = [],
+                    ActionTypeCode = "US.TM.REGISTERED",
+                    StageCode = "PUBLISHED_FOR_OPPOSITION",
+                    StartStageCodes = ["REGISTERED", "IN_GRACE_PERIOD"],
+                },
+            ]) with
+        { Release = null, CalendarVersions = [] };
+
+        var text = RuleExplainer.ExplainPlan(plan, _ => null);
+
+        Assert.Contains("Not started (information only, not for review)", text, StringComparison.Ordinal);
+        Snapshot.Assert("plan.not-started", text);
+    }
+
     [Fact(DisplayName = "FR-12: a plan with no intent still names the tier: draft, never verified (Wave 3a review finding 4)")]
     public void ExplainPlan_NoIntents_NamesTheTier()
     {

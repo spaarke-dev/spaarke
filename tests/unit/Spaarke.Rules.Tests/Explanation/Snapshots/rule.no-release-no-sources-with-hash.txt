@@ -23,8 +23,8 @@ Recurring obligation: annuities, one series for the right
   First due date: 1 year after the base date; the first term is number 1
   Each later due date is 1 year after the previous period's unrolled due date
   The series stops: at the last cycle date on or before the asset date asset.dates.expiry
-  Grace: 6 months after the unrolled due date, shown as the grace end date only
-  Payment opens 3 months before the unrolled due date
+  Grace: 6 months after the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over), shown as the grace end date only
+  Payment opens 3 months before the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over)
   Each due date moves to the last day of its month
   Due date, grace end and instruction deadline roll forward to the next open day of the IMPI calendar (the payment opening is not rolled); the unrolled date drives the next cycle
   The series starts only once the right is at one of the stages GRANTED

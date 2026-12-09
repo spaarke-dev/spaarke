@@ -477,7 +477,8 @@
       },
       "expect": {
         "tasks": [],
-        "renewals": []
+        "renewals": [],
+        "notStarted": true
       }
     },
     {

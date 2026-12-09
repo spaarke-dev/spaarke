@@ -125,7 +125,7 @@
         "asset.status.stageCode": "PUBLISHED_FOR_OPPOSITION",
         "asset.renewal": null
       },
-      "expect": { "tasks": [], "renewals": [] }
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
     },
     {
       "key": "neg-national-registration",
@@ -146,7 +146,7 @@
       "source": "15 U.S.C. 1141k(a); rule US-TM-S71-TEN-YEAR startStageCodes",
       "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
       "facts": { "asset.dates.registration": "2022-03-08", "asset.status.stageCode": "CLOSED", "asset.renewal": null },
-      "expect": { "tasks": [], "renewals": [] }
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
     }
   ]
 }

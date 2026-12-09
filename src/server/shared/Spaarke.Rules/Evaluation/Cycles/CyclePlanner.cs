@@ -11,8 +11,11 @@ internal enum CyclePlanKind
     /// <summary>One period is planned.</summary>
     Planned,
 
-    /// <summary>Decided: nothing to plan (not started, abandoned, series complete, the period is outside this rule's cycle-date range).</summary>
+    /// <summary>Decided: nothing to plan (abandoned, series complete, the period is outside this rule's cycle-date range).</summary>
     Nothing,
+
+    /// <summary>Decided: the series does not start, the right is not at a start stage (parameter 10). Reported for information (R4c-7).</summary>
+    NotStarted,
 
     /// <summary>A fact the cycle needs is missing (FR-03).</summary>
     Missing,
@@ -44,6 +47,9 @@ internal sealed class CyclePlan
     internal IReadOnlyList<string> Missing { get; init; } = [];
 
     internal string? Defect { get; init; }
+
+    /// <summary>The right's stage that refused the start (NotStarted).</summary>
+    internal string? Stage { get; init; }
 
     /// <summary>The computed date that could not be rolled, the day outside coverage and the calendar (OutsideCoverage).</summary>
     internal LocalDate? UnrolledDate { get; init; }
@@ -210,7 +216,7 @@ internal static class CyclePlanner
 
         if (stage is not null && !cycle.StartStageCodes.Contains(stage, StringComparer.Ordinal))
         {
-            return Nothing();
+            return new CyclePlan { Kind = CyclePlanKind.NotStarted, Stage = stage }; // R4c-7: said, not silent
         }
 
         // Never raise the next period after an abandon (contract 1.3.0 section 3.4 step 7; IP gap G-2).

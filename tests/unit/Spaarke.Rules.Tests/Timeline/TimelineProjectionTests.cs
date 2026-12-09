@@ -158,6 +158,25 @@ public sealed class TimelineProjectionTests
         Assert.Equal(1, edge.StepsTaken);
     }
 
+    [Fact(DisplayName = "R4c-7: a simulated start refused by the cycle's stage gate (informational NotStarted) is not reported as a projection defect")]
+    public void SimulatedStart_StageRefused_IsNotADefect()
+    {
+        // The expected grant sets no stage, so the right is still FILED when it is simulated: the maintenance cycle does not start.
+        var grantWithoutStage = new ExpectedActionSpec
+        {
+            ActionTypeCode = ExpectGrant().ActionTypeCode,
+            AnchorFact = ExpectGrant().AnchorFact,
+            Lag = ExpectGrant().Lag,
+            WhenStageCodes = ExpectGrant().WhenStageCodes,
+        };
+
+        var projection = TimelineProjector.Project(Context(Filed(), [Maintenance()]), Settings("P15Y", 50, grantWithoutStage));
+
+        Assert.Empty(projection.Items);
+        Assert.Empty(projection.Diagnostics);
+        Assert.Equal(1, projection.StepsTaken);
+    }
+
     // ── AC-2: the step limit ────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "AC-2: a cycle of 20 terms stops at the maximum step count")]

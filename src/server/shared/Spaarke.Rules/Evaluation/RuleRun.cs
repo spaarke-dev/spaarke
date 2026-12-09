@@ -202,6 +202,19 @@ internal static class Diagnostics
         MissingFacts = [],
     };
 
+    /// <summary>A cycle start refused by its stage gate: information only, never a review item (review R4c-7).</summary>
+    internal static PlanDiagnostic NotStarted(string ruleKey, string actionTypeCode, string stageCode, IReadOnlyList<string> startStageCodes) => new()
+    {
+        Kind = PlanDiagnosticKind.NotStarted,
+        Message = "Not started: the Action " + actionTypeCode + " arrived while the right is at stage " + stageCode
+            + ", and the series starts only at " + string.Join(", ", startStageCodes) + ". Nothing is planned for it; information only.",
+        RuleKey = ruleKey,
+        MissingFacts = [],
+        ActionTypeCode = actionTypeCode,
+        StageCode = stageCode,
+        StartStageCodes = startStageCodes.ToList(),
+    };
+
     internal static string Iso(LocalDate date) => LocalDatePattern.Iso.Format(date);
 
     internal static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

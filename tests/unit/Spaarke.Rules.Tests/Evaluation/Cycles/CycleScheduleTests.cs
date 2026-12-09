@@ -683,7 +683,9 @@ public sealed class CycleScheduleTests
     [Fact(DisplayName = "P10: the series starts only at a listed stage; a missing stage is reported")]
     public void P10_StartStage()
     {
-        Nothing(Run(Maintenance(), Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))])));
+        var refused = Run(Maintenance(), Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))]));
+        Assert.Empty(refused.Intents);
+        Assert.Equal(PlanDiagnosticKind.NotStarted, Assert.Single(refused.Diagnostics).Kind);
 
         var missing = Assert.Single(Run(Maintenance(), Without(Patent(Date("2023-08-15")), "asset.status.stageCode")).Diagnostics);
         Assert.Equal(["asset.status.stageCode"], missing.MissingFacts);
@@ -691,6 +693,60 @@ public sealed class CycleScheduleTests
         // No stage condition: a FILED right is planned.
         Assert.Single(Run(Maintenance(c => c.Remove("startStageCodes")), Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))])).Intents.OfType<RaiseRenewalIntent>());
     }
+
+    [Fact(DisplayName = "R4c-7: a start refused by the stage gate reports an informational NotStarted naming the rule, the Action, the stage and the start stages")]
+    public void R4c7_StageRefused_NotStarted()
+    {
+        var plan = Run(
+            Maintenance(c => c["startStageCodes"] = new JsonArray("ALLOWED", "GRANTED")),
+            Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))]));
+
+        Assert.Empty(plan.Intents);
+        var notStarted = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.NotStarted, notStarted.Kind);
+        Assert.Equal("US-PAT-MAINTENANCE", notStarted.RuleKey);
+        Assert.Null(notStarted.MemberKey);
+        Assert.Equal(Granted, notStarted.ActionTypeCode);
+        Assert.Equal("FILED", notStarted.StageCode);
+        Assert.Equal(["ALLOWED", "GRANTED"], notStarted.StartStageCodes);
+        Assert.Empty(notStarted.MissingFacts);
+        Assert.Contains("FILED", notStarted.Message, StringComparison.Ordinal);
+        Assert.Contains("ALLOWED, GRANTED", notStarted.Message, StringComparison.Ordinal);
+        Assert.Contains(Granted, notStarted.Message, StringComparison.Ordinal);
+
+        // The plan stays valid and its canonical JSON carries the fields (and reads back).
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.Contains("\"kind\":\"NotStarted\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"stageCode\":\"FILED\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"startStageCodes\":[\"ALLOWED\",\"GRANTED\"]", json, StringComparison.Ordinal);
+        Assert.Contains("\"actionTypeCode\":\"" + Granted + "\"", json, StringComparison.Ordinal);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "R4c-7: the other reasons a cycle plans nothing (abandoned, complete, another regime) stay silent")]
+    public void R4c7_OtherNothing_StaysSilent()
+    {
+        Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16"))); // complete
+        Nothing(Run(Maintenance(), Patent(Date("2020-02-18"), 2, 1), baseDate: Date("2020-02-18"))); // abandoned period 2
+    }
+
+    [Fact(DisplayName = "R4c-7: an eligible start plans exactly as before: no diagnostic, the same plan bytes")]
+    public void R4c7_EligibleStart_PlanUnchanged()
+    {
+        var plan = Run(Maintenance(), Patent(Date("2023-08-15")));
+
+        Assert.Empty(plan.Diagnostics);
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.Contains("\"diagnostics\":[]", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stageCode\":", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"startStageCodes\":", json, StringComparison.Ordinal);
+
+        // Pinned before R4c-7: the hash of the canonical plan of an eligible start (changes only if the example rule or the plan model does).
+        var hash = PlanJson.Hash(plan);
+        Assert.True(string.Equals(EligiblePlanHash, hash, StringComparison.Ordinal), "The eligible plan's hash moved: " + hash);
+    }
+
+    private const string EligiblePlanHash = "sha256:9e35541865125756c8eb6ca8917f7e94d278a7d3b76e859e99e52b439b3dd2a9";
 
     [Fact(DisplayName = "P11: terms due before grant are payable together at grant + the due offset (toGrantDate)")]
     public void P11_AccumulatedAtGrant()

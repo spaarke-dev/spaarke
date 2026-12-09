@@ -399,6 +399,78 @@ public sealed class RuleGoldenSuiteTests
         run.Out.Should().Contain("does not read").And.Contain("'period' is missing or not an integer");
     }
 
+    // ── notStarted (an informational NotStarted diagnostic, review R4c-7) ─────────────────────────────────────────────
+
+    /// <summary>A second case: the same grant while the right is still FILED, outside the rule's start stages.</summary>
+    private static TempContent WithNotStartedCase(bool? expectNotStarted)
+    {
+        var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var refused = root["cases"]![0]!.DeepClone().AsObject();
+            refused["key"] = "filed";
+            refused["title"] = "Negative: a grant recorded while the right is still FILED starts no series";
+            refused["facts"]!["asset.status.stageCode"] = "FILED";
+            var expect = new JsonObject { ["tasks"] = new JsonArray() };
+            if (expectNotStarted is { } value)
+            {
+                expect["notStarted"] = value;
+            }
+
+            refused["expect"] = expect;
+            root["cases"]!.AsArray().Add(refused);
+        });
+        return content;
+    }
+
+    [Fact(DisplayName = "rule golden: a case that expects notStarted and gets the NotStarted diagnostic passes (must not fire)")]
+    public void ExpectedNotStarted_ExitZero()
+    {
+        using var content = WithNotStartedCase(expectNotStarted: true);
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        run.Out.Should().Contain("Rule golden: 1 file(s), 2 case(s) for 1 of 1 rule(s); 0 failed.");
+    }
+
+    [Theory(DisplayName = "rule golden (negative): a NotStarted diagnostic the case does not expect exits 1")]
+    [InlineData(null)]
+    [InlineData(false)]
+    public void UnexpectedNotStarted_ExitsOne(bool? expectNotStarted)
+    {
+        using var content = WithNotStartedCase(expectNotStarted);
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/filed: unexpected NotStarted diagnostic: Not started").And.Contain("stage FILED");
+    }
+
+    [Fact(DisplayName = "rule golden (negative): a case that expects notStarted but whose rule starts exits 1")]
+    public void MissingNotStarted_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["expect"]!["notStarted"] = true);
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: notStarted expected, but the plan has no NotStarted diagnostic of the rule");
+    }
+
+    [Fact(DisplayName = "rule golden (negative): an expected notStarted that is not a boolean does not read")]
+    public void NotStartedNotBoolean_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["expect"]!["notStarted"] = "yes");
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("does not read").And.Contain("'notStarted' is not a boolean");
+    }
+
     [Fact(DisplayName = "rule golden (negative): a case file that is not JSON exits 1")]
     public void BrokenCaseFile_ExitsOne()
     {

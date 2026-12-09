@@ -203,7 +203,8 @@ internal static class IntentText
             PlanDiagnosticKind.HitPolicyConflict => "Rule conflict",
             PlanDiagnosticKind.OutsideCalendarCoverage => "Outside calendar coverage",
             PlanDiagnosticKind.ContentDefect => "Content defect",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage or ContentDefect."),
+            PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect or NotStarted."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")
