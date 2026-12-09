@@ -8,7 +8,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// the key-field change runs the cores (<see cref="IpKeyFieldChange"/>). A check added here runs on both paths.
 /// </summary>
 /// <remarks>
-/// <para>Order: the family first (a refusal names the most basic fault), then the identity derive, then the seams tasks 022 and 023
+/// <para>Order: the family first (a refusal names the most basic fault), then one parent (task 025, no read), then the identity derive, then the seams tasks 022 and 023
 /// fill. Each pair names one check twice (its rule wraps its core through <see cref="IpRuleRow.Rule"/>), on one line.</para>
 /// <para>A separate class, not a field of <see cref="IpRuleRow"/>: each rule's initialiser calls <see cref="IpRuleRow.Rule"/>, so a
 /// list held there would read the rules while they are still being initialised.</para>
@@ -22,6 +22,7 @@ internal static class IpRightChecks
     internal static readonly IReadOnlyList<(PreWriteRule Rule, IpRuleRow.Check Core)> All =
     [
         (IpFamilyInvariant.Rule, IpFamilyInvariant.CheckAsync),
+        (IpLinkRules.ParentRule, IpLinkRules.CheckParentAsync),
         (IpIdentity.Rule, IpIdentity.DeriveAsync),
         (IpClassificationRules.Rule, IpClassificationRules.CheckAsync),
         (IpStatusRules.Rule, IpStatusRules.CheckAsync),

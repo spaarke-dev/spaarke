@@ -106,9 +106,14 @@ internal static partial class RecordTableRules
             Table = "sprk_iprightlink",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            MappingProtectedColumns = Columns(familyStamp),
-            FixedAfterCreateColumns = Columns(familyStamp),
+            // Task 025: the normalised outside number is the BFF's (a caller's value is replaced, as on the right's derived identity columns).
+            MappingProtectedColumns = Columns(familyStamp, IpLinkRules.OutsideNumberNormColumn),
+            // Task 025 (owner 2026-12-08, E1): the columns the link rules decide on are set at create and refused to every generic update, so
+            // a stored link is never moved, retyped or re-targeted without them; a typed change runs the rules (DEF-8).
+            FixedAfterCreateColumns = Columns([familyStamp, .. IpLinkRules.RuleColumns]),
             PreWriteRules = [IpLinkRules.Rule],
+            // Task 025: a link is removed only by the typed route, which keeps the links a filing type requires (IpLinkChange).
+            GenericDeleteOnlyRefused = true,
         };
         yield return new RecordTableRule { Table = "sprk_ipinventor", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
 

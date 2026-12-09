@@ -649,7 +649,7 @@ internal static partial class RecordTableRules
     /// </summary>
     /// <param name="table">The table the delete names.</param>
     internal static RecordOwnerResolution? RefuseWriterOnlyTableDelete(string? table) =>
-        Find(table) is { CreatedOnlyByItsWriter: true } rule
+        Find(table) is { } rule && (rule.CreatedOnlyByItsWriter || rule.GenericDeleteOnlyRefused)
             ? RecordOwnerResolution.Refused(RemovedOnlyByItsWriterReasonCode, ChangedOnlyByItsWriterDeleteMessage(rule.Table))
             : null;
 
@@ -1338,6 +1338,15 @@ internal sealed record RecordTableRule
     /// create sites read <see cref="GenericCreateRefused"/>.
     /// </summary>
     public bool GenericCreateOnlyRefused { get; init; }
+
+    /// <summary>
+    /// Whether ONLY the generic delete of the table is refused (spaarke-ip-module-r1 task 025; coordinator 2026-12-09): the rows are
+    /// created and updated through the generic paths as before, but removing one is a typed operation that runs a rule first (an IP link:
+    /// <c>DELETE /api/ip/iprightlinks/{id}</c> keeps the links a filing type requires). <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/>
+    /// reads it, so the chat delete tool and every other generic delete refuse the table with the one writer-only delete code. The
+    /// delete-side sibling of <see cref="GenericCreateOnlyRefused"/>; the create and update refusals never read it.
+    /// </summary>
+    public bool GenericDeleteOnlyRefused { get; init; }
 
     /// <summary>
     /// Whether a GENERIC create of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or

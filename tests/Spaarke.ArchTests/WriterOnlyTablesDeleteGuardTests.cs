@@ -77,6 +77,9 @@ public class WriterOnlyTablesDeleteGuardTests
             "Rolls back the invoice submission row it just created (SubmissionEntity)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "DeleteIfPresentAsync",
             "Private helper whose callers pass the approval, line and invoice entities of the submission."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpLinkChange), "DeleteAsync",
+            "Task 025: the ONE typed delete of an IP link (sprk_iprightlink, a fixed table; every generic delete refuses it through "
+            + "RecordTableRule.GenericDeleteOnlyRefused), run as the caller after IpLinkRules.CheckLinkChangeAsync keeps the required links."),
         (typeof(Sprk.Bff.Api.Services.Workspace.WorkspaceLayoutService), "DeleteLayoutAsync",
             "Removes a workspace layout row (EntityName); a fixed table."),
     };
@@ -128,14 +131,17 @@ public class WriterOnlyTablesDeleteGuardTests
         foreach (var rule in RecordTableRules.All)
         {
             var refused = RecordTableRules.RefuseWriterOnlyTableDelete(rule.Table);
-            Assert.True((refused is not null) == rule.CreatedOnlyByItsWriter, $"{rule.Table}: the delete refusal disagrees with the registry flag.");
-            Assert.True((refused is not null) == (RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null),
+            // Task 025: a table may refuse ONLY its generic delete (RecordTableRule.GenericDeleteOnlyRefused: an IP link, removed by its
+            // typed route); the update refusal and the chat create refusal never read that flag.
+            Assert.True((refused is not null) == (rule.CreatedOnlyByItsWriter || rule.GenericDeleteOnlyRefused),
+                $"{rule.Table}: the delete refusal disagrees with the registry flags.");
+            Assert.True(rule.GenericDeleteOnlyRefused || (refused is not null) == (RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null),
                 $"{rule.Table}: the delete refusal disagrees with the update refusal.");
             // ebilling-r1 task 164a-1 (uac-r2 Q6): the chat create refuses every table the delete refuses, and the create-only
             // tables besides (RecordTableRule.GenericCreateRefused; an invoice line's delete is not refused).
             var createRefused = Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(rule.Table);
             Assert.True(createRefused == rule.GenericCreateRefused, $"{rule.Table}: the chat create tool's refusal disagrees with the registry.");
-            Assert.True(refused is null || createRefused,
+            Assert.True(refused is null || createRefused || rule.GenericDeleteOnlyRefused,
                 $"{rule.Table}: the delete refusal is not matched by the chat create tool's refusal.");
             if (refused is not null)
             {
@@ -155,6 +161,12 @@ public class WriterOnlyTablesDeleteGuardTests
         Assert.True(WriterOnlyTablesUpdateGuardTests.ReadsTheWriterOnlyFlag(typeof(RecordTableRules).GetMethod(
                 nameof(RecordTableRules.RefuseWriterOnlyTableDelete), BindingFlags.Static | BindingFlags.NonPublic)!),
             "RecordTableRules.RefuseWriterOnlyTableDelete must read RecordTableRule.CreatedOnlyByItsWriter, so create, update and delete refuse one list.");
+        Assert.True(IlCallScan.ReferencedMethods(IlCallScan.CompiledBody(typeof(RecordTableRules).GetMethod(
+                nameof(RecordTableRules.RefuseWriterOnlyTableDelete), BindingFlags.Static | BindingFlags.NonPublic)!)).Any(m =>
+                m.DeclaringType == typeof(RecordTableRule) && m.Name == "get_" + nameof(RecordTableRule.GenericDeleteOnlyRefused)),
+            "RecordTableRules.RefuseWriterOnlyTableDelete must read RecordTableRule.GenericDeleteOnlyRefused (task 025: the IP link).");
+        Assert.True(RecordTableRules.Get("sprk_iprightlink").GenericDeleteOnlyRefused && !RecordTableRules.Get("sprk_iprightlink").CreatedOnlyByItsWriter,
+            "sprk_iprightlink refuses the generic delete only: its create (child-records) and update paths stay open.");
     }
 
     [Fact(DisplayName = "048 fix 2 control: a member that deletes without the check is found; one that asks it, or is listed, is not")]

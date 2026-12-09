@@ -379,10 +379,12 @@ public class IpWritePathFoundationTests
     public void Registry_TheRight_RunsTheFamilyCheckFirst_ThenTheIdentity_ThenTheSeams()
     {
         RecordTableRules.Get("sprk_ipright").PreWriteRules.Should().Equal(
-            IpFamilyInvariant.Rule, IpIdentity.Rule, IpClassificationRules.Rule, IpStatusRules.Rule, IpReferenceNumberAllocator.Rule);
+            IpFamilyInvariant.Rule, IpLinkRules.ParentRule, IpIdentity.Rule, IpClassificationRules.Rule, IpStatusRules.Rule,
+            IpReferenceNumberAllocator.Rule);
         // The key-field change runs the same checks' cores, in the same order (one list, IpRightChecks).
         IpRightChecks.All.Select(c => c.Core).Should().Equal(
-            IpFamilyInvariant.CheckAsync, IpIdentity.DeriveAsync, IpClassificationRules.CheckAsync, IpStatusRules.CheckAsync);
+            IpFamilyInvariant.CheckAsync, IpLinkRules.CheckParentAsync, IpIdentity.DeriveAsync, IpClassificationRules.CheckAsync,
+            IpStatusRules.CheckAsync);
         RecordTableRules.Get("sprk_iprightlink").PreWriteRules.Should().Equal(IpLinkRules.Rule);
         foreach (var party in new[] { "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership" })
             RecordTableRules.Get(party).PreWriteRules.Should().Equal(IpPartyRules.Rule);
