@@ -93,6 +93,13 @@ public static class IpErrorCodes
     /// <summary>A close with no closed reason.</summary>
     public const string CloseWithoutReason = "ip_close_without_reason";
 
+    /// <summary>A closed reason on a right whose stage is not a closing one: the reason would describe a close that did not happen.
+    /// 400. Added by task 023 (the second half of FR-14's "closing needs a closed reason").</summary>
+    public const string ClosedReasonWithoutClose = "ip_closed_reason_without_close";
+
+    /// <summary>The stage belongs to another IP type than the right's (a stage row is per IP type, FR-06). 400. Added by task 023.</summary>
+    public const string StageIpTypeMismatch = "ip_stage_iptype_mismatch";
+
     // ── Reference data (FR-04) ────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A create of an IP reference row (filing type, link type, stage, closed reason), or a change to a column of one

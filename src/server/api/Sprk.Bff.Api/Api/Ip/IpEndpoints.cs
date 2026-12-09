@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// </summary>
 /// <remarks>
 /// <para><b>Routes.</b> <c>PATCH /api/ip/{table}/{id}/key-fields</c>: the typed key-field change (owner 2026-12-08, E1;
-/// <see cref="IpKeyFieldChange"/>). Later IP tasks add their routes to this group.</para>
+/// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
+/// <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
@@ -44,7 +45,33 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPatch("/rights/{id:guid}/stage", ChangeStageAsync)
+            .WithName("ChangeIpRightStage")
+            .WithSummary("Move an IP right to another stage")
+            .WithDescription("Moves a right to the stage the body names; the lifecycle and the ST.27 state and stage are derived from the " +
+                "stage row (the state of a Closed right from the closed-reason row) and never written directly. Body: sprk_stageid " +
+                "(required), sprk_closedreasonid (a closing stage needs one), and optionally sprk_approvedbyuserid or " +
+                "sprk_approvedbycontactid and sprk_approvedtofileon. A move to Approved to file stamps the acting user and today when " +
+                "none is given. Read and written as the caller; the classification and status checks run on the right as it will be. " +
+                "A close without a reason is 400 ip_close_without_reason.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
+
+    internal static Task<IResult> ChangeStageAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpStageChange.ApplyAsync(id, body, user, entities, logger, httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> ChangeKeyFieldsAsync(
         string table,

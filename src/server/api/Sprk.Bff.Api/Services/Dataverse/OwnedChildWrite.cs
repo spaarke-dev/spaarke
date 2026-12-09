@@ -1887,7 +1887,7 @@ internal static class OwnedChildWrite
     /// <summary>
     /// Task 045d: <paramref name="item"/> with <paramref name="columns"/> set over its own (the invoice family's five resolver
     /// fields, <see cref="InvoiceFamilyResolverFields.ToFields"/>): each column the item already writes, binds or clears is
-    /// replaced. A text value is written as is; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
+    /// replaced. A text value is written as is; a choice number (a <see cref="long"/>, task 023) as its option number; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
     /// row) is bound on the table's own navigation property (<see cref="RegardingRecordTypeNavigationPropertyOf"/>, pinned
     /// against the solution) and listed as a lookup, as the mapper lists one. Pure: no read.
     /// </summary>
@@ -1921,11 +1921,15 @@ internal static class OwnedChildWrite
                 case string text:
                     body[column] = JsonSerializer.SerializeToElement(text);
                     break;
+                case long choice:
+                    // Task 023: a derived choice value (the IP lifecycle and ST.27 state and stage) as its option number.
+                    body[column] = JsonSerializer.SerializeToElement(choice);
+                    break;
                 case null:
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number and the pair type are.", nameof(columns));
             }
         }
 
@@ -1965,11 +1969,11 @@ internal static class OwnedChildWrite
                                                                 && string.Equals(type.LogicalName, RecordTypeTable, StringComparison.OrdinalIgnoreCase):
                     written[$"{RegardingRecordTypeNavigationPropertyOf(table)}@odata.bind"] = $"/{RecordTypeEntitySet}({type.Id:D})";
                     break;
-                case string or null:
+                case string or null or long:
                     written[column] = value;
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number and the pair type are.", nameof(columns));
             }
         }
 

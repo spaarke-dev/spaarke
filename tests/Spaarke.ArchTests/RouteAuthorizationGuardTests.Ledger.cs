@@ -628,7 +628,8 @@ public partial class RouteAuthorizationGuardTests
             "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
             + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
             + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
-            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route."),
+            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. Task 023 adds "
+            + "PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision)."),
 
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
@@ -2801,6 +2802,15 @@ public partial class RouteAuthorizationGuardTests
             + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH."),
+        new HandlerDecision("PATCH /api/ip/rights/{id:guid}/stage", "ChangeStageAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change): the shape is refused before any I/O (IpStageChange.cs:152 ParseChange: the stage, "
+            + "the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER through "
+            + "IDataverseUserClient (IpStageChange.cs:163, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
+            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:177, OwnedChildWrite.CallerDisplayRecords); the acting user for the approval stamp is "
+            + "WhoAmI as the caller (IpStageChange.cs:228); the one write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:258), conditional on the version read, so Dataverse "
+            + "decides Write and Append on the right and on every record it binds. A non-routine close is refused (500 ip_check_failed, nothing "
+            + "written) until the Decision Record path is decided."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "

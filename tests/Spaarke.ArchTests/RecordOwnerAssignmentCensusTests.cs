@@ -430,6 +430,9 @@ public class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
+        new UnscannedWriter("IpStageChange.cs", "run-as-user version-conditional PATCH of an IP right's stage, closed reason, derived status and approval",
+            "spaarke-ip-module-r1 task 023: the stage and closed reason are lookups to reference rows, the status columns are choices and the "
+            + "approver is a user or contact: none is an ownership parent (no secure root), so the write files nothing and decides no owner."),
         new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
             "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
             + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "

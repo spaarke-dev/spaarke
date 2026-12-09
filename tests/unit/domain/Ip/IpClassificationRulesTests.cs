@@ -291,9 +291,12 @@ public class IpClassificationRulesTests
             ["kindOfMark"] = "sprk_kindofmark",
             ["register"] = "sprk_register",
         });
-        IpKeyFieldChange.ClassificationContext.Select(c => c.Column).Should().Contain(IpClassificationRules.FactColumns.Values)
-            .And.Contain([IpClassificationRules.StageColumn, IpClassificationRules.ParentColumn],
+        // Task 023 (DEF-8): the parent and the facts are key fields (changed through the key-field change, which runs the classification);
+        // the stage is read as context. Between them the key-field change reads every column the rules read.
+        IpKeyFieldChange.KeyColumns(IpFamilyInvariant.RightTable).Should().Contain(IpClassificationRules.FactColumns.Values)
+            .And.Contain(IpClassificationRules.ParentColumn,
                 "the key-field change reads every column the rules read, or a key change would see a fact as missing");
+        IpKeyFieldChange.RuleContext.Select(c => c.Column).Should().Contain(IpClassificationRules.StageColumn);
     }
 
     // =====================================================================================

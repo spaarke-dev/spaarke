@@ -59,6 +59,42 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
         body.RootElement.GetProperty("reasonCode").GetString().Should().Be(IpErrorCodes.LifecycleWrittenDirectly);
     }
 
+    [Fact]
+    public async Task ChangeIpStage_WithoutAuthentication_Returns401()
+    {
+        var response = await _factory.CreateClient().PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage", new { sprk_stageid = Guid.NewGuid() });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ChangeIpStage_TheLifecycle_Returns400LifecycleWrittenDirectly_BeforeAnythingIsRead()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage", new { sprk_lifecycle = 659490003 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.LifecycleWrittenDirectly);
+    }
+
+    [Fact]
+    public async Task ChangeIpStage_ANonStageColumn_Returns400KeyChangeInvalid()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage",
+            new { sprk_stageid = Guid.NewGuid(), sprk_applicationnumber = "17/123,456" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.KeyChangeInvalid);
+    }
+
     [Theory]
     [InlineData((int)RecordCreationRefusalKind.Conflict, IpErrorCodes.IdentityDuplicate, StatusCodes.Status409Conflict)]
     [InlineData((int)RecordCreationRefusalKind.Invalid, IpErrorCodes.FamilyMissing, StatusCodes.Status400BadRequest)]
