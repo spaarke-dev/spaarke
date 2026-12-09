@@ -4,7 +4,7 @@
     <title>Reverse-order orderer and leak-check runner</title>
     <phase>0 Building blocks and guards</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# test code under tests/** and a new script (root CLAUDE.md section 8)</rigor-reason>
     <model-tier>sonnet</model-tier>
