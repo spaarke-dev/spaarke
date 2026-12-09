@@ -32,7 +32,7 @@ Read with the Dataverse Web API `EntityDefinitions` endpoint (az CLI token, `htt
 | `sprk_durationms` | Integer | None |
 | `sprk_tokensin` / `sprk_tokensout` | Integer | None |
 | `sprk_errormessage` | Memo(100000) | None |
-| `sprk_inputjson` / `sprk_outputjson` | Memo(1048576) | None (not written: ADR-015) |
+| `sprk_inputjson` / `sprk_outputjson` | Memo(1048576) | None on r2's paths (r2 writes neither: ADR-015). **Since 2026-12-09** `sprk_outputjson` has one writer: specialist-legal-agents-contracts-r2's `change:` rows (redline summary, task 021). It holds bounded, model-written change summaries; the owner treats them as ordinary Dataverse records that live and are deleted with the run (ADR-015 Path C, recorded in that project's spec). r2's stored-run reads neither select the column nor return those rows (`EngineNodeRunName.IsEngineRow` excludes `change:`) |
 | `sprk_validationwarnings` | Memo(100000) | None |
 
 `sprk_status` (`sprk_noderunstatus`): **0 Pending, 1 Running, 2 Completed, 3 Failed, 4 Skipped**.
