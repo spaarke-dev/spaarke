@@ -3359,7 +3359,7 @@ The .NET dependency audit (`dotnet list Spaarke.sln package --vulnerable --inclu
 - `dotnet list Spaarke.sln package --vulnerable --include-transitive`
 - `src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj` (or `Directory.Packages.props`) for the `Microsoft.Identity.Web` version
 
-**Suggested fix**: bump `Microsoft.Identity.Web` to the patched version named in the advisory, then run the auth tests and an OBO/MI smoke test on dev. Alternatively, record an ADR-029 accepted-risk entry with a reason.
+**Suggested fix**: bump `Microsoft.Identity.Web` 4.14.2 to **4.16.1** (advisory API 2026-12-09: 4.0.0-4.15.0 has no fix in range; 4.16.1 is patched; the 3.x fix 3.16.0 is not an option), then run the auth tests and an OBO/MI smoke test on dev. Alternatively, record an ADR-029 accepted-risk entry with a reason.
 
 **Estimated effort**: 1-2 hours including the auth checks
 **Blockers**: none
