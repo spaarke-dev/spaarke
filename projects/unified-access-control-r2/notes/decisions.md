@@ -1207,3 +1207,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The window is early (about 3 minutes), and the job pattern matches 70. LIVE/GATE notices sent.
 - **#4008 (7547a2a13d) merged 22:29:55Z, just before 71 was cut from 9e02a350e9, so it is NOT in 71.** Its Console bundle auto-published at ~22:30Z, so dev Console intake submits get 400 INTAKE_IDEMPOTENCY_KEY_REQUIRED until the BFF carries #4008. Next candidate (72): master 27936c9f03 (#4008, #4013 role files, #4014, #4017).
 - **2026-12-09 22:55:41Z: sprk_semanticsearch deployed to dev by consolidation-r1 from master 27936c9f03, on its owner's go.** Scoped publish; content SHA-256 matches the build; carries #3944 send-to-index with no /analyze call. Later Semantic Search deploys must build from 27936c9f03 or later.
+- **2026-12-09 ~23:10Z: candidate 72 BUILT = 0830dc898e (live 5665e73d58 + master 27936c9f03) in C:/wtdep72 (owner: "Yes, build 72"). Not deployed.**
+  - **Carries:** #4008 (intake idempotency header; restores dev Console intake submits), #4017 (mcp task tool schema labels), #4013 (role files, guard and script only; no BFF change), #4014 (CI).
+  - **Edge precondition:** no new Dataverse name, setting or job.
+  - **Build:** Release build OK.
+  - **Test basis:** #4008, #4017 and #4014 each passed Tier 1 (Compile, Arch, Tenant Isolation) and Tier 2 on every shard first time.
+  - **Rollback:** 5665e73d58 (C:/wtdep71).
