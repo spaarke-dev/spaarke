@@ -56,7 +56,8 @@ public enum PlanExecutionState
 /// <summary>The outcome of one execution.</summary>
 /// <param name="State">How it ended.</param>
 /// <param name="Code">A stable code (<c>rules.exec.none</c>), never text built from rule, fact or document content (ADR-015). Null when there is nothing to say.</param>
-public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null);
+/// <param name="Intents">Task 402: what happened to each intent, in the plan's order (the run's partial state). Null when nothing ran.</param>
+public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null);
 
 /// <summary>
 /// Task 402: what the executor did with one intent: ids, kind and gate names and a stable code, never rule or document text (ADR-015).
