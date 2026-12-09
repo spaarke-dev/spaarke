@@ -24,3 +24,26 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
 - **P8 scope:** call-count guard (ratchet) + step-timing metrics on an existing Meter. The nightly App Insights p95 alert is a
   follow-up, because it needs a CI read identity (new infrastructure).
 - **P3:** overlapping Create Matter's "distribute summary" and "send email" sends is part of P3.
+
+## 2026-12-08 — Task 005: owner approved key use for the Retry-After spike {#d005}
+- **Who:** owner. **Binds:** task 005 only.
+- The dev Document Intelligence account has no custom subdomain, so identity sign-in is impossible; the owner approved
+  reading the account key at run time for one read-only spike on repo fixtures. Result: build the manual poll loop (012).
+
+## 2026-12-08 — Queued archive pins the sent version of each attachment {#archive-pin}
+- **Who:** owner (chosen over: keep attachment archives inline; fail closed on any change; accept drift). **Binds:** FR-01,
+  tasks 020 (fix round) and 021.
+- The send records which attachment documents (ids, send order) and which file version of each it sent; the job archives
+  exactly those versions and never reads the attachment rows to decide what to archive. If a recorded version cannot be
+  read, the job raises the existing archive-failed bell (D-216) instead of archiving different bytes.
+- Rationale: the archived `.eml` is the record of what the recipient received; an edit between send and job must not change it.
+
+## 2026-12-08 — Document Upload wizard also relies on the queued index {#upload-wizard}
+- **Who:** owner (chosen over a request flag that skips queueing for that wizard). **Binds:** FR-02 (amended), task 031.
+- The attach route queues indexing for every first attach; the Document Upload wizard drops its inline `index-file` call
+  like the Create wizards, and gets the failure bell. Avoids indexing each upload twice. Send to Index is unchanged.
+
+## 2026-12-08 — Attach-time enqueue failure is shown to the uploader {#enqueue-fail}
+- **Who:** coordinator, applying R2 "failure not silent"; reported to the owner. **Binds:** FR-02, task 030 fix round.
+- If the attach route cannot queue the index job (fault or a short timeout), the uploader gets the same document-index-failed
+  bell at once; the attach response is unchanged. Tenant for queued indexing = the caller's tenant, as the inline route did.

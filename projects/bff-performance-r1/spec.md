@@ -88,6 +88,9 @@ Tests: `tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs` (g
    in the existing `CommunicationPostSend` job.
    - Acceptance:
      - The enqueue happens **after** the attachment rows exist; a send with attachments archives an `.eml` that contains them.
+     - The job archives exactly the attachments the send sent: the payload carries their document ids in send order and the
+       file version of each, and the job reads those versions, not the attachment rows. A version that cannot be read raises
+       the existing archive-failed bell instead of archiving different bytes (owner 2026-12-08, `notes/decisions.md#archive-pin`).
      - The job's archive behaviour matches the inline path: the attachment-document pass runs only when the inline path would
        run it (`ArchiveToSpe` rule, including the D-217 auto-archive of a filed send that creates the `.eml` alone).
      - A sent message is never shown without a thread: the row has its thread before the response returns.
@@ -105,7 +108,8 @@ Tests: `tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs` (g
 
 2. **FR-02 (P2, R2)**: The document attach endpoint (`POST /api/v1/documents/{id}/file`) enqueues the existing app-only RAG
    indexing job for the document it just linked, through `IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync` with
-   the document id; the Create wizards stop calling `POST /api/ai/rag/index-file`.
+   the document id; the Create wizards and the Document Upload wizard stop calling `POST /api/ai/rag/index-file`
+   (Document Upload wizard added by owner decision 2026-12-08, `notes/decisions.md#upload-wizard`).
    - Acceptance:
      - The job stamps the same four document fields the inline route stamps (`sprk_searchindexed` and tracking fields).
      - On the job's final failed delivery, **one** bell goes to the person who uploaded the file, at most one per document
@@ -113,8 +117,10 @@ Tests: `tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs` (g
        `Spaarke.Notifications`.
      - The Finish result no longer contains a per-file indexing warning; nothing about indexing is silent: success stamps the
        fields, final failure bells.
-     - Every wizard that uses the shared helper changes together; flows that do not call the wizard indexing path
-       (Document Upload wizard, "Send to Index") are unchanged.
+     - Every wizard that uses the shared helper changes together, and the Document Upload wizard too (it attaches through
+       the same route); "Send to Index" is unchanged.
+     - If the attach route cannot queue the job (fault or short timeout), the uploader gets the same bell at once; the attach
+       response is unchanged and the attach never waits long on the queue (`notes/decisions.md#enqueue-fail`).
      - Negative: an attach that fails does not enqueue; a redelivered job does not double-index or double-bell.
 
 3. **FR-03 (P3)**: The Create wizards' Finish runs independent steps concurrently.
