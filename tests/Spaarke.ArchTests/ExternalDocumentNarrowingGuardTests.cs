@@ -1852,6 +1852,21 @@ public class ExternalDocumentNarrowingGuardTests
             "Task 030: the ownership parents and secure-only lookups name the IP right; ownership, not an external-visibility map.",
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange"] =
             "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map.",
+        // spaarke-ip-module-r1 task 032 (FR-17): the regarding writers' parent -> typed lookup maps gain the IP right. Each says
+        // which column a regarding is written to; none decides what an external caller sees (the IP right stays Never in
+        // SecureChildLineage, and no external route resolves an IP record as its message root).
+        ["Sprk.Bff.Api.Services.Communication.CommunicationService"] =
+            "Task 032: RegardingLookupMap (regarding table -> typed lookup and entity set) names the IP right; a regarding write " +
+            "map, not an external-visibility map.",
+        ["Sprk.Bff.Api.Services.Ai.Handlers.EmailDraftToolHandler"] =
+            "Task 032: RegardingLookupColumns, the mirror of CommunicationService.RegardingLookupMap, names the IP right; a " +
+            "regarding write map, not an external-visibility map.",
+        ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder"] =
+            "Task 032: the To Do's regarding lookups (RegardingLookupByEntity) name the IP right; a regarding write map, not an " +
+            "external-visibility map.",
+        ["Sprk.Bff.Api.Services.Ai.Nodes.TaskActionCore"] =
+            "Task 032: the task's (sprk_event) regarding lookups (RegardingFieldByEntity) name the IP right; a regarding write " +
+            "map, not an external-visibility map.",
     };
 
     [Fact(DisplayName = "uac-r2 191b: no type but the lineage registry lists the communication-content (Never) tables, except the listed other-purpose lists")]
