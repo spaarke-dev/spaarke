@@ -139,6 +139,8 @@ public sealed class OnboardingBatchCreateServiceTests
         row.GetAttributeValue<DateTime>(ImportBatchStore.CutoverDateColumn).Should().Be(new DateTime(2027, 1, 15));
         row.GetAttributeValue<string>(ImportBatchStore.TriggerPolicyRequestColumn).Should().Be(Request);
         row.Attributes.Keys.Should().NotContain([ImportBatchStore.TriggerPolicyColumn, ImportBatchStore.TriggerPolicyHashColumn, ImportBatchStore.StagedByColumn]);
+        row.GetAttributeValue<EntityReference>(ImportBatchStore.TriggerPolicyRequestedByColumn).Id.Should().Be(Caller,
+            "the create's request is the caller's, recorded where no stage start overwrites it");
         rig.Questions.Should().ContainSingle().Which.ChildEntityLogicalName.Should().Be(ImportBatchStore.EntityName,
             "the owner is the resolver's answer for a batch row, never a caller's choice");
     }
@@ -260,7 +262,9 @@ public sealed class OnboardingBatchCreateServiceTests
         var (id, version, fields) = rig.Updates.Should().ContainSingle().Which;
         id.Should().Be(rig.Stored.Id);
         version.Should().Be(RowVersion);
-        fields.Should().BeEquivalentTo(new Dictionary<string, object> { [ImportBatchStore.TriggerPolicyRequestColumn] = OtherRequest });
+        fields.Keys.Should().BeEquivalentTo([ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.TriggerPolicyRequestedByColumn]);
+        fields[ImportBatchStore.TriggerPolicyRequestColumn].Should().Be(OtherRequest);
+        ((EntityReference)fields[ImportBatchStore.TriggerPolicyRequestedByColumn]).Id.Should().Be(Caller);
     }
 
     [Theory(DisplayName = "048 must-fire (uac-r2 F1(B) 5): on a Draft batch anyone but its recorded creator is CreatorOnly; nothing is written")]
@@ -277,8 +281,8 @@ public sealed class OnboardingBatchCreateServiceTests
         rig.Updates.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "048 must-fire (uac-r2 F1(B) 3): on a Staged batch the request and the CALLER as stager are ONE write; it stays Staged")]
-    public async Task Policy_Staged_TheWriterBecomesTheStager()
+    [Fact(DisplayName = "048 must-fire (uac-r2 F1(A) 3): on a Staged batch the request and the CALLER as its author are ONE write; never the stager")]
+    public async Task Policy_Staged_RecordsTheRequestAuthor()
     {
         var someoneElse = Guid.NewGuid();
         var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Staged, creator: someoneElse) };
@@ -289,12 +293,12 @@ public sealed class OnboardingBatchCreateServiceTests
         result.Status.Should().Be(ImportBatchStatus.Staged);
         var (_, version, fields) = rig.Updates.Should().ContainSingle().Which;
         version.Should().Be(RowVersion);
-        fields.Keys.Should().BeEquivalentTo([ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.StagedByColumn],
-            "no status move, no policy, no hash: the request and its author only");
+        fields.Keys.Should().BeEquivalentTo([ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.TriggerPolicyRequestedByColumn],
+            "no status move, no stager (the stage start is its only writer), no policy, no hash: the request and its author only");
         fields[ImportBatchStore.TriggerPolicyRequestColumn].Should().Be(OtherRequest);
-        var stager = (EntityReference)fields[ImportBatchStore.StagedByColumn];
-        stager.Id.Should().Be(Caller, "the stager is the caller's own identity");
-        stager.LogicalName.Should().Be("systemuser");
+        var author = (EntityReference)fields[ImportBatchStore.TriggerPolicyRequestedByColumn];
+        author.Id.Should().Be(Caller, "the author is the caller's own identity");
+        author.LogicalName.Should().Be("systemuser");
     }
 
     public static TheoryData<ImportBatchStatus> PastValidation() => new()

@@ -17,8 +17,8 @@
          version / hash / signed hash / sign-off lookup / open-uncovered count, per-table counts and run metrics (JSON).
          D-ON-23 (task 011 amendment): the Baselining status (100000010, APPENDED; 100000000-100000009 never change; added to an
          existing column by an option insert, refused with exit 2 if 100000010 holds another label), the trigger policy request /
-         policy / policy hash, the flagged / baselined / will-raise counts and the baseline-pass-completed time, and the four person
-         lookups to systemuser (sprk_createdbyperson, sprk_stagedby, sprk_releasedby, sprk_rolledbackby), each field-secured: the
+         policy / policy hash, the flagged / baselined / will-raise counts and the baseline-pass-completed time, and the five person
+         lookups to systemuser (sprk_createdbyperson, sprk_stagedby, sprk_releasedby, sprk_rolledbackby, sprk_triggerpolicyrequestedby), each field-secured: the
          writer profile (Read, Create, Update) holds the BFF application user only, the reader profile (Read) is the approver side;
          with -MigrationClientId the run refuses when the migration identity holds either profile. There is NO four-eyes column:
          four-eyes is the per-environment server config OnboardingAdminOptions.RequireFourEyes.
@@ -40,7 +40,7 @@
          section is only reported as SKIPPED and nothing about the lookup is read or written.
 
     Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
-    (IsAuditEnabled; section E, list $AuditedLookups): the six batch lookups sprk_approval, sprk_crosswalksignoff and the four person
+    (IsAuditEnabled; section E, list $AuditedLookups): the seven batch lookups sprk_approval, sprk_crosswalksignoff and the five person
     lookups, sprk_processingjob.sprk_importbatch, and (with their section switches) sprk_storedfile.sprk_importbatch and
     sprk_decisionrecord.sprk_regardingimportbatch. A live run switches it on where off; -VerifyOnly fails when it is off.
 
@@ -179,6 +179,7 @@ $PersonLookups = @(
     @{ Column = 'sprk_stagedby'; Schema = 'sprk_StagedBy'; Display = 'Staged By'; Description = 'The person who started staging (the stage-start route''s authenticated caller). Written only by the BFF at stage start (task 042). Field-secured: the BFF writes, the approver side reads.' }
     @{ Column = 'sprk_releasedby'; Schema = 'sprk_ReleasedBy'; Display = 'Released By'; Description = 'The person who released the batch after confirming the baseline counts. Written only by the BFF at release (task 062). Field-secured: the BFF writes, the approver side reads.' }
     @{ Column = 'sprk_rolledbackby'; Schema = 'sprk_RolledBackBy'; Display = 'Rolled Back By'; Description = 'The person who rolled the batch back. Written only by the BFF at rollback (task 062). Field-secured: the BFF writes, the approver side reads.' }
+    @{ Column = 'sprk_triggerpolicyrequestedby'; Schema = 'sprk_TriggerPolicyRequestedBy'; Display = 'Trigger Policy Requested By'; Description = 'The person who wrote the trigger policy request in force (the create''s or the last change''s caller). Written only by the BFF with the request (task 048); no stage start writes it, so four-eyes at approval bars this person. Field-secured: the BFF writes, the approver side reads.' }
 )
 # Columns of sprk_processingjob the stage-run creator stamps (OnboardingStageRunCreator): they ship in SpaarkeMaster and are only VERIFIED here.
 $JobPersonColumns = @('sprk_createdbyperson', 'sprk_initiatedby')

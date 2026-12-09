@@ -68,7 +68,7 @@ public sealed class OnboardingApprovalServiceTests
         private int _version = 7001;
 
         public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false,
-            Guid? createdBy = null, bool noCreator = false)
+            Guid? createdBy = null, bool noCreator = false, Guid? requestedBy = null, bool noRequester = false)
         {
             SetReport(PolicyHash);
             BatchRow = Row(status, noStager ? null : stagedBy ?? Stager);
@@ -76,6 +76,12 @@ public sealed class OnboardingApprovalServiceTests
             {
                 // Task 048: the batch's own creator (the operator who chose its trigger policy request).
                 BatchRow[ImportBatchStore.CreatedByPersonColumn] = new EntityReference("systemuser", createdBy ?? Creator);
+            }
+
+            if (!noRequester)
+            {
+                // Task 048 (uac-r2 F1(A)): the author of the request in force; the creator unless someone changed it.
+                BatchRow[ImportBatchStore.TriggerPolicyRequestedByColumn] = new EntityReference("systemuser", requestedBy ?? createdBy ?? Creator);
             }
 
             Runs.Add(Run(Stager));
@@ -484,9 +490,10 @@ public sealed class OnboardingApprovalServiceTests
     }
 
     /// <summary>
-    /// uac-r2 ruling F1(B), 2026-12-09: Alice (<see cref="Stager"/>, who ran the stage run) staged the batch; each of
-    /// <paramref name="writers"/> then changed its trigger policy request through the real store, in order; then <see cref="Validator"/>'s
-    /// run validated it. Returns the world, Validated, ready for approval attempts.
+    /// uac-r2 ruling F1(A), 2026-12-09: Alice (<see cref="Stager"/>, who ran the stage run) staged the batch; each of
+    /// <paramref name="writers"/> then changed its trigger policy request through the real store, in order; then <see cref="Validator"/>
+    /// STARTED VALIDATE the way task 042's stage start does (a move into Staged with the starter as acting person, which overwrites
+    /// <c>sprk_stagedby</c>; their run is the world's <see cref="Validator"/> run), and the run validated it. Returns the world, Validated.
     /// </summary>
     private static async Task<World> StagedThenRequestChangedByAsync(params Guid[] writers)
     {
@@ -501,6 +508,13 @@ public sealed class OnboardingApprovalServiceTests
                 .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         }
 
+        // The validate start (task 042 step 3): sprk_stagedby becomes the starter, so a request author recorded only there would be lost.
+        world.Time.Advance(TimeSpan.FromMinutes(1));
+        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Validator, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        world.BatchRow.GetAttributeValue<EntityReference>(ImportBatchStore.StagedByColumn).Id.Should().Be(Validator,
+            "the validate start overwrote the stager");
+
         world.Time.Advance(TimeSpan.FromHours(1));
         (await store.TransitionAsync(Batch, ImportBatchStatus.Validated, null, new Dictionary<string, object>
         {
@@ -513,44 +527,59 @@ public sealed class OnboardingApprovalServiceTests
 
     private static string RequestBy(int writer) => $$"""{"preset":"initial-import","recordCutoff":"2026-0{{writer + 1}}-01"}""";
 
-    [Fact(DisplayName = "048 must-fire (uac-r2 F1(B) test i): Alice stages, Bob changes the request: neither may approve; Carol may")]
-    public async Task FourEyesOn_TheStagerAndTheRequestWriter_AreBarred()
-    {
-        var bob = Guid.Parse("00480000-0000-4000-8000-0000000000b0");
-        var carol = Guid.Parse("00480000-0000-4000-8000-0000000000c0");
-        var world = await StagedThenRequestChangedByAsync(bob);
+    private static readonly Guid Bob = Guid.Parse("00480000-0000-4000-8000-0000000000b0");
+    private static readonly Guid Carol = Guid.Parse("00480000-0000-4000-8000-0000000000c0");
+    private static readonly Guid Dave = Guid.Parse("00480000-0000-4000-8000-0000000000d0");
 
+    [Fact(DisplayName = "048 must-fire (uac-r2 F1(A), required): Alice stages, Bob changes the request, a validate start overwrites the stager: Bob is still refused")]
+    public async Task FourEyesOn_TheRequestAuthor_IsBarred_AfterAValidateStart()
+    {
+        var world = await StagedThenRequestChangedByAsync(Bob);
+        world.BatchRow.GetAttributeValue<EntityReference>(ImportBatchStore.StagedByColumn).Id.Should().NotBe(Bob, "the stager no longer names Bob");
+
+        (await world.ApproveAsync(approver: Bob)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+            "Bob wrote the request in force: sprk_triggerpolicyrequestedby names him, and no stage start overwrites it");
         (await world.ApproveAsync(approver: Stager)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
-            "Alice is barred through her stage run's person, though Bob is now the stager");
-        (await world.ApproveAsync(approver: bob)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
-            "Bob wrote the request the approval covers: his PUT made him the stager");
+            "Alice is barred through her stage run's person");
+        (await world.ApproveAsync(approver: Validator)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+            "the validate starter is the stager and a run's person");
         world.Decisions.Created.Should().BeEmpty();
 
-        var carols = await world.ApproveAsync(approver: carol);
+        var daves = await world.ApproveAsync(approver: Dave);
 
-        carols.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, carols.Detail);
+        daves.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, daves.Detail);
+        world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot").Should().Contain("\"policyRequestedBy\"").And.Contain(Bob.ToString());
     }
 
-    [Fact(DisplayName = "048 (uac-r2 F1(B) test ii): Alice stages, Bob then Carol change the request: Alice and Carol are barred; Bob is not")]
+    [Fact(DisplayName = "048 (uac-r2 F1(A) test ii): Alice stages, Bob then Carol change the request, then validate: Alice and Carol are barred; Bob is not")]
     public async Task FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred()
     {
-        var bob = Guid.Parse("00480000-0000-4000-8000-0000000000b0");
-        var carol = Guid.Parse("00480000-0000-4000-8000-0000000000c0");
-        var world = await StagedThenRequestChangedByAsync(bob, carol);
+        var world = await StagedThenRequestChangedByAsync(Bob, Carol);
 
         (await world.ApproveAsync(approver: Stager)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode, "Alice ran the stage run");
-        (await world.ApproveAsync(approver: carol)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+        (await world.ApproveAsync(approver: Carol)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
             "Carol wrote the request the batch now holds");
         world.Decisions.Created.Should().BeEmpty();
 
         // Bob is NOT barred, and that is acceptable ONLY because of uac-r2's condition 1 (full replacement): Carol's request replaced
-        // Bob's whole, so nothing Bob wrote is in what the approval covers. If a request ever merged or patched an earlier one, Bob's
-        // content could survive and this would be a four-eyes hole (uac-r2: then option A, a recorded request writer, is required).
+        // Bob's whole, so nothing Bob wrote is in what the approval covers, and the request-author column keeps only the last writer.
+        // If a request ever merged or patched an earlier one, Bob's content could survive and this would be a four-eyes hole.
         world.BatchRow.GetAttributeValue<string>(ImportBatchStore.TriggerPolicyRequestColumn).Should().Be(RequestBy(1),
             "the stored request is Carol's whole; none of Bob's remains");
-        var bobs = await world.ApproveAsync(approver: bob);
+        var bobs = await world.ApproveAsync(approver: Bob);
 
         bobs.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, bobs.Detail);
+    }
+
+    [Fact(DisplayName = "048 must-fire (uac-r2 F1(A)): with four-eyes on, the author of the request in force cannot approve; nothing is written")]
+    public async Task FourEyesOn_TheRequestAuthor_IsRefused()
+    {
+        var world = new World(requestedBy: Approver);
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        world.NothingWritten();
     }
 
     [Fact(DisplayName = "048 must-not-fire: with four-eyes off, the creator may approve")]
@@ -569,9 +598,10 @@ public sealed class OnboardingApprovalServiceTests
     [InlineData("a-run-without-a-person")]
     [InlineData("no-runs")]
     [InlineData("no-creator")]
+    [InlineData("no-request-author")]
     public async Task FourEyesOn_AnUnknownPerson_IsStagerUnknown(string shape)
     {
-        var world = new World(noStager: shape == "no-stagedby", noCreator: shape == "no-creator");
+        var world = new World(noStager: shape == "no-stagedby", noCreator: shape == "no-creator", noRequester: shape == "no-request-author");
         if (shape == "a-run-without-a-person") world.Runs.Add(World.Run(null));
         if (shape == "no-runs") world.Runs.Clear();
 

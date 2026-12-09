@@ -66,7 +66,8 @@ public sealed record OnboardingApprovalResult(
 /// <item>The request's report hash and mapping version equal the batch's, and its policy hash equals the hash of the stored policy
 /// (<see cref="ImportBatchStateMachine.PolicyHashOf"/>), else 409 CHANGED.</item>
 /// <item>Four-eyes (switch on): the approver against the batch's own <c>sprk_createdbyperson</c> (task 048: the creator chose the trigger
-/// policy request), <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the batch. Any unknown person: 409
+/// policy request), its <c>sprk_triggerpolicyrequestedby</c> (task 048, uac-r2 F1(A): the author of the request in force, which no stage
+/// start overwrites), <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the batch. Any unknown person: 409
 /// STAGER_UNKNOWN. A match: 403 FOUR_EYES_REQUIRED. Switch off: the stager and run persons are recorded.</item>
 /// <item>The staged report: size capped before the read, SHA-256 compared with <c>sprk_reporthash</c> before anything is copied, and the
 /// policy hash it states compared with the request. A mismatch: 409 CHANGED, nothing copied.</item>
@@ -166,7 +167,8 @@ public class OnboardingApprovalService
             return NotFound();
         }
 
-        var batch = await _store.ReadAsync(batchId, [ImportBatchStore.CreatedByPersonColumn], ct).ConfigureAwait(false);
+        var batch = await _store.ReadAsync(
+            batchId, [ImportBatchStore.CreatedByPersonColumn, ImportBatchStore.TriggerPolicyRequestedByColumn], ct).ConfigureAwait(false);
         if (batch is null)
         {
             return NotFound();
@@ -204,9 +206,12 @@ public class OnboardingApprovalService
         {
             // Task 048 (uac-r2 2026-12-09, answer d): the batch's creator chose content the approval covers (the trigger policy request,
             // the source system), so the creator is barred as the stager and the runs' persons are. Unknown fails closed, as they do.
-            var creator = batch.Extra.TryGetValue(ImportBatchStore.CreatedByPersonColumn, out var created) && created is Guid id ? id : (Guid?)null;
+            var creator = PersonOf(batch, ImportBatchStore.CreatedByPersonColumn);
+            // uac-r2 F1(A): the author of the request in force; a stage start never overwrites it, so it is barred however often the batch
+            // was staged after the change.
+            var requester = PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn);
             if (runPersons is null || batch.StagedById is not { } stager || stager == Guid.Empty || runPersons.Count == 0
-                || runPersons.Any(p => p is null || p == Guid.Empty) || creator is null || creator == Guid.Empty)
+                || runPersons.Any(p => p is null || p == Guid.Empty) || creator is null || requester is null)
             {
                 _logger.LogWarning(
                     "Import batch {BatchId}: four-eyes is on and a person who created, staged or validated it is unknown; not approved", batchId);
@@ -214,11 +219,12 @@ public class OnboardingApprovalService
                     "Who created, staged or validated this batch is not known, so it cannot be approved while four-eyes is on.");
             }
 
-            if (creator == approverSystemUserId || stager == approverSystemUserId || runPersons.Contains(approverSystemUserId))
+            if (creator == approverSystemUserId || requester == approverSystemUserId || stager == approverSystemUserId
+                || runPersons.Contains(approverSystemUserId))
             {
                 _logger.LogInformation("Import batch {BatchId}: the approver created, staged or validated it; four-eyes refuses", batchId);
                 return new OnboardingApprovalResult(OnboardingApprovalOutcome.FourEyesRequired, FourEyesRequiredCode,
-                    "A person who created, staged or validated this batch cannot approve it.");
+                    "A person who created, staged or validated this batch, or wrote its trigger policy request, cannot approve it.");
             }
         }
 
@@ -265,7 +271,8 @@ public class OnboardingApprovalService
             record = await _decisions.WriteImportBatchDecisionAsync(new ImportBatchDecisionRecordRequest(
                 batchId, approverSystemUserId, batch.ReportHash!, batch.MappingVersion!.Value, input.TriggerPolicyHash.Trim().ToLowerInvariant(),
                 batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn,
-                CreatedBy: batch.Extra.TryGetValue(ImportBatchStore.CreatedByPersonColumn, out var creatorFact) && creatorFact is Guid c ? c : null),
+                CreatedBy: PersonOf(batch, ImportBatchStore.CreatedByPersonColumn),
+                PolicyRequestedBy: PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn)),
                 ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex) when (ex.IsOtherContent)
@@ -402,6 +409,10 @@ public class OnboardingApprovalService
 
         return rows.Select(r => r.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column)?.Id).ToList();
     }
+
+    /// <summary>A person lookup read into the snapshot's extras; null when absent or empty.</summary>
+    private static Guid? PersonOf(ImportBatchSnapshot batch, string column) =>
+        batch.Extra.TryGetValue(column, out var value) && value is Guid id && id != Guid.Empty ? id : null;
 
     /// <summary>The trigger policy hash the report states (<see cref="ReportPolicyHashProperty"/>); null when it states none or is not JSON.</summary>
     internal static string? PolicyHashStatedBy(byte[] report)

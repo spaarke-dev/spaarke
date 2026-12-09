@@ -18,7 +18,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:ScriptPath = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingBatchSchema.ps1'
 $script:CustomerUrl = 'https://customer1.crm.dynamics.com'
 
-# Column auditing (owner decision 2026-12-08) is part of the world "as planned": the fake starts the nine audited lookups ON (-Audited)
+# Column auditing (owner decision 2026-12-08) is part of the world "as planned": the fake starts the ten audited lookups ON (-Audited)
 # unless the caller passes -AuditOff (DEV today), so every older test keeps asserting what it always did. -AuditOffKey 'table.column'
 # starts ONE audited lookup off.
 function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '') {
@@ -48,19 +48,19 @@ function Get-RunExit($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$
 function Get-RunWrites($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-NONGET: (\d+)").Groups[1].Value }
 function Get-RunAuditPuts($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-AUDITPUTS: (\d+)").Groups[1].Value }
 
-# The nine audited lookups (owner decision 2026-12-08), in the script's order, as the fake names them (table.column).
+# The ten audited lookups (owner decision 2026-12-08), in the script's order, as the fake names them (table.column).
 $script:AuditedKeys = @(
     'sprk_importbatch.sprk_approval', 'sprk_importbatch.sprk_crosswalksignoff', 'sprk_importbatch.sprk_createdbyperson', 'sprk_importbatch.sprk_stagedby',
-    'sprk_importbatch.sprk_releasedby', 'sprk_importbatch.sprk_rolledbackby', 'sprk_processingjob.sprk_importbatch', 'sprk_storedfile.sprk_importbatch',
+    'sprk_importbatch.sprk_releasedby', 'sprk_importbatch.sprk_rolledbackby', 'sprk_importbatch.sprk_triggerpolicyrequestedby', 'sprk_processingjob.sprk_importbatch', 'sprk_storedfile.sprk_importbatch',
     'sprk_decisionrecord.sprk_regardingimportbatch'
 )
 
-$script:PersonColumns = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby')
+$script:PersonColumns = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby', 'sprk_triggerpolicyrequestedby')
 # name, type: what the amendment adds to sprk_importbatch (the data model: docs/data-model/sprk_importbatch.md).
 $script:AddedColumns = @(
     @('sprk_triggerpolicyrequest', 'Memo'), @('sprk_triggerpolicy', 'Memo'), @('sprk_triggerpolicyhash', 'String'),
     @('sprk_flaggedrowcount', 'Integer'), @('sprk_baselinedcount', 'Integer'), @('sprk_willraisecount', 'Integer'), @('sprk_baselinepasscompletedon', 'DateTime'),
-    @('sprk_createdbyperson', 'Lookup'), @('sprk_stagedby', 'Lookup'), @('sprk_releasedby', 'Lookup'), @('sprk_rolledbackby', 'Lookup')
+    @('sprk_createdbyperson', 'Lookup'), @('sprk_stagedby', 'Lookup'), @('sprk_releasedby', 'Lookup'), @('sprk_rolledbackby', 'Lookup'), @('sprk_triggerpolicyrequestedby', 'Lookup')
 )
 
 Describe 'the script text' {
@@ -176,7 +176,7 @@ Describe 'D-ON-23 amendment: a live run on the pre-amendment world, twice' {
         }
     }
 
-    It 'creates the four person lookups to systemuser with RemoveLink, field-secured, in the first run' {
+    It 'creates the five person lookups to systemuser with RemoveLink, field-secured, in the first run' {
         foreach ($p in $script:PersonColumns) {
             $first | Should Match "CREATED\s+$p \(Lookup -> systemuser\)"
             $first | Should Match "DONE\s+secured sprk_importbatch\.$p"
@@ -189,7 +189,7 @@ Describe 'D-ON-23 amendment: a live run on the pre-amendment world, twice' {
             $r.Text | Should Match "RUNNER-PERM: Spaarke BFF-Managed Field Writers sprk_importbatch\.$p 4/4/4"
             $r.Text | Should Match "RUNNER-PERM: Spaarke BFF-Managed Field Readers sprk_importbatch\.$p 4/0/0"
         }
-        ([regex]::Matches($r.Text, 'RUNNER-PERM: ')).Count | Should Be 8
+        ([regex]::Matches($r.Text, 'RUNNER-PERM: ')).Count | Should Be 10
     }
 
     It 'creates no column for four-eyes' {
@@ -212,7 +212,7 @@ Describe 'D-ON-23 amendment: -DryRun on the pre-amendment world' {
         $r.Writes | Should Be '0'
     }
 
-    It 'lists Baselining, the policy / count / time columns, the four person lookups and their field security' {
+    It 'lists Baselining, the policy / count / time columns, the five person lookups and their field security' {
         $r.Text | Should Match "WOULD INSERT option 100000010 'Baselining'"
         foreach ($c in $script:AddedColumns) { $r.Text | Should Match "WOULD CREATE $($c[0]) \($($c[1])" }
         foreach ($p in $script:PersonColumns) {
@@ -452,7 +452,7 @@ Describe '-VerifyOnly (D-242): the customer stamp after the SpaarkeMaster export
     }
 }
 
-# Owner decision 2026-12-08: the nine lookups the script creates are audited at the column level (section E). The fake starts them OFF
+# Owner decision 2026-12-08: the ten lookups the script creates are audited at the column level (section E). The fake starts them OFF
 # with -AuditOff (DEV today); the helper starts them ON otherwise.
 Describe 'column auditing of the lookups (section E)' {
     It 'declares the audited list once, with the person lookups taken from $PersonLookups' {
@@ -463,29 +463,29 @@ Describe 'column auditing of the lookups (section E)' {
         $text | Should Match "Table = \`$Decision; Column = \`$DecisionBatchLookup; Section = 'D'"
     }
 
-    Context 'a live run on the world as DEV is today (all nine off), twice' {
+    Context 'a live run on the world as DEV is today (all ten off), twice' {
         $r = Invoke-AgainstFake 'Ok' -IncludeStoredFile -IncludeDecisionRecordLookup -AuditOff -Runs 2
         $first = $r.RunText[1]
         $second = $r.RunText[2]
 
-        It 'the first run exits 0 and turns auditing on with exactly nine audit PUTs (plus the publish)' {
+        It 'the first run exits 0 and turns auditing on with exactly ten audit PUTs (plus the publish)' {
             Get-RunExit $r 1 | Should Be '0'
-            Get-RunAuditPuts $r 1 | Should Be '9'
-            Get-RunWrites $r 1 | Should Be '10'   # nine lookup PUTs, then the publish that follows any change
+            Get-RunAuditPuts $r 1 | Should Be '10'
+            Get-RunWrites $r 1 | Should Be '11'   # ten lookup PUTs, then the publish that follows any change
             foreach ($k in $script:AuditedKeys) { $first | Should Match "CHANGED\s+$([regex]::Escape($k)) auditing off -> on" }
-            $first | Should Match 'Summary: created 0, changed 9'
+            $first | Should Match 'Summary: created 0, changed 10'
         }
 
         It 'publishes the tables whose only change was a column audit (processingjob, storedfile, decisionrecord)' {
             $first | Should Match 'customizations published \(sprk_importbatch, sprk_processingjob, sprk_decisionrecord, sprk_storedfile'
         }
 
-        It 'leaves all nine on, and the verify step passes' {
+        It 'leaves all ten on, and the verify step passes' {
             foreach ($k in $script:AuditedKeys) { $r.Text | Should Match "RUNNER-AUDIT: $([regex]::Escape($k)) on" }
             $first | Should Match 'all columns, options, lookups and field security read back as planned'
         }
 
-        It 'the second run makes zero audit writes and skips all nine' {
+        It 'the second run makes zero audit writes and skips all ten' {
             Get-RunExit $r 2 | Should Be '0'
             Get-RunAuditPuts $r 2 | Should Be '0'
             Get-RunWrites $r 2 | Should Be '0'
@@ -495,10 +495,10 @@ Describe 'column auditing of the lookups (section E)' {
     }
 
     Context 'the section switches decide which lookups are audited (must-not-fire)' {
-        It 'without -IncludeStoredFile and -IncludeDecisionRecordLookup audits only the seven always-present lookups' {
+        It 'without -IncludeStoredFile and -IncludeDecisionRecordLookup audits only the eight always-present lookups' {
             $r = Invoke-AgainstFake 'Ok' -AuditOff
             $r.Exit | Should Be '0'
-            Get-RunAuditPuts $r 1 | Should Be '7'
+            Get-RunAuditPuts $r 1 | Should Be '8'
             $r.Text | Should Not Match 'sprk_storedfile\.sprk_importbatch auditing'
             $r.Text | Should Not Match 'sprk_decisionrecord\.sprk_regardingimportbatch auditing'
         }
@@ -507,10 +507,10 @@ Describe 'column auditing of the lookups (section E)' {
     Context '-DryRun on the world as DEV is today' {
         $r = Invoke-AgainstFake 'Ok' -IncludeStoredFile -IncludeDecisionRecordLookup -AuditOff -DryRun
 
-        It 'writes nothing and prints one WOULD SET line for each of the nine' {
+        It 'writes nothing and prints one WOULD SET line for each of the ten' {
             $r.Exit | Should Be '0'
             $r.Writes | Should Be '0'
-            ([regex]::Matches($r.Text, 'WOULD SET auditing on sprk_\w+\.sprk_\w+')).Count | Should Be 9
+            ([regex]::Matches($r.Text, 'WOULD SET auditing on sprk_\w+\.sprk_\w+')).Count | Should Be 10
             foreach ($k in $script:AuditedKeys) { $r.Text | Should Match "WOULD SET auditing on $([regex]::Escape($k))" }
         }
 
@@ -529,10 +529,10 @@ Describe 'column auditing of the lookups (section E)' {
     }
 
     Context 'a live run on a pre-amendment world audits the lookups it creates' {
-        It 'creates the four person lookups and audits them in the same run; the second run is silent' {
+        It 'creates the five person lookups and audits them in the same run; the second run is silent' {
             $r = Invoke-AgainstFake 'Legacy' -AuditOff -Runs 2
             Get-RunExit $r 1 | Should Be '0'
-            Get-RunAuditPuts $r 1 | Should Be '7'
+            Get-RunAuditPuts $r 1 | Should Be '8'
             foreach ($c in $script:PersonColumns) { $r.RunText[1] | Should Match "CHANGED\s+sprk_importbatch\.$c auditing off -> on" }
             Get-RunExit $r 2 | Should Be '0'
             Get-RunWrites $r 2 | Should Be '0'
@@ -566,7 +566,7 @@ Describe 'column auditing of the lookups (section E)' {
             $r.Text | Should Not Match '- sprk_importbatch\.sprk_\w+ auditing'
         }
 
-        It 'passes when all nine are audited (must-not-fire)' {
+        It 'passes when all ten are audited (must-not-fire)' {
             $r = Invoke-AgainstFake 'Ok' -VerifyOnly -IncludeStoredFile -IncludeDecisionRecordLookup
             $r.Exit | Should Be '0'
             $r.Writes | Should Be '0'

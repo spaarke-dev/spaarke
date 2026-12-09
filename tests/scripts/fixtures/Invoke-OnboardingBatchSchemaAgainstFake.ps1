@@ -26,7 +26,7 @@
     BadDecisionArchive    (task 036a, with -IncludeDecisionRecordLookup) sprk_decisionrecord.sprk_regardingimportbatch exists with
                           Archive NoCascade instead of RemoveLink. Only Verify reads the full cascade.
     Legacy                the world BEFORE the D-ON-23 amendment: ten statuses (no Baselining), none of the policy / count / time columns,
-                          none of the four person lookups. A live run creates them; a second run finds nothing to do.
+                          none of the five person lookups. A live run creates them; a second run finds nothing to do.
     BaseliningTaken       Legacy, but 100000010 exists with another label ('Archived'): exit 2 before any write.
     BaseliningElsewhere   Legacy, but the label 'Baselining' exists at 100000011: exit 2 before any write.
     ExistingTypeWrong     Legacy plus sprk_triggerpolicyhash existing as an Integer: exit 2 before any write.
@@ -52,7 +52,7 @@
     and the secured parent lookup sprk_storedfile.sprk_importbatch with both permission rows.
 
 .PARAMETER Audited
-    Column auditing (owner decision 2026-12-08): the lookups the script audits (sprk_approval, sprk_crosswalksignoff, the four person
+    Column auditing (owner decision 2026-12-08): the lookups the script audits (sprk_approval, sprk_crosswalksignoff, the five person
     lookups, sprk_processingjob.sprk_importbatch, sprk_storedfile.sprk_importbatch, sprk_decisionrecord.sprk_regardingimportbatch)
     start with IsAuditEnabled ON. Default: OFF, as DEV is today. A lookup the fake creates always starts off. Every PUT that turns
     auditing on is counted: "RUNNER-RUN-n-AUDITPUTS: n" per run and one "RUNNER-AUDITPUT: table.column" per audit-changing PUT of the last run;
@@ -106,7 +106,7 @@ $BffAppId = '0bff0000-0000-4000-8000-000000000001'
 $b = 'sprk_importbatch'
 $j = 'sprk_processingjob'
 $statusLabels = @('Draft', 'Staged', 'Validated', 'Approved', 'Loading', 'Loaded', 'Verified', 'Released', 'Failed', 'Rolled back', 'Baselining')
-$personCols = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby')
+$personCols = @('sprk_createdbyperson', 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby', 'sprk_triggerpolicyrequestedby')
 $newCols = @('sprk_triggerpolicyrequest', 'sprk_triggerpolicy', 'sprk_triggerpolicyhash', 'sprk_flaggedrowcount', 'sprk_baselinedcount', 'sprk_willraisecount', 'sprk_baselinepasscompletedon') + $personCols
 $global:FakeAttrs = @{
     "$b.sprk_name"                      = @{ Type = 'String'; MaxLength = 200; Required = 'ApplicationRequired' }
@@ -191,7 +191,7 @@ if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraise
 # The batch table's Web API entity set: what the C# pins, or (DerivedEntitySet) what Dataverse derives when the create sets none.
 $global:FakeBatchEntitySet = if ($Scenario -eq 'DerivedEntitySet') { 'sprk_importbatchs' } else { 'sprk_importbatches' }
 
-# Column auditing: the nine lookups the script audits start ON with -Audited, else OFF (DEV today). Every other column, and any lookup the
+# Column auditing: the ten lookups the script audits start ON with -Audited, else OFF (DEV today). Every other column, and any lookup the
 # fake creates, starts off. $FakeAuditPuts records each PUT that turned auditing on (cleared per run).
 $global:FakeAuditKeys = @("$b.sprk_approval", "$b.sprk_crosswalksignoff") + @($personCols | ForEach-Object { "$b.$_" }) + @("$j.sprk_importbatch", 'sprk_storedfile.sprk_importbatch', 'sprk_decisionrecord.sprk_regardingimportbatch')
 foreach ($k in $global:FakeAuditKeys) { if ($global:FakeAttrs.ContainsKey($k)) { $global:FakeAttrs[$k].Audit = [bool]$Audited } }

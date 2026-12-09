@@ -47,7 +47,7 @@ public sealed record OnboardingBatchCreateResult(OnboardingBatchCreateOutcome Ou
 /// <summary>What became of a trigger policy request.</summary>
 public enum OnboardingPolicyRequestOutcome
 {
-    /// <summary>The request was stored (on a Staged batch, with the caller as stager).</summary>
+    /// <summary>The request was stored, with the caller as its author.</summary>
     Stored,
 
     /// <summary>The batch already holds this request; nothing was written.</summary>
@@ -86,9 +86,9 @@ public sealed record OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcom
 /// <para><b>Writer split.</b> The create writes the batch's identity, kind, cutover date and request; the request route writes only the
 /// request (<see cref="ImportBatchStore.SetTriggerPolicyRequestAsync"/>). Neither ever writes <c>sprk_triggerpolicy</c> (the job's, at
 /// validate) or <c>sprk_triggerpolicyhash</c> (the approval's).</para>
-/// <para><b>Four-eyes (uac-r2 ruling F1(B), 2026-12-09).</b> A request replaces the stored one whole. On a Draft batch only its creator may
-/// write it; on a Staged batch the writer becomes the stager; Validated and later are refused. So everyone whose content the approval
-/// covers is the batch's creator, its stager or a run's person, all of whom <see cref="OnboardingApprovalService"/> bars.</para>
+/// <para><b>Four-eyes (uac-r2 ruling F1(A), 2026-12-09).</b> A request replaces the stored one whole, and every write of it (the create
+/// and each change) records its author in <c>sprk_triggerpolicyrequestedby</c>, a column no stage start writes, which
+/// <see cref="OnboardingApprovalService"/> bars. On a Draft batch only its creator may change it; Validated and later are refused.</para>
 /// <para>§11: <i>Existing</i> - nothing creates a batch (uac-r2 open item 2026-12-08); <see cref="OnboardingStageRunCreator"/> is the
 /// pattern. <i>Extension</i> - the stage-run creator creates runs of an existing batch and cannot create the batch it needs.
 /// <i>Cost of doing nothing</i> - no batch can be created with an owner and a recorded person, and no trigger policy can be chosen.</para>
@@ -165,6 +165,7 @@ public class OnboardingBatchCreateService
 
         entity["ownerid"] = new EntityReference("team", teamId);
         RecordCreatorPerson.Stamp(entity, callingPerson);
+        entity[ImportBatchStore.TriggerPolicyRequestedByColumn] = new EntityReference("systemuser", callingPerson);
 
         // A repeat is answered from a read, so the usual retry never reaches Dataverse as a failed create (which logs as an error).
         // A repeat that races this read still fails on the primary key and is answered in the catch below.

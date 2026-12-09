@@ -390,6 +390,9 @@ public static class ImportBatchDecisionKey
 /// <param name="CreatedBy">Task 048 (uac-r2 2026-12-09): the batch's <c>sprk_createdbyperson</c>, who chose its first trigger policy request;
 /// null when unknown. ADDITIVE: stated in the facts only, outside <see cref="ImportBatchDecisionKey"/> and the content hash, so a record
 /// written before it existed still matches its retry. It cannot change within a batch (create-only), so the hash loses nothing.</param>
+/// <param name="PolicyRequestedBy">Task 048 (uac-r2 F1(A)): the batch's <c>sprk_triggerpolicyrequestedby</c>, the author of the trigger
+/// policy request in force; null when unknown. Additive like <paramref name="CreatedBy"/>: in the facts only, outside the key and the hash
+/// (the policy hash, which the hash covers, already fixes what was approved).</param>
 public sealed record ImportBatchDecisionRecordRequest(
     Guid BatchId,
     Guid ApproverSystemUserId,
@@ -402,7 +405,8 @@ public sealed record ImportBatchDecisionRecordRequest(
     Guid ReportFileId,
     DateTime ValidatedOn,
     DateTimeOffset? DecidedOn = null,
-    Guid? CreatedBy = null);
+    Guid? CreatedBy = null,
+    Guid? PolicyRequestedBy = null);
 
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
@@ -2498,7 +2502,7 @@ public sealed class DecisionRecordWriter
     /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
     /// the batch, the approver, the report hash, the mapping version, the policy hash, the validation cycle, the stager, every stage run's
     /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another) and the
-    /// batch's creator (task 048, additive: in the facts only, so records written before it keep their hash).
+    /// batch's creator and the policy request's author (task 048, additive: in the facts only, so records written before them keep their hash).
     /// </summary>
     internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
     {
@@ -2543,6 +2547,7 @@ public sealed class DecisionRecordWriter
             ["fourEyes"] = r.FourEyesRequired ? "on" : "off",
             ["reportFileId"] = r.ReportFileId,
             ["createdBy"] = r.CreatedBy,
+            ["policyRequestedBy"] = r.PolicyRequestedBy,
         };
 
     /// <summary>The review shape the shared builders read: no policy version, no core, no Signal, no assignee; filed under the batch.</summary>
@@ -2585,15 +2590,17 @@ public sealed class DecisionRecordWriter
         if (r.ValidatedOn == default) throw Invalid("ValidatedOn is required: the approval names the validation cycle it covers.");
         if (r.StageRunPersons is null) throw Invalid("StageRunPersons is required (empty when the batch has no stage run).");
         if (r.FourEyesRequired
-            && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)))
+            && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)
+                || r.CreatedBy is not { } creator || creator == Guid.Empty || r.PolicyRequestedBy is not { } requester || requester == Guid.Empty))
         {
-            throw Invalid("With four-eyes on, the stager and every stage run's person are known.");
+            throw Invalid("With four-eyes on, the creator, the policy request's author, the stager and every stage run's person are known.");
         }
 
         if (r.FourEyesRequired
-            && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId) || r.CreatedBy == r.ApproverSystemUserId))
+            && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId) || r.CreatedBy == r.ApproverSystemUserId
+                || r.PolicyRequestedBy == r.ApproverSystemUserId))
         {
-            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch.");
+            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch or wrote its policy request.");
         }
 
         var values = new Dictionary<string, object?>(StringComparer.Ordinal)

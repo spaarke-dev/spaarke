@@ -214,7 +214,7 @@ public class ImportBatchStore
     /// <summary><c>sprk_triggerpolicyhash</c> (D-ON-23).</summary>
     public const string TriggerPolicyHashColumn = "sprk_triggerpolicyhash";
 
-    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request (canonical <see cref="TriggerPolicyRequest"/>), written by task 048's routes only while Draft (its creator) or Staged (the writer becomes the stager); never with a status move (<see cref="SetTriggerPolicyRequestAsync"/>).</summary>
+    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request (canonical <see cref="TriggerPolicyRequest"/>), written by task 048's routes only while Draft (its creator) or Staged, always with its author in <see cref="TriggerPolicyRequestedByColumn"/>; never with a status move (<see cref="SetTriggerPolicyRequestAsync"/>).</summary>
     public const string TriggerPolicyRequestColumn = "sprk_triggerpolicyrequest";
 
     /// <summary><c>ownerid</c>: never written by a status move (the owner is the resolver's, set at create).</summary>
@@ -288,6 +288,14 @@ public class ImportBatchStore
 
     /// <summary><c>sprk_stagedby</c>: written only from the acting person of a move into Staged.</summary>
     public const string StagedByColumn = "sprk_stagedby";
+
+    /// <summary>
+    /// <c>sprk_triggerpolicyrequestedby</c> (task 048, uac-r2 ruling F1(A) 2026-12-09): the person who wrote the batch's CURRENT trigger
+    /// policy request, at create and at every request change (<see cref="SetTriggerPolicyRequestAsync"/>); field-secured, BFF-only, and
+    /// never written by a status move, so no later stage start overwrites it. Four-eyes bars this person. Only the last writer is kept,
+    /// which is sound because a request replaces the stored one whole.
+    /// </summary>
+    public const string TriggerPolicyRequestedByColumn = "sprk_triggerpolicyrequestedby";
 
     /// <summary><c>sprk_releasedby</c>: written only from the acting person of a move into Released.</summary>
     public const string ReleasedByColumn = "sprk_releasedby";
@@ -965,15 +973,17 @@ public class ImportBatchStore
 
     /// <summary>
     /// Stores the operator's trigger policy request (<see cref="TriggerPolicyRequestColumn"/>, the one writer of that column; task 048)
-    /// in ONE conditional update on the row version <paramref name="snapshot"/> was read at. The request REPLACES the stored one whole
-    /// (nothing of an earlier request survives), which is what lets four-eyes bar only the batch's current persons (uac-r2 ruling F1(B)):
+    /// in ONE conditional update on the row version <paramref name="snapshot"/> was read at, together with the acting person as
+    /// <see cref="TriggerPolicyRequestedByColumn"/> (uac-r2 ruling F1(A), 2026-12-09). That column is written only here and at create, never
+    /// by a stage start, so four-eyes bars the request's author however often the batch is staged afterwards. The request REPLACES the
+    /// stored one whole (nothing of an earlier request survives), so only the last writer needs barring:
     /// <list type="bullet">
-    /// <item>Draft: only the batch's creator (<see cref="CreatedByPersonColumn"/>) may write it, since there is no stager yet to carry another
-    /// person; anyone else, or an unknown creator, is <see cref="ImportBatchTransitionOutcome.PersonNotPermitted"/>.</item>
-    /// <item>Staged: the request and the acting person as stager (<see cref="StagedByColumn"/>) in the same write, so the request's author
-    /// is barred from approving it. The batch stays Staged and needs a validation run before it can be approved.</item>
+    /// <item>Draft: only the batch's creator (<see cref="CreatedByPersonColumn"/>) may write it; anyone else, or an unknown creator, is
+    /// <see cref="ImportBatchTransitionOutcome.PersonNotPermitted"/>.</item>
+    /// <item>Staged: anyone the route lets through. The batch stays Staged and needs a validation run before it can be approved.</item>
     /// <item>Every other status is <see cref="ImportBatchTransitionOutcome.WrongState"/>.</item>
     /// </list>
+    /// <see cref="StagedByColumn"/> is NOT written here: the stage start (task 042) is its only writer.
     /// A request equal (ordinal) to the stored one is a <see cref="ImportBatchTransitionOutcome.NoOp"/> (it changes no content, so it records
     /// no person). A lost race is <see cref="ImportBatchTransitionOutcome.Changed"/>, never a partial write. Never writes the expanded
     /// policy (the job's, at validate) nor its hash (the approval's).
@@ -1033,13 +1043,11 @@ public class ImportBatchStore
                 $"Import batch {snapshot.Id}: no row version was read; the trigger policy request is never written unconditionally.");
         }
 
-        var write = new Dictionary<string, object>(StringComparer.Ordinal) { [TriggerPolicyRequestColumn] = requestJson };
-        if (from == ImportBatchStatus.Staged)
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            // Re-stage in place: the request's author becomes the stager, whom four-eyes bars (the earlier stager stays barred through
-            // their stage run's person).
-            write[StagedByColumn] = new EntityReference(PersonTable, actingPersonId);
-        }
+            [TriggerPolicyRequestColumn] = requestJson,
+            [TriggerPolicyRequestedByColumn] = new EntityReference(PersonTable, actingPersonId),
+        };
 
         try
         {

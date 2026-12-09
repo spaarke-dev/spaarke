@@ -29,10 +29,14 @@ public sealed partial class DecisionRecordWriterTests
     private const string IbPolicyHash = "1111111111111111111111111111111111111111111111111111111111111111";
     private static readonly DateTime IbValidatedOn = new(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc);
 
+    private static readonly Guid IbCreator = Guid.Parse("0036c000-0000-4000-8000-0000000000d1");
+    private static readonly Guid IbRequester = Guid.Parse("0036c000-0000-4000-8000-0000000000d2");
+
     private static ImportBatchDecisionRecordRequest Approval(
         Guid? approver = null, bool fourEyes = true, Guid? stagedBy = null, IReadOnlyList<Guid?>? runPersons = null, DateTime? validatedOn = null) => new(
         IbBatch, approver ?? IbApprover, IbReportHash, 3, IbPolicyHash,
-        stagedBy ?? IbStager, runPersons ?? [IbStager, IbValidator], fourEyes, IbFile, validatedOn ?? IbValidatedOn);
+        stagedBy ?? IbStager, runPersons ?? [IbStager, IbValidator], fourEyes, IbFile, validatedOn ?? IbValidatedOn,
+        CreatedBy: IbCreator, PolicyRequestedBy: IbRequester);
 
     private static Harness ImportBatchHarness() => WithBillingLookups(new Harness());
 
@@ -161,11 +165,19 @@ public sealed partial class DecisionRecordWriterTests
     [InlineData("stager-unknown")]
     [InlineData("a-run-without-a-person")]
     [InlineData("no-run")]
+    [InlineData("approver-is-creator")]
+    [InlineData("approver-wrote-the-request")]
+    [InlineData("creator-unknown")]
+    [InlineData("request-author-unknown")]
     public async Task ImportBatch_FourEyesOn_RefusesTheStagerAndUnknownPersons(string shape)
     {
         var h = ImportBatchHarness();
         var request = shape switch
         {
+            "approver-is-creator" => Approval() with { CreatedBy = IbApprover },
+            "approver-wrote-the-request" => Approval() with { PolicyRequestedBy = IbApprover },
+            "creator-unknown" => Approval() with { CreatedBy = null },
+            "request-author-unknown" => Approval() with { PolicyRequestedBy = Guid.Empty },
             "approver-is-stager" => Approval(stagedBy: IbApprover),
             "approver-ran-a-stage" => Approval(runPersons: [IbStager, IbApprover]),
             "stager-unknown" => Approval() with { StagedBy = null },

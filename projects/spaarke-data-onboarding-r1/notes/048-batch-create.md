@@ -91,24 +91,32 @@ Two Opus adversarial passes on 0393f05620: authorization, and correctness.
   - the census and ledger edits;
   - non-vacuous tests.
 
-## uac-r2 ruling on F1 (2026-12-09): option (B), with conditions
+## uac-r2 ruling on F1 (2026-12-09): option (A), after (B) was withdrawn
 
-Option (A), a separate request-writer column, is not needed. uac-r2 checked that no end-user role holds Write on `sprk_importbatch` and that `sprk_stagedby` is field-secured, so only the BFF writes the person columns. How each condition is met:
+uac-r2 first ruled (B): a PUT on a Staged batch writes the caller into `sprk_stagedby`. Its gate on 49b573dba2 found the hole. Task 042's stage start sets `sprk_stagedby` on EVERY start, validate included. So Dave creates, Alice stages, Bob PUTs, Carol starts validate (`sprk_stagedby` = Carol), and Bob approves. The tests had missed it because they reached Validated with a bare `TransitionAsync`, with no validate start. uac-r2 withdrew (B) and asked for the request author to be recorded durably: (A), a column, or (A'), an immutable run row.
 
-1. **Full replacement.** A PUT replaces `sprk_triggerpolicyrequest` whole, with no merge or patch. If this ever changes, (B) no longer holds and (A) is required. The test `FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred` states this.
-2. **Every stager is barred.** Four-eyes already bars the creator, the current `sprk_stagedby` and the `sprk_createdbyperson` of every type-8 stage run, which covers the validation runs. `OnboardingStageRunCreator` stamps that person on every run. uac-r2's two scenarios run through the real store:
-   - `FourEyesOn_TheStagerAndTheRequestWriter_AreBarred`: Alice stages and Bob changes the request; Alice and Bob are both barred and Carol may approve.
-   - `FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred`: Alice stages, then Bob and Carol change the request; Alice and Carol are barred and Bob is not.
-3. **Server-only person.** On a Staged batch the PUT writes `sprk_stagedby` = the caller from the filter's WhoAmI decision, in the same row-version-conditioned update as the request. A concurrency loss is 409 `ONBOARDING_BATCH_CHANGED`.
-4. **No PUT after validation.** Validated and every later state return 409 WRONG_STATE; the operator re-stages first. This **replaces answer (c)**, the earlier Validated → Staged rule. The POML constraint and criterion are amended to match.
-   - On "clears any validation result": the BFF does not null the job's columns (`sprk_reporthash`, `sprk_tablecounts`, `sprk_runmetrics`, `sprk_triggerpolicy`), because that would break the writer split and the "never writes the policy or its hash" criterion.
-   - A Staged batch cannot be approved. Reaching Validated needs a validation run, which overwrites those columns.
-   - Task 034 is bound to condition its Staged → Validated write on the row version it read with the request, so a run that read an older request loses.
-5. **Draft.** Only the creator may PUT. Anyone else, or an unknown creator, gets 409 `ONBOARDING_POLICY_CHANGE_CREATOR_ONLY` and nothing is written.
+**Chosen: (A).** (A') is ruled out by K3 below: run rows can be deleted by approver-team members who hold the add-in role.
 
-**Decision Record:** the batch creator is an additive `createdBy` fact. It is outside the record key and outside the content hash, so a record written before the fact existed still matches its retry. The creator column is create-only, so leaving it out of the hash loses nothing. As defence in depth, the writer also refuses a four-eyes-on approval by the creator.
+- **Column.** `sprk_importbatch.sprk_triggerpolicyrequestedby` is a lookup to `systemuser`. It is field-secured with the same writer/reader profile pair as the other person lookups, audited, and RemoveLink. It is defined in `Setup-OnboardingBatchSchema.ps1`; the Pester suite and the fake cover five person lookups and ten audited lookups.
+- **Writers.** The create writes the column (= caller) with the row. Every stored PUT writes it (= caller) in the same row-version-conditioned update as the request. Nothing else writes it. The PUT no longer writes `sprk_stagedby`, and task 042 is its only writer; 042's POML now says so and requires a test that a validate start leaves the column unchanged.
+- **Four-eyes.** `OnboardingApprovalService` reads the column with the creator. With the switch on, it bars the creator, the request author, the current stager and every type-8 run's person. An unknown request author is 409 STAGER_UNKNOWN.
+- **Decision Record.** `policyRequestedBy` is an additive fact, outside the key and the content hash, like `createdBy`. K2: with four-eyes on, the writer refuses an unknown creator or request author, and an approval by either.
+- **Only the last writer is barred.** That is sound only because a PUT replaces the request whole (condition 1 still holds). `FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred` states it.
+- **Tests.** uac-r2's required must-fire runs through the real store and approval with a simulated validate start: a Staged → Staged move with Carol as the acting person, which overwrites `sprk_stagedby` the way 042 will. The test is `FourEyesOn_TheRequestAuthor_IsBarred_AfterAValidateStart`: Bob, Alice and Carol are refused, Dave approves, and the record states `policyRequestedBy`. Test (ii) is kept with the validate start. Mutation check: with the request-author bar removed, the required test, test (ii) and the direct test all fail.
+- **Accepted by uac-r2 from 49b573dba2 and unchanged:** Draft creator-only; no PUT on Validated or later (stale job columns stay inert, nothing is cleared); the server-only person; the run query; `createdBy` outside the key and hash.
+
+## K3 (reported to uac-r2 and the owner, not fixed here)
+
+- "Spaarke Office Add In User" is the only role XML with Write, Delete or Share on `sprk_processingjob`, all at Basic (User) depth.
+- Stage-run rows are owned by the approver TEAM (`OnboardingStageRunCreator` uses the resolver's owner).
+- Per Microsoft Learn ("How access to a record is determined"), User-level access covers records owned by a team the user is a member of.
+- So an approver-team member who also holds the add-in role can delete their own stage run. They can also rewrite its unsecured `sprk_jobtype` or `sprk_importbatch` (only `sprk_createdbyperson` is field-secured) and drop out of the run-person bar. This weakens 036c's existing check as well.
+- No client code writes or deletes `sprk_processingjob`: the add-in only reads job status.
+- **Proposed fix (owner OK; a live DEV role change, then export):** drop Write, Delete and Share on `sprk_processingjob` from the add-in role, keeping Read.
 
 ## Live steps (owner)
 
 - Run `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV: `sprk_importbatch` is now in its table list (check only; 011 created the column under the same profile pair).
 - Deploy the BFF only through uac-r2. The ACME hold still applies.
+- Run `Setup-OnboardingBatchSchema.ps1` on DEV for `sprk_triggerpolicyrequestedby`: `-DryRun` first, then live with the owner's OK. Then export it to SpaarkeMaster. The BFF with this commit must not reach an environment without the column, since the create writes it.
+- K3 role change on DEV (owner OK), then export.
