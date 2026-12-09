@@ -8,9 +8,9 @@
 | 001 | Measure the dev baseline after candidate 66 | 0 | 🟡 [blocked] | none | Group A | sonnet / high |
 | 002 | Generalise DecisionCommitCallProfile into a route call profile | 0 | ✅ [done] | none | Group A | sonnet / high |
 | 003 | Per-route call-count budget tests with ratchet baseline | 0 | ✅ [done] | 002 | Group B | sonnet / high |
-| 004 | Emit create and send step timings as metrics | 0 | 🔲 [open] | 010 | Group D | sonnet / high |
+| 004 | Emit create and send step timings as metrics | 0 | 🔄 [wip] | 010 | Group D | sonnet / high |
 | 005 | Spike: Document Intelligence Retry-After | 0 | ✅ [done] | none | Group A | sonnet / high |
-| 010 | Widen RecordOwnerLookupCache to the send and its job run | 1 | 🔄 [wip] | 003, 021 | Group C | opus / high |
+| 010 | Widen RecordOwnerLookupCache to the send and its job run | 1 | ✅ [done] | 003, 021 | Group C | opus / high |
 | 011 | Route chat tool metadata reads through CallerMetadataReadMemo | 1 | ✅ [done] | none | Group A | opus / high |
 | 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | ✅ [done] | 005 | Group B | sonnet / high |
 | 020 | Post-send job parity for interactive sends | 2 | ✅ [done] | none | Group A | opus / high |
