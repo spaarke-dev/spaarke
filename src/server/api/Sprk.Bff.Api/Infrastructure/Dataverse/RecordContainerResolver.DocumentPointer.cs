@@ -670,6 +670,11 @@ public sealed partial class RecordContainerResolver
     /// <para><b>Fail closed.</b> An unreadable row, a link whose resolution throws (an ambiguous or unreadable ancestor,
     /// a secure record with no container) or no derivable container is NOT decided; the strict rule refuses and the
     /// migration reports it.</para>
+    /// <para><b>IP links</b> (spaarke-ip-module-r1 task 030, uac-r2 C1/C2): <c>sprk_relatedipfamily</c> (a root) and
+    /// <c>sprk_relatedipright</c> (an intermediate) are resolved like every other link, and the resolver refuses both
+    /// (<see cref="IpStorageNotDecidedCode"/>: a family itself, and a right through its family). The refusal wins over any other
+    /// link the document carries (a matter beside the family does not decide it): <c>Undecided</c>, its code kept as
+    /// <c>RefusalCode</c>.</para>
     /// </remarks>
     public async Task<DocumentContainerDerivation> DeriveDocumentContainersAsync(Guid documentId, CancellationToken ct = default)
     {
@@ -1369,7 +1374,8 @@ public sealed partial class RecordContainerResolver
     {
         // The document's record links are the ONE canonical vocabulary (DocumentLinkFields — every sprk_document
         // record-link lookup, verified against live metadata). A link whose target this resolver cannot resolve to a
-        // secure container simply does not match; it never widens what is honoured.
+        // secure container simply does not match; it never widens what is honoured. An IP link (task 030, uac-r2 C1) is
+        // refused by the resolver, so it never matches either: it can only leave a pointer unhonoured, never honour one.
         var columns = DocumentLinkFields.LogicalNames.Append(ParentDocumentColumn).ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
         if (row is null)
@@ -1451,7 +1457,8 @@ public sealed record DocumentContainerDerivation(
     /// <summary>
     /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
     /// <c>container_ancestor_ambiguous</c> and <c>container_ancestor_unresolved</c> (two secure roots, or a missing row above
-    /// it) — with that code. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
+    /// it) — with that code, and (spaarke-ip-module-r1 task 030, uac-r2 C2) <c>container_ip_storage_not_decided</c>, a filing that
+    /// reaches an IP family. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
     /// </summary>
     public string? RefusalCode { get; init; }
 }

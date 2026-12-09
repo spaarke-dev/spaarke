@@ -245,6 +245,25 @@ public class AttachmentDocumentAssociationRungTests
         matches.Should().Contain(m => m.RegardingFieldName == "sprk_regardingworkassignment" && m.Target!.Id == workAssignmentId);
     }
 
+    // spaarke-ip-module-r1 task 030, uac-r2 C1 (pin, unchanged behaviour): the IP links joined the vocabulary, but
+    // RegardingFieldMap has no IP entry, so a document filed under an IP family or right suggests neither; its matter is
+    // still suggested. Whether an IP record is ever suggested is task 032's regarding wiring.
+    [Fact]
+    public async Task Evaluate_DocumentAlsoLinkedToAnIpFamilyAndRight_SuggestsOnlyItsMatter()
+    {
+        var matterId = Guid.NewGuid();
+        SetupDocuments(Document(Guid.NewGuid(), "Patent Assignment 2026.pdf",
+            ("sprk_relatedmatter", "sprk_matter", matterId),
+            ("sprk_relatedipfamily", "sprk_ipfamily", Guid.NewGuid()),
+            ("sprk_relatedipright", "sprk_ipright", Guid.NewGuid())));
+
+        var matches = await Rung().EvaluateAsync(
+            MessageWithAttachment("Patent Assignment 2026.pdf"), new AssociationContext(), CancellationToken.None);
+
+        matches.Should().ContainSingle().Which.Target!.Id.Should().Be(matterId);
+        matches.Should().NotContain(m => m.Target!.LogicalName == "sprk_ipfamily" || m.Target!.LogicalName == "sprk_ipright");
+    }
+
     [Fact]
     public async Task Evaluate_DocumentLinkedThroughEveryVocabularyColumn_SurfacesAMatchForEveryMappedTarget()
     {

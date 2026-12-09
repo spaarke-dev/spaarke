@@ -123,6 +123,8 @@ window.Spaarke.AccessPermissionInherited = (function () {
             "sprk_relatedcommunication": "sprk_communication",
             "sprk_relatedevent": "sprk_event",
             "sprk_relatedinvoice": "sprk_invoice",
+            "sprk_relatedipfamily": "sprk_ipfamily",
+            "sprk_relatedipright": "sprk_ipright",
             "sprk_relatedmatter": "sprk_matter",
             "sprk_relatedproject": "sprk_project",
             "sprk_relatedtodo": "sprk_todo",

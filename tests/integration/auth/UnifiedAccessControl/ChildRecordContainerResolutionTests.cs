@@ -732,6 +732,9 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
         + "sprk_reviewerby>systemuser")]
     // sprk_document: a sprk_regardingrecordid STRING but NO sprk_regardingrecordtype column (live) — the pair is id-only.
+    // Task 030 (uac-r2 C1): sprk_relatedipfamily > sprk_ipfamily and sprk_relatedipright > sprk_ipright come from
+    // scripts/Set-IpRegardingSchema.ps1 (created and -Verify PASS on dev, task 015, 2026-12-08); not re-swept here (the
+    // Dataverse MCP describe was refused 2026-12-09).
     [InlineData("sprk_document", "id",
         "createdby>systemuser;createdonbehalfby>systemuser;modifiedby>systemuser;modifiedonbehalfby>systemuser;"
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
@@ -740,7 +743,8 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_email>email;sprk_invoice>sprk_invoice;sprk_invoicereviewedby>systemuser;sprk_matter>sprk_matter;"
         + "sprk_parentdocument>sprk_document;sprk_project>sprk_project;sprk_relatedagreement>sprk_agreement;"
         + "sprk_relatedcommunication>sprk_communication;sprk_relatedcontact>contact;sprk_relatedevent>sprk_event;"
-        + "sprk_relatedinvoice>sprk_invoice;sprk_relatedmatter>sprk_matter;sprk_relatedorganization>sprk_organization;"
+        + "sprk_relatedinvoice>sprk_invoice;sprk_relatedipfamily>sprk_ipfamily;sprk_relatedipright>sprk_ipright;"
+        + "sprk_relatedmatter>sprk_matter;sprk_relatedorganization>sprk_organization;"
         + "sprk_relatedproject>sprk_project;sprk_relatedservicerequest>sprk_servicerequest;sprk_relatedtodo>sprk_todo;"
         + "sprk_relatedvendororg>sprk_organization;sprk_relatedworkassignment>sprk_workassignment;"
         + "sprk_workassignment>sprk_workassignment;transactioncurrencyid>transactioncurrency")]

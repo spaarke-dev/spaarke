@@ -86,7 +86,9 @@ public sealed class DocumentIndexParentResolver
     /// <see cref="ParentTypes"/> table, most specific type first, the typed lookup before its <c>sprk_related*</c> twin (both
     /// target the same table — "a related matter is still a matter"). EXCLUDED, by name: the agreement and to-do
     /// links (not records search authorizes a parent by, and not roots; the service request is an intermediate, below), the PARTY links (contact, organization,
-    /// vendor organization — referenced, never an owner of content) and the source email (an activity).
+    /// vendor organization — referenced, never an owner of content) and the source email (an activity). The IP links
+    /// (<c>sprk_relatedipfamily</c>, <c>sprk_relatedipright</c>; task 030, uac-r2 C1) are excluded too, by the same type filter:
+    /// search authorizes no parent by an IP family or right yet (task 031/032).
     /// </summary>
     private static readonly (string Column, string Table, string SearchType, string UnknownName)[] DirectLinks =
         DocumentLinkFields.All

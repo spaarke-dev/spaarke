@@ -382,6 +382,9 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_document.sprk_relatedcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_document.sprk_relatedevent -> sprk_event | LineageHop | secure",
         "Filing | sprk_document.sprk_relatedinvoice -> sprk_invoice | LineageHop | secure",
+        // spaarke-ip-module-r1 task 030, uac-r2 C1 (2026-12-09): the document's IP links joined DocumentLinkFields.
+        "Filing | sprk_document.sprk_relatedipfamily -> sprk_ipfamily | LineageHop | secure",
+        "Filing | sprk_document.sprk_relatedipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_document.sprk_relatedmatter -> sprk_matter | LineageHop | secure",
         "Filing | sprk_document.sprk_relatedproject -> sprk_project | LineageHop | secure",
         "Filing | sprk_document.sprk_relatedservicerequest -> sprk_servicerequest | LineageHop | not-secure",

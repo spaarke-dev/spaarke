@@ -43,6 +43,10 @@ public static class ExternalAccessModule
     /// The related twin of each core-root link on <c>sprk_document</c> (project, matter, work assignment), from the one
     /// canonical declaration (<see cref="DocumentLinkFields"/>), as the documents module's extra multi-root lookups.
     /// </summary>
+    /// <remarks>spaarke-ip-module-r1 task 030, uac-r2 C1: <c>sprk_relatedipfamily</c> and <c>sprk_relatedipright</c> are no
+    /// grant roots, so they map to nothing here on purpose. They reach the rule as live parents instead
+    /// (<see cref="ExternalMultiRootRule.LiveParentLookupsOf"/> keeps the family, a non-grant root, and the right, a non-root), and
+    /// a parent under a family is held undetermined, so the document is withheld (fail closed).</remarks>
     private static RootLookup[] DocumentRelatedRootTwins() => DocumentLinkFields.All
         .Where(f => f.LogicalName.StartsWith("sprk_related", StringComparison.Ordinal))
         .Select(f => f.TargetEntityLogicalName switch
