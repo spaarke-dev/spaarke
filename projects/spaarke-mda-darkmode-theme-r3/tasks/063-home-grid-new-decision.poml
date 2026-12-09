@@ -4,7 +4,7 @@
     <title>Home-grid "New": owner decision and implementation</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 6 (integration) with explicit ADR constraints; the code change, if any, is a small option change in one ribbon script</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -114,7 +114,9 @@
     <criterion testable="true">All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-21: "the decision is recorded in notes/ and implemented, or deliberately left on navigateTo". Task 062's record-modal-selection.md text references this decision.</notes>
+  <notes>Spec FR-21: "the decision is recorded in notes/ and implemented, or deliberately left on navigateTo". Task 062's record-modal-selection.md text references this decision.
+Completed 2026-12-09: owner chose (a) keep navigateTo; no code change; entry notes/decisions.md#home-grid-new; detail notes/task-063-notes.md.
+rework: none task 063</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

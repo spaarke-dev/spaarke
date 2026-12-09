@@ -7,11 +7,11 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3` (pushed; master merged in at 2ac23fc398). |
-| **Task** | none active. 060, 061, 062 ✅ closed 2026-12-08 (notes/task-06x-notes.md). |
+| **Task** | 063 in progress (STANDARD, sonnet/high), step 2: waiting on the owner's home-grid choice. Spike Q6: a grid host is only a dataset PCF replacing the grid + undocumented hand-off. Option (b) full page does not work as built: wizard pages run embedded (hideTitle) and close by clicking the platform dialog X (xrmNavigationServiceAdapter.closeDialog), absent at target 1 → would need code-page changes (escalation trigger). Recommendation (a). 065 local builds (FormWizardHost, VisualHost) started 2026-12-09. |
 | **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? Document Upload in-app renderer (not proven by spike A; design decision)? |
 | **Next action** | After #3967 merges: 063 (owner decision: Home-grid "New") and 065 (deploy to dev, each write behind the owner's go; send uac-r2 ONE request with merged master SHA, solution versions and dry-run output, then wait for its gate). 065 live checks: auth error state, lookup/Playbook dialog yield, Matter pre-link, form-to-form navigation, launch from a form opened in a platform dialog; rebuild VisualHost + FormWizardHost before packing. |
 | **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
-| **Open PR** | #3967 (tasks 060-062 + 051 docs), head 2ac23fc398, auto-merge ON (merge commit; owner said "merge when green" 2026-12-08). On resume: `mcp__ccd_pr__get_status` / `gh pr view 3967`; if a check failed, fix it, push, and auto-merge stays on. |
+| **Open PR** | none. #3967 merged 2026-12-09 18:30Z (b186641ada); master merged back into this branch. |
 | **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
 | **Board** | Project #3375, Tasks Completed 30 / Task Count 36 (064 cancelled). |
 
