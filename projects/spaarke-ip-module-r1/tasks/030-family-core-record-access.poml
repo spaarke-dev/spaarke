@@ -4,7 +4,7 @@
     <title>Family as core record, right as intermediate, restamp on family move (FR-09, FR-16)</title>
     <phase>1 Patents end to end (access)</phase>
     <gate>021 and 015 complete; agreed with unified-access-control-r2</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies access derivation code (.cs, .ts) and pinned tests; tags include auth and security.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -123,6 +123,8 @@
     <criterion testable="true">Atomic family + right (owner 2026-12-08, E2): a family-less right create runs as one ExecuteTransaction (family and right CreateRequests, each with its own RecordOwnershipResolver decision), replacing task 021's create-then-compensate; test that a refused right leaves no family.</criterion>
     <criterion testable="true">Task 021 leftovers (notes/task-021-notes.md): (1) remove the six IP tables' exemption from the census test in SecureChildOwnershipAiToolTests.ChildRecordRoutes.cs and their RunAsUserWritesThatFileNothing entry once they are in the secure lists; (2) Repair refuses the locked IP key fields as the generic update paths do; (3) restamp sprk_regardingipfamily on children when a right moves family; (4) before merge, run /conflict-check against PR #3907 and rebase (decision E3).</criterion>
   </acceptance-criteria>
+
+  <notes>2026-12-08, branch ip-r1/task-030: built and tested except two ACs held for decisions. Done: family core record + secure (non-grant) root, right as one-hop intermediate, family stamp on create and move (reparent + restamp + after-re-file step), Repair refuses IP key fields, census entries, seeding proof, uac-r2 review packet (notes/task-030-uac-review-packet.md). Held: E2 atomic family + right create (escalated, DEF-5: the right's checks read a family that does not exist inside one transaction; options need an owner decision and uac-r2 review); field security on the family's and right's access columns (DEF-6: needs task 046 and a uac-r2-agreed lock-script change; matter does not secure sprk_securitybu). Release gate DEF-10: IP schema before this BFF in any environment. Details: notes/task-030-notes.md.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

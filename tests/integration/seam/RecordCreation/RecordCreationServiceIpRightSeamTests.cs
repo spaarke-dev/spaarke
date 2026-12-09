@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
+using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
 namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
 
@@ -31,6 +32,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private static readonly Guid IpExistingFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000e4");
     private const long Patent = 100000000;
 
+    /// <summary>Task 030: a created row the ownership world must then see (a one-member family the right is owned through).</summary>
+    private Action<string, Guid, Dictionary<string, object?>>? _afterCreate;
+
     /// <summary>The families the compensation deleted (app-only).</summary>
     private readonly List<Guid> _deletedFamilies = [];
 
@@ -47,7 +51,17 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             _scripted.Held.Add(privilege);
         }
 
-        _scripted.RowValues[IpFilingType] = new Dictionary<string, object?> { [IpIdentity.FilingTypeDiscriminatorColumn] = "UP" };
+        // Task 030: the family is the right's ownership parent, so the families a right names exist in the ownership world:
+        // the existing one in the caller's unit, and a one-member family as its create leaves it (owned by the team it binds).
+        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpExistingFamily, Directory.ChildBu, isSecure: false, owningTeam: Directory.ChildTeam);
+        _afterCreate = (table, id, fields) =>
+        {
+            if (table != IpFamilyInvariant.FamilyTable)
+                return;
+            var owner = Text(fields, "ownerid@odata.bind");
+            var team = owner is null ? Directory.ChildTeam : Guid.Parse(owner[(owner.IndexOf('(') + 1)..owner.IndexOf(')')]);
+            _world.WithRecord(table, id, Directory.ChildBu, isSecure: false, owningTeam: team);
+        }; _scripted.RowValues[IpFilingType] = new Dictionary<string, object?> { [IpIdentity.FilingTypeDiscriminatorColumn] = "UP" };
         _scripted.MissingRows.Add(IpMissingFilingType);
         _readBack
             .Setup(e => e.RetrieveAsync(IpIdentity.FilingTypeTable, IpMissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -227,6 +241,58 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var outcome = await Service().CreateAsync(RightRequest(IpMissingFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
 
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.NotFoundOrDenied, "the right's answer, not the delete's fault");
+    }
+
+    // =====================================================================================
+    // Task 030 census: the family is a secure root, so a right is owned as its family's child (secure / ordinary / refusal)
+    // =====================================================================================
+
+    private static readonly Guid IpSecureFamily = Guid.Parse("a0300000-0000-4000-8000-0000000000f1");
+    private static readonly Guid IpOrdinaryFamily = Guid.Parse("a0300000-0000-4000-8000-0000000000f2");
+
+    [Fact]
+    public async Task CreateAsync_ARightUnderASecureFamily_IsOwnedByTheSecureTeam_NeverTheCallersUnit()
+    {
+        IpWorld();
+        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpSecureFamily, Directory.SecureBu, isSecure: true,
+            owningTeam: Directory.SecureNamedTeam);
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456", IpSecureFamily), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        Owner(fields).Should().Be(Directory.SecureNamedTeam, "secure-if-any: the family is a secure root (task 030)");
+        Text(fields, "sprk_RegardingIPFamily@odata.bind").Should().Be($"/sprk_ipfamilies({IpSecureFamily:D})",
+            "the family stamp is bound in the create body");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightUnderAnOrdinaryFamily_IsOwnedByTheFamilysUnitTeam()
+    {
+        IpWorld();
+        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpOrdinaryFamily, Directory.ChildBu, isSecure: false,
+            owningTeam: Directory.ChildTeam);
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456", IpOrdinaryFamily), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        Owner(_creates.Should().ContainSingle().Subject.Fields).Should().Be(Directory.ChildTeam,
+            "I-6: a child of an ordinary parent is owned by that parent's business-unit team");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightUnderAFamilyTheCallerCannotAppendTo_IsTheUniformNotFound_AndCreatesNothing()
+    {
+        IpWorld();
+        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpSecureFamily, Directory.SecureBu, isSecure: true,
+            owningTeam: Directory.SecureNamedTeam);
+        _scripted.NoAppendTo.Add(IpSecureFamily);
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456", IpSecureFamily), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.NotFoundOrDenied);
+        Problem(outcome, IpFamilyInvariant.RightTable).Status.Should().Be(StatusCodes.Status404NotFound);
+        _createAttempts.Should().BeEmpty();
     }
 
     // =====================================================================================

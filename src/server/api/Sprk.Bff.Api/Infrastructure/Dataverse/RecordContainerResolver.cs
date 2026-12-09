@@ -2034,7 +2034,7 @@ public sealed partial class RecordContainerResolver
                 // sprk_project and sprk_regardingworkassignment (live 2026-10-16).
                 ["sprk_billingevent"] = RecordKind.Intermediate,
                 // spaarke-ip-module-r1 task 030 (lockstep with CoreAncestorResolver): the IP family is a core root and the
-                // right, its links, inventor links and ownership rows hang off it. KNOWN LIMIT (DEF-5, task 032): the family
+                // right, its links, inventor links and ownership rows hang off it. KNOWN LIMIT (DEF-8, task 032): the family
                 // has no sprk_containerid, so a walk that reaches one refuses (fail closed) until task 032 decides IP storage.
                 ["sprk_ipfamily"] = RecordKind.Root,
                 ["sprk_ipright"] = RecordKind.Intermediate,

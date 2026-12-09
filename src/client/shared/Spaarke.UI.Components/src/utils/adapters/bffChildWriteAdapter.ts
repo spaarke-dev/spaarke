@@ -137,8 +137,8 @@ export function splitFilingPayload(payload: Record<string, unknown>): {
 
 /**
  * Every CHILD table whose owner follows what it is filed under — the server's ownership parents
- * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the four roots (project, matter, work assignment, service
- * request). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
+ * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the roots (project, matter, work assignment, service
+ * request, and the IP family from spaarke-ip-module-r1 task 030). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
  * BFF re-file route is REFUSED rather than written through `Xrm.WebApi` (its owner would not follow the move). Pinned to
  * the C# list by `Spaarke.ArchTests.SecureChildNewCommandAgreementTests`.
  */

@@ -558,9 +558,17 @@ public sealed class CoreAncestorRestamper
         var entity = (entityLogicalName ?? string.Empty).Trim().ToLowerInvariant();
 
         // spaarke-ip-module-r1 task 030: a row whose typed lookup names its core directly (a right's family) copies it, with no
-        // read: the core IS the root. Asked first, so an inventor link or ownership row on the family is stamped from it.
-        if (CoreAncestorResolver.CoreCopyColumns.TryGetValue(entity, out var copy)
-            && row.GetAttributeValue<EntityReference>(copy.Column) is { } core && core.Id != Guid.Empty)
+        // read: the core IS the root. Review (adversarial pass 1, F2): only when the row is filed under no intermediate — an
+        // inventor link or ownership row ON A RIGHT takes the right's family, as the restamper, the stamp job and the owner do;
+        // a family it also names must agree (checked below).
+        var copied = CoreAncestorResolver.CoreCopyColumns.TryGetValue(entity, out var copy)
+            && row.GetAttributeValue<EntityReference>(copy.Column) is { } named && named.Id != Guid.Empty
+            ? row.GetAttributeValue<EntityReference>(copy.Column)
+            : null;
+        var filedUnderASource = CoreAncestorResolver.StampSourceColumns.ContainsKey(entity)
+            && CoreAncestorResolver.ClassifyStampSource(entity, row, CoreAncestorResolver.PartyRegardingColumnNames(entity)).Kind
+                == StampSourceKind.Source;
+        if (copied is { } core && !filedUnderASource)
         {
             var copyHost = await _coreAncestors.ProbeColumnsAsync(entity, ct).ConfigureAwait(false);
             var stampColumn = CoreAncestorResolver.StampColumnFor(copy.Core);
@@ -609,6 +617,15 @@ public sealed class CoreAncestorRestamper
             // task 030: a row filed under an IP right is never created without the right's family (fail closed, AC 5).
             throw new CoreAncestorStampUnderivableException(
                 $"its {decision.Source.Intermediate} names no core record to stamp", true, null);
+        }
+
+        if (copied is { } namedCore
+            && root.Stamps.FirstOrDefault(s => string.Equals(s.EntityType, copy.Core, StringComparison.OrdinalIgnoreCase)) is { } stamp
+            && stamp.RecordId != namedCore.Id)
+        {
+            // task 030: the row names one family and sits on a right of another: a derivation error, never stamped (fail closed).
+            throw new CoreAncestorStampUnderivableException(
+                $"it names {copy.Core} {namedCore.Id:D} but its {decision.Source.Intermediate} is in {copy.Core} {stamp.RecordId:D}", true, null);
         }
 
         return PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host);

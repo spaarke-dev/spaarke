@@ -1582,6 +1582,19 @@ internal sealed partial class RecordCreationService
                 columns.TryAdd(column, RecordRepairReason.MappedValueIsDisplayCopy);
         }
 
+        // spaarke-ip-module-r1 task 030 (task 021 K1): an IP family's or right's key fields are fixed after create and change only
+        // through the typed key-field change (IpKeyFieldChange), which runs the IP checks; every generic update path refuses them
+        // (RecordTableRules.RefuseFixedAfterCreateColumns). Repair runs after create, so it never fills one, even where empty.
+        // Review (adversarial pass 1): every IP table that carries the family stamp too (its link, inventor link and ownership
+        // rows), so a row's family lookup is never filled by a mapping either.
+        if (RecordTableRules.Find(table) is { } ipRule
+            && (Sprk.Bff.Api.Services.Ip.IpKeyFieldChange.Tables.Contains(table, StringComparer.OrdinalIgnoreCase)
+                || ipRule.FixedAfterCreateColumns.Contains(Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.StampColumn)))
+        {
+            foreach (var column in ipRule.FixedAfterCreateColumns)
+                columns.TryAdd(column, RecordRepairReason.MappedValueFixedAfterCreate);
+        }
+
         return columns;
     }
 
@@ -1968,6 +1981,10 @@ internal static class RecordRepairReason
 
     /// <summary>Task 052b (owner 2026-11-08): <c>task</c> and <c>account</c> are never repaired (read or written).</summary>
     internal const string TableExcluded = "record_repair.table_excluded";
+
+    /// <summary>spaarke-ip-module-r1 task 030: the mapped column is an IP key field, fixed after create (it changes only through
+    /// the typed key-field change); Repair never fills it.</summary>
+    internal const string MappedValueFixedAfterCreate = "record_repair.mapped_value_fixed_after_create";
 
     /// <summary>Task 052b (forward-only): the row was created before the pass's go-live instant, or its <c>createdon</c> could not
     /// be read — the pass never writes it.</summary>

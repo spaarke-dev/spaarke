@@ -961,6 +961,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         }
 
         _stamps.Row(table, id, [.. lookups]);
+        _afterCreate?.Invoke(table, id, fields);
         if (SecureChildLineage.IsChild(table))
         {
             _shareWorld.Add(table, id, [.. shareColumns]);

@@ -2795,7 +2795,9 @@ public partial class RouteAuthorizationGuardTests
             + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:154; a 403 or 404 is the one 404); the IP "
             + "checks read the records the change names as the caller (:175, OwnedChildWrite.CallerDisplayRecords); the one write is the "
             + "caller's own PATCH through IDataverseUserClient (:234), conditional on the version read, so Dataverse decides Write, Append "
-            + "and AppendTo on the row and on every record it binds."),
+            + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
+            + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
+            + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "
