@@ -1284,7 +1284,9 @@ public class DirectMessageParticipantSharesTests
             SecureChildShareWorld.EntitiesOver(() => _world).Object, _shares,
             new OntologyWriterDataverseClient(() => org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             Mock.Of<IRecordOwnershipResolver>(), Mock.Of<IMembershipCacheInvalidator>(), NullLogger<GateDecisionRecordSharing>.Instance,
-            Lookup(), _configuration);
+            Lookup(), _configuration,
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the host's column probe for the gate-record read.
+            Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld.DecisionRecordProbe(SecureChildShareWorld.EntitiesOver(() => _world).Object));
     }
 
     /// <summary>A Direct message whose Sender (<see cref="Caller"/>) reads every row and whose Recipient (<see cref="Other"/>) reads none

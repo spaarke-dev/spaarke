@@ -187,6 +187,23 @@ internal static class RecordFamilyEdges
         (rows ?? All).Where(e => e.FamilyKind == kind).ToArray();
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the <c>sprk_regarding{core}</c> stamp columns
+    /// (<see cref="CoreAncestorResolver.CoreAncestorLookups"/>, in that order) that <paramref name="table"/> CARRIES, as this
+    /// registry declares them (one <see cref="EdgeKind.Stamp"/> row per column the solution's <c>Entity.xml</c> has, pinned by
+    /// <c>RecordFamilyEdgesTests</c>). For a static path that has no column probe and must never select a column its table lacks:
+    /// a Decision Record or a Signal carries no IP family stamp. A path that has <c>CoreAncestorResolver.ProbeColumnsAsync</c>
+    /// probes instead (live metadata).
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, string LookupAttribute)> StampColumnsDeclaredOn(string table)
+    {
+        var declared = All
+            .Where(e => e.EdgeKind == EdgeKind.Stamp && string.Equals(e.ChildTable, table.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.LookupColumn)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return CoreAncestorResolver.CoreAncestorLookups.Where(l => declared.Contains(l.LookupAttribute)).ToArray();
+    }
+
+    /// <summary>
     /// The registry in the shape of <c>SecureChildLineage.Children</c>: for each CHILD table in the Secure family, its
     /// filing lookups (column → parent table). Filing edges only (UAC C2).
     /// </summary>

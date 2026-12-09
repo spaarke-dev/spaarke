@@ -152,7 +152,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 () => org.Object, NullLogger<Sprk.Bff.Api.Services.Signals.OntologyWriterDataverseClient>.Instance),
             new RecordOwnershipResolver(entities.Object, SecureChildShareWorld.Configuration(), NullLogger<RecordOwnershipResolver>.Instance),
             Moq.Mock.Of<Sprk.Bff.Api.Services.Ai.Membership.IMembershipCacheInvalidator>(),
-            log);
+            log,
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the host's column probe for the gate-record read.
+            coreAncestors: Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld.DecisionRecordProbe(entities.Object));
         return (sharing, org, log);
     }
 

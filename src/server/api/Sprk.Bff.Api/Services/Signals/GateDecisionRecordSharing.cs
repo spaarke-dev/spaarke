@@ -112,6 +112,7 @@ public sealed class GateDecisionRecordSharing
     private readonly ILogger<GateDecisionRecordSharing> _logger;
     private readonly DirectMessageOwnerTeam? _directTeam;
     private readonly IConfiguration? _configuration;
+    private readonly CoreAncestorResolver? _coreAncestors;
 
     /// <param name="entities">The shared sysadmin reader: the communication, its sharees' flags, the records and their owners (reads only).</param>
     /// <param name="shares">The BFF's one POA seam (the BFF app identity): every grant, read and revoke of a share.</param>
@@ -123,6 +124,11 @@ public sealed class GateDecisionRecordSharing
     /// compositions keep compiling; the host injects it. Without it no Direct branch runs (D-169 as before).</param>
     /// <param name="configuration">D-215: the Secure Record settings (the one Secure check on a Direct record's filing). Optional; without it, or
     /// without the lookup, no Direct branch runs.</param>
+    /// <param name="coreAncestors">spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the column probe
+    /// (<see cref="CoreAncestorResolver.ProbeColumnsAsync"/>, the already-registered singleton) the gate-record read uses to
+    /// select only the core-ancestor stamp columns <c>sprk_decisionrecord</c> HAS (it carries no IP family stamp). Optional
+    /// so the parameter list stays positional; without it the gate-record read fails closed (nothing is shared or re-owned,
+    /// logged at Warning).</param>
     public GateDecisionRecordSharing(
         IGenericEntityService entities,
         IDataverseRecordShareService shares,
@@ -131,7 +137,8 @@ public sealed class GateDecisionRecordSharing
         IMembershipCacheInvalidator cacheInvalidator,
         ILogger<GateDecisionRecordSharing> logger,
         DirectMessageOwnerTeam? directMessageOwnerTeam = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        CoreAncestorResolver? coreAncestors = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _shares = shares ?? throw new ArgumentNullException(nameof(shares));
@@ -141,6 +148,7 @@ public sealed class GateDecisionRecordSharing
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _directTeam = directMessageOwnerTeam;
         _configuration = configuration;
+        _coreAncestors = coreAncestors;
     }
 
     /// <summary>
@@ -1058,10 +1066,22 @@ public sealed class GateDecisionRecordSharing
     /// </summary>
     private async Task<IReadOnlyList<GateRecord>> FindGateRecordsAsync(Guid communicationId, CancellationToken ct)
     {
+        // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): only the stamp columns sprk_decisionrecord HAS. The full
+        // CoreAncestorLookups list names sprk_regardingipfamily, which the Decision Record does not carry, so selecting it
+        // faulted this read in every environment (and the fault was swallowed: no gate record was shared or re-owned).
+        // Probed, never assumed (CoreAncestorResolver.CoreAncestorLookups remarks); a probe fault propagates (fail closed).
+        if (_coreAncestors is null)
+        {
+            throw new InvalidOperationException(
+                "No column probe is configured, so the Decision Record's stamp columns cannot be known; nothing was read (fail closed).");
+        }
+
+        var present = await _coreAncestors.ProbeColumnsAsync(Table, ct).ConfigureAwait(false);
+        var stampColumns = CoreAncestorResolver.CoreAncestorLookups.Where(l => present.Contains(l.LookupAttribute)).ToList();
         var query = new QueryExpression(Table)
         {
             ColumnSet = new ColumnSet(new[] { OwningUserColumn, OwningTeamColumn, DecisionRecordWriter.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn }
-                .Concat(CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)).ToArray()),
+                .Concat(stampColumns.Select(l => l.LookupAttribute)).ToArray()),
             TopCount = MaxGateRecords,
             NoLock = true,
         };
@@ -1087,7 +1107,7 @@ public sealed class GateDecisionRecordSharing
                 r.Row.Id,
                 r.Team is null ? r.User : null,
                 r.Team,
-                CoreAncestorResolver.CoreAncestorLookups
+                stampColumns
                     .Select(l => r.Row.GetAttributeValue<EntityReference>(l.LookupAttribute) is { Id: var id } && id != Guid.Empty
                         ? new RecordOwnershipParent(l.EntityType, id)
                         : null)

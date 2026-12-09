@@ -2109,7 +2109,11 @@ internal static class OwnedChildWrite
         if (CoreAncestorResolver.StampSourceColumns.TryGetValue(key, out var sources))
         {
             Add(sources);
-            Add(CoreAncestorResolver.CoreAncestorLookups.Select(l => (l.LookupAttribute, l.EntityType)));
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): only the stamp columns the table CARRIES. These columns are
+            // SELECTED by the app-only reader (AppOnlyReaders), and the full list names sprk_regardingipfamily, which a Decision
+            // Record and a Signal lack: their app-only pair update faulted (500). This static path has no column probe, so the
+            // per-table declaration (RecordFamilyEdges, pinned to the solution's Entity.xml) decides.
+            Add(RecordFamilyEdges.StampColumnsDeclaredOn(key).Select(l => (l.LookupAttribute, l.EntityType)));
         }
 
         return columns;
