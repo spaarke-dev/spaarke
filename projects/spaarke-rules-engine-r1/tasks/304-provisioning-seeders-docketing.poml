@@ -4,7 +4,7 @@
     <title>Provisioning seeders include Docketing</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>startable after 302</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies a shared control-plane seed handler and its tests; FULL because tests are modified (CLAUDE.md 8).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -80,7 +80,7 @@
     <criterion testable="true">The control-plane tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Extends an existing seed; no new surface, so no justification block.</notes>
+  <notes>Completed 2026-12-09 (worktree work/spaarke-rules-engine-r1, nothing committed per dispatch). Details: projects/spaarke-rules-engine-r1/notes/task-304-provisioning-seeders-docketing.md. One deviation from "no new surface": a new H12b scope docketing-settings (DataverseWebApiDocketingSettingsSeeder, registered last) because the Ontology policy seeder refuses any non-Ontology domain; its section 11 answers are in the seeder header. Seeds DK-SETTINGS (domain Docketing) + version 1 (rule type DocketingSettings) from the embedded content/docketing/settings/default-settings.json, create-if-no-current-version, never overwriting. Both 302 options absent = scope skipped (Deferred, logged), partial presence fails (coordinator decision on Q3). Tests: 45 new (DataverseWebApiDocketingSettingsSeederTests), control-plane suite 4599 passed / 0 failed / 1 skipped (pre-existing). Step 4 (TASK-INDEX.md edit and drift check) NOT done: the dispatch forbids editing TASK-INDEX.md; the main session applies it. /conflict-check (gh): open PR 3973 edits ControlPlane.Core.csproj and Worker/Program.cs (this task also adds one EmbeddedResource to the csproj; different hunk); no open PR touches Handlers/AppConfigSeed/*. rework: none task 304</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

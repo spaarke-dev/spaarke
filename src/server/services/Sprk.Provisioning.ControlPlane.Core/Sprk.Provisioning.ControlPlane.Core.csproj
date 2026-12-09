@@ -448,6 +448,13 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Policies.intake-approval.policies.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- spaarke-rules-engine-r1 task 304: the default docketing settings (version 1 of the DK-SETTINGS policy), the file of
+         task 303 and the rules content CI; seeded by DataverseWebApiDocketingSettingsSeeder (H12b, scope "docketing-settings"). -->
+    <EmbeddedResource Include="..\..\..\..\content\docketing\settings\default-settings.json"
+                       Link="Handlers\AppConfigSeed\DocketingSettings\default-settings.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.DocketingSettings.default-settings.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- ISS-039: the Tier 1 product-configuration reference tables (event types,
          agreement types, triage categories), exported with their fixed primary
          keys by scripts/seed-data/reference/Export-ReferenceData.ps1 and seeded
