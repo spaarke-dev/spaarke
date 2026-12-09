@@ -1257,4 +1257,108 @@ public sealed record EditableContentIdentity(string? CanonicalHash, Guid? Canoni
 /// contacts until a reconciler pass.</remarks>
 internal sealed record EmailFilingAtCreate(
     IReadOnlyDictionary<string, XrmEntityReference?> Targets,
-    EmailDocumentFilingMirror.CreateFiling.AccessDecision Access);
+    EmailDocumentFilingMirror.CreateFiling.AccessDecision Access)
+{
+    private const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>Whether the <c>.eml</c> is filed like its Resolved communication (any filing target), not on the pick.</summary>
+    internal bool IsFiled => Targets.Values.Any(target => target is not null);
+
+    /// <summary>
+    /// Task 155c: this decision as the job payload carries it to the worker (<see cref="Workers.Office.Messages.UploadFinalizationPayload.EmailFilingDecision"/>),
+    /// so the documents the worker creates for the save take it unchanged. <paramref name="plannedOn"/> is C as the save's plan read
+    /// it; required when filed (the after-create check of each new document compares against it).
+    /// </summary>
+    internal Workers.Office.Messages.EmailFilingDecisionPayload ToPayload(Entity? plannedOn)
+    {
+        if (IsFiled && plannedOn is null)
+            throw new InvalidOperationException("A filed decision is carried with C as its plan read it (task 155c).");
+
+        return new Workers.Office.Messages.EmailFilingDecisionPayload
+        {
+            Outcome = IsFiled
+                ? Workers.Office.Messages.EmailFilingDecisionOutcome.Filed
+                : Access.IsDecided
+                    ? Workers.Office.Messages.EmailFilingDecisionOutcome.Pick
+                    : Workers.Office.Messages.EmailFilingDecisionOutcome.Provisional,
+            Targets = IsFiled
+                ? Targets
+                    .Where(target => target.Value is not null)
+                    .Select(target => new Workers.Office.Messages.RecordLinkPayload
+                    {
+                        Column = target.Key,
+                        LogicalName = target.Value!.LogicalName,
+                        Id = target.Value.Id,
+                    })
+                    .ToArray()
+                : null,
+            AccessPermission = Access.IsDecided ? Access.Permission : null,
+            AccessRecord = Access.IsDecided ? Access.Record : null,
+            PlannedOn = IsFiled
+                ? new Workers.Office.Messages.CommunicationFilingSnapshotPayload
+                {
+                    Regarding = Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All
+                        .Select(map => (map.RegardingField, Record: plannedOn!.GetAttributeValue<XrmEntityReference>(map.RegardingField)))
+                        .Where(column => column.Record is { } record && record.Id != Guid.Empty)
+                        .Select(column => new Workers.Office.Messages.RecordLinkPayload
+                        {
+                            Column = column.RegardingField,
+                            LogicalName = column.Record!.LogicalName,
+                            Id = column.Record.Id,
+                        })
+                        .ToArray(),
+                    PairId = plannedOn!.GetAttributeValue<string>(EmailDocumentFilingMap.RegardingRecordIdColumn),
+                    AssociationStatus = plannedOn.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value,
+                }
+                : null,
+        };
+    }
+
+    /// <summary>
+    /// Task 155c: the decision the save carried (<see cref="ToPayload"/>), for a document the worker creates under communication
+    /// <paramref name="communicationId"/>; <see langword="null"/> when none was carried (a message from before task 155c, or a save
+    /// that decides none). <paramref name="plannedOn"/>: C as the save's plan read it, for a filed decision; else null. A carried
+    /// decision that is not whole (filed with no target or no C) throws: the document is never created on a filing nobody decided.
+    /// </summary>
+    internal static EmailFilingAtCreate? FromPayload(
+        Workers.Office.Messages.EmailFilingDecisionPayload? carried, Guid communicationId, out Entity? plannedOn)
+    {
+        plannedOn = null;
+        if (carried is null)
+            return null;
+
+        var targets = new Dictionary<string, XrmEntityReference?>(StringComparer.OrdinalIgnoreCase);
+        switch (carried.Outcome)
+        {
+            case Workers.Office.Messages.EmailFilingDecisionOutcome.Filed:
+                if (carried.Targets is not { Count: > 0 } filing || carried.PlannedOn is not { } snapshot)
+                    throw new InvalidOperationException("A carried filed decision names its targets and C as planned (task 155c).");
+
+                foreach (var link in filing)
+                    targets[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+
+                var planned = new Entity("sprk_communication", communicationId);
+                foreach (var link in snapshot.Regarding)
+                    planned[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+                if (snapshot.PairId is not null)
+                    planned[EmailDocumentFilingMap.RegardingRecordIdColumn] = snapshot.PairId;
+                if (snapshot.AssociationStatus is { } status)
+                    planned[AssociationStatusColumn] = new OptionSetValue(status);
+                plannedOn = planned;
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
+
+            case Workers.Office.Messages.EmailFilingDecisionOutcome.Pick:
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
+
+            default:
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(
+                        false, null, null, EmailDocumentFilingMirror.CreateFiling.AccessUndecided));
+        }
+    }
+}

@@ -1688,7 +1688,12 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     createdByPersonId,
                     // Task 130: the email's communication, so the worker creates the attachment children linked to it —
                     // null for an email-derived save whose document was created Restricted (its children are too).
-                    relatedCommunicationId: relatedCommunicationId);
+                    relatedCommunicationId: relatedCommunicationId,
+                    // Task 155c: the filing and Access Permission decided above for the .eml, carried so the attachment children
+                    // (and the worker's fallback create) take exactly it; never decided again in the worker.
+                    emailFilingDecision: relatedCommunicationId is not null && emailSaveFiling?.AtCreate is { } decided
+                        ? decided.ToPayload(emailSaveFiling.Current)
+                        : null);
 
                 // Mark job as complete - background workers will process asynchronously
                 // User sees immediate success while AI processing continues in background. The save's view (task 060)

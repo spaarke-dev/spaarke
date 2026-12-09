@@ -812,14 +812,26 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             FilePointer = new Spaarke.Dataverse.DocumentFilePointer(driveId, itemId, webUrl),
         };
 
+        // Task 155c: the filing and Access Permission the save decided for its .eml under the communication, carried on the
+        // payload (null for a message from before task 155c, and for every save that decides none). Never decided again here.
+        var carried = CarriedEmailFiling(payload, payload.RelatedCommunicationId, payload.EmailFilingDecision, out var plannedOn);
+
         // Task 030b (FR-18): the association is part of the create, the same column the owner question above was asked over
-        // (shared with attachment children so they inherit the same "File to" association).
-        ApplyAssociationLookup(createRequest, payload.AssociationType, payload.AssociationId);
+        // (shared with attachment children so they inherit the same "File to" association). Task 155c: a .eml filed like its
+        // Resolved communication carries the communication's filing instead (below), never the pick.
+        if (carried is not { IsFiled: true })
+        {
+            ApplyAssociationLookup(createRequest, payload.AssociationType, payload.AssociationId);
+        }
 
         // Task 130 (#2126): an Email or Attachment document is created linked to the email's communication the save
-        // carried, or Restricted when it carried none — the same rule as the save's own create.
+        // carried, or Restricted when it carried none — the same rule as the save's own create. Task 155c: with the carried
+        // Access Permission (or the provisional Restricted the save fell back to), through the one setter.
         var createdRestricted = OfficeDocumentPersistence.IsEmailDerived(payload.ContentType)
-            && OfficeDocumentPersistence.ApplyEmailCommunicationOutcome(createRequest, payload.RelatedCommunicationId);
+            && OfficeDocumentPersistence.ApplyEmailCommunicationOutcome(
+                createRequest, payload.RelatedCommunicationId, linkedAccess: carried?.Access);
+
+        ApplyCarriedFilingTargets(createRequest, carried);
 
         var documentIdString = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
         var documentId = Guid.Parse(documentIdString);
@@ -832,6 +844,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     ? OfficeDocumentPersistence.HasUsableMessageId(payload.EmailMetadata?.InternetMessageId)
                     : null); // an Attachment payload carries no Message-ID: unknown, not "False"
         }
+
+        await AfterCarriedFilingCreateAsync(documentId, payload.RelatedCommunicationId, carried, plannedOn, jobId);
 
         _logger.LogInformation(
             "Document record created in Dataverse: DocumentId={DocumentId}",
@@ -1359,7 +1373,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         payload.RelatedCommunicationId,
                         jobId,
                         cancellationToken,
-                        payload.CreatedByPersonId); // task 146 c1-r1 — the saving user
+                        payload.CreatedByPersonId, // task 146 c1-r1 — the saving user
+                        payload.EmailFilingDecision); // task 155c — the parent .eml's filing, decided by the save
 
                     uploadedCount++;
                 }
@@ -1504,6 +1519,103 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     }
 
     /// <summary>
+    /// Task 155c (#3879): the filing decision the save carried for the <c>.eml</c> under <paramref name="relatedCommunicationId"/>
+    /// (<see cref="UploadFinalizationPayload.EmailFilingDecision"/>), for a document this worker creates under the same communication;
+    /// <see langword="null"/> when none was carried, or the document is not linked to a communication (the decision is about C), or
+    /// (<paramref name="payload"/> given: the fallback create) the save is not email-derived. A filed decision also gives C as the
+    /// save's plan read it (<paramref name="plannedOn"/>). A carried decision that is not whole throws, so the document is not created.
+    /// </summary>
+    private static EmailFilingAtCreate? CarriedEmailFiling(
+        UploadFinalizationPayload? payload,
+        Guid? relatedCommunicationId,
+        EmailFilingDecisionPayload? emailFilingDecision,
+        out Microsoft.Xrm.Sdk.Entity? plannedOn)
+    {
+        plannedOn = null;
+        if (relatedCommunicationId is not { } communicationId || communicationId == Guid.Empty
+            || (payload is not null && !OfficeDocumentPersistence.IsEmailDerived(payload.ContentType)))
+        {
+            return null;
+        }
+
+        return EmailFilingAtCreate.FromPayload(emailFilingDecision, communicationId, out plannedOn);
+    }
+
+    /// <summary>
+    /// Task 155c: a carried filed decision's targets onto the create (the primary in its direct column, the others in their related
+    /// columns, as the <c>.eml</c>'s create wrote them), after <see cref="OfficeDocumentPersistence.ApplyEmailCommunicationOutcome"/>,
+    /// which never touches them. The save applied the same targets to its own create, so a refusal here is a defect and nothing is
+    /// created. No-op unless the decision is filed.
+    /// </summary>
+    private static void ApplyCarriedFilingTargets(CreateDocumentRequest createRequest, EmailFilingAtCreate? carried)
+    {
+        if (carried is { IsFiled: true } && !EmailDocumentFilingMap.TryApply(createRequest, carried.Targets))
+        {
+            throw new InvalidOperationException(
+                "The communication's carried filing could not be applied to the document's create (task 155c); the save applied it "
+                + "to the .eml.");
+        }
+    }
+
+    /// <summary>
+    /// Task 155c: after a document created with a carried decision. Filed: the create helper's after-create steps
+    /// (<c>EmailDocumentFilingMirror.CreateFiling.AfterCreateAsync</c>: the re-filed-meanwhile check against C as the save planned
+    /// it, and the secure sharee mirror), as the save ran them for the <c>.eml</c>. Provisional: a Warning with the ids. Never throws:
+    /// the document exists, and every step logs its own failure.
+    /// </summary>
+    private async Task AfterCarriedFilingCreateAsync(
+        Guid documentId, Guid? relatedCommunicationId, EmailFilingAtCreate? carried, Microsoft.Xrm.Sdk.Entity? plannedOn, Guid jobId)
+    {
+        if (carried is null || relatedCommunicationId is not { } communicationId)
+        {
+            return;
+        }
+
+        if (carried.Access is { IsDecided: false })
+        {
+            _logger.LogWarning(
+                "Email sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created Restricted "
+                + "(provisional, linked), as its .eml: the save could not decide its Access Permission. The reconciler releases it "
+                + "once its parents can be read.",
+                documentId, jobId, communicationId);
+        }
+
+        if (!carried.IsFiled || plannedOn is null)
+        {
+            return;
+        }
+
+        try
+        {
+            // EmailDocumentFilingMirror is Scoped: resolved per-operation from a scope, as SpeFileStore is here (R1).
+            using var scope = _scopeFactory.CreateScope();
+            if (scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is not { } mirror)
+            {
+                _logger.LogWarning(
+                    "Email sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created filed like the "
+                    + "communication, but no filing mirror is composed here; the alignment pass completes its after-create steps.",
+                    documentId, jobId, communicationId);
+                return;
+            }
+
+            await mirror.AtCreate.AfterCreateAsync(documentId, communicationId, plannedOn, CarriedFiledPlan);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Email sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created filed like the "
+                + "communication, but its after-create steps stopped ({ExceptionType}); the alignment pass completes them.",
+                documentId, jobId, communicationId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Task 155c: the filed plan a carried decision stands for. The after-create steps read only its outcome; its columns
+    /// and owner were written by the create (the carried targets, and the payload's owner team).</summary>
+    private static readonly Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.CreateFiling.Plan CarriedFiledPlan =
+        new(Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.CreateFilingOutcome.Filed, null,
+            new Dictionary<string, object>(), null);
+
+    /// <summary>
     /// Process a single attachment: upload to SPE and create child Document record.
     /// </summary>
     /// <param name="storedName">Task 145: the attachment's stored name under its parent (<see cref="StoredNamesAsync"/>): its own
@@ -1528,7 +1640,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         Guid? relatedCommunicationId,
         Guid jobId,
         CancellationToken cancellationToken,
-        Guid? createdByPersonId = null)
+        Guid? createdByPersonId = null,
+        EmailFilingDecisionPayload? emailFilingDecision = null)
     {
         if (attachment.Content == null || attachment.Content.Length == 0)
         {
@@ -1593,13 +1706,25 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             FilePointer = new DocumentFilePointer(driveId, fileHandle.Id, fileHandle.WebUrl),
         };
 
+        // Task 155c: the filing and Access Permission the save decided for the parent .eml, carried on the payload (null for a
+        // message from before task 155c, and for an add, which decides none). The child takes exactly it; never decided again here.
+        var carried = CarriedEmailFiling(null, relatedCommunicationId, emailFilingDecision, out var plannedOn);
+
         // Task 030b (FR-18): inherit the parent email's "File to" association (Matter/Project/Invoice) IN the create, so
-        // the attachment document is filed to the same record as the .eml from its first write.
-        ApplyAssociationLookup(createRequest, associationType, associationId);
+        // the attachment document is filed to the same record as the .eml from its first write. Task 155c: when the .eml was
+        // filed like its Resolved communication, the child carries that filing instead (below), never the pick.
+        if (carried is not { IsFiled: true })
+        {
+            ApplyAssociationLookup(createRequest, associationType, associationId);
+        }
 
         // Task 130 (#2126, UAC D7 T8): the child is created linked to its parent email's communication — or Restricted
         // when the parent email could not be identified (the parent itself was created Restricted). In the create.
-        var createdRestricted = OfficeDocumentPersistence.ApplyEmailCommunicationOutcome(createRequest, relatedCommunicationId);
+        // Task 155c: with the .eml's carried Access Permission (or its provisional Restricted), through the one setter.
+        var createdRestricted = OfficeDocumentPersistence.ApplyEmailCommunicationOutcome(
+            createRequest, relatedCommunicationId, linkedAccess: carried?.Access);
+
+        ApplyCarriedFilingTargets(createRequest, carried);
 
         var childDocumentIdStr = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
 
@@ -1613,6 +1738,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             OfficeDocumentPersistence.LogCreatedRestricted(
                 _logger, childDocumentId, jobId, OfficeDocumentPersistence.HasUsableMessageId(internetMessageId));
         }
+
+        await AfterCarriedFilingCreateAsync(childDocumentId, relatedCommunicationId, carried, plannedOn, jobId);
 
         // Update child document with file info and the parent's details (the parent link and the pointer are in the create)
         var updateRequest = new UpdateDocumentRequest

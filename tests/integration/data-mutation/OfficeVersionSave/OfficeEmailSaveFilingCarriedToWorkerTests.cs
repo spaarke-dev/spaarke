@@ -91,6 +91,8 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
 
         worker.CommunicationReads.Should().HaveCount(2, "one look at C after each child's create").And.OnlyContain(id => id == host.CommunicationId);
         worker.MarkerWrites.Should().BeEmpty("C was not re-filed since the save planned it");
+        worker.MirrorLogs.Lines.Should().NotContain(l => l.Category == MirrorCategory && l.Message.Contains("re-filed"),
+            "the carried C as planned compares equal to C as read after each create");
     }
 
     // ── 2. D3: an existing C Suggested to Z, pick Y ──────────────────────────────────────────────────────────────
