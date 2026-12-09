@@ -1142,3 +1142,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The standalone Attachment save takes the Email filing decision, with submission and add saves excluded.
   - The linked D3 attachment gets Access Permission Standard through M6 (was null): confirmed.
   - The approval covers head 8eaeff585f.
+- **2026-12-09 ~20:35Z: candidate 70 (b929f9c416) LIVE on dev; GATE PASS.**
+  - Package 44.03 MB, 4 critical hashes match, /healthz 200.
+  - Since startup: 53 requests, 0 5xx, 10 4xx.
+  - Every failure seen predates this build (all present on 69):
+    - assigned-access-reconciliation: undecidable folded flags on five work assignments;
+    - spe-container-membership-sync: `sprk_containerid` faults on sprk_ipfamily/sprk_ipright. #3995 fixed the resolver; the sync is fixed only by #3979;
+    - the secure-isolation census: the known, accepted dev demo accounts.
+  - LIVE/GATE notices sent. Rollback = 87838be08e (C:/wtdep69).
