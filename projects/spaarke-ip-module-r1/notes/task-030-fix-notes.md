@@ -205,3 +205,60 @@ Unchanged on purpose (explicit exclusion, comment added):
 - Search parent authorization by an IP record, and attachment-rung suggestions of IP records: task 031/032.
 - The two SchemaNames were not re-read live: the MCP describe was refused. Task 015's `-Verify` is the evidence.
 - The Office refusal-map gap: pre-existing; for the task 034 owner.
+
+## Search (uac-r2 question)
+
+Branch `ip-r1/task-030-search` (worktree `C:\wt\ip030f`), cut from `01e0cafcf3`. Range: `git log 01e0cafcf3..ip-r1/task-030-search`.
+
+**The question.** `DocumentIndexParentResolver` drops the IP links, so a document filed under matter M and IP family F is indexed with M as its only parent. Does a caller who can read M but not F get it in search?
+
+**Answer: (b).** (a) does not hold; the code now holds such documents back.
+
+Why (a) does not hold, as the code behaves:
+- Search authorizes by the indexed parent. `scope=entity` checks the caller's Read on the parent only (`SemanticSearchAuthorizationFilter.cs:747`, decision at `:828`) and keeps a row whose parent equals it (`:1652`). `scope=all` checks each row's own parent and drops a row with none (`:710`, `:1767`).
+- The one document-level check is the caller-scoped trim (`:1329` → `RetrievalAccessTrim.cs:417`, an OBO `sprk_documents` read). It is Dataverse Read on the document itself. The external narrowing after it (`RetrievalAccessTrim.cs:252`) applies only to callers who are not internal systemusers.
+- An internal caller with Read on M passes that trim. The document's owner comes from the ownership rule. Secure-if-any does read the family link (`SecureChildLineage.cs:280`, `RecordOwnershipResolver.cs:2440`), but an IP family is always ordinary in R1. `RecordTableRules.Ip.cs:16` says "A family is always created ordinary". `:63` makes the access columns server-owned, and Make Secure provisioning resolves only the three external-grant roots. So the family never makes the document secure. The primary parent (typed matter first, `SecureChildLineage.cs:186`) decides the business unit, and a reader of M's business unit can read the document.
+- No BFF path writes an IP link onto a document (C1 notes), except the Compose copy. So the ownership question is not even re-asked when a user sets the link in the form.
+- Nothing else in the search path reads `sprk_accesspermission` or an IP link for an internal caller.
+
+**The fix** (`DocumentIndexParentResolver.cs`):
+- The IP links are read (`IpLinks`, `:115`, naming the tables through `IpFamilyInvariant`; in `RowColumns`, `:123`) but are still never candidates.
+- A document that carries one gets no parent, with the rule's existing fail-closed answer (`:395`): `Decided` false and `RowUnreadable` false. An index write stores "no parent", replacing the old parent (`ReplaceParentEntity`), and no caller substitutes its own. `/index-file` no longer falls back to the body's parent for a document filed only under an IP record (`RagEndpoints.cs:719`).
+- A document related only to an event or communication whose stamps include an IP family is held the same way (`:454`).
+- With no parent, `scope=entity` and `scope=all` never return such a document, for any caller. A caller with Read on F cannot use it either: `ipfamily` is not an authorizable search parent.
+- `scope=documentIds` still returns it to a caller whom Dataverse lets read the document itself. That is the same Read the record form gives.
+- No schema, index-schema or cross-project contract change.
+
+**Tests.**
+- New file `tests/integration/auth/Ai/IpFiledDocumentSearchAuthorizationTests.cs` (KEEP, auth). It runs the real resolver, the real search routes and filters (`SearchAuthHost`) and the real `/index-file` handler. The caller has Read on M only. The trim keeps every document, as Dataverse would in R1.
+  - scope=entity and scope=all, each over the by-id and Send-to-Index decision paths: the M + family, M + right and event-under-family documents are not returned. The M-only document is returned (must-not-fire).
+  - The decision is no parent, not substitutable, and stored.
+  - `/index-file` of a family-only document whose body names a matter writes no parent.
+- Pin updated: `ChildRecordContainerResolutionTests.IpDocumentLinks` now expects `RowColumns` to contain the IP links.
+- Fail before: with the old resolver, all 8 new and updated cases fail. scope=entity returned all four documents.
+
+**Results.**
+- **Build:** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- **Targeted tests** (Search, Index, Ip, External, Rag, MatterType filters, which include DocumentIndex*): 18,670 passed, 14 skipped, 1 failed. The failure was `ProvisionProjectIdempotencyTests...TimesOut...`, the known timing test, which passes 55 of 55 alone. After the ArchTest fix below, the focused re-run (new file, ChildRecordContainerResolution, DocumentIndexParentResolver, Issue3223, RagGroundingParentEntity) passed 413 of 413.
+- **ArchTests:** 3131 of 3134. The 3 failures are the known ones: ISS-039 seed, Core User linking ratchet, 022b access-permission tables.
+  - `AccessTableReaderScanTests` (#2253 K3) fired on the first version, which had its own `...Table` constants for the two IP tables.
+  - It is fixed by naming them through the IP module's one declaration, `IpFamilyInvariant.FamilyTable` / `RightTable`. No allowlist entry was added.
+- **Publish size:** fresh `origin/master` `24414d98aa`, short-path worktree, `dotnet publish -c Release`, `Compress-Archive`, 186 files each.
+  - Master: 44,277,226 bytes. This branch: 44,331,673 bytes.
+  - Delta +54,447 bytes for the whole branch (all IP waves). The C1 measurement was +54,157, so this change adds about 0.3 KB.
+  - The baseline worktree was removed with `Remove-WorktreeSafe.ps1`.
+
+**Re-index needed (dev; nothing run).**
+- The hold acts only when a document is indexed. Chunks already in the index keep their parent until the document is re-indexed. Re-index through Send-to-Index or the bulk RAG indexing job; both now write "no parent".
+- Which documents: every `sprk_document` on dev with `sprk_relatedipfamily` or `sprk_relatedipright` set, and every document related only to an event or communication with `sprk_regardingipfamily` set.
+- Deploy order is unchanged: the schema before the BFF (DEF-16). The resolver's row read now selects the two IP columns.
+
+**Left open (not fixed here; each needs a decision or another owner).**
+1. **A link set after indexing.** No BFF path writes an IP link; users set it in the form. Nothing then re-indexes the document, so its chunks keep the matter parent until a manual or bulk re-index. Closing this needs one of:
+   - a parent re-sync (a scheduled job, like `MatterTypeIndexSyncJob`, but for parents); or
+   - a query-time hold in `IRetrievalAccessTrim` / `RetrievalAccessTrim`. That is uac-r2's PublicContracts facade, so it is their call.
+
+   Until then, the protection for such documents depends on a re-index.
+2. **A document with a searchable link AND a related event or communication under an IP family** (for example, matter M plus a docketing event on a right). The direct-candidate path does not read intermediates, so it is still indexed under M. Holding it costs one more Dataverse read per such document at index time, and makes a failed read hold the document. This is a design call for the 031/032 owner.
+3. **Communication documents** (.eml, attachments). `RegardingParentEntityMapper` passes an explicit parent from the communication's core regardings. `RegardingFieldMap` has no IP entry, so a communication regarding M and an IP family or right is indexed under M.
+4. **scope=documentIds** still returns a held document to a caller whom Dataverse lets read the document itself. That is by design: it is the same Read the record form gives. Task 031's walls (secure-if-any through the family) are what make Dataverse itself refuse.
