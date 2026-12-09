@@ -1196,3 +1196,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Known limits:** all four accepted.
   - Fix commit: uac-r2 check plus one Opus pass.
 - **2026-12-09 ~22:55Z: rules-engine 0c8d1b8223 (ExternalDataService, Q-301-1) noted.** Catalog `sprk_eventtype_ref` rows are filtered from the event-type read and never creatable (400). This narrows access, and the AppendTo 403 and incomplete-read 503 are unchanged. **Deploy precondition:** `sprk_eventtype_ref.sprk_catalogkind` must be live in the target before any build carrying it (live on DEV only, 2026-12-09). Not on master; not in candidate 71.
+- **2026-12-09 ~22:42Z: PR #4013 MERGED as 3e0339c3e3 (squash) on the owner's go.**
+  - **Head 13e4a5b899:** adds collection paging and fails closed on a possibly-cut expand (Codex P2 review finding, fixed and resolved).
+  - **CI:** Tier 1 Compile, Arch, Tenant Isolation pass; Tier 2 all 6 shards "All tests passed on first run". Only failure: the dependency audit (master's #4006).
+  - **Not applied anywhere yet.** The dev run of `Remove-AppOnlyAiTableEndUserPrivileges.ps1` (dry run, -Apply, -Verify) needs a separate owner go.
+- **2026-12-09 22:37:28Z: candidate 71 (5665e73d58) deployed on dev.** Package 44.04 MB, 4 critical hashes match, /healthz 200. Gate pending.
