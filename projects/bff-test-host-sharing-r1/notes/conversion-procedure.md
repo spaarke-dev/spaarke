@@ -47,7 +47,7 @@ task, keep its per-test constructor working for them.
 
 1. Same TRX run: test count and names per class identical to before (compare the name lists, not just counts).
 2. Ledger: ≤ 1 `bff` host per converted class, except tests listed as keeping their own host.
-3. Leak check: `pwsh scripts/quality/Invoke-TestLeakCheck.ps1 -Classes <FQN list>` — normal, reversed, each test alone;
+3. Leak check: `pwsh scripts/quality/Invoke-TestLeakCheck.ps1 -Class <FQN list>` — normal, reversed, each test alone;
    all three outcomes identical (the script prints the diff). Excluded: tests that fail identically in all three runs
    because of the local Git LFS `.docx` corpus — list them.
 4. Must-fire seeds (after): §4.
