@@ -172,6 +172,9 @@ public sealed partial class EmailDocumentFilingMirror
     /// </summary>
     // Known limit (uac-r2 K-4): sprk_relatedvendororg and sprk_relatedorganization both target sprk_organization, so they compare
     // as one record by (table, id).
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: the IP links (sprk_relatedipfamily, sprk_relatedipright) are READ as filing links,
+    // so a document someone also filed under a family or right is filed on its own and never follows C. They are never WRITTEN:
+    // the mirror writes only EmailDocumentFilingMap.OwnedColumns, which names no IP column.
     private static readonly IReadOnlyList<(string Column, string Table)> FilingLinks = DocumentLinkFields.All
         // sprk_email names the email's own activity, not a filing: task 143's EmailIdentityLinkColumns is the precedent.
         .Where(f => f.LogicalName is not (RelatedCommunicationColumn or EmailActivityColumn))

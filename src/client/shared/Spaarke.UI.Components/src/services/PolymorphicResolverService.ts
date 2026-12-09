@@ -1001,7 +1001,9 @@ export interface IIntermediateRootColumn {
  * - `sprk_document` — the project / matter / work assignment links of the
  *   canonical document link vocabulary (`Spaarke.Dataverse.DocumentLinkFields`):
  *   the typed column and its `sprk_related*` twin. `sprk_relatedservicerequest`
- *   and every link to a non-root are excluded, as on the server.
+ *   and every link to a non-root are excluded, as on the server. Since task 030
+ *   (uac-r2 C1) also `sprk_relatedipfamily`, as the communication's family stamp:
+ *   a child of a document filed under a family is stamped with that family.
  * - `sprk_agreement`, `sprk_reportcard` — `sprk_regardingmatter` /
  *   `sprk_regardingproject`.
  * - spaarke-ip-module-r1 task 030: the IP family is a CORE record
@@ -1059,6 +1061,7 @@ export const INTERMEDIATE_ROOT_COLUMNS: ReadonlyArray<IIntermediateRootColumn> =
   { intermediate: 'sprk_document', column: 'sprk_relatedproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_document', column: 'sprk_workassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_document', column: 'sprk_relatedworkassignment', rootEntity: 'sprk_workassignment' },
+  { intermediate: 'sprk_document', column: 'sprk_relatedipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_agreement', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_agreement', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_reportcard', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },

@@ -174,6 +174,55 @@ public sealed class ExternalVisibilityTests
         result.For("sprk_todo", underFamily).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
     }
 
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: a DOCUMENT links to an IP family through sprk_relatedipfamily, or to a right
+    // through sprk_relatedipright (the document link vocabulary, DocumentLinkFields). Either hides it, beside a matter the
+    // external user is granted, and counts as effectively secure, so the External team never gets a share on it.
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterAndAnIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var document = _world.Document(matter: matter, ipFamily: family);
+
+        var result = await Decide(("sprk_document", document));
+
+        var decision = result.For("sprk_document", document);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+        decision.SourceId.Should().Be(family);
+        result.ReachesEffectivelySecureRoot("sprk_document", document).Should().BeTrue();
+        _world.RootFlagReads.Should().NotContain("sprk_ipfamily", "a non-grant root is hidden without reading its flags");
+    }
+
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterAndAnIpRight_IsHidden_ThroughTheRightsFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var right = _world.Add("sprk_ipright", ("sprk_familyid", family), ("sprk_regardingipfamily", family));
+        var document = _world.Document(matter: matter, ipRight: right);
+
+        var result = await Decide(("sprk_document", document));
+
+        result.For("sprk_document", document).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        result.ReachesEffectivelySecureRoot("sprk_document", document).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterOnly_StaysVisible_BesideOneUnderAFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var plain = _world.Document(matter: matter);
+        var underFamily = _world.Document(matter: matter, ipFamily: family);
+
+        var result = await Decide(("sprk_document", plain), ("sprk_document", underFamily));
+
+        result.For("sprk_document", plain).Verdict.Should().Be(ExternalVisibilityVerdict.Visible);
+        result.ReachesEffectivelySecureRoot("sprk_document", plain).Should().BeFalse();
+        result.For("sprk_document", underFamily).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+    }
+
     [Fact]
     public async Task ARowUnderARootWhoseFlagsCannotBeRead_IsUndecided()
     {
@@ -1158,7 +1207,7 @@ public sealed class ExternalVisibilityTests
 
         public Guid Document(
             Guid? communication = null, Guid? parent = null, Guid? matter = null, int? permission = null, string? drive = null,
-            Guid? id = null)
+            Guid? id = null, Guid? ipFamily = null, Guid? ipRight = null)
         {
             var lookups = new List<(string, Guid)>();
             if (communication is { } c)
@@ -1167,6 +1216,11 @@ public sealed class ExternalVisibilityTests
                 lookups.Add(("sprk_parentdocument", p));
             if (matter is { } m)
                 lookups.Add(("sprk_matter", m));
+            // Task 030, uac-r2 C1: the document's IP links (SDK side: the lineage walk reads them).
+            if (ipFamily is { } f)
+                lookups.Add(("sprk_relatedipfamily", f));
+            if (ipRight is { } r)
+                lookups.Add(("sprk_relatedipright", r));
             var documentId = Add("sprk_document", id, lookups.ToArray());
             if (drive is not null)
                 Entity("sprk_document", documentId)["sprk_graphdriveid"] = drive;

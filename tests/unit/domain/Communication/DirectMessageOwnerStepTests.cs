@@ -371,6 +371,31 @@ public partial class DirectMessageOwnerStepTests
         _calls.Should().NotContain(c => c.Contains(FiledDocument.ToString()));
     }
 
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: a document of the message also filed under an IP family or right (the document link
+    // vocabulary's sprk_relatedipfamily / sprk_relatedipright) is the family's, not the message's: it keeps its owner. Before C1 the
+    // content read did not select the IP links, so the row read as unfiled and moved to the Direct team.
+    [Theory]
+    [InlineData("sprk_relatedipfamily", "sprk_ipfamily")]
+    [InlineData("sprk_relatedipright", "sprk_ipright")]
+    public async Task Resolved_AContentDocumentFiledUnderAnIpFamilyOrRight_StaysWhereItIs(string column, string target)
+    {
+        var filed = Content("sprk_document", FiledDocument, "sprk_relatedcommunication", Owner(AppUser));
+        filed[column] = new EntityReference(target, Guid.NewGuid());
+        Store(filed);
+
+        await Step(Resolved()).GrantThenOwnDirectAsync(MessageId, Direct(), CancellationToken.None);
+
+        _dataverse.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0])
+            .Where(q => q.EntityName == "sprk_document")
+            .Should().Contain(q => q.ColumnSet.Columns.Contains(column),
+                "the content read must select every link that files a document (the owner read-back selects owningteam only)");
+        OwningTeam("sprk_document", OwnDocument).Should().Be(DirectTeam);
+        Owner("sprk_document", FiledDocument).Should().Be(AppUser, "a document filed under an IP family is the family's, not the message's");
+        _calls.Should().NotContain(c => c.Contains(FiledDocument.ToString()));
+    }
+
     [Fact]
     public async Task UnfiledEmail_KeepsTodaysOwner()
     {

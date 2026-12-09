@@ -752,6 +752,16 @@ public static class DocumentLinkFields
         // casings above were all confirmed correct in the same sweep, including the three lowercase traps.
         // SchemaName is `sprk_Email` — FETCHED, never derived, per this type's own warning.
         new("sprk_email", "sprk_Email", "email"),
+        // spaarke-ip-module-r1 task 030, uac-r2 condition C1 (2026-12-09): the two IP links (owner decision 2026-12-08, DEF-2:
+        // documents follow their own sprk_related{target} vocabulary). Created on dev by scripts/Set-IpRegardingSchema.ps1, whose
+        // -Verify checks them (task 015); relationships sprk_document_RelatedIPFamily_sprk_ipfamily and
+        // sprk_document_RelatedIPRight_sprk_ipright (docs/data-model/sprk_ipright.md). The BFF writes neither column, but a
+        // family or right form's Related > Documents grid ("Add Existing") sets them, so every reader must see them: a
+        // document filed under a family, directly or through a right, is never external (the family is a non-grant root) and
+        // its container is not decided (container_ip_storage_not_decided, task 032). Appended LAST so no existing order (the
+        // document's primary order, the derivation's primary container) changes. SchemaName as the script created it.
+        new("sprk_relatedipfamily", "sprk_RelatedIPFamily", "sprk_ipfamily"),
+        new("sprk_relatedipright", "sprk_RelatedIPRight", "sprk_ipright"),
     ];
 
     /// <summary>Logical names only, in the same order as <see cref="All"/> — the shape a <c>ColumnSet</c>

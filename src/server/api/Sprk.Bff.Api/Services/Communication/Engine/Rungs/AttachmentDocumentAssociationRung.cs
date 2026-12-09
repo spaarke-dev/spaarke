@@ -221,6 +221,10 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
                 if (doc.GetAttributeValue<EntityReference>(documentField) is not { } link || link.Id == Guid.Empty)
                     continue;
 
+                // A target with no communication regarding field is soft-skipped. That includes the IP links
+                // (sprk_relatedipfamily / sprk_relatedipright, task 030 uac-r2 C1): RegardingFieldMap (ADR-024) has no IP
+                // entry, so an IP family or right is never suggested from a document; whether it should be is task 032's
+                // regarding wiring, decided there, not here.
                 var regardingField = RegardingFieldMap.FieldFor(targetEntity);
                 if (string.IsNullOrWhiteSpace(regardingField))
                     continue;

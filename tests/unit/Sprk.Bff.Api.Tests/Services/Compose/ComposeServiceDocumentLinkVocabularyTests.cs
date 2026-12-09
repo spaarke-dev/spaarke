@@ -40,7 +40,7 @@ public class ComposeServiceDocumentLinkVocabularyTests
     }
 
     [Fact]
-    public void DocumentAssociationLookupAttributes_ContainsAllSeventeenLiveVerifiedColumns()
+    public void DocumentAssociationLookupAttributes_ContainsAllNineteenLiveVerifiedColumns()
     {
         // Belt-and-suspenders: even if some future change made the equality check above pass by
         // coincidence (e.g. both sides forked identically), this independently pins the count and the
@@ -48,7 +48,10 @@ public class ComposeServiceDocumentLinkVocabularyTests
         //
         // 16 → 17 on 2026-09-29 (spaarkeai-compose-r8): sprk_email was absent from the 2026-09-05
         // hoist's own live-metadata sweep. Same failure mode as the two it replaced, one column deep.
-        ComposeService.DocumentAssociationLookupAttributes.Should().HaveCount(17);
+        // 17 → 19 on 2026-12-09 (spaarke-ip-module-r1 task 030, uac-r2 C1): the IP links. A PDF-sourced copy of a document filed
+        // under an IP family stays filed under it (never external, its container undecided).
+        ComposeService.DocumentAssociationLookupAttributes.Should().HaveCount(19);
+        ComposeService.DocumentAssociationLookupAttributes.Should().Contain(["sprk_relatedipfamily", "sprk_relatedipright"]);
         ComposeService.DocumentAssociationLookupAttributes.Should().Contain("sprk_relatedinvoice",
             "invisible to both pre-hoist copies — a document linked ONLY via this column was unreachable");
         ComposeService.DocumentAssociationLookupAttributes.Should().Contain("sprk_relatedworkassignment",

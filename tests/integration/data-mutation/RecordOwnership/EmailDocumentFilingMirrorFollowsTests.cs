@@ -144,6 +144,35 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
             .Which.Message.Should().Contain(OnItsOwn.ToString()).And.Contain(CommunicationId.ToString()).And.Contain("1 email");
     }
 
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: an email attachment of C on C's own matter that someone also filed under an IP
+    // family (sprk_relatedipfamily, set by the family form's Documents grid) is filed on its own: it does not follow C, and the
+    // mirror never writes it. No write the mirror makes names an IP column (it writes only EmailDocumentFilingMap.OwnedColumns).
+    // Before C1 the IP link was not a filing link, so the attachment followed C to the new matter.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmailDocumentAlsoFiledUnderAnIpFamily_DoesNotFollowC_AndNoWriteNamesAnIpColumn(bool byAPerson)
+    {
+        var family = Guid.Parse("15415415-0000-4000-8000-0000000003f1");
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Document(OnItsOwn, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(OldMatter)),
+            ("sprk_relatedipfamily", new EntityReference("sprk_ipfamily", family)));
+        var version = world.Directory.Version("sprk_document", OnItsOwn);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, byAPerson ? world.Caller(ReadAndAppendTo) : null));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.Row(OnItsOwn), "sprk_matter").Should().Be(OldMatter);
+        Held(world.Row(OnItsOwn), "sprk_relatedipfamily").Should().Be(family);
+        ShouldBeUntouched(world, OnItsOwn, version);
+        answer.EmailDocumentsFiledOnTheirOwn.Should().Equal(OnItsOwn);
+        foreach (var document in EmailDocuments)
+            ShouldBeFiledOnlyTo(world.Row(document), NewMatter);
+        world.DocumentWrites.SelectMany(w => w.Fields.Keys)
+            .Should().NotContain(["sprk_relatedipfamily", "sprk_relatedipright"], "the BFF never writes an IP link");
+        EmailDocumentFilingMap.OwnedColumns.Should().NotContain(["sprk_relatedipfamily", "sprk_relatedipright"]);
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Rule D: a person's Write on each document that follows
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

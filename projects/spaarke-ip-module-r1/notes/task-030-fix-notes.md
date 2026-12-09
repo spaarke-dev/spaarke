@@ -136,3 +136,72 @@ This delta covers the whole branch, including task 030 and the earlier IP waves,
 - Every caller of the container resolver passes the new 409 through as a ProblemDetails. The only callers that branch on a code are IncomingCommunicationProcessor (updated) and the NDA intake (service-request codes only).
 - A to-do under a secure matter and a family refuses with the IP code, whatever order the hops come in. That is the intended fail-closed answer.
 - No typed IP writer goes through the generic update that K1 now refuses.
+
+## C1 and C2: documents read their IP links (uac-r2 approval conditions, 2026-12-09)
+
+Range `a9e19e7341..HEAD` on `ip-r1/task-030-c1`. C2 (the refusal code named in the document derivation) landed in `a9e19e7341`; this section covers C1 and the C2 test.
+
+**The defect.** `Spaarke.Dataverse.DocumentLinkFields` had no `sprk_relatedipfamily` / `sprk_relatedipright`, so every consumer derived from it ignored them. A document with `sprk_relatedmatter` = M (M externally granted) and `sprk_relatedipfamily` = F stayed visible to M's external members and was stored in M's container.
+
+**The fix.** Both links joined the vocabulary (`src/server/shared/Spaarke.Dataverse/Models.cs:755-764`), appended LAST so no existing order changes (the document's primary order, the derivation's primary container). SchemaNames `sprk_RelatedIPFamily` / `sprk_RelatedIPRight` are the ones `scripts/Set-IpRegardingSchema.ps1` created (task 015, `-Verify` PASS on dev). They were not re-read live in this round: the Dataverse MCP describe was refused.
+
+### Consumers, one by one
+
+Changed behaviour (through the vocabulary, no code change unless named):
+- **External visibility and reads** (`SecureChildLineage.cs:281` derives the document's lineage from the vocabulary). The family is a non-grant root, the right an intermediate under it: `ExternalVisibility` marks the document Hidden/NeverExternal (an External team share is revoked), and `ExternalDataService` selects `_sprk_relatedipfamily_value` / `_sprk_relatedipright_value` as live parents and withholds the row (list and single check). `ExternalAccessModule.cs:46-49`: comment only (the IP links are no grant roots, so `DocumentRelatedRootTwins` maps them to nothing on purpose).
+- **Document storage derivation** (`RecordContainerResolver.DocumentPointer.cs:673-677`, doc only). Each IP link resolves through the resolver, which refuses a family (and a right, through its family) with `container_ip_storage_not_decided`. The refusal wins over any other link: `Undecided`, `RefusalCode` set (C2). The interim pointer rule (`:1377-1378`) is unchanged: an IP link never matches a pointer, so it can only leave one unhonoured. `RefusalCode` doc (`:1460-1461`) names the IP code. `CommunicationService.cs:4657` (archive placement) takes the Undecided answer as Skip.
+- **Stamp derivation through a document** (`CoreAncestorResolver.cs:222-229`, CODE CHANGE). `IntermediateRootColumns["sprk_document"]` now includes `sprk_relatedipfamily` -> `sprk_ipfamily`, as the communication's family stamp already did. Reason: the storage resolver FOLLOWS a document's family link, so a child's family copy must be derived from it, or a to-do under such a document refuses `container_ancestor_stale` forever (`CoreAncestorStampTopologyLockstepTests` caught it). The right stays out (an intermediate). TypeScript mirror `PolymorphicResolverService.ts:1004-1006, 1064` changed in lockstep (C# parity test passes; the TS selection is metadata-probed, so environments without the column keep working).
+- **Form library** `src/client/webresources/js/sprk_accesspermission_inherited.js:126-127`: the document's `PARENT_LOOKUPS` gained both IP links (`ParentLineageTests.FormLibraryParentLookups_MatchTheServerMap`). Not deployed.
+- **Field-mapping migration script** `scripts/Set-FieldMappingRuleSyncMode.ps1:142`: the document's filing columns gained both IP links (`SyncModeMigrationClassDataTests`, `RecordFamilyEdges.All` grew the two edges).
+- **Direct message ownership** (`DirectMessageOwnerStep.cs:1001`): the family and the right are ownership parents, so a content document also filed under one keeps its owner.
+- **Email attachment add** (`EmailAttachmentAddPlanner.cs:1014`): a document filed only under an IP record is now "filed", not "unfiled" (fail closed).
+- **NDA intake** (`NdaIntakeHarness.cs:422`): an IP link on a draft holds it. **Email-document mapping targets** (`EmailDocumentMappingTargets.cs:55`): IP links are refused as mapping targets.
+- **Compose copy-forward** (`ComposeService.cs:101-103` comment; `DocumentLinkFieldMap.cs:80`): a copy of IP-filed content stays filed under the family (never external, container undecided). Dropping the link would leave the copy decided by its matter alone.
+
+Unchanged on purpose (explicit exclusion, comment added):
+- **Email-document filing mirror** (`EmailDocumentFilingMirror.cs:175-177`): IP links are READ as filing (such a document is filed on its own and never follows C), never WRITTEN (`EmailDocumentFilingMap.OwnedColumns` names no IP column).
+- **Attachment association rung** (`AttachmentDocumentAssociationRung.cs:224-227`): `RegardingFieldMap` has no IP entry, so an IP record is never suggested from a document. Whether it should be is task 032.
+- **Search parent authorization** (`DocumentIndexParentResolver.cs:89-91`): excluded by its type filter; search authorizes no IP parent yet (task 031/032).
+- **Invoice links** (`InvoiceSubmissionService.cs:470`), `DocumentAssociationMap` / `EmailDocumentFilingMap` (explicit lists in `Models.cs`): unaffected.
+
+### Tests (each fails on the old `Models.cs`)
+
+- `ChildRecordContainerResolutionTests.IpDocumentLinks.cs` (new): the derivation is Undecided with the IP code for each IP column beside a secure matter, an ordinary matter, or alone (C2 test); a matter-only document still gets the matter's container (must-not-fire); a to-do under a family-filed document is stale and re-stamped without its family copy and refused with the IP code with it; a to-do under a right-filed document is refused; a pin on the resolver, stamp and search-parent projections.
+- `ExternalVisibilityTests`: matter + family and matter + right are Hidden/NeverExternal; matter only stays visible.
+- `ExternalLiveParentReadTests`: the list withholds matter + family / right and lists matter only; the single check withholds.
+- `AttachmentDocumentAssociationRungTests`, `EmailDocumentFilingMirrorFollowsTests`, `DirectMessageOwnerStepTests`, `EmailAttachmentAddPlannerUnfiledRuleTests`: the consumer pins above.
+- Pins updated: `DocumentLinkFieldsTests` (19 entries), `DocumentLinkVocabularyGuardTests` (ArchTest), `ComposeServiceDocumentLinkVocabularyTests`, the `sprk_document` lookup sweep in `ChildRecordContainerResolutionTests`, `ExternalRecordDocumentRoutesTests` (`$select`), `ExternalMultiRootListReadTests` (root-rule attributes).
+
+### Results (C1/C2)
+
+**Build.** `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+
+**Fail before, pass after.** The new and updated tests (107 cases), run on the OLD `Models.cs` (every other change kept): 33 failed, 74 passed. The 74 are the must-not-fire controls (matter-only documents), the unchanged-consumer pins (attachment rung, stamped to-do) and the pins that hold before and after. With the fix: 107 of 107 pass.
+
+**Targeted tests** (Sprk.Bff.Api.Tests; DocumentLinkField, External, ChildRecordContainerResolution, RecordContainerResolver, DocumentContainer, EmailDocumentFilingMirror, AttachmentDocumentAssociation, Ip, RegardingPair, RecordFamilyEdges, Compose vocabulary, EmailDocumentMappingTargets, DocumentIndexParent, CoreAncestor, SecureChild, DirectMessage, EmailAttachmentAdd, NdaIntake, InvoiceLinks, ParentLineage, OfficeDocumentCreate, DocumentAssociation, EmailDocument, RecordOwnership, Restamp, PolymorphicResolver): 15,373 of 15,374 passed. The one failure, `ProvisionProjectIdempotencyTests...TimesOut...`, is a timing test; it passes 55 of 55 alone. `SyncModeMigrationClassDataTests`: 6 of 6.
+
+**Full suite (best effort).** The machine was shared and heavily loaded (other sessions' test hosts and a 10 GB compiler server). The full run produced 216 failures, all `TaskCanceledException` or timing (`MaxPrivilegeQuestionsInFlight`), except one. Its test host then spun after the last test and was stopped. Re-running the 119 affected classes alone: 1,992 passed, 1 failed. That failure is `OfficeQuickCreateRefusalMapTests.EveryCodeTheServiceDeclares_HasARow`: `record_creation.mapping_purpose_unknown` (task 034, `f275ab92fd`) has no Office mapping row. It predates this change and is NOT fixed here.
+
+**TypeScript.** The C# parity test (`IntermediateRootColumns_MatchTheTypeScriptSide`) passes. Jest was not run: this worktree has no `node_modules`. By reading: the TS selection is probed against metadata, so the document test's stub (no IP column) still selects the six columns.
+
+**ArchTests.** 3131 of 3134. The 3 failures are the known ones: ISS-039 seed, the Core User linking ratchet, and the 022b `sprk_accesspermission` tables guard. Two guards fired during this work and were fixed:
+- the `RecordFamilyEdges` access pin (two document edges; see below);
+- the #1651 web-resource mirror (the SpaarkeMaster copy of the form library was re-copied from source).
+
+**UAC-r2 review line needed.** `RecordFamilyEdgesGuardTests.PinnedAccessRows` gained `sprk_document.sprk_relatedipfamily -> sprk_ipfamily` and `sprk_document.sprk_relatedipright -> sprk_ipright` (LineageHop, secure). The guard requires the line "UAC-r2 review: <reviewer, date, what was reviewed>" in the PR description before merge.
+
+**Deploy order.** Every document read now selects the two IP columns. An environment without them (no `Set-IpRegardingSchema.ps1 -Apply`) fails those reads, so the schema must be applied before this BFF is deployed there. The form library, the PCF mirror and the migration script are source changes only; none was deployed.
+
+**Publish size.** Against a fresh master (`origin/master` 9ad51dddfe) in a short-path worktree, `dotnet publish -c Release` and `Compress-Archive`, 186 files each: master 44,277,203 bytes, this branch 44,331,360 bytes, delta **+54,157 bytes (+0.05 MB)**, the whole branch (all IP waves); the C1 change itself is data and comments. The baseline worktree was removed with `Remove-WorktreeSafe.ps1`.
+
+**Adversarial self-check.**
+- A to-do under a family-filed document: before the stamp fix it refused `container_ancestor_stale` forever (the restamper could not derive the family). Now the re-stamp lands and the next resolution refuses with the IP code. Either way it is refused, never placed.
+- A Compose copy and `DocumentLinkFieldMap.ProjectForCopy` copy the IP links: the copy stays IP-filed (fail closed).
+- No BFF path writes an IP link except that copy: the filing mirror's owned columns and `DocumentAssociationMap` are explicit lists.
+- External list FetchXML and `$select` now name the two columns: they are live parents, and their family withholds the row.
+
+**Not done, and why.**
+- Interim pointer rule: unchanged. An IP link cannot honour a pointer.
+- Search parent authorization by an IP record, and attachment-rung suggestions of IP records: task 031/032.
+- The two SchemaNames were not re-read live: the MCP describe was refused. Task 015's `-Verify` is the evidence.
+- The Office refusal-map gap: pre-existing; for the task 034 owner.

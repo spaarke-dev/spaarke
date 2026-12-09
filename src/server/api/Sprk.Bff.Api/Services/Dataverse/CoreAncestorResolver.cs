@@ -219,9 +219,14 @@ public sealed class CoreAncestorResolver
             // The canonical document link vocabulary's (Spaarke.Dataverse.DocumentLinkFields — the one declaration)
             // links to a project / matter / work assignment: the typed column and its related twin. EXCLUDED, by name:
             // the related service request (a service request cannot carry sprk_issecure, and the storage resolver
-            // holds it) and every link to a non-root.
+            // holds it) and every link to a non-root. spaarke-ip-module-r1 task 030, uac-r2 C1: sprk_relatedipfamily joins
+            // them, the family being a core root here exactly as on the communication (its StandardRootColumns carry
+            // sprk_regardingipfamily). The storage resolver FOLLOWS a document's family link (ChildAncestorLinks), so the
+            // child's family copy must be derived from it, or a child of such a document refuses container_ancestor_stale
+            // forever (CoreAncestorStampTopologyLockstepTests). sprk_relatedipright is a link to an intermediate: excluded.
             ["sprk_document"] = DocumentLinkFields.All
-                .Where(f => f.TargetEntityLogicalName is "sprk_matter" or "sprk_project" or "sprk_workassignment")
+                .Where(f => f.TargetEntityLogicalName is "sprk_matter" or "sprk_project" or "sprk_workassignment"
+                    or "sprk_ipfamily")
                 .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
                 .ToArray(),
             ["sprk_agreement"] = [("sprk_regardingmatter", "sprk_matter"), ("sprk_regardingproject", "sprk_project")],
