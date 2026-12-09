@@ -5,6 +5,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
@@ -47,7 +48,7 @@ public class IpClassificationRulesTests
         return new IpClassificationRules.Input(
             world.FilingTypes[filingType], world.Office(office), ipType, parentFilingType is not null,
             parentFilingType is null ? null : new IpClassificationRules.ParentInput(parentFilingType, world.Office(parentOffice ?? office).Id),
-            planned, links, facts ?? []);
+            planned, links, facts ?? [], world.FilingTypes.Values.ToList());
     }
 
     // =====================================================================================
@@ -84,6 +85,7 @@ public class IpClassificationRulesTests
 
     [Theory]
     [InlineData("neg-office-invalid")]
+    [InlineData("neg-generic-shadowed")]
     [InlineData("neg-iptype-mismatch")]
     [InlineData("neg-parent-missing")]
     [InlineData("neg-parent-wrong-filing-type")]
@@ -119,6 +121,7 @@ public class IpClassificationRulesTests
     {
         // The fixture's codes are final (task 021): the rules answer with the IpErrorCodes constants.
         IpErrorCodes.FilingTypeInvalidAtOffice.Should().Be("ip_filingtype_office_invalid");
+        IpErrorCodes.FilingTypeGenericShadowed.Should().Be("ip_filingtype_generic_shadowed");
         IpErrorCodes.IpTypeMismatch.Should().Be("ip_filingtype_iptype_mismatch");
         IpErrorCodes.ParentMissing.Should().Be("ip_parent_missing");
         IpErrorCodes.ParentNotAllowed.Should().Be("ip_parent_not_allowed");
@@ -463,6 +466,133 @@ public class IpClassificationRulesTests
     }
 
     // =====================================================================================
+    // Rule 1b (coordinator, 2026-12-08): a generic filing type where the office has its own
+    // =====================================================================================
+
+    [Theory]
+    [InlineData("XX-PAT-APP", Patent, "US-PAT-UTIL")]
+    [InlineData("XX-PAT-NP", Patent, "US-PAT-NS")]
+    [InlineData("XX-TM-APP", Trademark, "US-TM-APP")]
+    [InlineData("XX-DES-APP", Design, "US-DES-APP")]
+    public async Task GenericShadowed_AGenericFilingTypeAtUs_IsRefusedAndNamesTheOfficesOwn(string generic, long ipType, string own)
+    {
+        foreach (var typed in new[] { false, true })
+        {
+            var scene = new Scene(Seed.Value, typed);
+            var refusal = (await IpClassificationRules.CheckAsync(scene.Right(generic, "US", ipType), scene.Reader, CancellationToken.None)).Refusal!;
+            refusal.IsUndecided.Should().BeFalse("what the row names is a bad choice (400), not a failed check");
+            refusal.Code.Should().Be(IpErrorCodes.FilingTypeGenericShadowed);
+            refusal.Detail.Should().Contain(generic).And.Contain(own);
+        }
+
+        var finding = IpClassificationRules.Evaluate(InputFor(generic, "US", ipType));
+        finding!.Code.Should().Be(IpErrorCodes.FilingTypeGenericShadowed);
+        finding.Undecided.Should().BeFalse();
+        finding.Detail.Should().Contain(own, "the refusal names the code to use instead");
+    }
+
+    [Theory]
+    [InlineData("XX-DES-HD", "US", Design)]
+    [InlineData("XX-TM-TRANS", "US", Trademark)]
+    [InlineData("XX-TM-MD", "US", Trademark)]
+    [InlineData("XX-PAT-NP", "CN", Patent)]
+    [InlineData("XX-PAT-APP", "FR", Patent)]
+    public async Task GenericShadowed_WhereTheOfficeHasNoOwnFilingTypeForIt_DoesNotFire(string generic, string office, long ipType)
+    {
+        var world = Seed.Value;
+        IpClassificationRules.GenericShadowed(world.FilingTypes[generic], world.Office(office), world.FilingTypes.Values.ToList())
+            .Should().BeNull();
+
+        // Through the write-path core: whatever else the row lacks (a parent, a link), it is not this rule that refuses it.
+        var scene = new Scene(world, typedValues: false);
+        var refusal = (await IpClassificationRules.CheckAsync(scene.Right(generic, office, ipType), scene.Reader, CancellationToken.None)).Refusal;
+        refusal?.Code.Should().NotBe(IpErrorCodes.FilingTypeGenericShadowed);
+    }
+
+    [Theory]
+    [InlineData("sprk_ishidden", "true", false)]
+    [InlineData("statecode", "1", false)]
+    [InlineData("sprk_ishidden", "false", true)]
+    [InlineData("statecode", "0", true)]
+    public async Task GenericShadowed_AnOwnFilingTypeThatIsHiddenOrInactive_DoesNotCount(string column, string value, bool stillRefused)
+    {
+        var scene = new Scene(Seed.Value, typedValues: false);
+        scene.Replace(scene.FilingTypeId("US-PAT-UTIL"), e => { e[column] = value; return e; });
+
+        var refusal = (await IpClassificationRules.CheckAsync(scene.Right("XX-PAT-APP", "US", Patent), scene.Reader, CancellationToken.None)).Refusal;
+        if (stillRefused)
+            refusal!.Code.Should().Be(IpErrorCodes.FilingTypeGenericShadowed);
+        else
+            refusal.Should().BeNull("the office's own filing type is not one the firm can pick");
+    }
+
+    [Fact]
+    public async Task GenericShadowed_TheOwnFilingTypeMustHaveTheSameKindAndSubtype_AGenericWithNoSubtypeMatchesAny()
+    {
+        var scene = new Scene(Seed.Value, typedValues: false);
+
+        // A different filing kind (original -> provisional) is another filing, not a replacement.
+        scene.Replace(scene.FilingTypeId("US-PAT-UTIL"), e => { e["sprk_filingkind"] = "659490001"; return e; });
+        (await IpClassificationRules.CheckAsync(scene.Right("XX-PAT-APP", "US", Patent), scene.Reader, CancellationToken.None)).Refusal
+            .Should().BeNull("the office's row is a provisional, not the same filing");
+        scene.Replace(scene.FilingTypeId("US-PAT-UTIL"), e => { e["sprk_filingkind"] = "659490000"; e["sprk_route"] = "659490001"; return e; });
+        (await IpClassificationRules.CheckAsync(scene.Right("XX-PAT-APP", "US", Patent), scene.Reader, CancellationToken.None)).Refusal
+            .Should().BeNull("the office's row is another route");
+
+        // Another subtype is not a replacement when the generic names one; an empty subtype on the generic matches any.
+        var subtype = new Scene(Seed.Value, typedValues: false);
+        subtype.Replace(subtype.FilingTypeId("US-PAT-UTIL"), e => { e["sprk_subtype"] = "659490001"; return e; });
+        (await IpClassificationRules.CheckAsync(subtype.Right("XX-PAT-APP", "US", Patent), subtype.Reader, CancellationToken.None)).Refusal
+            .Should().BeNull("XX-PAT-APP is the utility subtype and the office's row is another");
+        subtype.Replace(subtype.FilingTypeId("XX-PAT-APP"), e => { e["sprk_subtype"] = null; return e; });
+        (await IpClassificationRules.CheckAsync(subtype.Right("XX-PAT-APP", "US", Patent), subtype.Reader, CancellationToken.None)).Refusal!.Code
+            .Should().Be(IpErrorCodes.FilingTypeGenericShadowed, "a generic with no subtype matches any subtype");
+    }
+
+    [Fact]
+    public async Task GenericShadowed_WhenTheListCannotBeReadOrParsed_IsUndecided_FailClosed()
+    {
+        static void Undecided(PreWriteResult result) =>
+            result.Refusal!.IsUndecided.Should().BeTrue("a comparison that cannot be made is never an admission");
+
+        var failed = new Scene(Seed.Value, typedValues: false);
+        failed.SiblingsReader = (_, _, _, _) => Task.FromResult<IReadOnlyList<Entity>?>(null);
+        Undecided(await IpClassificationRules.CheckAsync(failed.Right("XX-PAT-APP", "FR", Patent), failed.Reader, CancellationToken.None));
+
+        var none = new Scene(Seed.Value, typedValues: false);
+        none.SiblingsReader = null;
+        var noReader = await IpClassificationRules.CheckAsync(none.Right("XX-PAT-APP", "FR", Patent), none.Reader, CancellationToken.None);
+        Undecided(noReader);
+        noReader.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+
+        // A live row the rules cannot parse is a reference-data fault; a hidden one is skipped before it is parsed.
+        var broken = new Scene(Seed.Value, typedValues: false);
+        broken.Replace(broken.FilingTypeId("US-PAT-UTIL"), e => { e["sprk_treatygroup"] = null; return e; });
+        Undecided(await IpClassificationRules.CheckAsync(broken.Right("XX-PAT-APP", "FR", Patent), broken.Reader, CancellationToken.None));
+        broken.Replace(broken.FilingTypeId("US-PAT-UTIL"), e => { e["sprk_ishidden"] = "true"; return e; });
+        (await IpClassificationRules.CheckAsync(broken.Right("XX-PAT-APP", "FR", Patent), broken.Reader, CancellationToken.None)).Refusal
+            .Should().BeNull();
+
+        // A generic filing type with no route or kind cannot be compared at all.
+        var noRoute = new Scene(Seed.Value, typedValues: false);
+        noRoute.Replace(noRoute.FilingTypeId("XX-PAT-APP"), e => { e["sprk_route"] = null; return e; });
+        Undecided(await IpClassificationRules.CheckAsync(noRoute.Right("XX-PAT-APP", "FR", Patent), noRoute.Reader, CancellationToken.None));
+
+        // The pure core, given no filing types to look in, does not admit a generic one either.
+        IpClassificationRules.Evaluate(InputFor("XX-PAT-APP", "US", Patent) with { FilingTypes = null })!.Undecided.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GenericShadowed_ASpecificFilingType_NeverAsksForTheList()
+    {
+        var scene = new Scene(Seed.Value, typedValues: false);
+        scene.SiblingsReader = (_, _, _, _) => throw new InvalidOperationException("the list is read only for a generic filing type");
+
+        (await IpClassificationRules.CheckAsync(scene.Right("US-PAT-UTIL", "US", Patent, facts: true), scene.Reader, CancellationToken.None)).Refusal
+            .Should().BeNull();
+    }
+
+    // =====================================================================================
     // The pure filing-type parsing and the office rule
     // =====================================================================================
 
@@ -622,7 +752,7 @@ public class IpClassificationRulesTests
             var facts = right.GetProperty("facts").EnumerateObject().Where(f => f.Value.ValueKind != JsonValueKind.Null).Select(f => f.Name).ToArray();
 
             return new IpClassificationRules.Input(filingType, office, IpTypes[right.GetProperty("ipType").GetString()!], parentKey is not null,
-                parent, right.GetProperty("expectedLifecycle").GetString() == "Planned", links, facts);
+                parent, right.GetProperty("expectedLifecycle").GetString() == "Planned", links, facts, _world.FilingTypes.Values.ToList());
         }
     }
 
@@ -644,6 +774,7 @@ public class IpClassificationRulesTests
                 _rows[parsed.Id] = Rebuild(row);
             foreach (var office in world.Offices.Values)
                 _rows[office.Id] = OfficeRow(office);
+            SiblingsReader = DefaultSiblings;
         }
 
         public InvoiceFamilyCoreRecordGuard.RecordLookup Reader => (table, id, _, _) =>
@@ -654,6 +785,27 @@ public class IpClassificationRulesTests
             reads.Add(table);
             return await Reader(table, id, columns, ct);
         };
+
+        /// <summary>
+        /// The list read the rule uses for a generic filing type: the scene's filing types with the asked IP type, route and kind and a
+        /// code that is not generic. Replace it (before <see cref="Right"/>) to script a failed read.
+        /// </summary>
+        public IpFilingTypeReader.FilingTypeSiblings? SiblingsReader { get; set; }
+
+        private IpFilingTypeReader.FilingTypeSiblings DefaultSiblings => (ipType, route, kind, _) =>
+            Task.FromResult<IReadOnlyList<Entity>?>(_rows.Values
+                .Where(r => r.LogicalName == IpIdentity.FilingTypeTable && NumberIn(r, "sprk_iptype") == ipType && NumberIn(r, "sprk_route") == route
+                            && NumberIn(r, "sprk_filingkind") == kind && !((string?)r["sprk_code"] ?? "").StartsWith("XX-", StringComparison.OrdinalIgnoreCase))
+                .Select(Clone).ToList());
+
+        private static long? NumberIn(Entity row, string column) => row.Attributes.TryGetValue(column, out var value)
+            ? value switch
+            {
+                OptionSetValue option => option.Value,
+                string text when long.TryParse(text, out var parsed) => parsed,
+                _ => null,
+            }
+            : null;
 
         public Guid FilingTypeId(string code) => _world.FilingTypes[code].Id;
 
@@ -708,7 +860,7 @@ public class IpClassificationRulesTests
                 values[IpClassificationRules.StageColumn] = s;
             if (facts)
                 values["sprk_entitysize"] = 100000001L;
-            return new IpRuleRow(IpFamilyInvariant.RightTable, values);
+            return new IpRuleRow(IpFamilyInvariant.RightTable, values) { FilingTypeSiblings = SiblingsReader };
         }
 
         private object Number(int value) => _typed ? new OptionSetValue(value) : value.ToString(System.Globalization.CultureInfo.InvariantCulture);

@@ -9,7 +9,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpErrorCodes.IpTypeMismatch"/>), a required parent is missing (<see cref="IpErrorCodes.ParentMissing"/>) or is not one
 /// the filing type allows (<see cref="IpErrorCodes.ParentNotAllowed"/>), a required link is missing
 /// (<see cref="IpErrorCodes.RequiredLinkMissing"/>), or a required fact is missing (<see cref="IpErrorCodes.RequiredFactMissing"/>)
-/// on a right that is not Planned. The one-class / one-design office rule (FR-12) belongs to the class and design rows (tasks 051 and 052).
+/// on a right that is not Planned. A generic filing type (<c>XX-</c>) is also refused at an office that has its own filing type for
+/// the same filing (<see cref="IpErrorCodes.FilingTypeGenericShadowed"/>, <see cref="GenericShadowed"/>). The one-class / one-design office rule (FR-12) belongs to the class and design rows (tasks 051 and 052).
 /// </summary>
 /// <remarks>
 /// <para><b>Two entry points, one decision.</b> <see cref="Evaluate"/> is the PURE core: the parsed filing type, office, parent and
@@ -75,9 +76,13 @@ internal static class IpClassificationRules
     /// <param name="IsPlanned">Whether the right's stage is Planned.</param>
     /// <param name="LinkTypeCodes">The link-type codes of the right's links (planned links for a preview); <c>null</c> = none.</param>
     /// <param name="PresentFacts">The fact codes the right has a value for.</param>
+    /// <param name="FilingTypes">The live filing types to look for an office-specific replacement of a generic one (any set that
+    /// includes the generic type's siblings; <see cref="GenericShadowed"/> filters it); <c>null</c> = not supplied, which for a generic
+    /// filing type is undecided, never admitted.</param>
     internal sealed record Input(
         IpFilingType FilingType, IpOffice? Office, long? RightIpType, bool ParentNamed, ParentInput? Parent, bool IsPlanned,
-        IReadOnlyCollection<string>? LinkTypeCodes, IReadOnlyCollection<string> PresentFacts);
+        IReadOnlyCollection<string>? LinkTypeCodes, IReadOnlyCollection<string> PresentFacts,
+        IReadOnlyList<IpFilingType>? FilingTypes = null);
 
     // =====================================================================================
     // The pure core
@@ -88,6 +93,7 @@ internal static class IpClassificationRules
     {
         ArgumentNullException.ThrowIfNull(input);
         return OfficeAndType(input.FilingType, input.Office, input.RightIpType)
+               ?? GenericShadowed(input.FilingType, input.Office, input.FilingTypes)
                ?? ParentRule(input.FilingType, input.Office, input.ParentNamed, input.Parent)
                ?? RequiredLinks(input.FilingType, input.IsPlanned, input.LinkTypeCodes)
                ?? RequiredFacts(input.FilingType, input.IsPlanned, input.PresentFacts);
@@ -108,6 +114,40 @@ internal static class IpClassificationRules
         if (rightIpType != filingType.IpType)
             return new Finding(IpErrorCodes.IpTypeMismatch, $"filing type {filingType.Code} is for a different IP type than this right's");
         return null;
+    }
+
+    /// <summary>
+    /// Rule 1b (coordinator, 2026-12-08): a generic filing type (code <c>XX-</c>) is refused at an office that has its own filing type
+    /// for the same filing, because the rules engine matches the office's own code and a right saved with the generic one gets no
+    /// engine deadlines (no maintenance fees) and nothing reports it. The office's own filing type is any other live one (not
+    /// generic, active, not hidden by the firm) that is valid at the office under <see cref="IpFilingType.IsValidAt"/> and has the same
+    /// IP type, route and filing kind and the same subtype (a generic type with no subtype matches any). Data-driven: no code is named
+    /// here. Pure. A generic filing type with no route or filing kind, or no <paramref name="filingTypes"/> to look in, cannot be
+    /// decided, so it is undecided (fail closed). <paramref name="office"/> is the office <see cref="OfficeAndType"/> already accepted.
+    /// </summary>
+    internal static Finding? GenericShadowed(IpFilingType filingType, IpOffice? office, IReadOnlyList<IpFilingType>? filingTypes)
+    {
+        ArgumentNullException.ThrowIfNull(filingType);
+        if (!filingType.IsGeneric || office is null)
+            return null;
+        if (filingType.Route is not { } route || filingType.FilingKind is not { } kind || filingTypes is null)
+        {
+            return new Finding(IpErrorCodes.CheckFailed,
+                $"filing type {filingType.Code} could not be compared with the office's own filing types, so its classification could not be decided",
+                Undecided: true);
+        }
+
+        var own = filingTypes
+            .Where(c => !c.IsGeneric && c.IsActive && !c.IsHidden && c.IpType == filingType.IpType && c.Route == route && c.FilingKind == kind
+                        && (filingType.Subtype is null || c.Subtype == filingType.Subtype) && c.IsValidAt(office))
+            .Select(c => c.Code)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return own.Length == 0
+            ? null
+            : new Finding(IpErrorCodes.FilingTypeGenericShadowed,
+                $"filing type {filingType.Code} is the generic one, and office {office.Code} has its own: use {string.Join(" or ", own)}");
     }
 
     /// <summary>Rule 3: a required parent is named, and its filing type (and, when the rule says so, its office) is one the filing type allows.</summary>
@@ -217,6 +257,25 @@ internal static class IpClassificationRules
         if (OfficeAndType(filingType, office, row.Number(IpIdentity.IpTypeColumn)) is { } first)
             return Refuse(first);
 
+        // ── A generic filing type where the office has its own (one list read, only for a generic type) ──────────────────
+        IReadOnlyList<IpFilingType>? siblings = null;
+        if (filingType is { IsGeneric: true, Route: not null, FilingKind: not null })
+        {
+            if (row.FilingTypeSiblings is { } list
+                && await list(filingType.IpType, filingType.Route.Value, filingType.FilingKind.Value, ct).ConfigureAwait(false) is { } found)
+            {
+                siblings = IpFilingTypeReader.ParseLiveFilingTypes(found);
+            }
+
+            if (GenericShadowed(filingType, office, siblings) is { } shadowed)
+                return Refuse(shadowed);
+        }
+        else if (GenericShadowed(filingType, office, null) is { } undecided)
+        {
+            // A generic type with no route or filing kind cannot be compared: fail closed.
+            return Refuse(undecided);
+        }
+
         // ── The parent (read only when the filing type takes one and the right names one) ─────────────────────────────
         var parentId = row.Lookup(ParentColumn);
         ParentInput? parent = null;
@@ -256,7 +315,7 @@ internal static class IpClassificationRules
 
         var present = FactColumns.Where(f => HasValue(row, f.Value)).Select(f => f.Key).ToArray();
         return Refuse(Evaluate(new Input(filingType, office, row.Number(IpIdentity.IpTypeColumn), parentId is not null, parent, isPlanned,
-            row.LinkTypeCodes, present)));
+            row.LinkTypeCodes, present, siblings)));
     }
 
     private static bool HasValue(IpRuleRow row, string column) =>

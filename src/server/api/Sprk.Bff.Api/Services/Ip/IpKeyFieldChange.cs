@@ -197,7 +197,7 @@ internal static class IpKeyFieldChange
             values[field.Column] = StoredValue(storedRow, field);
         foreach (var (column, value) in change!)
             values[column] = value;
-        var row = new IpRuleRow(entity, values);
+        var row = new IpRuleRow(entity, values) { FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user) };
 
         // A right's links, as the caller reads them: the required-link check (FR-08) asks for their link-type codes.
         if (entity == IpFamilyInvariant.RightTable)

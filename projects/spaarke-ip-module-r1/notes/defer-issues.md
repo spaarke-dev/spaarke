@@ -94,3 +94,15 @@
 **Proposed fix (needs the owner)**: either (a) task 023's stage change becomes a typed writer-only operation that calls `IpClassificationRules.CheckAsync` on the row as it will be (`IpKeyFieldChange` already loads the stage, parent, facts and links, so the row is built the same way), and the parent joins the key-field change; or (b) a generic update hook, which E1 rejected. Option (a) is small once task 023 decides how the stage moves. The wizard commit (task 037) creates a right whose filing type needs a link as Planned, then links it; it should call `IpClassificationRules.Evaluate` with its planned links before it moves the member to Pending.
 
 **Owner of the next step**: task 023 (stage change) and the owner's decision on the parent.
+
+## DEF-6 — Two `RecordTableRulesTests` pin table lists that task 021's IP registrations changed (found by task 022)
+
+**Found**: 2026-12-08, task 022 (a wider run of the RecordCreation tests). **GitHub Issue**: none yet (no issues from task 022; the main session files it).
+
+**What fails**: `tests/unit/domain/Dataverse/RecordCreation/RecordTableRulesTests.cs`: `MappingProtectedColumns_AreDeclaredOnlyOnTheTablesThatNeedThem` (expects 12 tables; the registry now also lists `sprk_ipfamily` and `sprk_ipright`) and `FixedAfterCreateColumns_NoOtherTable_DeclaresAny` (expects `sprk_signal` and `sprk_decisionrecord`; the registry now also lists `sprk_ipfamily`, `sprk_ipright`, `sprk_ipfilingtype_ref`, `sprk_iplinktype_ref`, `sprk_ipstage_ref` and `sprk_ipclosedreason_ref`). Task 022 changed no table registration; both come from the IP rules registered in task 021 (`RecordTableRules.Ip.cs`).
+
+**Why it is not fixed in 022**: it is a one-line change to each pinned list, but the parallel wave-5 tasks may register more IP tables and touch the same lines, so the edit is better made once, after they land (the lead decides).
+
+**Failure scenario if dropped**: the unit suite is red on the branch; the pin then loses its purpose (a new table that declares protected or fixed columns passes unnoticed).
+
+**Owner of the next step**: the lead, after tasks 026, 030 and 034 merge (list every IP table the registry holds, in the two pins).

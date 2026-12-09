@@ -37,6 +37,11 @@ public static class IpErrorCodes
     /// <summary>The filing type is not valid at the right's office.</summary>
     public const string FilingTypeInvalidAtOffice = "ip_filingtype_office_invalid";
 
+    /// <summary>The filing type is a generic one (code <c>XX-</c>) at an office that has its own filing type for the same filing; the
+    /// rules engine matches the office's own code, so a right saved with the generic one would get no engine deadlines. 400.
+    /// Added by task 022 on the coordinator's instruction (2026-12-08).</summary>
+    public const string FilingTypeGenericShadowed = "ip_filingtype_generic_shadowed";
+
     /// <summary>The filing type belongs to another IP type than the right's.</summary>
     public const string IpTypeMismatch = "ip_filingtype_iptype_mismatch";
 

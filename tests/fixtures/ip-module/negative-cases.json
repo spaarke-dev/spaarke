@@ -39,6 +39,57 @@
       "expectedErrorCode": "ip_filingtype_office_invalid"
     },
     {
+      "key": "neg-generic-shadowed",
+      "rule": "genericShadowed",
+      "fr": "FR-08",
+      "description": "Generic PCT national phase (XX-PAT-NP) at the US, which has its own filing type for it (US-PAT-NS): the rules engine matches the office's own code, so the right would get no engine deadlines. The refusal names US-PAT-NS.",
+      "input": {
+        "rights": [
+          {
+            "key": "p",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "WO",
+            "filingType": "WO-PAT-PCT",
+            "parent": null,
+            "applicationNumber": {
+              "printed": "PCT/US2026/900006",
+              "normalised": "PCTUS2026900006"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          },
+          {
+            "key": "x",
+            "family": "fam-neg",
+            "ipType": "patent",
+            "office": "US",
+            "filingType": "XX-PAT-NP",
+            "parent": "p",
+            "applicationNumber": {
+              "printed": "18/900,006",
+              "normalised": "18900006"
+            },
+            "internationalNumber": null,
+            "filingDate": null,
+            "priorityDate": null,
+            "stage": "Filed",
+            "expectedLifecycle": "Pending",
+            "facts": {},
+            "title": null
+          }
+        ],
+        "under": "x"
+      },
+      "expect": "refused",
+      "expectedErrorCode": "ip_filingtype_generic_shadowed"
+    },
+    {
       "key": "neg-iptype-mismatch",
       "rule": "ipType",
       "fr": "FR-08",

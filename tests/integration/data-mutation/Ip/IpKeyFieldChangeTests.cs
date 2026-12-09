@@ -288,6 +288,82 @@ public class IpKeyFieldChangeTests
         _caller.Patches.Should().BeEmpty();
     }
 
+    // =====================================================================================
+    // Coordinator 2026-12-08: a generic filing type where the office has its own
+    // =====================================================================================
+
+    private static readonly Guid GenericFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000d8");
+    private static readonly Guid OwnFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000d9");
+
+    /// <summary>A filing type with the route, kind and subtype the generic-shadow comparison reads (valid at any national office).</summary>
+    private static Dictionary<string, object?> GenericRow(string code, string? officeCodes) => new()
+    {
+        ["sprk_ipfilingtype_refid"] = (code.StartsWith("XX-", StringComparison.Ordinal) ? GenericFilingType : OwnFilingType).ToString("D"),
+        ["sprk_code"] = code,
+        ["sprk_iptype"] = Patent,
+        ["sprk_officecodes"] = officeCodes,
+        ["sprk_treatygroup"] = 659490005,
+        ["sprk_parentrule"] = 659490000,
+        ["sprk_parentsameoffice"] = false,
+        ["sprk_route"] = 659490000,
+        ["sprk_filingkind"] = 659490000,
+        ["sprk_subtype"] = 659490000,
+        ["sprk_ishidden"] = false,
+        ["statecode"] = 0,
+    };
+
+    private void ScriptGenericAndOwn(Action<Dictionary<string, object?>>? change = null)
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({GenericFilingType:D})"] = GenericRow("XX-PAT-APP", null);
+        var own = GenericRow("TT-PAT-APP", "TT");
+        change?.Invoke(own);
+        _caller.Rows["sprk_ipfilingtype_refs"] = new Dictionary<string, object?> { ["value"] = new[] { own } };
+    }
+
+    [Fact]
+    public async Task ApplyAsync_MovingARightToAGenericFilingTypeWhereTheOfficeHasItsOwn_Is400GenericShadowed_AndWritesNothing()
+    {
+        ScriptGenericAndOwn();
+
+        var problem = Problem(await Change(new { sprk_filingtypeid = GenericFilingType.ToString("D") }), StatusCodes.Status400BadRequest,
+            IpErrorCodes.FilingTypeGenericShadowed);
+        problem.ProblemDetails.Detail.Should().Contain("TT-PAT-APP", "the refusal names the code to use instead");
+        _caller.Patches.Should().BeEmpty();
+        _caller.Reads.Should().Contain(r => r.StartsWith("sprk_ipfilingtype_refs?", StringComparison.Ordinal)
+                                            && r.Contains("sprk_iptype eq 100000000") && r.Contains("not startswith(sprk_code,'XX-')"));
+    }
+
+    [Theory]
+    [InlineData("sprk_ishidden", true)]
+    [InlineData("statecode", 1)]
+    public async Task ApplyAsync_AGenericFilingTypeWhoseOwnReplacementIsHiddenOrInactive_IsAdmitted(string column, object value)
+    {
+        ScriptGenericAndOwn(own => own[column] = value);
+
+        (await Change(new { sprk_filingtypeid = GenericFilingType.ToString("D") })).Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AGenericFilingTypeWithNoOwnReplacement_IsAdmitted()
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({GenericFilingType:D})"] = GenericRow("XX-PAT-APP", null);
+        _caller.Rows["sprk_ipfilingtype_refs"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+
+        (await Change(new { sprk_filingtypeid = GenericFilingType.ToString("D") })).Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheListOfTheOfficesOwnFilingTypesCannotBeRead_Is500CheckFailed_AndWritesNothing()
+    {
+        // No answer is scripted for the list (the caller's Dataverse answers 404): never taken as "no replacement".
+        _caller.Rows[$"sprk_ipfilingtype_refs({GenericFilingType:D})"] = GenericRow("XX-PAT-APP", null);
+
+        Problem(await Change(new { sprk_filingtypeid = GenericFilingType.ToString("D") }), StatusCodes.Status500InternalServerError,
+            IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty();
+    }
+
     /// <summary>The caller's Dataverse: rows by path, entity sets for the IP tables, and every conditional write.</summary>
     private sealed class ScriptedCaller : IDataverseUserClient
     {

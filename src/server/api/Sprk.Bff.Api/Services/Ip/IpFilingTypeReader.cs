@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -67,8 +69,15 @@ internal enum IpParentRule : long
 internal sealed record IpFilingType(
     Guid Id, string Code, long IpType, IReadOnlyList<string> OfficeCodes, IpTreatyGroup TreatyGroup, IpParentRule ParentRule,
     IReadOnlyList<string> AllowedParentCodes, bool ParentSameOffice, IReadOnlyList<string> RequiredLinkTypes,
-    IReadOnlyList<string> RequiredFacts)
+    IReadOnlyList<string> RequiredFacts, long? Route = null, long? FilingKind = null, long? Subtype = null, bool IsActive = true,
+    bool IsHidden = false)
 {
+    /// <summary>The prefix of a generic filing type's code (valid at any office of its kind or group): <c>XX-PAT-APP</c>.</summary>
+    internal const string GenericPrefix = "XX-";
+
+    /// <summary>Whether this is a generic filing type (code <see cref="GenericPrefix"/>).</summary>
+    internal bool IsGeneric => Code.StartsWith(GenericPrefix, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether the filing type is valid at <paramref name="office"/> (task 016 notes, "How an office set is expressed"): the
     /// office is in the code list, OR it matches the treaty group (the group's flag is Yes AND the office is a national office:
@@ -138,8 +147,96 @@ internal static class IpFilingTypeReader
     internal static readonly string[] FilingTypeColumns =
     [
         "sprk_code", "sprk_iptype", "sprk_officecodes", "sprk_treatygroup", "sprk_parentrule", "sprk_allowedparentcodes",
-        "sprk_parentsameoffice", "sprk_requiredlinktypes", "sprk_requiredfacts",
+        "sprk_parentsameoffice", "sprk_requiredlinktypes", "sprk_requiredfacts", "sprk_route", "sprk_filingkind", "sprk_subtype",
+        "sprk_ishidden", "statecode",
     ];
+
+    /// <summary>The Web API entity set of the filing-type table (the list read below asks it directly).</summary>
+    private const string FilingTypeEntitySet = "sprk_ipfilingtype_refs";
+
+    private const string FilingTypeIdColumn = "sprk_ipfilingtype_refid";
+
+    /// <summary>
+    /// The filing types of one IP type, route and filing kind whose code is not generic, as the caller's reader returns them
+    /// (<see cref="CallerSiblings"/>): <c>null</c> when the read failed, so the rule that asked fails closed.
+    /// </summary>
+    internal delegate Task<IReadOnlyList<Entity>?> FilingTypeSiblings(long ipType, long route, long filingKind, CancellationToken ct);
+
+    /// <summary>
+    /// <see cref="FilingTypeSiblings"/> as the caller (<paramref name="user"/>'s own client): one query of the filing-type table for
+    /// the rows with this IP type, route and filing kind and a code that does not start with <see cref="IpFilingType.GenericPrefix"/>.
+    /// Values come back in the caller reader's text form (a number or a yes/no as its invariant text). A failed or malformed answer is
+    /// <c>null</c>. The rows' activity, hiddenness and office are decided in memory by <see cref="IpClassificationRules.GenericShadowed"/>.
+    /// </summary>
+    internal static FilingTypeSiblings CallerSiblings(IDataverseUserClient user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return async (ipType, route, filingKind, ct) =>
+        {
+            var url = $"{FilingTypeEntitySet}?$select={string.Join(",", FilingTypeColumns)}"
+                      + $"&$filter=sprk_iptype eq {ipType.ToString(CultureInfo.InvariantCulture)}"
+                      + $" and sprk_route eq {route.ToString(CultureInfo.InvariantCulture)}"
+                      + $" and sprk_filingkind eq {filingKind.ToString(CultureInfo.InvariantCulture)}"
+                      + $" and not startswith(sprk_code,'{IpFilingType.GenericPrefix}')";
+            var answer = await user.GetAsync(url, ct).ConfigureAwait(false);
+            if (!answer.IsSuccess
+                || answer.Body is not { ValueKind: JsonValueKind.Object } body
+                || !body.TryGetProperty("value", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var result = new List<Entity>();
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object
+                    || !row.TryGetProperty(FilingTypeIdColumn, out var idValue) || !Guid.TryParse(idValue.GetString(), out var id))
+                {
+                    return null;
+                }
+
+                var entity = new Entity(IpIdentity.FilingTypeTable, id);
+                foreach (var column in FilingTypeColumns)
+                {
+                    entity[column] = row.TryGetProperty(column, out var value)
+                        ? value.ValueKind switch
+                        {
+                            JsonValueKind.String => value.GetString(),
+                            JsonValueKind.Number => value.GetRawText(),
+                            JsonValueKind.True => "true",
+                            JsonValueKind.False => "false",
+                            _ => null,
+                        }
+                        : null;
+                }
+
+                result.Add(entity);
+            }
+
+            return result;
+        };
+    }
+
+    /// <summary>
+    /// The live (active, not hidden) filing types among <paramref name="rows"/> (<see cref="CallerSiblings"/>), parsed; <c>null</c>
+    /// when a live row cannot be parsed (a reference-data fault: the rule that needs them fails closed). A row that is inactive or
+    /// hidden is skipped before it is parsed: it is never a replacement a user can pick.
+    /// </summary>
+    internal static IReadOnlyList<IpFilingType>? ParseLiveFilingTypes(IReadOnlyList<Entity> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var live = new List<IpFilingType>();
+        foreach (var row in rows)
+        {
+            if (!IsActiveRow(row) || FlagOf(row, "sprk_ishidden"))
+                continue;
+            if (ParseFilingType(row) is not { } parsed)
+                return null;
+            live.Add(parsed);
+        }
+
+        return live;
+    }
 
     /// <summary>The columns an office is read with.</summary>
     internal static readonly string[] OfficeColumns =
@@ -244,8 +341,17 @@ internal static class IpFilingTypeReader
         return new IpFilingType(
             row.Id, code.Trim(), ipType.Value, CodeList(TextOf(row, "sprk_officecodes")), (IpTreatyGroup)g, (IpParentRule)p,
             CodeList(TextOf(row, "sprk_allowedparentcodes")), FlagOf(row, "sprk_parentsameoffice"),
-            CodeList(TextOf(row, "sprk_requiredlinktypes")), CodeList(TextOf(row, "sprk_requiredfacts")));
+            CodeList(TextOf(row, "sprk_requiredlinktypes")), CodeList(TextOf(row, "sprk_requiredfacts")),
+            NumberOf(row, "sprk_route"), NumberOf(row, "sprk_filingkind"), NumberOf(row, "sprk_subtype"), IsActiveRow(row),
+            FlagOf(row, "sprk_ishidden"));
     }
+
+    /// <summary>
+    /// Whether a filing-type row is active (<c>statecode</c> 0). A row that does not carry the column (the seed files, a reader that
+    /// was not asked) is active: the default state, and the safe side for the one rule that reads it (a generic filing type is
+    /// refused where an active replacement exists).
+    /// </summary>
+    private static bool IsActiveRow(Entity row) => NumberOf(row, "statecode") is null or 0;
 
     /// <summary>
     /// An office from its row. A flag never set reads No (the office table's rule). A country row that is not an IP office has no
