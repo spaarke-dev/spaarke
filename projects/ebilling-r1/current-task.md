@@ -24,6 +24,7 @@
   - ISS-067 #3934: the invoice create builder is invisible to the owner census. Fix after data-onboarding-r1's master PR merges: const table name, ownerid refusal with a seeded proof, OwnerSeam entry, test callers, delete the baseline entry. Their baseline reason cites #3934.
   - ISS-068 #3935: task 202.
 - **Peers:**
+  - 2026-12-09 reviews sent (no open action here): data-onboarding-r1 036c stored-file use OK (their ImportReport download refusal 048276d7aa also OK); rules-engine-r1 302/303 (541233783d, eabe25620b) AGREE with notes: task 700 must run their -IncludeStoredFile before any re-run/-Verify of Deploy-EbillingStoredFileSchema on DEV (exact-match F1), and their BFF task must extend StoredFileSchema for purposes 100000005/6 (and refuse them on the content route) before the reconcile job is enabled; they send that change to us for review.
   - data-onboarding-r1 sends its master PR number when it opens (it waits on their owner). We review the stored-file and census parts. Task 011 is live on DEV (8f62f084d0, 2026-12-08): purpose 100000004 "Import report" and the sprk_importbatch lookup on sprk_storedfile. Until their PR merges, our master Deploy-EbillingStoredFileSchema.ps1 stops at F1 on DEV (its four-label list); do not run it there. Their branch updates the list to five. rules-engine-r1 was told to add 5 and 6 on top.
   - **Don't Monitor (D-ON-23), answered 2026-12-08:**
     - No flag on sprk_billingevent, and no filter in BillingFactLoader: Duplicate priors are history, not monitored subjects.
