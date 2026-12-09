@@ -1082,3 +1082,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Same-unit file owned by the OTHER team returns 403; the approver team's own returns 200. So Basic depth is confirmed. All test rows removed.
   - Gotcha: a team can't own a row unless it holds Read on the table (0x80040299), so the role goes on the approver team before any batch is filed (guide §7.6).
   - **Open (uac-r2 to check):** base roles Core/Basic grant `prvReadsprk_ProcessingJob` at Deep, which predates this work. Check what a processing-job row carries (names, ids, payload) before calling it acceptable or filing it.
+  - **Closed, same day:** the processing-job Deep read is consistent with the model.
+    - Intake runs are owned through `RecordOwnershipResolver` (ForChild, secure-if-any; config/secure-record-owner-role.json), so a run under a secure request belongs to Secure Record Owners, whose unit no role reaches (NFR-05).
+    - Office job-tracking rows are not team-owned.
+    - Deep read therefore reaches only non-secure rows within the unit tree, the same reach accepted for every non-secure record. Not a defect.
