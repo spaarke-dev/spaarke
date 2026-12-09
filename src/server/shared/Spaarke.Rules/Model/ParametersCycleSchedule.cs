@@ -78,6 +78,28 @@ public enum ParametersCycleRollMode
     Backward = 2,
 }
 
+/// <summary>
+/// Where a cycle's grace end and window opening count from (review R4c-3; <c>graceAndWindowFrom</c>). Absent means
+/// <see cref="Anchor"/>, the reading since D-206-1, so content that does not set it is unchanged.
+/// </summary>
+public enum ParametersCycleDateOrigin
+{
+    /// <summary>
+    /// From the period's anchor (the base) in one step: anchor + (due offset ± the grace or window period). A due date clamped to a
+    /// short month does not move them (37 CFR 1.362(e): the grace runs to the anniversary; 31 December + 7 years 6 months = 30 June,
+    /// grace end 31 December).
+    /// </summary>
+    [ContentSchemaName("anchor")]
+    Anchor = 0,
+
+    /// <summary>
+    /// From the period's computed (clamped, unrolled) due date: due ± the grace or window period (15 USC 1059(a): the grace runs
+    /// "after the end of" the period; registration 2000-02-29, period 3 due 2030-02-28, grace end 2030-08-28).
+    /// </summary>
+    [ContentSchemaName("due")]
+    Due = 1,
+}
+
 /// <summary>The four Helios modes for terms that fell due before grant (parameter 11).</summary>
 public enum ParametersCycleAccumulatedMode
 {
@@ -140,7 +162,7 @@ public sealed record ParametersCycleInstalment(int Term, ParametersPeriod Offset
 /// <param name="Fact">The asset date fact (assetDate); null otherwise.</param>
 public sealed record ParametersCycleUntil(ParametersCycleUntilKind Kind, int? Count, string? Fact);
 
-/// <summary>Parameter 6: grace after the unrolled due date.</summary>
+/// <summary>Parameter 6: grace after the due offset, counted as <see cref="ParametersCycleSchedule.GraceAndWindowFrom"/> says.</summary>
 /// <param name="Period">Grace length.</param>
 /// <param name="AsTier">True when the grace end is its own Task (a second tier); false when it is only the period's grace end date.</param>
 public sealed record ParametersCycleGrace(ParametersPeriod Period, bool AsTier);
@@ -245,6 +267,14 @@ public sealed record ParametersCycleSchedule(
     string? DecisionFlow,
     string? Reminders)
 {
+    /// <summary>
+    /// Where the grace end (parameter 6) and the window opening (parameter 7) count from (review R4c-3); null when the cycle does not
+    /// say, which reads as <see cref="ParametersCycleDateOrigin.Anchor"/>. Kept as written (null stays null) so the document's canonical
+    /// bytes round-trip. Not positional, so existing constructions need no change. Not one of the 14 Helios parameters: a refinement of
+    /// parameters 6 and 7.
+    /// </summary>
+    public ParametersCycleDateOrigin? GraceAndWindowFrom { get; init; }
+
     /// <summary>The 14 Helios parameters and the typed members that carry each (notes/schema-v1.md section 4). A test checks every name exists.</summary>
     public static IReadOnlyList<ParametersCycleParameter> HeliosParameters { get; } =
     [

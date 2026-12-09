@@ -28,6 +28,7 @@
     "until": { "kind": "assetDate", "fact": "asset.dates.expiry" },
     "grace": { "period": "P6M", "asTier": false },
     "windowOpenBefore": "P3M",
+    "graceAndWindowFrom": "anchor",
     "endOfMonth": true,
     "roll": { "mode": "forward", "calendar": "IMPI" },
     "startStageCodes": ["GRANTED"],

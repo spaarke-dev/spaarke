@@ -85,6 +85,11 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         }
 
         WriteOptional(writer, "windowOpenBefore", value.WindowOpenBefore);
+        if (value.GraceAndWindowFrom is { } origin)
+        {
+            writer.WriteString("graceAndWindowFrom", ContentEnumNames.ToSchemaName(origin));
+        }
+
         writer.WriteBoolean("endOfMonth", value.EndOfMonth);
 
         writer.WriteStartObject("roll");

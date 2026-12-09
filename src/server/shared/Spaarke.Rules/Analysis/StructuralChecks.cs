@@ -38,6 +38,13 @@ public static partial class StructuralChecks
     /// <summary>Two rule documents carry the same rule key and version.</summary>
     public const string DuplicateRuleVersion = "SA105";
 
+    /// <summary>
+    /// The rule's scope lists an IP type its trigger Action type's scope does not (the scopes meet otherwise; disjoint is SA101): that
+    /// Action is never recorded on a right of that type, so the rule silently never fires for it (review R4c-6:
+    /// <c>US.PAT.MISSINGPARTS.MAILED</c> scoped PATENT only under a rule that covers designs). One finding per uncovered IP type.
+    /// </summary>
+    public const string TriggerScopeNarrowerIpTypes = "SA106";
+
     // ── SA11x: catalog codes ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A rule names an Action type code that no catalog of the release defines.</summary>
@@ -120,6 +127,7 @@ public static partial class StructuralChecks
         Check(TriggerNeverRecorded, nameof(TriggerNeverRecorded), ContentSeverity.Warning, "The trigger is a completion Action type that no Task type records."),
         Check(ActivationNeverReached, nameof(ActivationNeverReached), ContentSeverity.Warning, "A member starts on an outcome its Task type cannot be closed with."),
         Check(DuplicateRuleVersion, nameof(DuplicateRuleVersion), ContentSeverity.Error, "Two rule documents carry the same rule key and version."),
+        Check(TriggerScopeNarrowerIpTypes, nameof(TriggerScopeNarrowerIpTypes), ContentSeverity.Error, "The rule covers an IP type its trigger Action type does not, so it never fires for that IP type."),
         Check(UnknownActionCode, nameof(UnknownActionCode), ContentSeverity.Error, "A rule names an Action type code that the catalog does not define.", "RV050"),
         Check(UnknownTaskCode, nameof(UnknownTaskCode), ContentSeverity.Error, "A rule names a Task type code that the catalog does not define.", "RV051"),
         Check(UnusedActionType, nameof(UnusedActionType), ContentSeverity.Warning, "A catalog Action type that nothing uses."),

@@ -134,6 +134,42 @@ public sealed class IpFactDocumentTests
         Assert.Equal(new LocalDate(2025, 3, 1), earliest.Date);
     }
 
+    [Fact(DisplayName = "Reader: the immediate parent's own filing date counts too, when the chain omits it (K-4c-2)")]
+    public void ParentChain_ParentFilingDateEarlierThanTheChain_IsTheEarliest()
+    {
+        // The chain lists the grandparent only (2025-06-30); parent.dates.filing (2025-03-01) is earlier, so it is the earliest.
+        var read = Read("""
+            "parent": { "officeSt3Code": "US", "dates": { "filing": "2025-03-01" } },
+            "parentChain": [ { "rightId": "rx", "filingTypeCode": "WO-PAT-PCT", "officeSt3Code": "WO", "filingDate": "2025-06-30" } ]
+            """);
+
+        Assert.Equal(new LocalDate(2025, 3, 1), Fact(read, IpFactDocument.EarliestAncestorFilingDateFact).Date);
+    }
+
+    [Theory(DisplayName = "Reader: a parent with no filing date (absent or null) leaves the chain to decide (K-4c-2)")]
+    [InlineData("\"parent\": { \"officeSt3Code\": \"US\" }")]
+    [InlineData("\"parent\": { \"officeSt3Code\": \"US\", \"dates\": { \"filing\": null } }")]
+    [InlineData("\"parent\": { \"officeSt3Code\": \"US\", \"dates\": { \"filing\": \"2025-09-01\" } }")]
+    public void ParentChain_ParentWithoutAnEarlierDate_ChainDecides(string parent)
+    {
+        var read = Read(parent + ", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, { \"filingDate\": \"2025-03-01\" } ]");
+
+        Assert.Equal(new LocalDate(2025, 3, 1), Fact(read, IpFactDocument.EarliestAncestorFilingDateFact).Date);
+    }
+
+    [Theory(DisplayName = "Reader (negative): the parent's filing date never stands in for a missing or incomplete chain, and an unreadable one is null (K-4c-2)")]
+    [InlineData("\"2020-01-01\"", "")]
+    [InlineData("\"2020-01-01\"", ", \"parentChain\": []")]
+    [InlineData("\"2020-01-01\"", ", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" }, { \"rightId\": \"r0\" } ]")]
+    [InlineData("\"March 2025\"", ", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" } ]")]
+    [InlineData("20250301", ", \"parentChain\": [ { \"filingDate\": \"2025-09-01\" } ]")]
+    public void ParentChain_ParentDateDoesNotRepairTheChain(string parentFiling, string chain)
+    {
+        var read = Read("\"parent\": { \"officeSt3Code\": \"US\", \"dates\": { \"filing\": " + parentFiling + " } }" + chain);
+
+        Assert.Equal(FactKind.Null, Fact(read, IpFactDocument.EarliestAncestorFilingDateFact).Kind);
+    }
+
     [Theory(DisplayName = "Reader: no parent (parent null) makes the earliest ancestor filing date null (R4b-1)")]
     [InlineData("\"parent\": null, \"parentChain\": []")]
     [InlineData("\"parent\": null")]

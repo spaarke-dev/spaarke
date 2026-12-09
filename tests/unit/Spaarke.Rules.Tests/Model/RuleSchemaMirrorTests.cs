@@ -231,6 +231,7 @@ public class RuleSchemaMirrorTests : IDisposable
         [typeof(ParametersCycleUntilKind), "/$defs/cycle/properties/until/properties/kind/enum", Array.Empty<string>()],
         [typeof(ParametersCycleAccumulatedMode), "/$defs/cycle/properties/accumulatedAtGrant/properties/mode/enum", Array.Empty<string>()],
         [typeof(ParametersCycleFeeFactor), "/$defs/cycle/properties/feeDependsOn/items/enum", Array.Empty<string>()],
+        [typeof(ParametersCycleDateOrigin), "/$defs/cycle/properties/graceAndWindowFrom/enum", Array.Empty<string>()],
         [typeof(RuleEventKind), "/$defs/outcome/properties/eventKind/const", Array.Empty<string>()],
         [typeof(RuleValueKind), "/$defs/outcome/properties/valueKind/enum", Array.Empty<string>()],
         [typeof(RuleFamilyMemberKey), "/$defs/outcome/properties/memberKey/enum", Array.Empty<string>()],

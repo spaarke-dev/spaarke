@@ -275,6 +275,15 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.MemberDateCycle, "a trigger member bounded by its own date", DeadlineFamily, r => JsonEdit.Insert(r, "/members/1/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "ext1", "date": "due", "basis": "computed", "whenNull": "ignore" }""")), "/members/1/formula"));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a chain of memberDate references with no cycle, in any declaration order", DeadlineFamily, r => JsonEdit.Insert(r, "/members/0/formula", 2, Step("""{ "op": "cap", "kind": "memberDate", "member": "bar", "date": "due", "basis": "computed", "whenNull": "ignore" }"""))));
         cases.Add(Quiet(DiagnosticCodes.MemberDateCycle, "a remedy anchored on a trigger member it is activated by", ClosedByAction));
+        cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a 6-month grace and window counted from the anchor", Cycle, Set("/cycle/firstPeriod", "P90D"), "/cycle/firstPeriod"));
+        cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a recurrence in days with a month window only, origin anchor stated", Cycle, All2(Set("/cycle/period", "P400D"), Remove("/cycle/grace"), Set("/cycle/graceAndWindowFrom", "anchor")), "/cycle/period"));
+        cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "an instalment offset in days with a month grace", Cycle, All2(Remove("/cycle/period"), Set("/cycle/instalments", Step("""[{ "term": 2, "offset": "P2000D" }]"""))), "/cycle/instalments/0/offset"));
+        cases.Add(Fire(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "an accumulated-at-grant due offset in days with a month grace", HeliosCycle, Set("/cycle/accumulatedAtGrant/dueOffset", "P60D"), "/cycle/accumulatedAtGrant/dueOffset"));
+        cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "month due offsets with a month grace and window (the example)", Cycle));
+        cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "month due offsets and accumulated-at-grant in months, origin anchor stated (the Helios example)", HeliosCycle));
+        cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a month grace counted from the due date", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/graceAndWindowFrom", "due"))));
+        cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a grace in days and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/grace/period", "P30D"), Remove("/cycle/windowOpenBefore"))));
+        cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with no grace and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Remove("/cycle/grace"), Remove("/cycle/windowOpenBefore"))));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));

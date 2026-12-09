@@ -38,7 +38,10 @@ public sealed class FactContractVersionException(string? version)
 /// from it, <see cref="EarliestAncestorFilingDateFact"/> (<c>asset.parentChain.earliestFilingDate</c>): a reader derivation, not a contract
 /// field. It is the earliest <c>filingDate</c> of every ancestor in the chain (immediate parent up to the root; the order is not relied on).
 /// <c>parent: null</c> (no procedural parent) makes it null. Otherwise it is null unless the chain is a non-empty list in which every ancestor
-/// has an ISO <c>filingDate</c>: a missing or empty chain, or one ancestor without a date, never yields a date from part of the chain. A
+/// has an ISO <c>filingDate</c>: a missing or empty chain, or one ancestor without a date, never yields a date from part of the chain. The
+/// parent's own <c>dates.filing</c> counts too (review K-4c-2: a chain that omits the immediate parent cannot make the date later); it never
+/// stands in for a missing or incomplete chain, an absent or null one leaves the chain to decide, and one that is not an ISO date makes the
+/// fact null. A
 /// document with neither <c>parent</c> nor <c>parentChain</c> leaves it missing. The fact is office-neutral (every ancestor counts): which
 /// ancestors a rule may anchor on is rule logic, and an extra earlier ancestor can only make a deadline earlier, never later.
 /// </para>
@@ -270,7 +273,34 @@ public sealed class IpFactDocument
         }
 
         var earliest = hasChain ? EarliestFilingDate(chain) : null;
-        Add(EarliestAncestorFilingDateFact, earliest is { } date ? FactValue.OfDate(date) : FactValue.Null, facts, names);
+
+        // K-4c-2: the immediate parent's own filing date counts too, so a chain that omits the parent cannot make the date later. It never
+        // stands in for a missing or incomplete chain; an absent or null one leaves the chain to decide; an unreadable one is null (fail safe).
+        if (earliest is { } fromChain && hasParent)
+        {
+            earliest = ParentFilingDate(parent, out var parentDate)
+                ? (parentDate is { } date && date < fromChain ? date : fromChain)
+                : null;
+        }
+
+        Add(EarliestAncestorFilingDateFact, earliest is { } value ? FactValue.OfDate(value) : FactValue.Null, facts, names);
+    }
+
+    // The parent's dates.filing: true with the date, or with null when it is absent or null; false when it is there but not an ISO date.
+    private static bool ParentFilingDate(JsonElement parent, out LocalDate? date)
+    {
+        date = null;
+        if (parent.ValueKind != JsonValueKind.Object
+            || !parent.TryGetProperty("dates", out var dates)
+            || dates.ValueKind != JsonValueKind.Object
+            || !dates.TryGetProperty("filing", out var filing)
+            || filing.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        date = filing.ValueKind == JsonValueKind.String ? ParseDate(filing.GetString()!) : null;
+        return date is not null;
     }
 
     // The earliest filingDate of the chain, or null when the chain is not a non-empty list or any ancestor has no ISO filingDate.

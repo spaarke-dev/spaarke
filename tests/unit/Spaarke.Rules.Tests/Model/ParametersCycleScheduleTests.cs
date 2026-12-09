@@ -67,6 +67,7 @@ public class ParametersCycleScheduleTests
         Assert.Equal(new ParametersPeriod(0, 3, 0), cycle.WindowOpenBefore);
         Assert.True(cycle.EndOfMonth);
         Assert.Equal(new ParametersCycleRoll(ParametersCycleRollMode.Forward, "IMPI"), cycle.Roll);
+        Assert.Equal(ParametersCycleDateOrigin.Anchor, cycle.GraceAndWindowFrom); // R4c-3, stated explicitly in the example
 
         // 10 start stage, 11 accumulated at grant, 12 blocks, 13 fee depends on, 14 parent inheritance and other channel
         Assert.Equal(["GRANTED"], cycle.StartStageCodes);
@@ -112,6 +113,7 @@ public class ParametersCycleScheduleTests
         Assert.Null(cycle.AccumulatedAtGrant);
         Assert.Null(cycle.TermsPerBlock);
         Assert.Null(cycle.DecisionFlow);
+        Assert.Null(cycle.GraceAndWindowFrom); // absent: read as anchor, written back absent (R4c-3)
     }
 
     [Fact(DisplayName = "Negative: a cycle with no stop is not loaded (legacy G6: no unbounded series), at the rule file's own pointer")]

@@ -249,10 +249,12 @@ internal sealed partial class RuleChecker
 
     /// <summary>
     /// The cycle's own conditions (one of period or instalments, a stop, the instruction fields, decisionFlow, the roll calendar) are
-    /// checked while loading it (<see cref="ParametersCycleScheduleLoader"/>); here only what it refers to is checked.
+    /// checked while loading it (<see cref="ParametersCycleScheduleLoader"/>); here what it refers to is checked, and one date rule the
+    /// loader cannot state field by field (RV067).
     /// </summary>
     private void CheckCycle(ParametersCycleSchedule cycle)
     {
+        CheckCycleDueDays(cycle);
         TaskCode(cycle.DueTaskType, "/cycle/dueTaskType", "dueTaskType");
         if (cycle.InstructionTaskType is not null)
         {
@@ -267,6 +269,59 @@ internal sealed partial class RuleChecker
         if (cycle.Reminders is not null)
         {
             ReminderSet(cycle.Reminders, "/cycle/reminders");
+        }
+    }
+
+    /// <summary>
+    /// RV067 (review R4c-5), an error: a cycle that counts its grace end and window opening from the anchor (<c>graceAndWindowFrom</c>
+    /// absent or <c>anchor</c>) adds the due offset and the grace or window in one step, months first. When a due offset carries days and
+    /// the grace or window carries months, that date is neither the anniversary the anchor reading stands for nor the due date plus the
+    /// period, so no law's deadline is computed; it is reported once, at the first due offset with days. The author counts from the due
+    /// date (<c>due</c>) or states the offset in months.
+    /// </summary>
+    private void CheckCycleDueDays(ParametersCycleSchedule cycle)
+    {
+        if (cycle.GraceAndWindowFrom == ParametersCycleDateOrigin.Due)
+        {
+            return;
+        }
+
+        var monthShift = cycle.Grace is { Period.TotalMonths: > 0 } ? "grace " + cycle.Grace.Period.Text
+            : cycle.WindowOpenBefore is { TotalMonths: > 0 } window ? "window " + window.Text
+            : null;
+        if (monthShift is null)
+        {
+            return;
+        }
+
+        var offsets = new List<(string Pointer, ParametersPeriod Offset)> { ("/cycle/firstPeriod", cycle.FirstPeriod) };
+        if (cycle.Period is { } period)
+        {
+            offsets.Add(("/cycle/period", period));
+        }
+
+        for (var i = 0; i < cycle.Instalments.Count; i++)
+        {
+            offsets.Add((Child(Item("/cycle/instalments", i), "offset"), cycle.Instalments[i].Offset));
+        }
+
+        if (cycle.AccumulatedAtGrant is { } accumulated)
+        {
+            offsets.Add(("/cycle/accumulatedAtGrant/dueOffset", accumulated.DueOffset));
+        }
+
+        foreach (var (pointer, offset) in offsets)
+        {
+            if (offset.Days != 0)
+            {
+                Error(
+                    DiagnosticCodes.CycleDueDaysWithMonthPeriod,
+                    pointer,
+                    "the due offset " + offset.Text + " carries days and the " + monthShift + " counts from the anchor in one step (months first), so the date is "
+                    + "neither the anniversary nor the due date plus the period; set graceAndWindowFrom to due, or state the offset in months",
+                    offset.Text);
+                return;
+            }
         }
     }
 }

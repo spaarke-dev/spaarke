@@ -114,6 +114,13 @@ internal static class StructuralCases
         Quiet(StructuralChecks.TriggerScopeDisjoint, "the offices overlap in one office", Set(Dl, "/scope/offices", "[\"EP\", \"US\"]")),
         Quiet(StructuralChecks.TriggerScopeDisjoint, "the trigger Action type applies to every office (ANY)", Many(Set(Ct, "/actionTypes/0/scope/offices", "[\"ANY\"]"), Set(Dl, "/scope/offices", "[\"EP\"]"))),
 
+        // ── SA106 TriggerScopeNarrowerIpTypes (review R4c-6) ─────────────────────────────────────────────────────────────
+        Fire(StructuralChecks.TriggerScopeNarrowerIpTypes, "the rule covers designs, its trigger Action type patents only", InDeadline("/scope/ipTypes/1"), Set(Dl, "/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]")),
+        Fire(StructuralChecks.TriggerScopeNarrowerIpTypes, "the uncovered IP type listed first", InDeadline("/scope/ipTypes/0"), Set(Dl, "/scope/ipTypes", "[\"UTILITY_MODEL\", \"PATENT\"]")),
+        Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "the trigger Action type covers every IP type of the rule", Many(Set(Ct, "/actionTypes/0/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]"), Set(Dl, "/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]"))),
+        Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "the rule is narrower than its trigger Action type", Set(Ct, "/actionTypes/0/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]")),
+        Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "no IP type meets: SA101 alone, not SA106 as well", Set(Dl, "/scope/ipTypes", "[\"DESIGN\"]"), StructuralChecks.TriggerScopeDisjoint),
+
         // ── SA102 UnsatisfiableTests ─────────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.UnsatisfiableTests, "a range whose minimum is above its maximum", InDeadline("/match/tests/2"), Tests("{ \"attr\": \"asset.claimCount\", \"test\": \"range\", \"min\": 10, \"max\": 5 }")),
         Fire(StructuralChecks.UnsatisfiableTests, "a value required by in and excluded by notIn", InDeadline("/match/tests/0"), Tests("{ \"attr\": \"asset.status.lifecycle\", \"test\": \"notIn\", \"values\": [\"PENDING\"], \"matchesNull\": false }")),

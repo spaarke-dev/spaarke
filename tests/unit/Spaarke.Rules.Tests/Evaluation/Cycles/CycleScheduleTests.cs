@@ -521,25 +521,120 @@ public sealed class CycleScheduleTests
         Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
     }
 
-    [Fact(DisplayName = "D-206-1: a 29 February base with a yearly term clamped to 28 February keeps the 29th for the grace end and the window")]
-    public void LeapDayAnchor_ClampedTerm_DatesCountFromTheBase()
+    [Theory(DisplayName = "R4c-3: graceAndWindowFrom anchor, stated explicitly, dates month-end grants exactly as the default (D-206-1)")]
+    [MemberData(nameof(MonthEndFees))]
+    public void MonthEndAnchor_ExplicitAnchorOrigin_IsTheDefault(string grant, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var plan = Run(Maintenance(c => c["graceAndWindowFrom"] = "anchor"), Patent(Date(grant), 1, 1), baseDate: Date(grant));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(Date(dueComputed), Tasks(plan)["period:2/due"].ComputedDate);
+        Assert.Equal(Date(dueRolled), raise.DueDate);
+        Assert.Equal(Date(graceComputed), Tasks(plan)["period:2/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), raise.GraceEnd);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    // A 29 February base with a yearly term clamped to 28 February. Term 1: 2020-02-29 + 1 year = 2021-02-28. With origin anchor (the
+    // default, D-206-1) the grace end is 2020-02-29 + 1 year 6 months = 2021-08-29 and the window 2020-02-29 + 9 months = 2020-11-29;
+    // with origin due (R4c-3) they count from the clamped due date: 2021-08-28 and 2020-11-28. Neither reading is right in general: the
+    // cycle states which one its law uses.
+    public static TheoryData<string?, string, string> LeapDayOrigins() => new()
+    {
+        { null, "2021-08-29", "2020-11-29" },
+        { "anchor", "2021-08-29", "2020-11-29" },
+        { "due", "2021-08-28", "2020-11-28" },
+    };
+
+    [Theory(DisplayName = "R4c-3: a 29 February base with a term clamped to 28 February: grace end and window count from the anchor (default, or anchor) or from the clamped due date (due)")]
+    [MemberData(nameof(LeapDayOrigins))]
+    public void LeapDayAnchor_ClampedTerm_DatesCountFromTheStatedOrigin(string? origin, string graceEnd, string windowOpen)
     {
         var rule = Annuity(c =>
         {
             c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = true };
             c["windowOpenBefore"] = "P3M";
             c["roll"] = new JsonObject { ["mode"] = "none" };
+            if (origin is not null)
+            {
+                c["graceAndWindowFrom"] = origin;
+            }
         });
         var facts = Patent(Date("2024-09-18"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2020-02-29")))]);
 
-        // Term 1: 2020-02-29 + 1 year = 2021-02-28; grace end 2020-02-29 + 1 year 6 months = 2021-08-29 (the clamped date + 6 months
-        // would be 2021-08-28); window 2020-02-29 + 9 months = 2020-11-29 (not 2020-11-28).
         var plan = Run(rule, facts, baseDate: Date("2024-09-18"), asOf: Date("2021-01-01"));
         var raise = Raise(plan);
         Assert.Equal(1, raise.PeriodNumber);
         Assert.Equal(Date("2021-02-28"), raise.DueDate);
-        Assert.Equal(Date("2021-08-29"), raise.GraceEnd);
-        Assert.Equal("2020-11-29", TraceFact(raise, "cycle.windowOpen"));
+        Assert.Equal(Date(graceEnd), raise.GraceEnd);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    /// <summary>A US trademark registered 2000-02-29 with periods 1 and 2 recorded and paid: period 3 falls due 2030-02-28 (clamped).</summary>
+    private static FactSnapshot LeapDayTrademark() => Facts(
+    [
+        ("asset.office.st3Code", FactValue.OfText("US")),
+        ("asset.ipType", FactValue.OfText("TRADEMARK")),
+        ("asset.filingType.routeCode", FactValue.OfText("NATIONAL")),
+        ("asset.dates.registration", FactValue.OfDate(Date("2000-02-29"))),
+        ("asset.renewal.lastRecordedPeriod", FactValue.OfInteger(2)),
+        ("asset.renewal.lastPaidPeriod", FactValue.OfInteger(2)),
+        ("asset.renewal.lastPaidOn", FactValue.Null),
+        ("asset.renewal.openPeriodNumber", FactValue.Null),
+    ]);
+
+    public static TheoryData<string?, string> TrademarkOrigins() => new()
+    {
+        // 15 USC 1059(a): grace "after the end of" the period, so due: 2030-02-28 + 6 months = 2030-08-28. The anchor reading (the
+        // default, right for 37 CFR 1.362(e) anniversaries) counts 2000-02-29 + 30 years 6 months = 2030-08-29. Both are weekdays.
+        { "due", "2030-08-28" },
+        { "anchor", "2030-08-29" },
+        { null, "2030-08-29" },
+    };
+
+    [Theory(DisplayName = "R4c-3: trademark registered 2000-02-29, period 3 due 2030-02-28: grace end 2030-08-28 counted from the due date, 2030-08-29 from the anchor")]
+    [MemberData(nameof(TrademarkOrigins))]
+    public void LeapDayTrademark_GraceEnd_FollowsTheOrigin(string? origin, string graceEnd)
+    {
+        var rule = Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "US-TM-RENEWAL-S8-S9", r =>
+        {
+            var c = r["cycle"]!.AsObject();
+            c["windowOpenBefore"] = "P1Y";
+            if (origin is not null)
+            {
+                c["graceAndWindowFrom"] = origin;
+            }
+        });
+
+        var plan = Run(rule, LeapDayTrademark(), Registered, Date("2000-02-29"), asOf: Date("2026-12-08"));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(3, raise.PeriodNumber);
+        Assert.Equal(Date("2030-02-28"), raise.DueDate);
+        Assert.Equal(Date(graceEnd), raise.GraceEnd);
+        Assert.Equal(Date(graceEnd), Tasks(plan)["period:3/due"].FinalDueDate);
+
+        // The window opening, one year before: 2030-02-28 - 1 year and 2000-02-29 + 29 years are both 2029-02-28.
+        Assert.Equal("2029-02-28", TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    [Fact(DisplayName = "R4c-3: with origin due, the current period of a right with no renewal history is judged on the grace end counted from the due date")]
+    public void LeapDayTrademark_CurrentPeriod_UsesTheOrigin()
+    {
+        // No renewal history, as-of 2030-08-29. Period 3: due 2030-02-28, grace end due + 6 months = 2030-08-28, past, so period 4 is
+        // current. Counted from the anchor (2030-08-29) period 3 would still be payable that day. No roll: period 4 (2040) is outside
+        // the fixture calendar's coverage.
+        FactSnapshot Facts0() => With(LeapDayTrademark(), ("asset.renewal.lastRecordedPeriod", FactValue.Null), ("asset.renewal.lastPaidPeriod", FactValue.Null));
+        JsonObject Rule(string origin) => Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "US-TM-RENEWAL-S8-S9", r =>
+        {
+            r["cycle"]!["graceAndWindowFrom"] = origin;
+            r["cycle"]!["roll"] = new JsonObject { ["mode"] = "none" };
+        });
+
+        Assert.Equal(4, Raise(Run(Rule("due"), Facts0(), Registered, Date("2000-02-29"), asOf: Date("2030-08-29"))).PeriodNumber);
+        Assert.Equal(3, Raise(Run(Rule("anchor"), Facts0(), Registered, Date("2000-02-29"), asOf: Date("2030-08-29"))).PeriodNumber);
     }
 
     [Fact(DisplayName = "D-206-1: with no renewal history the current period is judged on the grace end counted from the base")]

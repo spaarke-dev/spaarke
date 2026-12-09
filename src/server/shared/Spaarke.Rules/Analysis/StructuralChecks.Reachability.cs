@@ -3,7 +3,7 @@ using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Analysis;
 
-// SA101..SA105: a rule that can never fire, and a member that can never start.
+// SA101..SA106: a rule that can never fire (or never for one of its IP types), and a member that can never start.
 public static partial class StructuralChecks
 {
     /// <summary>
@@ -51,7 +51,7 @@ public static partial class StructuralChecks
         }
     }
 
-    /// <summary>SA101: the rule's offices and IP types against the trigger Action type's. ANY meets every office.</summary>
+    /// <summary>SA101: the rule's offices and IP types against the trigger Action type's. ANY meets every office. SA106: when they meet, every IP type of the rule is the trigger's.</summary>
     private static void CheckTriggerScope(RunContext context, RuleView rule, CatalogActionType action)
     {
         var scope = rule.Rule.Scope;
@@ -67,6 +67,26 @@ public static partial class StructuralChecks
                 "/scope",
                 "the rule applies to " + (officesMeet ? "IP types the trigger Action type '" + action.Code + "' does not apply to" : "offices the trigger Action type '" + action.Code + "' does not apply to") + ", so it can never fire",
                 action.Code);
+            return;
+        }
+
+        // SA106 (R4c-6), an error like SA101: the part of the rule for an IP type the trigger never carries is a silent false negative
+        // (a deadline nobody dockets, and validate, analyze and golden all pass); narrowing the rule or widening the Action type's scope
+        // fixes it in one line. Offices are not compared: a rule for ANY or several offices on one office's Action is the usual shape.
+        for (var i = 0; i < scope.IpTypes.Count; i++)
+        {
+            var ipType = scope.IpTypes[i];
+            if (!action.Scope.IpTypes.Contains(ipType))
+            {
+                var name = ContentEnumNames.ToSchemaName(ipType);
+                context.Add(
+                    rule,
+                    TriggerScopeNarrowerIpTypes,
+                    "/scope/ipTypes/" + i.ToString(CultureInfo.InvariantCulture),
+                    "the rule covers " + name + " but its trigger Action type '" + action.Code + "' is not scoped to " + name + ", so the rule never fires for a "
+                    + name + " right; narrow the rule's ipTypes or widen the Action type's scope",
+                    name);
+            }
         }
     }
 

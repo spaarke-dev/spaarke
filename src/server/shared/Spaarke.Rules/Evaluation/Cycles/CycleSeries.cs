@@ -42,9 +42,9 @@ internal sealed class CyclePeriod
     internal int LastTerm { get; }
 
     /// <summary>
-    /// The computed (unrolled) due date: the instruction deadline counts back from it. The grace end and the window opening do not
-    /// count from it but from <see cref="Anchor"/> with their own offset in one step, so a clamped due date (31 December + 7 years
-    /// 6 months = 30 June) never moves them (D-206-1).
+    /// The computed (unrolled) due date: the instruction deadline counts back from it. By default the grace end and the window opening
+    /// do not count from it but from <see cref="Anchor"/> with their own offset in one step, so a clamped due date (31 December + 7 years
+    /// 6 months = 30 June) never moves them (D-206-1); a cycle with <c>graceAndWindowFrom: due</c> counts them from it (R4c-3).
     /// </summary>
     internal LocalDate Due { get; }
 

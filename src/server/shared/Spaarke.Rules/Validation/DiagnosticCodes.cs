@@ -173,6 +173,14 @@ public static class DiagnosticCodes
     /// <summary>Trigger members read each other's dates (memberDate, as the anchor or a bound) in a cycle, so none of them can be dated first (review R3b-7).</summary>
     public const string MemberDateCycle = "RV066";
 
+    /// <summary>
+    /// A cycle whose due offset carries days (a first period, recurrence, instalment or accumulated-at-grant offset) counts a grace or
+    /// window with months from its anchor (<c>graceAndWindowFrom</c> absent or <c>anchor</c>): one step from the anchor adds the months
+    /// first, so the date is neither the anniversary nor the due date plus the period (review R4c-5: P1M10D, grace P1M, base 2020-01-25
+    /// gives 2020-04-04, the due date plus a month 2020-04-06). Count from the due date, or state the offset in months.
+    /// </summary>
+    public const string CycleDueDaysWithMonthPeriod = "RV067";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -253,6 +261,7 @@ public static class DiagnosticCodes
         Info(DecisionFlowMismatch, nameof(DecisionFlowMismatch), ContentSeverity.Error, "A decision close needs a decision flow, and only a decision close takes one."),
         Info(ClosingActionRepeated, nameof(ClosingActionRepeated), ContentSeverity.Error, "One Action type is listed twice among a group's closing entries or the block-closing entries."),
         Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
+        Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),

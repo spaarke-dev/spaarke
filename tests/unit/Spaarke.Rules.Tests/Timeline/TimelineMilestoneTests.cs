@@ -58,6 +58,48 @@ public sealed class TimelineMilestoneTests
         Assert.Contains("2027-06-15", recorded.Message, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "R4c-4: a recorded grant with renewal period 1 open and the stage lagging: period 1 is real (not projected), period 2 is projected once")]
+    public void RecordedGrant_OpenPeriod_IsNotProjectedAgain()
+    {
+        // Granted 2023-06-15 (recorded), stage still ALLOWED so the grant is expected; the right already has period 1 open (its Tasks
+        // exist). Period 1: due 2026-12-15. Period 2: 2030-12-15 is a Sunday, rolled to 2030-12-16. Period 3: 2034-12-15.
+        var facts = With(With(Filed("ALLOWED"), "asset.dates.grant", FactValue.OfDate(Fixtures.Date("2023-06-15"))), "asset.renewal.openPeriodNumber", FactValue.OfInteger(1));
+        var expectGrant = ExpectGrantWhenAllowed();
+
+        var projection = TimelineProjector.Project(Context(facts, [Maintenance()]), Settings("P10Y", 50, expectGrant));
+
+        Assert.DoesNotContain(projection.Items, i => i.PeriodNumber == 1);
+        var periods = projection.Items.Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).ToList();
+        Assert.Equal([2, 3], periods.Select(p => p.PeriodNumber));
+        Assert.Equal([Fixtures.Date("2030-12-16"), Fixtures.Date("2034-12-15")], periods.Select(p => p.Date));
+        Assert.Single(projection.Items, i => i.Kind == ProjectedItemKind.Task && i.MemberKey == "period:2/due");
+        Assert.Equal(ProjectedTriggerOrigin.PreviousPeriod, periods[0].Trigger.Origin);
+        Assert.Equal(1, periods[0].Trigger.PreviousPeriodNumber);
+        Assert.All(projection.Items, item => Assert.Equal(ProjectedDateBasis.Computed, item.DateBasis));
+        Assert.Single(projection.Diagnostics, d => d.Kind == ProjectionDiagnosticKind.ExpectedMilestoneRecorded);
+    }
+
+    [Fact(DisplayName = "R4c-4 (negative): the same recorded grant with no open period projects period 1")]
+    public void RecordedGrant_NoOpenPeriod_ProjectsPeriodOne()
+    {
+        var facts = With(Filed("ALLOWED"), "asset.dates.grant", FactValue.OfDate(Fixtures.Date("2023-06-15")));
+        var expectGrant = ExpectGrantWhenAllowed();
+
+        var projection = TimelineProjector.Project(Context(facts, [Maintenance()]), Settings("P10Y", 50, expectGrant));
+
+        Assert.Equal([1, 2, 3], projection.Items.Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).Select(p => p.PeriodNumber));
+    }
+
+    /// <summary>The grant expected while the right lags at ALLOWED (the milestone may already be recorded).</summary>
+    private static ExpectedActionSpec ExpectGrantWhenAllowed() => new()
+    {
+        ActionTypeCode = GrantedCode,
+        AnchorFact = "asset.dates.filing",
+        Lag = ExpectGrant().Lag,
+        WhenStageCodes = ["ALLOWED"],
+        SetsCodes = ExpectGrant().SetsCodes,
+    };
+
     [Fact(DisplayName = "R4b-2: a recorded milestone date before the as-of date is a fact, not a stale estimate")]
     public void RecordedGrant_BeforeAsOf_IsNotStale()
     {

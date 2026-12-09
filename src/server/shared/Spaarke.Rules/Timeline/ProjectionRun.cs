@@ -122,7 +122,7 @@ internal sealed class ProjectionRun
 
         // Recorded Actions that start a cycle. Everything else they triggered already exists as real Tasks.
         var cycleRules = _rules.Where(r => r.Document.RuleType is RuleType.CycleSchedule or RuleType.FieldDerivation).ToList();
-        long? openPeriod = _context.Facts.TryGet(CyclePlanner.OpenPeriodFact, out var open) && open.Kind == FactKind.Integer ? open.Integer : null;
+        var openPeriod = OpenPeriod();
         foreach (var action in _context.RecordedActions
             .Where(a => cycleRules.Any(r => r.Document.RuleType == RuleType.CycleSchedule && RuleMatcher.Triggers(r.Document, a.TypeCode)))
             .OrderBy(a => a.BaseDate)
@@ -176,6 +176,8 @@ internal sealed class ProjectionRun
 
         // A milestone the right already holds (review R4b-2): recorded data wins. The Action is simulated on the recorded date, so the
         // evaluator's milestone overlay writes the value the right holds rather than the estimate, and what it derives is Computed.
+        // Like a recorded start it carries the right's open renewal period (R4c-4): that period's Tasks exist, so it is not projected
+        // again; its later periods are. (Skipping the expectation instead would lose the periods of a right with no renewal row yet.)
         if (_context.Catalog?.FindActionType(spec.ActionTypeCode) is { Kind: CatalogActionKind.Milestone, RecordsFact: { } recordsFact }
             && facts.TryGet(recordsFact, out var held)
             && held.Kind != FactKind.Null)
@@ -192,7 +194,7 @@ internal sealed class ProjectionRun
                 Message = spec.ActionTypeCode + " is expected, but the date it records (" + recordsFact + ") is already recorded as " + Iso(recordedDate) + ": the projection uses the recorded date, not the estimate.",
                 ActionTypeCode = spec.ActionTypeCode,
             });
-            return recordedDate > _horizonEnd ? null : NewStart(spec, recordedDate, ProjectedDateBasis.Computed);
+            return recordedDate > _horizonEnd ? null : NewStart(spec, recordedDate, ProjectedDateBasis.Computed, OpenPeriod());
         }
 
         if (!facts.TryGet(spec.AnchorFact, out var anchor) || anchor.Kind == FactKind.Null)
@@ -235,11 +237,18 @@ internal sealed class ProjectionRun
             return null; // decided: beyond the horizon
         }
 
-        return NewStart(spec, date, ProjectedDateBasis.Estimated);
+        return NewStart(spec, date, ProjectedDateBasis.Estimated, null);
     }
 
-    /// <summary>The simulated start of an expected Action on <paramref name="date"/>, with the code facts it sets.</summary>
-    private Start NewStart(ExpectedActionSpec spec, LocalDate date, ProjectedDateBasis basis)
+    /// <summary>The right's open renewal period (<c>asset.renewal.openPeriodNumber</c>), or null when it has none.</summary>
+    private long? OpenPeriod() =>
+        _context.Facts.TryGet(CyclePlanner.OpenPeriodFact, out var open) && open.Kind == FactKind.Integer ? open.Integer : null;
+
+    /// <summary>
+    /// The simulated start of an expected Action on <paramref name="date"/>, with the code facts it sets. <paramref name="openPeriod"/>
+    /// is the right's open renewal period for a start on a recorded milestone date, null for an estimate.
+    /// </summary>
+    private Start NewStart(ExpectedActionSpec spec, LocalDate date, ProjectedDateBasis basis, long? openPeriod)
     {
         var codes = spec.SetsCodes
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
@@ -252,7 +261,7 @@ internal sealed class ProjectionRun
             Facts = Overlay(_context.Facts, codes),
             Rules = _rules,
             Basis = basis,
-            OpenPeriod = null,
+            OpenPeriod = openPeriod,
         };
     }
 
@@ -417,11 +426,12 @@ internal sealed class ProjectionRun
 
     /// <summary>
     /// True for the period of a recorded cycle that the right already has open (<c>asset.renewal.openPeriodNumber</c>): its Tasks exist,
-    /// so it is not projected. A later period is, because the open period's completion Action creates it.
+    /// so it is not projected. A later period is, because the open period's completion Action creates it. Only a start on recorded data
+    /// carries the open period: a recorded Action, or an expected milestone whose date is already recorded (R4c-4); an estimate never.
     /// </summary>
     private static bool IsReal(Start start, Series? continuing, RaiseRenewalIntent? raise) =>
         continuing is null
-        && start is { Origin: ProjectedTriggerOrigin.RecordedAction, OpenPeriod: { } open }
+        && start is { OpenPeriod: { } open }
         && raise is not null
         && raise.PeriodNumber <= open
         && open <= (raise.ThroughPeriodNumber ?? raise.PeriodNumber);
@@ -644,7 +654,7 @@ internal sealed class ProjectionRun
 
         internal required ProjectedDateBasis Basis { get; init; }
 
-        /// <summary>The right's open renewal period (a recorded start), whose Tasks already exist; null when none.</summary>
+        /// <summary>The right's open renewal period (a start on recorded data), whose Tasks already exist; null when none or for an estimate.</summary>
         internal required long? OpenPeriod { get; init; }
     }
 

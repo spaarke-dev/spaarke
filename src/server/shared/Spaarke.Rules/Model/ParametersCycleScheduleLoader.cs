@@ -46,7 +46,7 @@ public static class ParametersCycleScheduleLoader
     {
         reader.Closed(
             cycle, pointer, "periodKind", "granularity", "base", "firstTermNumber", "firstPeriod", "period", "instalments", "until", "grace",
-            "windowOpenBefore", "endOfMonth", "roll", "startStageCodes", "accumulatedAtGrant", "termsPerBlock", "feeDependsOn",
+            "windowOpenBefore", "graceAndWindowFrom", "endOfMonth", "roll", "startStageCodes", "accumulatedAtGrant", "termsPerBlock", "feeDependsOn",
             "inheritPaidTermsFromParent", "paidOtherChannelBeforeServiceStart", "appliesWhenCycleDate", "dueTaskType", "instructionTaskType",
             "instructionLead", "instructionCloseMode", "class", "gate", "closeMode", "decisionFlow", "reminders");
 
@@ -77,6 +77,7 @@ public static class ParametersCycleScheduleLoader
         }
 
         var windowOpenBefore = Period(reader, cycle, pointer, "windowOpenBefore", required: false);
+        var graceAndWindowFrom = reader.OptionalEnum<ParametersCycleDateOrigin>(cycle, pointer, "graceAndWindowFrom");
         var endOfMonth = reader.Boolean(cycle, pointer, "endOfMonth");
         var roll = ReadRoll(reader, cycle, pointer);
         var stages = reader.StringList(cycle, pointer, "startStageCodes", ContentPatterns.Code, 1, 10, unique: true, required: false, maxLength: 64);
@@ -119,7 +120,10 @@ public static class ParametersCycleScheduleLoader
         return new ParametersCycleSchedule(
             periodKind, granularity, baseDate, firstTerm, firstPeriod, period, instalments, until, grace, windowOpenBefore, endOfMonth, roll, stages,
             accumulated, termsPerBlock, feeDependsOn, inherit, paidOther, range, dueTaskType, instructionTaskType, instructionLead,
-            instructionCloseMode, taskClass, gate, closeMode, decisionFlow, reminders);
+            instructionCloseMode, taskClass, gate, closeMode, decisionFlow, reminders)
+        {
+            GraceAndWindowFrom = graceAndWindowFrom,
+        };
     }
 
     private static ParametersPeriod? Period(ContentReader reader, JsonElement parent, string pointer, string name, bool required)
