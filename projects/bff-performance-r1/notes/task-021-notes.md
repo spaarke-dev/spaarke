@@ -130,3 +130,13 @@ job unchanged), ADR-010 (no new interface or registration), ADR-052 (job app-onl
 2. Contract test host (review finding 5): give it a queue double so its frozen success body shows the queued shape (both fields
    null) instead of the fallback shape? That changes a frozen contract body.
 3. ISS-002 needs its GitHub issue filed.
+
+## Publish size
+
+`dotnet publish -c Release` of a `git archive` of each commit (`src/server`, `config`, `Directory.Build.props`, `global.json`) at
+short paths, zipped with `Compress-Archive`:
+
+- Fresh master 905dd6309f: 44,258,172 bytes, 186 files.
+- Task 021 commit 8df2789bbd: 44,278,628 bytes, 186 files.
+- Delta +20,456 bytes (+0.02 MB). It includes the whole project branch's difference from master (tasks 001-032 so far), not
+  this task alone; this task adds no package or file (source only). Under the 55 MB review line.
