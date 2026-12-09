@@ -29,7 +29,20 @@ public sealed class IndexQueueDouble
                     throw fault;
                 }
 
-                (job.JobType == InvoiceParentRollupJobHandler.JobTypeName ? RollupSent : Sent).Add(job);
+                // A roll-up job must be SCHEDULED (below); one sent at once is recorded apart so a test can assert there is none.
+                (job.JobType == InvoiceParentRollupJobHandler.JobTypeName ? RollupSentImmediately : Sent).Add(job);
+                return Task.CompletedTask;
+            });
+        jobs.Setup(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Returns((JobContract job, DateTimeOffset enqueueAt, CancellationToken _) =>
+            {
+                if (Fault is { } fault)
+                {
+                    throw fault;
+                }
+
+                RollupSent.Add(job);
+                RollupEnqueueAt.Add(enqueueAt);
                 return Task.CompletedTask;
             });
         Submitter = jobs.Object;
@@ -38,8 +51,14 @@ public sealed class IndexQueueDouble
     /// <summary>The re-index jobs the producer queued, in order.</summary>
     public List<JobContract> Sent { get; } = [];
 
-    /// <summary>The parent roll-up jobs the producer queued, in order (task 203).</summary>
+    /// <summary>The parent roll-up jobs the producer scheduled (task 203; scheduled, not sent at once), in order.</summary>
     public List<JobContract> RollupSent { get; } = [];
+
+    /// <summary>The delivery time of each job in <see cref="RollupSent"/>, same order.</summary>
+    public List<DateTimeOffset> RollupEnqueueAt { get; } = [];
+
+    /// <summary>Roll-up jobs that were sent at once instead of scheduled (must stay empty).</summary>
+    public List<JobContract> RollupSentImmediately { get; } = [];
 
     /// <summary>When set, every submit throws it (a Service Bus outage).</summary>
     public Exception? Fault { get; set; }

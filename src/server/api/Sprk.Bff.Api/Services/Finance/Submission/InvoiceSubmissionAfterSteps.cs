@@ -162,10 +162,14 @@ public sealed class InvoiceSubmissionAfterSteps : IInvoiceSubmissionAfterSteps
     /// The acceptance's follow-ups (task 152, task 203): the index job and the parent roll-up job, both with change key
     /// <see cref="InvoiceIndexingJobHandler.AcceptedChange"/>, submitted through the real queue. The index job is submitted first and its fault
     /// propagates (the caller keeps the submission Processing so the redelivery queues again, unchanged). The roll-up job is best effort: a fault is
-    /// logged (ids and exception type only, ADR-015) and goes no further, because the acceptance already committed and the next change of the invoice
-    /// (or a manual Refresh) recalculates the matter's and project's figures.
+    /// logged (ids and exception type only, ADR-015) and goes no further, because the acceptance already committed and a manual Refresh (or the next
+    /// change on the same matter or project) recalculates the figures. It is scheduled <see cref="InvoiceParentRollupJobHandler.EnqueueDelay"/> ahead
+    /// (not sent at once), like every roll-up job, so it runs after the acceptance's own follow-up writes.
     /// </summary>
-    internal static Func<Guid, string?, CancellationToken, Task> EnqueueAcceptedIndex(JobSubmissionService jobs, ILogger? logger = null)
+    /// <param name="jobs">The job submitter.</param>
+    /// <param name="logger">Logs a failed roll-up enqueue; null logs nothing.</param>
+    /// <param name="clock">The clock the roll-up's delivery time is computed from; <see cref="TimeProvider.System"/> when null.</param>
+    internal static Func<Guid, string?, CancellationToken, Task> EnqueueAcceptedIndex(JobSubmissionService jobs, ILogger? logger = null, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(jobs);
         return async (invoiceId, correlationId, ct) =>
@@ -174,7 +178,7 @@ public sealed class InvoiceSubmissionAfterSteps : IInvoiceSubmissionAfterSteps
 
             try
             {
-                await jobs.SubmitJobAsync(InvoiceParentRollupJobHandler.BuildJob(invoiceId, InvoiceIndexingJobHandler.AcceptedChange, correlationId), ct).ConfigureAwait(false);
+                await InvoiceParentRollupJobHandler.ScheduleAsync(jobs, invoiceId, InvoiceIndexingJobHandler.AcceptedChange, correlationId, clock, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

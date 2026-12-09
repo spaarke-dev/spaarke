@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -44,8 +45,17 @@ public sealed class InvoiceParentRollupJobHandlerTests
         public List<Guid> MatterCalls { get; } = [];
         public List<Guid> ProjectCalls { get; } = [];
 
+        /// <summary>The handler's logger, so a test can read what was logged (level, rendered state, exception object).</summary>
+        public Mock<ILogger<InvoiceParentRollupJobHandler>> Log { get; } = new();
+
+        /// <summary>Every log entry as (level, rendered message, exception object).</summary>
+        public IEnumerable<(LogLevel Level, string Message, object? Exception)> LogEntries() =>
+            Log.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log))
+                .Select(i => ((LogLevel)i.Arguments[0], i.Arguments[2]?.ToString() ?? "", (object?)i.Arguments[3]));
+
         public InvoiceParentRollupJobHandler Build()
         {
+            Log.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression q, CancellationToken _) =>
@@ -78,7 +88,7 @@ public sealed class InvoiceParentRollupJobHandlerTests
                 });
 
             var ebilling = Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = EbillingEnabled });
-            return new InvoiceParentRollupJobHandler(entities.Object, rollup.Object, ebilling, NullLogger<InvoiceParentRollupJobHandler>.Instance);
+            return new InvoiceParentRollupJobHandler(entities.Object, rollup.Object, ebilling, Log.Object);
         }
     }
 
@@ -213,18 +223,23 @@ public sealed class InvoiceParentRollupJobHandlerTests
         h.ProjectCalls.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "203: a fault in the matter recalculation is a retryable failure, not success")]
-    public async Task MatterRecalculationFault_IsARetryableFailure()
+    [Fact(DisplayName = "203 ADR-015: a fault in the matter recalculation is a retryable failure whose message is the exception TYPE, never its text, and the project is still recalculated")]
+    public async Task MatterRecalculationFault_IsARetryableFailure_WithoutTheMessage_AndTheProjectStillRuns()
     {
-        var h = new Harness { InvoiceRow = Invoice(MatterId, ProjectId), MatterFault = new InvalidOperationException("write failed") };
+        var h = new Harness { InvoiceRow = Invoice(MatterId, ProjectId), MatterFault = new InvalidOperationException("write failed: 1234567.89") };
 
         var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
-        outcome.ErrorMessage.Should().Contain("write failed");
+        outcome.ErrorMessage.Should().Be(nameof(InvalidOperationException));
+        h.MatterCalls.Should().Equal(MatterId);
+        h.ProjectCalls.Should().Equal(new[] { ProjectId }, "a matter fault must not skip the project: the two parents are independent");
+        h.LogEntries().Should().NotBeEmpty().And.OnlyContain(e => !e.Message.Contains("1234567.89") && !e.Message.Contains("write failed"));
+        h.LogEntries().Should().OnlyContain(e => e.Exception == null, "no exception object is logged (its message can echo a money value)");
+        h.LogEntries().Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains(nameof(InvalidOperationException)) && e.Message.Contains(MatterId.ToString()));
     }
 
-    [Fact(DisplayName = "203: a fault in the project recalculation is a retryable failure after the matter was recalculated")]
+    [Fact(DisplayName = "203: a fault in the project recalculation is a retryable failure after the matter was recalculated, and carries the type only")]
     public async Task ProjectRecalculationFault_IsARetryableFailure()
     {
         var h = new Harness { InvoiceRow = Invoice(MatterId, ProjectId), ProjectFault = new InvalidOperationException("write failed") };
@@ -232,8 +247,65 @@ public sealed class InvoiceParentRollupJobHandlerTests
         var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(nameof(InvalidOperationException));
         h.MatterCalls.Should().Equal(MatterId);
         h.ProjectCalls.Should().Equal(ProjectId);
+    }
+
+    [Fact(DisplayName = "203: both recalculations faulting is one failure naming both exception types, and both were attempted")]
+    public async Task BothRecalculationsFault_NameBothTypes()
+    {
+        var h = new Harness
+        {
+            InvoiceRow = Invoice(MatterId, ProjectId),
+            MatterFault = new InvalidOperationException("matter secret"),
+            ProjectFault = new TimeoutException("project secret"),
+        };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be($"{nameof(InvalidOperationException)}, {nameof(TimeoutException)}");
+        h.MatterCalls.Should().Equal(MatterId);
+        h.ProjectCalls.Should().Equal(ProjectId);
+        h.LogEntries().Should().OnlyContain(e => !e.Message.Contains("secret") && e.Exception == null);
+    }
+
+    [Fact(DisplayName = "203 ADR-015: a fault in the invoice read is a failure whose message is the exception type only, and nothing logged carries its text or object")]
+    public async Task ReadFault_CarriesTheTypeOnly()
+    {
+        var h = new Harness { ReadFault = new HttpRequestException("dataverse said 9999999.99") };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(nameof(HttpRequestException));
+        h.LogEntries().Should().OnlyContain(e => !e.Message.Contains("9999999.99") && e.Exception == null);
+    }
+
+    // ── Scheduling ──
+
+    [Fact(DisplayName = "203: EnqueueDelay is 60 s and ScheduleAsync schedules the job that long after the clock's now, never an immediate send")]
+    public async Task ScheduleAsync_SchedulesTheJobAfterTheDelay()
+    {
+        var scheduled = new List<(JobContract Job, DateTimeOffset At)>();
+        var jobs = new Mock<JobSubmissionService>(
+            Options.Create(new ServiceBusOptions { QueueName = "q", CommunicationQueueName = "c" }),
+            Mock.Of<ILogger<JobSubmissionService>>(),
+            new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+        jobs.Setup(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Callback<JobContract, DateTimeOffset, CancellationToken>((job, at, _) => scheduled.Add((job, at)))
+            .Returns(Task.CompletedTask);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+
+        await InvoiceParentRollupJobHandler.ScheduleAsync(jobs.Object, InvoiceId, "v7", "corr-203", clock, CancellationToken.None);
+
+        InvoiceParentRollupJobHandler.EnqueueDelay.Should().Be(TimeSpan.FromSeconds(60));
+        var (job, at) = scheduled.Should().ContainSingle().Subject;
+        at.Should().Be(clock.GetUtcNow() + TimeSpan.FromSeconds(60));
+        job.IdempotencyKey.Should().Be($"invoice-rollup-{InvoiceId:N}-v7");
+        job.CorrelationId.Should().Be("corr-203");
+        jobs.Verify(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Enqueue keys ──

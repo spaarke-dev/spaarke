@@ -19,8 +19,12 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// rejection or adjustment until a manual Refresh.</para>
 /// <para>The change is already committed when this runs, so a missing submitter (a test seam) does nothing and a failed enqueue is logged (ids
 /// and the exception type only, ADR-015) and never fails or undoes the change. The two enqueues are independent: a failure of one never stops
-/// the other. It ignores the caller's cancellation for the same reason (a caller that cancels now must not leave the index or the roll-up
-/// stale). The next change of the invoice catches both up.</para>
+/// the other (both are started together and awaited together). It ignores the caller's cancellation for the same reason (a caller that cancels
+/// now must not leave the index or the roll-up stale). A change whose enqueue failed is caught up by the next change of the same invoice (index)
+/// or by a manual Refresh or the next change on the same matter or project (roll-up); a terminal move such as Paid or Superseded has no next
+/// change of its own invoice, so the roll-up of that move is caught up only by one of those.</para>
+/// <para><b>The re-index is sent at once; the roll-up is scheduled</b> <see cref="InvoiceParentRollupJobHandler.EnqueueDelay"/> ahead (see that
+/// handler's remarks: the approve record is written after the move that queues the job).</para>
 /// </remarks>
 internal static class InvoiceChangeJobs
 {
@@ -31,13 +35,22 @@ internal static class InvoiceChangeJobs
     /// <param name="logger">The producer's logger.</param>
     /// <param name="invoiceId">The invoice that changed.</param>
     /// <param name="change">Unique per change (see <see cref="InvoiceIndexingJobHandler.BuildJob"/>): never a constant per invoice.</param>
-    internal static async Task TryEnqueueAsync(JobSubmissionService? jobs, ILogger logger, Guid invoiceId, string change)
+    /// <param name="clock">The clock the roll-up's delivery time is computed from; <see cref="TimeProvider.System"/> when null (the producers).</param>
+    internal static async Task TryEnqueueAsync(JobSubmissionService? jobs, ILogger logger, Guid invoiceId, string change, TimeProvider? clock = null)
     {
         if (jobs is null)
         {
             return;
         }
 
+        // Both sends start now and are awaited together; each catches its own fault, so neither can stop the other and neither throws out.
+        await Task.WhenAll(
+            TryIndexAsync(jobs, logger, invoiceId, change),
+            TryRollupAsync(jobs, logger, invoiceId, change, clock)).ConfigureAwait(false);
+    }
+
+    private static async Task TryIndexAsync(JobSubmissionService jobs, ILogger logger, Guid invoiceId, string change)
+    {
         try
         {
             await jobs.SubmitJobAsync(InvoiceIndexingJobHandler.BuildJob(invoiceId, change, correlationId: null), CancellationToken.None).ConfigureAwait(false);
@@ -48,15 +61,18 @@ internal static class InvoiceChangeJobs
                 "Invoice {InvoiceId}: the re-index could not be queued after change {Change} ({ExceptionType}); the index catches up at the next change",
                 invoiceId, change, ex.GetType().Name);
         }
+    }
 
+    private static async Task TryRollupAsync(JobSubmissionService jobs, ILogger logger, Guid invoiceId, string change, TimeProvider? clock)
+    {
         try
         {
-            await jobs.SubmitJobAsync(InvoiceParentRollupJobHandler.BuildJob(invoiceId, change, correlationId: null), CancellationToken.None).ConfigureAwait(false);
+            await InvoiceParentRollupJobHandler.ScheduleAsync(jobs, invoiceId, change, correlationId: null, clock, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             logger.LogWarning(
-                "Invoice {InvoiceId}: the finance roll-up could not be queued after change {Change} ({ExceptionType}); the figures catch up at the next change or a manual Refresh",
+                "Invoice {InvoiceId}: the finance roll-up could not be queued after change {Change} ({ExceptionType}); the figures catch up at a manual Refresh or the next change on the same matter or project",
                 invoiceId, change, ex.GetType().Name);
         }
     }

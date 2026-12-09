@@ -26,10 +26,20 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// approved invoices).</para>
 /// <para><b>One job, one invoice, the parents as they are when the job runs.</b> A job names an invoice and the change that caused it. The
 /// handler reads the invoice's current <c>sprk_matter</c> and <c>sprk_project</c> and recalculates each one that is set; the roll-up itself
-/// reads the current invoices, so jobs from two changes that run out of order, or a redelivery, converge on the same stored figures
-/// (idempotent; ADR-004). It writes nothing itself and spells no spend rule (<see cref="FinanceBaseValues"/> owns those).</para>
-/// <para><b>Enqueue keys carry the change.</b> <see cref="BuildJob"/> puts the change in the idempotency key, the Service Bus <c>MessageId</c>
-/// used for duplicate detection; a fixed per-invoice key would drop every roll-up after the first.</para>
+/// reads the current invoices, so a redelivery, or a job that runs after a later change, recalculates from the same current rows (a
+/// recalculation is a pure function of the invoices it reads, so repeating one is harmless; ADR-004). <b>Remaining limit:</b> two recalculations
+/// of one parent that interleave their read and their write are not serialized, so the last writer wins and a stale read can overwrite a newer
+/// figure; a manual Refresh, or the next change on the same matter or project, recalculates and corrects a lost update. It writes nothing itself
+/// and spells no spend rule (<see cref="FinanceBaseValues"/> owns those).</para>
+/// <para><b>Scheduled, not sent at once (<see cref="EnqueueDelay"/>).</b> A change's own follow-up writes can land after the change commits:
+/// the lifecycle move to Approved queues the job, but the approve Decision Record that makes the invoice count is written later in
+/// <c>InvoiceApprovalService.FinishAsync</c>, and task 199's inline <c>RefreshInvoiceParentsAsync</c> runs after that. A job processed
+/// immediately could read "Approved, no record yet" and overwrite the inline refresh's correct figures. The delay orders the job after its own
+/// change's follow-up writes; it is a bound, not a guarantee (a write slower than the delay is the remaining limit above).</para>
+/// <para><b>Enqueue keys carry the change.</b> <see cref="BuildJob"/> puts the change in the idempotency key, the job's identity and trace (one
+/// per change, also the Service Bus <c>MessageId</c>). Duplicate detection is OFF on the job queues (<c>JobSubmissionService</c>,
+/// <c>JobQueueDuplicateDetectionOffGuardTests</c>), so the broker never drops a message on it; receive-side idempotency here is what makes a
+/// redelivery safe.</para>
 /// <para><b>Registered unconditionally</b> (FinanceModule flag-off rule), so a queued message never dead-letters <c>NoHandler</c>;
 /// <c>Ebilling:Enabled</c> off completes with nothing done. An invoice that no longer exists completes (nothing to recalculate). Any fault in
 /// the invoice read or in a recalculation is a retryable failure, never swallowed as success. ADR-015: logs carry ids and the exception type only.</para>
@@ -57,6 +67,26 @@ public sealed class InvoiceParentRollupJobHandler : IJobHandler
     }
 
     public string JobType => JobTypeName;
+
+    /// <summary>
+    /// How long a roll-up job waits in the queue before it is delivered. It orders the job after the follow-up writes of the change that queued it
+    /// (the approve Decision Record, written after the status move that queues the job, and task 199's inline refresh), so the job never reads a
+    /// half-committed change; see the class remarks.
+    /// </summary>
+    public static readonly TimeSpan EnqueueDelay = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Schedules the roll-up job of <paramref name="invoiceId"/> for one <paramref name="change"/> to be delivered <see cref="EnqueueDelay"/> after
+    /// now (<paramref name="clock"/>, else <see cref="TimeProvider.System"/>). The one place the delay is applied, shared by every producer.
+    /// A fault propagates; the producers decide whether it is best effort.
+    /// </summary>
+    internal static Task ScheduleAsync(
+        JobSubmissionService jobs, Guid invoiceId, string change, string? correlationId, TimeProvider? clock, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        var enqueueAt = (clock ?? TimeProvider.System).GetUtcNow() + EnqueueDelay;
+        return jobs.ScheduleJobAsync(BuildJob(invoiceId, change, correlationId), enqueueAt, ct);
+    }
 
     /// <summary>
     /// The roll-up job of <paramref name="invoiceId"/> for one <paramref name="change"/>. The idempotency key is
@@ -128,14 +158,24 @@ public sealed class InvoiceParentRollupJobHandler : IJobHandler
             var matterId = ParentId(invoice, FinanceBaseValues.MatterEntity);
             var projectId = ParentId(invoice, FinanceBaseValues.ProjectEntity);
 
+            // The two parents are independent: a fault recalculating one never skips the other (the retry then repeats both, which is harmless).
+            // ADR-015: a recalculation fault is logged by ids and exception type only (its message can echo a money value).
+            var failures = new List<string>(capacity: 2);
             if (matterId is { } matter)
             {
-                _ = await _rollup.RecalculateMatterAsync(matter, ct).ConfigureAwait(false);
+                await TryRecalculateAsync("matter", matter, invoiceId, job.JobId, failures,
+                    () => _rollup.RecalculateMatterAsync(matter, ct), ct).ConfigureAwait(false);
             }
 
             if (projectId is { } project)
             {
-                _ = await _rollup.RecalculateProjectAsync(project, ct).ConfigureAwait(false);
+                await TryRecalculateAsync("project", project, invoiceId, job.JobId, failures,
+                    () => _rollup.RecalculateProjectAsync(project, ct), ct).ConfigureAwait(false);
+            }
+
+            if (failures.Count > 0)
+            {
+                return JobOutcome.Failure(job.JobId, JobType, string.Join(", ", failures), job.Attempt, stopwatch.Elapsed);
             }
 
             _logger.LogInformation(
@@ -146,9 +186,28 @@ public sealed class InvoiceParentRollupJobHandler : IJobHandler
         }
         catch (Exception ex)
         {
-            // A fault in the read or in a recalculation: retryable (the roll-up is idempotent), never success.
-            _logger.LogError(ex, "Invoice parent roll-up job {JobId} failed ({ExceptionType})", job.JobId, ex.GetType().Name);
-            return JobOutcome.Failure(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
+            // A fault in the read (or a cancellation): retryable (the roll-up is idempotent), never success. ADR-015: no exception object and no
+            // message in the log, and the failure message (which ServiceBusJobProcessor logs and puts in the dead-letter description) is the type
+            // only; the exception message can echo a money value from a Dataverse fault (precedent: FinanceRollupService's pending-spend fault).
+            _logger.LogError("Invoice parent roll-up job {JobId} failed ({ExceptionType})", job.JobId, ex.GetType().Name);
+            return JobOutcome.Failure(job.JobId, JobType, ex.GetType().Name, job.Attempt, stopwatch.Elapsed);
+        }
+    }
+
+    /// <summary>Runs one parent's recalculation; a fault is logged (ids and type only) and its exception type name added to <paramref name="failures"/>.</summary>
+    private async Task TryRecalculateAsync(
+        string parent, Guid parentId, Guid invoiceId, Guid jobId, List<string> failures, Func<Task> recalculate, CancellationToken ct)
+    {
+        try
+        {
+            await recalculate().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(
+                "Invoice parent roll-up job {JobId}: recalculating the {Parent} {ParentId} of invoice {InvoiceId} failed ({ExceptionType})",
+                jobId, parent, parentId, invoiceId, ex.GetType().Name);
+            failures.Add(ex.GetType().Name);
         }
     }
 
