@@ -25,6 +25,9 @@ public enum ImportBatchTransitionOutcome
 
     /// <summary>The row changed between the read and the write (a lost race); nothing was written.</summary>
     Changed,
+
+    /// <summary>The acting person may not make this write (task 048: a Draft batch's policy request is its creator's); nothing was written.</summary>
+    PersonNotPermitted,
 }
 
 /// <summary>The result of one transition. <see cref="Code"/> is the stable error code (ADR-019) when it did not succeed.</summary>
@@ -211,7 +214,7 @@ public class ImportBatchStore
     /// <summary><c>sprk_triggerpolicyhash</c> (D-ON-23).</summary>
     public const string TriggerPolicyHashColumn = "sprk_triggerpolicyhash";
 
-    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request (canonical <see cref="TriggerPolicyRequest"/>), written by task 048's routes. Its only status move is Validated → Staged in the same write (<see cref="SetTriggerPolicyRequestAsync"/>).</summary>
+    /// <summary><c>sprk_triggerpolicyrequest</c> (D-ON-23): the operator's policy request (canonical <see cref="TriggerPolicyRequest"/>), written by task 048's routes only while Draft (its creator) or Staged (the writer becomes the stager); never with a status move (<see cref="SetTriggerPolicyRequestAsync"/>).</summary>
     public const string TriggerPolicyRequestColumn = "sprk_triggerpolicyrequest";
 
     /// <summary><c>ownerid</c>: never written by a status move (the owner is the resolver's, set at create).</summary>
@@ -954,22 +957,29 @@ public class ImportBatchStore
     }
 
     /// <summary>
-    /// The statuses in which the trigger policy request may be changed (D-ON-23 §1, task 048): before approval only. A Validated batch
-    /// goes back to Staged in the same write (<see cref="SetTriggerPolicyRequestAsync"/>), so its next approval covers a re-validation.
+    /// The statuses in which the trigger policy request may be changed (D-ON-23 §1; task 048, uac-r2 ruling 2026-12-09 condition 4):
+    /// Draft and Staged only. A Validated batch is refused: the operator re-stages it first, so no change ever lands after validation.
     /// </summary>
     public static bool AcceptsTriggerPolicyRequest(ImportBatchStatus? status) =>
-        status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated;
+        status is ImportBatchStatus.Draft or ImportBatchStatus.Staged;
 
     /// <summary>
     /// Stores the operator's trigger policy request (<see cref="TriggerPolicyRequestColumn"/>, the one writer of that column; task 048)
-    /// in ONE conditional update on the row version <paramref name="snapshot"/> was read at. Draft and Staged: the request only.
-    /// Validated: the request, the move to Staged, its time and the acting person as stager (<see cref="StagedByColumn"/>: every move
-    /// into Staged records its person), so the batch must be validated again before it can be approved. Every other status is
-    /// <see cref="ImportBatchTransitionOutcome.WrongState"/> and nothing is written. A request equal (ordinal) to the stored one is a
-    /// <see cref="ImportBatchTransitionOutcome.NoOp"/>: nothing is written and a Validated batch stays validated. Never writes the
-    /// expanded policy (the job's, at validate) nor its hash (the approval's).
+    /// in ONE conditional update on the row version <paramref name="snapshot"/> was read at. The request REPLACES the stored one whole
+    /// (nothing of an earlier request survives), which is what lets four-eyes bar only the batch's current persons (uac-r2 ruling F1(B)):
+    /// <list type="bullet">
+    /// <item>Draft: only the batch's creator (<see cref="CreatedByPersonColumn"/>) may write it, since there is no stager yet to carry another
+    /// person; anyone else, or an unknown creator, is <see cref="ImportBatchTransitionOutcome.PersonNotPermitted"/>.</item>
+    /// <item>Staged: the request and the acting person as stager (<see cref="StagedByColumn"/>) in the same write, so the request's author
+    /// is barred from approving it. The batch stays Staged and needs a validation run before it can be approved.</item>
+    /// <item>Every other status is <see cref="ImportBatchTransitionOutcome.WrongState"/>.</item>
+    /// </list>
+    /// A request equal (ordinal) to the stored one is a <see cref="ImportBatchTransitionOutcome.NoOp"/> (it changes no content, so it records
+    /// no person). A lost race is <see cref="ImportBatchTransitionOutcome.Changed"/>, never a partial write. Never writes the expanded
+    /// policy (the job's, at validate) nor its hash (the approval's).
     /// </summary>
-    /// <param name="snapshot">The batch as read, with <see cref="TriggerPolicyRequestColumn"/> among its extra columns.</param>
+    /// <param name="snapshot">The batch as read, with <see cref="TriggerPolicyRequestColumn"/> and <see cref="CreatedByPersonColumn"/> among
+    /// its extra columns.</param>
     /// <param name="requestJson">The canonical request (the caller validates it); at most <see cref="MaxTriggerPolicyRequestLength"/>.</param>
     /// <param name="actingPersonId">The caller's systemuser id, from their own token.</param>
     /// <param name="ct">Cancellation.</param>
@@ -993,12 +1003,23 @@ public class ImportBatchStore
             throw new ArgumentException($"The snapshot was read without {TriggerPolicyRequestColumn}; the request is never compared unread.", nameof(snapshot));
         }
 
+        if (!snapshot.Extra.TryGetValue(CreatedByPersonColumn, out var created))
+        {
+            throw new ArgumentException($"The snapshot was read without {CreatedByPersonColumn}; a Draft request is never written unchecked.", nameof(snapshot));
+        }
+
         var from = snapshot.Status;
-        var target = from == ImportBatchStatus.Validated ? ImportBatchStatus.Staged : from ?? ImportBatchStatus.Draft;
+        var target = from ?? ImportBatchStatus.Draft;
         if (!AcceptsTriggerPolicyRequest(from))
         {
             _logger.LogInformation("Import batch {BatchId}: the trigger policy request is not changed in status {Status}", snapshot.Id, from);
             return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, target);
+        }
+
+        if (from == ImportBatchStatus.Draft && !(created is Guid creator && creator != Guid.Empty && creator == actingPersonId))
+        {
+            _logger.LogInformation("Import batch {BatchId}: a Draft batch's trigger policy request is its creator's; not stored", snapshot.Id);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.PersonNotPermitted, from, target);
         }
 
         if (string.Equals(stored as string, requestJson, StringComparison.Ordinal))
@@ -1013,10 +1034,10 @@ public class ImportBatchStore
         }
 
         var write = new Dictionary<string, object>(StringComparer.Ordinal) { [TriggerPolicyRequestColumn] = requestJson };
-        if (from == ImportBatchStatus.Validated)
+        if (from == ImportBatchStatus.Staged)
         {
-            write[StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Staged);
-            write[StatusChangedOnColumn] = _time.GetUtcNow().UtcDateTime;
+            // Re-stage in place: the request's author becomes the stager, whom four-eyes bars (the earlier stager stays barred through
+            // their stage run's person).
             write[StagedByColumn] = new EntityReference(PersonTable, actingPersonId);
         }
 

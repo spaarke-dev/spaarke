@@ -264,7 +264,9 @@ public class OnboardingApprovalService
         {
             record = await _decisions.WriteImportBatchDecisionAsync(new ImportBatchDecisionRecordRequest(
                 batchId, approverSystemUserId, batch.ReportHash!, batch.MappingVersion!.Value, input.TriggerPolicyHash.Trim().ToLowerInvariant(),
-                batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn), ct).ConfigureAwait(false);
+                batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn,
+                CreatedBy: batch.Extra.TryGetValue(ImportBatchStore.CreatedByPersonColumn, out var creatorFact) && creatorFact is Guid c ? c : null),
+                ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex) when (ex.IsOtherContent)
         {

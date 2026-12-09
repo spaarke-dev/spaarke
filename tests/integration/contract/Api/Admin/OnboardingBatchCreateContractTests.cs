@@ -357,8 +357,8 @@ public sealed class OnboardingBatchCreateContractTests : IClassFixture<Onboardin
         _fixture.PolicyCalls.Should().Equal([(Batch, canonical, Caller)]);
     }
 
-    [Fact(DisplayName = "048: a PUT on a Validated batch answers its new status (Staged)")]
-    public async Task Put_OnValidated_AnswersStaged()
+    [Fact(DisplayName = "048: a PUT on a Staged batch answers its status (Staged)")]
+    public async Task Put_OnStaged_AnswersStaged()
     {
         _fixture.Reset(Granted);
         _fixture.PolicyResult = new OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome.Stored, ImportBatchStatus.Staged);
@@ -373,17 +373,18 @@ public sealed class OnboardingBatchCreateContractTests : IClassFixture<Onboardin
     public async Task Put_Unchanged_Is200()
     {
         _fixture.Reset(Granted);
-        _fixture.PolicyResult = new OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome.Unchanged, ImportBatchStatus.Validated);
+        _fixture.PolicyResult = new OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome.Unchanged, ImportBatchStatus.Staged);
         using var client = _fixture.CreateNonAdminClient();
 
         var (status, body) = await PutPolicyAsync(client, new { preset = "delta" });
 
         status.Should().Be(HttpStatusCode.OK);
         body.GetProperty("changed").GetBoolean().Should().BeFalse();
-        body.GetProperty("status").GetString().Should().Be("Validated");
+        body.GetProperty("status").GetString().Should().Be("Staged");
     }
 
     [Theory(DisplayName = "048: the PUT's refusals map to their status and code")]
+    [InlineData(OnboardingPolicyRequestOutcome.CreatorOnly, HttpStatusCode.Conflict, OnboardingAdminEndpoints.PolicyChangeCreatorOnlyCode)]
     [InlineData(OnboardingPolicyRequestOutcome.WrongState, HttpStatusCode.Conflict, "ONBOARDING_BATCH_WRONG_STATE")]
     [InlineData(OnboardingPolicyRequestOutcome.Changed, HttpStatusCode.Conflict, ImportBatchStore.ChangedCode)]
     [InlineData(OnboardingPolicyRequestOutcome.NotFound, HttpStatusCode.NotFound, ImportBatchStore.NotFoundCode)]

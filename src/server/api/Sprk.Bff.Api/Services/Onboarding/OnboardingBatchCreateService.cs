@@ -47,13 +47,13 @@ public sealed record OnboardingBatchCreateResult(OnboardingBatchCreateOutcome Ou
 /// <summary>What became of a trigger policy request.</summary>
 public enum OnboardingPolicyRequestOutcome
 {
-    /// <summary>The request was stored (and a Validated batch moved to Staged).</summary>
+    /// <summary>The request was stored (on a Staged batch, with the caller as stager).</summary>
     Stored,
 
     /// <summary>The batch already holds this request; nothing was written.</summary>
     Unchanged,
 
-    /// <summary>The batch is past validation (or in an unknown status); nothing was written.</summary>
+    /// <summary>The batch is Validated or later (or in an unknown status); nothing was written.</summary>
     WrongState,
 
     /// <summary>The batch changed between the read and the write; nothing was written.</summary>
@@ -61,6 +61,9 @@ public enum OnboardingPolicyRequestOutcome
 
     /// <summary>The batch does not exist (it vanished after the filter ran).</summary>
     NotFound,
+
+    /// <summary>The batch is Draft and the caller is not its creator; nothing was written.</summary>
+    CreatorOnly,
 }
 
 /// <summary>The trigger policy request's result.</summary>
@@ -83,6 +86,9 @@ public sealed record OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcom
 /// <para><b>Writer split.</b> The create writes the batch's identity, kind, cutover date and request; the request route writes only the
 /// request (<see cref="ImportBatchStore.SetTriggerPolicyRequestAsync"/>). Neither ever writes <c>sprk_triggerpolicy</c> (the job's, at
 /// validate) or <c>sprk_triggerpolicyhash</c> (the approval's).</para>
+/// <para><b>Four-eyes (uac-r2 ruling F1(B), 2026-12-09).</b> A request replaces the stored one whole. On a Draft batch only its creator may
+/// write it; on a Staged batch the writer becomes the stager; Validated and later are refused. So everyone whose content the approval
+/// covers is the batch's creator, its stager or a run's person, all of whom <see cref="OnboardingApprovalService"/> bars.</para>
 /// <para>§11: <i>Existing</i> - nothing creates a batch (uac-r2 open item 2026-12-08); <see cref="OnboardingStageRunCreator"/> is the
 /// pattern. <i>Extension</i> - the stage-run creator creates runs of an existing batch and cannot create the batch it needs.
 /// <i>Cost of doing nothing</i> - no batch can be created with an owner and a recorded person, and no trigger policy can be chosen.</para>
@@ -212,7 +218,8 @@ public class OnboardingBatchCreateService
     public virtual async Task<OnboardingPolicyRequestResult> SetTriggerPolicyRequestAsync(
         Guid batchId, string requestJson, Guid callingPerson, CancellationToken ct)
     {
-        var snapshot = await _store.ReadAsync(batchId, [ImportBatchStore.TriggerPolicyRequestColumn], ct).ConfigureAwait(false);
+        var snapshot = await _store.ReadAsync(
+            batchId, [ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.CreatedByPersonColumn], ct).ConfigureAwait(false);
         if (snapshot is null)
         {
             return new OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome.NotFound, null);
@@ -224,6 +231,7 @@ public class OnboardingBatchCreateService
             ImportBatchTransitionOutcome.Applied => new(OnboardingPolicyRequestOutcome.Stored, result.To),
             ImportBatchTransitionOutcome.NoOp => new(OnboardingPolicyRequestOutcome.Unchanged, snapshot.Status),
             ImportBatchTransitionOutcome.Changed => new(OnboardingPolicyRequestOutcome.Changed, snapshot.Status),
+            ImportBatchTransitionOutcome.PersonNotPermitted => new(OnboardingPolicyRequestOutcome.CreatorOnly, snapshot.Status),
             _ => new(OnboardingPolicyRequestOutcome.WrongState, snapshot.Status),
         };
     }

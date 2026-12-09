@@ -387,6 +387,9 @@ public static class ImportBatchDecisionKey
 /// <param name="ValidatedOn">The validation cycle approved: the batch's <c>sprk_statuschangedon</c> as read while it is Validated (part of
 /// <see cref="ImportBatchDecisionKey"/>); never default.</param>
 /// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+/// <param name="CreatedBy">Task 048 (uac-r2 2026-12-09): the batch's <c>sprk_createdbyperson</c>, who chose its first trigger policy request;
+/// null when unknown. ADDITIVE: stated in the facts only, outside <see cref="ImportBatchDecisionKey"/> and the content hash, so a record
+/// written before it existed still matches its retry. It cannot change within a batch (create-only), so the hash loses nothing.</param>
 public sealed record ImportBatchDecisionRecordRequest(
     Guid BatchId,
     Guid ApproverSystemUserId,
@@ -398,7 +401,8 @@ public sealed record ImportBatchDecisionRecordRequest(
     bool FourEyesRequired,
     Guid ReportFileId,
     DateTime ValidatedOn,
-    DateTimeOffset? DecidedOn = null);
+    DateTimeOffset? DecidedOn = null,
+    Guid? CreatedBy = null);
 
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
@@ -2493,7 +2497,8 @@ public sealed class DecisionRecordWriter
     /// <summary>
     /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
     /// the batch, the approver, the report hash, the mapping version, the policy hash, the validation cycle, the stager, every stage run's
-    /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another).
+    /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another) and the
+    /// batch's creator (task 048, additive: in the facts only, so records written before it keep their hash).
     /// </summary>
     internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
     {
@@ -2537,6 +2542,7 @@ public sealed class DecisionRecordWriter
             ["stageRunPersons"] = (r.StageRunPersons ?? []).ToArray(),
             ["fourEyes"] = r.FourEyesRequired ? "on" : "off",
             ["reportFileId"] = r.ReportFileId,
+            ["createdBy"] = r.CreatedBy,
         };
 
     /// <summary>The review shape the shared builders read: no policy version, no core, no Signal, no assignee; filed under the batch.</summary>
@@ -2585,9 +2591,9 @@ public sealed class DecisionRecordWriter
         }
 
         if (r.FourEyesRequired
-            && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId)))
+            && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId) || r.CreatedBy == r.ApproverSystemUserId))
         {
-            throw Invalid("With four-eyes on, the approver cannot be a person who staged or validated the batch.");
+            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch.");
         }
 
         var values = new Dictionary<string, object?>(StringComparer.Ordinal)

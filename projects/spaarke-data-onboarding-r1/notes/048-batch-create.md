@@ -91,6 +91,23 @@ Two Opus adversarial passes on 0393f05620: authorization, and correctness.
   - the census and ledger edits;
   - non-vacuous tests.
 
+## uac-r2 ruling on F1 (2026-12-09): option (B), with conditions
+
+Option (A), a separate request-writer column, is not needed. uac-r2 checked that no end-user role holds Write on `sprk_importbatch` and that `sprk_stagedby` is field-secured, so only the BFF writes the person columns. How each condition is met:
+
+1. **Full replacement.** A PUT replaces `sprk_triggerpolicyrequest` whole, with no merge or patch. If this ever changes, (B) no longer holds and (A) is required. The test `FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred` states this.
+2. **Every stager is barred.** Four-eyes already bars the creator, the current `sprk_stagedby` and the `sprk_createdbyperson` of every type-8 stage run, which covers the validation runs. `OnboardingStageRunCreator` stamps that person on every run. uac-r2's two scenarios run through the real store:
+   - `FourEyesOn_TheStagerAndTheRequestWriter_AreBarred`: Alice stages and Bob changes the request; Alice and Bob are both barred and Carol may approve.
+   - `FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred`: Alice stages, then Bob and Carol change the request; Alice and Carol are barred and Bob is not.
+3. **Server-only person.** On a Staged batch the PUT writes `sprk_stagedby` = the caller from the filter's WhoAmI decision, in the same row-version-conditioned update as the request. A concurrency loss is 409 `ONBOARDING_BATCH_CHANGED`.
+4. **No PUT after validation.** Validated and every later state return 409 WRONG_STATE; the operator re-stages first. This **replaces answer (c)**, the earlier Validated → Staged rule. The POML constraint and criterion are amended to match.
+   - On "clears any validation result": the BFF does not null the job's columns (`sprk_reporthash`, `sprk_tablecounts`, `sprk_runmetrics`, `sprk_triggerpolicy`), because that would break the writer split and the "never writes the policy or its hash" criterion.
+   - A Staged batch cannot be approved. Reaching Validated needs a validation run, which overwrites those columns.
+   - Task 034 is bound to condition its Staged → Validated write on the row version it read with the request, so a run that read an older request loses.
+5. **Draft.** Only the creator may PUT. Anyone else, or an unknown creator, gets 409 `ONBOARDING_POLICY_CHANGE_CREATOR_ONLY` and nothing is written.
+
+**Decision Record:** the batch creator is an additive `createdBy` fact. It is outside the record key and outside the content hash, so a record written before the fact existed still matches its retry. The creator column is create-only, so leaving it out of the hash loses nothing. As defence in depth, the writer also refuses a four-eyes-on approval by the creator.
+
 ## Live steps (owner)
 
 - Run `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV: `sprk_importbatch` is now in its table list (check only; 011 created the column under the same profile pair).

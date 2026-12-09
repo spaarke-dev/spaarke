@@ -47,7 +47,7 @@ public static class OnboardingAdminEndpoints
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch)
             .WithName("AdminOnboardingBatchApprove")
             .WithSummary("Approve a validated import batch")
-            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team (403 ONBOARDING_CAPABILITY_REQUIRED otherwise). The batch must exist and be readable by the caller (404 ONBOARDING_BATCH_NOT_FOUND, one answer for both), be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). With four-eyes on, an approver who staged or validated the batch is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and an unknown stager refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
+            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team (403 ONBOARDING_CAPABILITY_REQUIRED otherwise). The batch must exist and be readable by the caller (404 ONBOARDING_BATCH_NOT_FOUND, one answer for both), be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). With four-eyes on, an approver who created, staged or validated the batch (or changed its policy request while Staged) is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and an unknown stager refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
             .Produces<OnboardingBatchApprovalDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -75,7 +75,7 @@ public static class OnboardingAdminEndpoints
             .AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId")
             .WithName("AdminOnboardingBatchTriggerPolicy")
             .WithSummary("Set an import batch's trigger policy request")
-            .WithDescription("Body { preset: initial-import | delta | custom, recordCutoff (yyyy-MM-dd, initial-import only), document (custom only) }. Structure only: column names are checked by the job at validate. Only members of the batch's owner team; an unknown batch and one the caller may not operate are the same 404 ONBOARDING_BATCH_NOT_FOUND. Allowed while Draft, Staged or Validated (a Validated batch goes back to Staged and must be validated again); later is 409 ONBOARDING_BATCH_WRONG_STATE. A request equal to the stored one writes nothing.")
+            .WithDescription("Body { preset: initial-import | delta | custom, recordCutoff (yyyy-MM-dd, initial-import only), document (custom only) }. Structure only: column names are checked by the job at validate. Only members of the batch's owner team; an unknown batch and one the caller may not operate are the same 404 ONBOARDING_BATCH_NOT_FOUND. The request replaces the stored one whole. While Draft only the batch's creator may change it (409 ONBOARDING_POLICY_CHANGE_CREATOR_ONLY otherwise); while Staged the caller becomes the stager, so four-eyes bars them from approving. Validated and later is 409 ONBOARDING_BATCH_WRONG_STATE (re-stage first). A request equal to the stored one writes nothing.")
             .Produces<OnboardingTriggerPolicyRequestDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -149,13 +149,18 @@ public static class OnboardingAdminEndpoints
             OnboardingPolicyRequestOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
             OnboardingPolicyRequestOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode,
                 "The batch changed while the request was being stored; read it again and retry."),
+            OnboardingPolicyRequestOutcome.CreatorOnly => Problem(http, StatusCodes.Status409Conflict, "Conflict", PolicyChangeCreatorOnlyCode,
+                "While the batch is Draft, only the person who created it can change its trigger policy request; stage it first."),
             _ => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode,
-                "The trigger policy request can be changed only while the batch is Draft, Staged or Validated."),
+                "The trigger policy request can be changed only while the batch is Draft or Staged; re-stage a Validated batch first."),
         };
     }
 
     /// <summary>A repeat of a create with other fields (409).</summary>
     public const string BatchExistsCode = "ONBOARDING_BATCH_EXISTS";
+
+    /// <summary>A Draft batch's trigger policy request changed by someone other than its creator (409; nothing written; uac-r2 F1(B)).</summary>
+    public const string PolicyChangeCreatorOnlyCode = "ONBOARDING_POLICY_CHANGE_CREATOR_ONLY";
 
     /// <summary>No usable approver team owns the batch (409; nothing written).</summary>
     public const string OwnerUnresolvedCode = "ONBOARDING_OWNER_UNRESOLVED";

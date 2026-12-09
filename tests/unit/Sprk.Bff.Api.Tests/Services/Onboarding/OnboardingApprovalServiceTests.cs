@@ -16,6 +16,7 @@ using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Onboarding;
+using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Xunit;
@@ -267,6 +268,20 @@ public sealed class OnboardingApprovalServiceTests
             .And.Contain("\"on\"");
     }
 
+    [Fact(DisplayName = "048 (uac-r2 2026-12-09): the record states the batch's creator as an additive fact; its content hash is unchanged by it")]
+    public async Task TheRecord_StatesTheCreator_OutsideTheHash()
+    {
+        var world = new World();
+
+        await world.ApproveAsync();
+
+        world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot").Should().Contain("\"createdBy\"").And.Contain(Creator.ToString());
+        var request = new ImportBatchDecisionRecordRequest(Batch, Approver, "ab", 3, "cd", Stager, [Stager, Validator], true, Guid.NewGuid(),
+            ValidatedAt);
+        DecisionRecordWriter.ImportBatchDecisionHash(request with { CreatedBy = Creator })
+            .Should().Be(DecisionRecordWriter.ImportBatchDecisionHash(request), "a record written before the fact existed still matches its retry");
+    }
+
     // ── Idempotent repeat ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "036c: a repeat by the same approver with the same values answers Already approved and writes nothing more")]
@@ -466,6 +481,76 @@ public sealed class OnboardingApprovalServiceTests
 
         result.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
         world.NothingWritten();
+    }
+
+    /// <summary>
+    /// uac-r2 ruling F1(B), 2026-12-09: Alice (<see cref="Stager"/>, who ran the stage run) staged the batch; each of
+    /// <paramref name="writers"/> then changed its trigger policy request through the real store, in order; then <see cref="Validator"/>'s
+    /// run validated it. Returns the world, Validated, ready for approval attempts.
+    /// </summary>
+    private static async Task<World> StagedThenRequestChangedByAsync(params Guid[] writers)
+    {
+        var world = new World(status: ImportBatchStatus.Staged);
+        var store = world.Store();
+        for (var i = 0; i < writers.Length; i++)
+        {
+            world.Time.Advance(TimeSpan.FromMinutes(1));
+            var snapshot = await store.ReadAsync(
+                Batch, [ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.CreatedByPersonColumn], CancellationToken.None);
+            (await store.SetTriggerPolicyRequestAsync(snapshot!, RequestBy(i), writers[i], CancellationToken.None))
+                .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        }
+
+        world.Time.Advance(TimeSpan.FromHours(1));
+        (await store.TransitionAsync(Batch, ImportBatchStatus.Validated, null, new Dictionary<string, object>
+        {
+            ["sprk_mappingversion"] = 3,
+            ["sprk_reporthash"] = world.ReportHash,
+            ["sprk_triggerpolicy"] = Policy,
+        }, CancellationToken.None)).Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "a validation run validates the stored request");
+        return world;
+    }
+
+    private static string RequestBy(int writer) => $$"""{"preset":"initial-import","recordCutoff":"2026-0{{writer + 1}}-01"}""";
+
+    [Fact(DisplayName = "048 must-fire (uac-r2 F1(B) test i): Alice stages, Bob changes the request: neither may approve; Carol may")]
+    public async Task FourEyesOn_TheStagerAndTheRequestWriter_AreBarred()
+    {
+        var bob = Guid.Parse("00480000-0000-4000-8000-0000000000b0");
+        var carol = Guid.Parse("00480000-0000-4000-8000-0000000000c0");
+        var world = await StagedThenRequestChangedByAsync(bob);
+
+        (await world.ApproveAsync(approver: Stager)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+            "Alice is barred through her stage run's person, though Bob is now the stager");
+        (await world.ApproveAsync(approver: bob)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+            "Bob wrote the request the approval covers: his PUT made him the stager");
+        world.Decisions.Created.Should().BeEmpty();
+
+        var carols = await world.ApproveAsync(approver: carol);
+
+        carols.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, carols.Detail);
+    }
+
+    [Fact(DisplayName = "048 (uac-r2 F1(B) test ii): Alice stages, Bob then Carol change the request: Alice and Carol are barred; Bob is not")]
+    public async Task FourEyesOn_AFullyReplacedRequestWriter_IsNotBarred()
+    {
+        var bob = Guid.Parse("00480000-0000-4000-8000-0000000000b0");
+        var carol = Guid.Parse("00480000-0000-4000-8000-0000000000c0");
+        var world = await StagedThenRequestChangedByAsync(bob, carol);
+
+        (await world.ApproveAsync(approver: Stager)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode, "Alice ran the stage run");
+        (await world.ApproveAsync(approver: carol)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode,
+            "Carol wrote the request the batch now holds");
+        world.Decisions.Created.Should().BeEmpty();
+
+        // Bob is NOT barred, and that is acceptable ONLY because of uac-r2's condition 1 (full replacement): Carol's request replaced
+        // Bob's whole, so nothing Bob wrote is in what the approval covers. If a request ever merged or patched an earlier one, Bob's
+        // content could survive and this would be a four-eyes hole (uac-r2: then option A, a recorded request writer, is required).
+        world.BatchRow.GetAttributeValue<string>(ImportBatchStore.TriggerPolicyRequestColumn).Should().Be(RequestBy(1),
+            "the stored request is Carol's whole; none of Bob's remains");
+        var bobs = await world.ApproveAsync(approver: bob);
+
+        bobs.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, bobs.Detail);
     }
 
     [Fact(DisplayName = "048 must-not-fire: with four-eyes off, the creator may approve")]

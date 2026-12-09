@@ -88,8 +88,21 @@ public sealed class OnboardingBatchCreateServiceTests
         }
     }
 
-    /// <summary>The batch row as Dataverse would return it after <see cref="Input"/> was created by the team.</summary>
-    private static Entity ExistingRow(OnboardingBatchCreateInput input, Guid? ownerTeam = null, ImportBatchStatus status = ImportBatchStatus.Draft) =>
+    /// <summary>The batch row as Dataverse would return it after <see cref="Input"/> was created by the team (by <see cref="Caller"/>
+    /// unless <paramref name="creator"/> says otherwise; <see cref="Guid.Empty"/> leaves the creator unrecorded).</summary>
+    private static Entity ExistingRow(
+        OnboardingBatchCreateInput input, Guid? ownerTeam = null, ImportBatchStatus status = ImportBatchStatus.Draft, Guid? creator = null)
+    {
+        var row = Row(input, ownerTeam, status);
+        if ((creator ?? Caller) is var person && person != Guid.Empty)
+        {
+            row[ImportBatchStore.CreatedByPersonColumn] = new EntityReference("systemuser", person);
+        }
+
+        return row;
+    }
+
+    private static Entity Row(OnboardingBatchCreateInput input, Guid? ownerTeam, ImportBatchStatus status) =>
         new(ImportBatchStore.EntityName, ImportBatchStore.BatchIdFor(input.CustomerId, input.Name))
         {
             RowVersion = RowVersion,
@@ -235,47 +248,62 @@ public sealed class OnboardingBatchCreateServiceTests
 
     // ── Trigger policy request ───────────────────────────────────────────────────────────────────────────────────────
 
-    [Theory(DisplayName = "048: in Draft and Staged the request alone is stored, conditioned on the row version")]
-    [InlineData(ImportBatchStatus.Draft)]
-    [InlineData(ImportBatchStatus.Staged)]
-    public async Task Policy_DraftOrStaged_StoresTheRequestOnly(ImportBatchStatus status)
+    [Fact(DisplayName = "048: on a Draft batch its creator's request alone is stored, replacing the old one whole, on the row version")]
+    public async Task Policy_Draft_TheCreatorStoresTheRequestOnly()
     {
-        var rig = new Rig { Stored = ExistingRow(Input, status: status) };
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Draft) };
 
         var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Stored);
-        result.Status.Should().Be(status);
+        result.Status.Should().Be(ImportBatchStatus.Draft);
         var (id, version, fields) = rig.Updates.Should().ContainSingle().Which;
         id.Should().Be(rig.Stored.Id);
         version.Should().Be(RowVersion);
         fields.Should().BeEquivalentTo(new Dictionary<string, object> { [ImportBatchStore.TriggerPolicyRequestColumn] = OtherRequest });
     }
 
-    [Fact(DisplayName = "048: on a Validated batch the request, the move to Staged, its time and the caller as stager are ONE write")]
-    public async Task Policy_Validated_MovesToStagedInTheSameWrite()
+    [Theory(DisplayName = "048 must-fire (uac-r2 F1(B) 5): on a Draft batch anyone but its recorded creator is CreatorOnly; nothing is written")]
+    [InlineData("another person")]
+    [InlineData("no creator recorded")]
+    public async Task Policy_Draft_NotTheCreator_IsCreatorOnly(string who)
     {
-        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Validated) };
+        var creator = who == "another person" ? Guid.NewGuid() : Guid.Empty;
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Draft, creator: creator) };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.CreatorOnly);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048 must-fire (uac-r2 F1(B) 3): on a Staged batch the request and the CALLER as stager are ONE write; it stays Staged")]
+    public async Task Policy_Staged_TheWriterBecomesTheStager()
+    {
+        var someoneElse = Guid.NewGuid();
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Staged, creator: someoneElse) };
 
         var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Stored);
         result.Status.Should().Be(ImportBatchStatus.Staged);
-        var fields = rig.Updates.Should().ContainSingle().Which.Fields;
+        var (_, version, fields) = rig.Updates.Should().ContainSingle().Which;
+        version.Should().Be(RowVersion);
+        fields.Keys.Should().BeEquivalentTo([ImportBatchStore.TriggerPolicyRequestColumn, ImportBatchStore.StagedByColumn],
+            "no status move, no policy, no hash: the request and its author only");
         fields[ImportBatchStore.TriggerPolicyRequestColumn].Should().Be(OtherRequest);
-        ((OptionSetValue)fields[ImportBatchStore.StatusColumn]).Value.Should().Be((int)ImportBatchStatus.Staged);
-        fields[ImportBatchStore.StatusChangedOnColumn].Should().Be(Now.UtcDateTime);
-        ((EntityReference)fields[ImportBatchStore.StagedByColumn]).Id.Should().Be(Caller);
-        fields.Keys.Should().NotContain([ImportBatchStore.TriggerPolicyColumn, ImportBatchStore.TriggerPolicyHashColumn]);
+        var stager = (EntityReference)fields[ImportBatchStore.StagedByColumn];
+        stager.Id.Should().Be(Caller, "the stager is the caller's own identity");
+        stager.LogicalName.Should().Be("systemuser");
     }
 
     public static TheoryData<ImportBatchStatus> PastValidation() => new()
     {
-        ImportBatchStatus.Approved, ImportBatchStatus.Loading, ImportBatchStatus.Loaded, ImportBatchStatus.Verified,
+        ImportBatchStatus.Validated, ImportBatchStatus.Approved, ImportBatchStatus.Loading, ImportBatchStatus.Loaded, ImportBatchStatus.Verified,
         ImportBatchStatus.Baselining, ImportBatchStatus.Released, ImportBatchStatus.Failed, ImportBatchStatus.RolledBack,
     };
 
-    [Theory(DisplayName = "048 must-fire: past validation the request is WrongState and nothing is written")]
+    [Theory(DisplayName = "048 must-fire (uac-r2 F1(B) 4): from Validated on the request is WrongState and nothing is written")]
     [MemberData(nameof(PastValidation))]
     public async Task Policy_PastValidation_IsWrongState(ImportBatchStatus status)
     {
@@ -287,15 +315,15 @@ public sealed class OnboardingBatchCreateServiceTests
         rig.Updates.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "048: an equal request is Unchanged and writes nothing; a Validated batch stays validated")]
+    [Fact(DisplayName = "048: an equal request on a Staged batch is Unchanged and writes nothing (it changes no content, so records no person)")]
     public async Task Policy_Equal_IsUnchanged()
     {
-        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Validated) };
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Staged, creator: Guid.NewGuid()) };
 
         var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, Request, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Unchanged);
-        result.Status.Should().Be(ImportBatchStatus.Validated);
+        result.Status.Should().Be(ImportBatchStatus.Staged);
         rig.Updates.Should().BeEmpty();
     }
 
