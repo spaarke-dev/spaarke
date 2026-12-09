@@ -1041,7 +1041,7 @@ public class RecordFamilyReaderTests
     /// table the caller holds no Read privilege on answers Dataverse's 403 for the whole query. An entity set that is not a
     /// family table's throws: the fake never answers "no rows" for a set it does not know.
     /// </summary>
-    private sealed class FakeCallerScopedDataverse : IImpersonatedCommunicationQuery
+    internal sealed class FakeCallerScopedDataverse : IImpersonatedCommunicationQuery
     {
         /// <summary>Every family table (the Filing edges' tables and the cores), by its entity set, and the record-type catalog.</summary>
         private static readonly IReadOnlyDictionary<string, string> TableBySet = RecordFamilyEdges.Of(FamilyKind.Filing)

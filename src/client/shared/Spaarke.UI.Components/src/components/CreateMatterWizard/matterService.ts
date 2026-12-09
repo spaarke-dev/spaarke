@@ -28,15 +28,11 @@ import type { ILookupItem } from '../../types/LookupTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { readSseStream, parseSseEvent } from '../../hooks/useSseStream';
 import { EntityCreationService } from '../../services/EntityCreationService';
-import type {
-  IUploadProgress,
-  AuthenticatedFetchFn,
-  IUserBuCascadeDefaults,
-} from '../../services/EntityCreationService';
+import type { IUploadProgress, AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { createRecordViaBffWithWarnings } from '../../utils/adapters/bffChildWriteAdapter';
 import { cleanGuid, discoverNavProps, toNavPropMap } from '../../services/PolymorphicResolverService';
-import { sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import { attachWizardFilesToEmail, sendComposedEmail } from '../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -170,10 +166,6 @@ export class MatterService {
    * @param form Form state captured by the wizard.
    * @param uploadedFiles Files to upload to SPE after the matter is created.
    * @param followOnActions Optional follow-on workflow steps (assign counsel, etc.).
-   * @param _cascadeDefaults Optional BU-derived defaults. Accepted so existing hosts keep compiling, but
-   *   not read: it is never written onto the matter (the index columns are the server's, FR-38), and
-   *   the uploaded files are indexed without naming an index (the server's `FileIndexRequest` has no
-   *   `searchIndexName`; the index follows the content type, FR-40).
    * @param onUploadProgress Optional callback fired during SPE file uploads.
    * @param association Optional parent record selected via the wizard's AssociateToStep
    *   (Project/Account today; same-entity Matter parents are not precluded, ADR-024). It is sent to
@@ -185,7 +177,6 @@ export class MatterService {
     form: ICreateMatterFormState,
     uploadedFiles: IUploadedFile[],
     followOnActions: IFollowOnActions,
-    _cascadeDefaults?: IUserBuCascadeDefaults,
     onUploadProgress?: (progress: IUploadProgress) => void,
     association?: AssociationResult | null
   ): Promise<ICreateMatterResult> {
@@ -301,6 +292,8 @@ export class MatterService {
     // depend on a client-side lookup that is no longer consulted, so retaining it would skip uploads
     // for a caller whose BU happens to have no container stamped even though the server can resolve
     // one from the matter itself.
+    // #3897: the document created for each wizard file, by the file's id, so the Finish email can attach the chosen ones.
+    let documentIdByFileId: Record<string, string> = {};
     if (uploadedFiles.length > 0) {
       const uploadResult = await this._entityService.uploadFilesToSpe(
         'sprk_matter',
@@ -335,6 +328,7 @@ export class MatterService {
         if (linkResult.warnings.length > 0) {
           warnings.push(...linkResult.warnings);
         }
+        documentIdByFileId = linkResult.documentIdByClientFileId ?? {};
 
         // -- Step 2b: Trigger RAG indexing for uploaded files --
         // Uses the canonical sync-OBO path via `SdapApiClient.indexFile()` (`services/sdap`).
@@ -347,7 +341,7 @@ export class MatterService {
             entityId: matterId,
             entityName: form.matterName.trim(),
           },
-          linkResult.createdDocumentIds
+          documentIdByFileId
         );
         if (indexingWarnings.length > 0) {
           warnings.push(...indexingWarnings);
@@ -380,7 +374,11 @@ export class MatterService {
     }
 
     if (followOnActions.sendEmail) {
-      const emailResult = await sendComposedEmail(followOnActions.sendEmail.email, {
+      // #3897: attach the wizard files the user kept in the email step, as the documents created from them. A chosen
+      // file whose upload or document create failed is left out and named in a warning.
+      const withFiles = attachWizardFilesToEmail(followOnActions.sendEmail.email, uploadedFiles, documentIdByFileId);
+      if (withFiles.warning) warnings.push(withFiles.warning);
+      const emailResult = await sendComposedEmail(withFiles.email, {
         associations: [{ entityType: 'sprk_matter', entityId: matterId, entityName: form.matterName.trim() }],
         authenticatedFetch: this._authenticatedFetch,
         bffBaseUrl: this._bffBaseUrl,

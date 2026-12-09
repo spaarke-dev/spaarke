@@ -295,7 +295,10 @@ public class ComposeService : IComposeService
         ComposePdfModelProjector? pdfModelProjector = null,
         // FR-C3 (email-communication-intelligence-r2, merged from master 2026-08-07): content-dedup
         // graduate-on-divergence detector — union of both branches' trailing optional params.
-        ContentDedupDetector? dedupDetector = null)
+        ContentDedupDetector? dedupDetector = null,
+        // GitHub #3677: who the saving person is, for "Modified by" (the same resolver the document PUT route uses). Null in a bare
+        // test constructor: no modifier person is recorded.
+        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null)
     {
         _spe = spe;
         _sessions = sessions;
@@ -334,7 +337,7 @@ public class ComposeService : IComposeService
         // Task 070 cluster 2b — record RESOLUTION. Constructed after _dedupDetector because it takes it.
         _recordResolution = new ComposeRecordResolution(_sessions, _dataverse, _logger, _dedupDetector);
         // Cluster 2a takes 2b: the promotion path resolves an existing row before creating one.
-        _createOnSave = new ComposeCreateOnSavePromoter(_dataverse, _logger, _dedupDetector, _recordResolution, ownership);
+        _createOnSave = new ComposeCreateOnSavePromoter(_dataverse, _logger, _dedupDetector, _recordResolution, ownership, callerResolver);
         // FR-08 (task 050): ADR-009 Redis when present in every non-test host, null (no staleness
         // re-anchor) in a bare test constructor.
         _cache = cache;

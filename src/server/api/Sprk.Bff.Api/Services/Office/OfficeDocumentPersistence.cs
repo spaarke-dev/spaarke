@@ -412,7 +412,11 @@ public class OfficeDocumentPersistence
             FileSize = fileSize,
             MimeType = OfficeJobQueue.GetMimeType(request),
             HasFile = true,
-            CanonicalHash = canonicalHash  // FR-C3: stamp the content identity (null when unavailable)
+            CanonicalHash = canonicalHash,  // FR-C3: stamp the content identity (null when unavailable)
+            // GitHub #3677: this follow-up write completes the save of the person who made it (the same person the create
+            // records in sprk_createdbyperson), so "Modified by" is not empty on a document that was only ever saved. null for a
+            // writer that acts for nobody.
+            ModifiedByPersonId = createdByPersonId
         };
 
         // Set email-specific fields
@@ -698,13 +702,16 @@ public class OfficeDocumentPersistence
         string? speItemName,
         string? webUrl,
         long fileSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? modifiedByPersonId = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (!target.HasSpePointers)
             throw new ArgumentException("A version can only be recorded on a document with SPE pointers.", nameof(target));
 
-        var update = new UpdateDocumentRequest { FileSize = fileSize };
+        // GitHub #3677: a version save is a change a person made; the caller names that person (the row's modifiedby is the
+        // application user — this write is app-only). null records nobody.
+        var update = new UpdateDocumentRequest { FileSize = fileSize, ModifiedByPersonId = modifiedByPersonId };
         if (!string.IsNullOrWhiteSpace(webUrl))
             update.FilePath = webUrl;
         if (!string.IsNullOrWhiteSpace(speItemName)

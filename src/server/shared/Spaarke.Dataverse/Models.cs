@@ -176,7 +176,7 @@ public class CreateDocumentRequest
     public Guid? RelatedServiceRequestId { get; set; }
 
     /// <summary>
-    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.2", written as
+    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.3", written as
     /// <c>sprk_sourcestandard</c> IN the create (spaarke-intake-pipeline-r1 task 015, NFR-09: every output records the pinned
     /// standard version). Null writes nothing. 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
     /// </summary>
@@ -442,7 +442,7 @@ public static class DocumentAssociationMap
 /// event or a contact it is a related column, and then nothing goes direct. Every other record goes to its table's
 /// <c>sprk_related{type}</c> column. That is the shape every create path already writes, so the readers that follow only the
 /// direct lookup (form subgrids, the external record lists, Matter search, the graph) keep showing the document. One mapping,
-/// read by the archive create's record links (<c>CommunicationService.StageArchiveRecordLink</c>, which keeps D-218's direct
+/// read by the email documents' create-time filing (<c>EmailDocumentFilingMirror.CreateFiling</c>, which keeps D-218's direct
 /// link), the re-file mirror (<c>EmailDocumentFilingMirror</c>), the no-caller re-file's K1 check (<c>DocumentRefileCore</c>) and
 /// task 158's alignment pass; never a copy, so none of them can disagree about which record is direct.
 /// </summary>
@@ -563,7 +563,7 @@ public static class EmailDocumentFilingMap
 
     /// <summary>
     /// THE choice of the communication's GOVERNING record, made as D-218's archive link (ontology task 177 A3,
-    /// <c>CommunicationService.StageArchiveRecordLink</c> on master) made it: walk the records primary first (the one of
+    /// <c>CommunicationService.StageArchiveRecordLink</c>, now <c>EmailDocumentFilingMirror.CreateFiling</c>) made it: walk the records primary first (the one of
     /// <paramref name="filing"/> whose id is <paramref name="pairId"/>, its <c>sprk_regardingrecordid</c>), then in
     /// <c>RegardingFieldMap.All</c> order, and stop at the first one <see cref="DocumentAssociationMap"/> maps
     /// (<see cref="DocumentAssociationMap.AssociationFieldFor"/>). A primary that map does not cover (a service request, a budget,
@@ -996,6 +996,18 @@ public class UpdateDocumentRequest
     /// During dual-write transition, set alongside the legacy <see cref="SearchIndexed"/> = true.
     /// </summary>
     public DateTime? SearchIndexCompletedOn { get; set; }
+
+    /// <summary>
+    /// The PERSON whose change this update records, written as <see cref="DocumentModifierPersonColumn.LogicalName"/>
+    /// (<c>sprk_modifiedbyperson</c>): the BFF writes documents app-only, so <c>modifiedby</c> is usually its application user.
+    /// Set only by a caller that writes a change a person made (the document PUT route, an Office version save, check-in);
+    /// <c>null</c> — the default, and what every system write (indexing stamps, AI profile writes, finalization) leaves —
+    /// writes nothing, so the column keeps the last PERSON's stamp. 🔒 Never bound from a request body
+    /// (<see cref="JsonIgnoreAttribute"/>): <c>PUT /api/v1/documents/{id}</c> binds this class directly, and a client must not
+    /// name who modified a document.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? ModifiedByPersonId { get; set; }
 }
 
 /// <summary>
@@ -1017,10 +1029,20 @@ public class DocumentEntity
     public DateTime CreatedOn { get; set; }
     public DateTime ModifiedOn { get; set; }
 
-    /// <summary>Created by user display name. Maps to _createdby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who created the document, from <c>sprk_createdbyperson</c> (GitHub #3677). Not
+    /// <c>createdby</c>: the BFF creates documents app-only, so that column holds its application user. Null when the column is
+    /// empty or was not read.
+    /// </summary>
     public string? CreatedBy { get; set; }
 
-    /// <summary>Last-modified by user display name. Maps to _modifiedby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who last changed the document (GitHub #3677): the <c>modifiedby</c> user when that user is a
+    /// person (a form edit or a client write is then the latest change), otherwise the person in
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> (<c>sprk_modifiedbyperson</c>, stamped by the BFF on changes a person
+    /// made). Never the application user; null when neither names a person or the columns were not read. Known limit: a person's
+    /// form edit followed by a system write shows the earlier BFF-stamped person (or none) — no plugin runs on form edits (ADR-002).
+    /// </summary>
     public string? ModifiedBy { get; set; }
 
     // Document Profile fields (populated by AI)

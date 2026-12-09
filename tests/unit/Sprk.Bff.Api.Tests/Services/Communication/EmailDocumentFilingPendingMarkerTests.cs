@@ -74,6 +74,53 @@ public sealed class EmailDocumentFilingPendingMarkerTests
         json.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("since", "prior", "pending");
     }
 
+    // ── Task 158 round 4a (uac-r2 Q1): the "unfiled at create" entries ───────────────────────────────────────────────
+
+    [Fact]
+    public void RoundTrip_CreatedEntries_AreKeptWithTheirBinding_AndAbsentWhenThereAreNone()
+    {
+        var result = Serialize(Since, Prior(), [DocA], new Dictionary<Guid, string> { [DocB] = "0123456789abcdef" });
+
+        result.Outcome.Should().Be(SerializeOutcome.Written);
+        var parsed = Parse(result.Value);
+        parsed.State.Should().Be(MarkerState.Valid);
+        parsed.Pending.Should().Equal(DocA);
+        parsed.Created.Should().ContainSingle().Which.Should().Be(new KeyValuePair<Guid, string>(DocB, "0123456789abcdef"));
+        Serialize(Since, Prior(), [DocA]).Value.Should().NotContain("created", "a marker with no entry keeps its earlier shape");
+        Parse(Listed).Created.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("[[\"22222222-0000-4000-8000-00000000000b\"]]")] // no binding
+    [InlineData("[[\"not-a-guid\",\"0123456789abcdef\"]]")]
+    [InlineData("[[\"00000000-0000-0000-0000-000000000000\",\"0123456789abcdef\"]]")]
+    [InlineData("[[\"22222222-0000-4000-8000-00000000000b\",\"NOT-HEX\"]]")]
+    [InlineData("[[\"22222222-0000-4000-8000-00000000000b\",\"\"]]")]
+    [InlineData("\"everything\"")]
+    public void Parse_AMalformedCreatedEntry_IsInvalid(string created) =>
+        Parse("{\"since\":\"2026-12-06T10:30:00Z\",\"prior\":[],\"pending\":[],\"created\":" + created + "}").State
+            .Should().Be(MarkerState.Invalid);
+
+    [Fact]
+    public void Serialize_ACreatedEntryWithAnEmptyIdOrABadBinding_IsRefused()
+    {
+        Serialize(Since, Prior(), [DocA], new Dictionary<Guid, string> { [Guid.Empty] = "abc" }).Outcome.Should().Be(SerializeOutcome.Refused);
+        Serialize(Since, Prior(), [DocA], new Dictionary<Guid, string> { [DocB] = "XYZ" }).Outcome.Should().Be(SerializeOutcome.Refused);
+        Serialize(Since, Prior(), [DocA], new Dictionary<Guid, string> { [DocB] = new string('a', MaxBindingLength + 1) })
+            .Outcome.Should().Be(SerializeOutcome.Refused);
+    }
+
+    [Fact]
+    public void TheOverflowMarker_CarriesNoCreatedEntry_AndOneThatDoesIsInvalid()
+    {
+        var result = Serialize(Since, Prior(), pending: null, new Dictionary<Guid, string> { [DocB] = "0123456789abcdef" });
+
+        result.Outcome.Should().Be(SerializeOutcome.CappedOverflow);
+        result.Value.Should().NotContain("created");
+        Parse("{\"since\":\"2026-12-06T10:30:00Z\",\"prior\":[],\"pending\":\"overflow\",\"created\":[[\"22222222-0000-4000-8000-00000000000b\",\"0123456789abcdef\"]]}")
+            .State.Should().Be(MarkerState.Invalid);
+    }
+
     [Fact]
     public void RoundTrip_AnOverflowMarker_IsValidAndSaysOverflow()
     {

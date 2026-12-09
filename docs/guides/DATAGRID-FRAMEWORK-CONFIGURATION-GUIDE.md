@@ -604,8 +604,8 @@ The shell is ~50 lines and does three things: parse the URL `data=` envelope for
 > `viewId`, `mode`. **The parent record id arrives as `filterValue`** — and `entityName` is the
 > *chart's* reporting entity (e.g. `sprk_event`), **NOT** the parent entity. A shell that instead
 > looks for a `recordId` param, or gates on `entityName === 'sprk_matter'`, will receive `undefined`
-> parent context and render the grid **unfiltered (all records)**. Copy the reference shells verbatim:
-> [`sprk_invoicespage/main.tsx` `parseMatterId()`](../../src/solutions/sprk_invoicespage/src/main.tsx) reads
+> parent context and render the grid **unfiltered (all records)**. Mount the shared `MatterDrillThroughPage` (the reference shells do):
+> [`MatterDrillThroughPage` `parseMatterId()`](../../src/client/shared/Spaarke.UI.Components/src/components/DataGrid/MatterDrillThroughPage.tsx) (shared by the two shells) reads
 > `params.get("filterValue")` and exposes it under the config's `parentContextKey` (`matterId`).
 
 Then update the VisualHost `sprk_chartdefinition` record:
@@ -749,7 +749,7 @@ VisualHost opens the page via `navigateTo({pageType:'webresource'})` with a form
 
 2. **Does a page shell already exist for that child entity?** Check the registry in [`scripts/Deploy-AllDataGridConsumers.ps1`](../../scripts/Deploy-AllDataGridConsumers.ps1). Current shells: `sprk_eventspage.html` (Event), `sprk_invoicespage.html` (Invoice), `sprk_kpiassessmentspage.html` (KPI Assessment). If yes → reuse it; skip to step 4.
 
-3. **If no shell exists, create one.** Copy [`src/solutions/sprk_invoicespage`](../../src/solutions/sprk_invoicespage/src/main.tsx) verbatim, change `CONFIG_ID`, keep `parseMatterId()` (it reads `filterValue`). Add the new page to the `Deploy-AllDataGridConsumers.ps1` registry. Build + deploy.
+3. **If no shell exists, create one.** Copy [`src/solutions/sprk_invoicespage`](../../src/solutions/sprk_invoicespage/src/main.tsx) verbatim and change `CONFIG_ID` and the log label: it mounts `<MatterDrillThroughPage>` from `@spaarke/ui-components`, whose `parseMatterId()` reads `filterValue`. Add the new page to the `Deploy-AllDataGridConsumers.ps1` registry. Build + deploy.
 
    > For a shell whose parent is **not** a Matter (e.g. Invoice → Line Items), rename the exposed key: expose `parentContext.invoiceId = filterValue` and set the grid config's `parentContextKey: "invoiceId"`. The key is just a label that must match between shell and config.
 

@@ -58,17 +58,17 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     /// <summary>The four-action commit's caller-access calls WITHOUT the window: part 1's profile (design §1: 32 / 18 / 8).</summary>
-    private static readonly AccessCalls WithoutWindow = new(17, 15, 8, 10, 8, MetadataReads, TotalWithout);
+    private static readonly AccessCalls WithoutWindow = new(17, 12, 8, 10, 8, MetadataReads, TotalWithout);
 
     /// <summary>The same commit WITH the window (design §5, "C as recommended": 23 / 10 / 2).</summary>
-    private static readonly AccessCalls WithWindow = new(10, 13, 4, 6, 2, MetadataReads, TotalWith);
+    private static readonly AccessCalls WithWindow = new(10, 10, 4, 6, 2, MetadataReads, TotalWith);
 
     // ISS-010 D1 (#3184): 11 fewer than part C measured (137 / 114): the request reads the business unit and teams once (14 reads, 3).
     // ISS-010 step 3½ (#3184): 4 fewer again: the work assignment's defaults re-map reads its table metadata from the request's memo.
-    private const int TotalWithout = 122;
-    private const int TotalWith = 99;
+    private const int TotalWithout = 119;
+    private const int TotalWith = 96;
 
-    /// <summary>The four-action commit's table-metadata reads: one per distinct path (21), none repeated.</summary>
+    /// <summary>The four-action commit's table-metadata reads: one per distinct path (21), none repeated. Create-latency item 3 (2026-12-07, review F3): no read is added; once the request's memo holds an organisation-owned target's metadata, later checks skip RetrievePrincipalAccess (3 fewer route asks, 3 fewer calls in all than before item 3).</summary>
     private const int MetadataReads = 21;
 
     /// <summary>
@@ -112,7 +112,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     /// <summary>
     /// K4 off switch, must-fire: <c>Signals:DecisionAccessWindow:Enabled=false</c> makes the commit ask the wire every time (the profile
-    /// is back at the no-window counts: 32 record-access, 18 privilege-set, 8 catalog, 122 calls since D1 and step 3½), with the same writes and the same
+    /// is back at the no-window counts: 29 record-access, 18 privilege-set, 8 catalog, 119 calls since D1, step 3½ and create-latency item 3), with the same writes and the same
     /// response as the window-on commit. Fails if the switch is not read (the window then saves its 23 calls).
     /// </summary>
     [Fact]
@@ -129,7 +129,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
         var counted = CountAccess(w.Profile);
         counted.Should().Be(WithoutWindow, $"measured: {counted}");
-        (counted.PrincipalAccess, counted.PrivilegeSets, counted.RecordTypeRefs, counted.Total).Should().Be((32, 18, 8, TotalWithout));
+        (counted.PrincipalAccess, counted.PrivilegeSets, counted.RecordTypeRefs, counted.Total).Should().Be((29, 18, 8, TotalWithout));
         w.Profile.WriteTranscript().Should().Be(onWrites, "the switch changes how often a question is asked, never what is written");
         Normalized(result).Should().Be(Normalized(onResult));
     }

@@ -300,6 +300,7 @@ export type {
 export {
   createChildRecordViaBff,
   updateChildRecordViaBff,
+  changeCommunicationStatusViaBff,
   fileProjectUnderMatter,
   PROJECT_ALREADY_FILED_CODE,
   withBffChildWrites,

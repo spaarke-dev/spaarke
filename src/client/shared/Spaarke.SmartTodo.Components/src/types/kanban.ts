@@ -86,7 +86,7 @@ export type { IKanbanColumn, KanbanOrientation } from '@spaarke/ui-components';
  * column moves, pin toggles, and recalculate batches.
  *
  * The package's `TodoDataverseService` (`../services/TodoDataverseService.ts`,
- * #2972) implements it; its methods return `ITodoServiceResult<...>`, which
+ * #2972) implements it; its methods return `IResult<...>`, which
  * carries the `success: boolean` field this contract reads.
  *
  * The widget call site does NOT pass a service (the widget renders grouped

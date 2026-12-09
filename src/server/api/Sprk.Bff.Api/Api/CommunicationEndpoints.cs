@@ -150,6 +150,10 @@ public static class CommunicationEndpoints
         // creator, E1), the core-ancestor re-stamp, and SecureChildReconciler.AfterRefileAsync (its mirror, and 148's pass over
         // what is filed under it when it moved under, out of or between secure records — and, spaarkeai-word-add-in-r1 task
         // 129, the email's thread following the filing).
+        // spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 conditions a-e): or the association status ALONE (the
+        // review panel's Confirm and Undo; a body whose only property is sprk_associationstatus, a defined value or null). Still
+        // the caller's own PATCH (OwnedChildWrite.PlainUpdateAsync), the email-document mirror around it as the person; 200 with
+        // the count of documents left behind. The status beside anything else stays the shape's 400.
         group.MapPatch("/{id:guid}/filing", (
                 Guid id,
                 [Microsoft.AspNetCore.Mvc.FromBody] System.Text.Json.JsonElement body,
@@ -169,8 +173,12 @@ public static class CommunicationEndpoints
             .WithName("RefileCommunication")
             .WithDescription("Re-file a communication: its regarding lookups and regarding fields only, as the caller (Write on " +
                 "the communication, AppendTo on every record it is moved under, F3 on a move out of a secure record); the " +
-                "owner follows the records it is filed under, and so do the records filed under it")
+                "owner follows the records it is filed under, and so do the records filed under it. Or change its association " +
+                "status alone (a body whose only property is sprk_associationstatus: a defined option value or null), as the " +
+                "caller's own update; Resolved files the email's documents with it, and the 200 body counts those the caller " +
+                "could not write (documentsLeftBehind)")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<ChildRecordEndpoints.CommunicationStatusChanged>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)

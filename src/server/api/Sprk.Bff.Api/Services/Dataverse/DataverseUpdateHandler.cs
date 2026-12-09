@@ -20,6 +20,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     private readonly Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? _readAsPerson;
     private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
     private readonly Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? _lockedWriteProbe;
+    private readonly Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? _mirror;
 
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
@@ -38,6 +39,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <param name="lockedWriteProbe">#2799: the rights question a person's write of a locked invoice-family column is checked
     /// with, naming that person (<see cref="InvoiceFamilyLockedWrite.RightsOfPrincipal"/>). Optional: without it such a write is
     /// unanswered (<see cref="InvoiceFamilyCoreRecordGuard.ReadFailedCode"/>) and nothing is written (fail closed).</param>
+    /// <param name="mirror">spaarkeai-word-add-in-r1 task 158 part 3e: the email-document mirror (Scoped, registered by
+    /// CommunicationModule) a plain write of a communication's filing runs its session through
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>). Optional: without it
+    /// such a write is the write alone, as on every other plain writer.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -49,8 +54,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? shares = null,
         Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null)
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null)
     {
+        _mirror = mirror;
         _directOwner = directOwner;
         _lockedWriteProbe = lockedWriteProbe;
         _children = children ?? throw new ArgumentNullException(nameof(children));
@@ -226,9 +233,51 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         var refiled = false;
         RecordOwnerResolution? refiledBy = null;
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller = null;
+        RecordOwnerResolution? plainFiling = null;
         if (parentChanges.Count == 0)
         {
-            await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+            // Task 158 part 3e (owner 2026-12-06, option A): a write of a communication's filing that moves no parent — a regarding
+            // lookup that is no ownership parent, the regarding pair, or the association status — runs the email-document mirror's
+            // session around it, with the person this write runs AS (none for an app-only write: the mirror's no-person rule).
+            var regardingLinks = RecordReparent.RegardingLinksSetIn(entityLogicalName, fields);
+            var status = RecordReparent.AssociationStatusSetIn(entityLogicalName, fields);
+            var pair = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields);
+            if (_mirror is not null
+                && Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(entityLogicalName)
+                && (regardingLinks.Count > 0 || status is not null || pair.SetsEither))
+            {
+                plainFiling = await _mirror.AroundPlainWriteAsync(
+                    new RecordReparent
+                    {
+                        EntityLogicalName = entityLogicalName,
+                        RecordId = recordId,
+                        ParentChanges = parentChanges,
+                        RegardingLinksSet = regardingLinks,
+                        AssociationStatusSet = status,
+                        RegardingPairWritten = pair,
+                        SecureExitCaller = impersonateSystemUserId is { } person
+                            ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
+                            : null,
+                    },
+                    current: null,
+                    async token =>
+                    {
+                        await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId);
+                        return true;
+                    },
+                    ct).ConfigureAwait(false);
+                if (plainFiling.IsRefused)
+                {
+                    // As the re-file below answers the mirror's refusal: nothing was written.
+                    throw plainFiling.MirrorTargetUnavailable
+                        ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, refersToOtherRecord: true)
+                        : new RecordOwnerUnresolvedException(entityLogicalName, plainFiling);
+                }
+            }
+            else
+            {
+                await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+            }
         }
         else
         {
@@ -248,6 +297,14 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                         entityLogicalName, actsForAPerson: impersonateSystemUserId is not null, _directOwner),
                     RegardingLinksSet = RecordReparent.RegardingLinksSetIn(entityLogicalName, fields),
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(entityLogicalName, fields),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields),
+                    // Task 158 fix round 2 (item G): a null status is passed as a candidate clear, so a status CLEAR reaches this
+                    // branch; it carries the filing PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                    // Task 158 (review): the status the write SETS is carried too — a write that sets Resolved and sends any null (or
+                    // re-sends the parent it holds) takes this branch, and the mirror judges the row with the status it is saved with.
+                    AssociationStatusSet = RecordReparent.AssociationStatusSetIn(entityLogicalName, fields),
+                    AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(entityLogicalName, fields),
                     SecureExitCaller = secureExitCaller = impersonateSystemUserId is { } person
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
@@ -296,7 +353,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
         // re-filed with it fails the call AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
         // refusal contract the callers already report (a stable code and a fixed sentence that names no record).
-        if (refiledBy?.DocumentFilingUnfinished == true)
+        if (refiledBy?.DocumentFilingUnfinished == true || plainFiling?.DocumentFilingUnfinished == true)
         {
             throw new RecordOwnerUnresolvedException(
                 entityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,

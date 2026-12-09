@@ -64,7 +64,7 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
         var tools = await McpCall.ListToolsAsync(client, BriefingProgramHostFactory.MintToken(OidA));
 
         var tool = tools[GetBriefingTool.Name];
-        tool.GetProperty("title").GetString().Should().Be("Get my daily briefing");
+        tool.GetProperty("title").GetString().Should().Be("Get my Spaarke daily briefing");
         var description = tool.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for:").And.Contain("Not for:");

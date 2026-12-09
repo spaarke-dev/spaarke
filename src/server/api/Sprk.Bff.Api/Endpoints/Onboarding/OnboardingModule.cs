@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Endpoints.Onboarding;
 /// <list type="bullet">
 /// <item><see cref="OnboardingOptions"/> bound from the <c>Onboarding</c> config section with fail-fast validation.</item>
 /// <item><see cref="HmacSignatureVerifier"/> (singleton — thread-safe, options-driven).</item>
-/// <item><see cref="IProvisioningEnqueuer"/> → <see cref="ServiceBusProvisioningEnqueuer"/> (singleton — owns a single <see cref="Azure.Messaging.ServiceBus.ServiceBusSender"/> for the L2 queue).</item>
+/// <item><see cref="IProvisioningEnqueuer"/> → <see cref="ServiceBusProvisioningEnqueuer"/> (singleton — sends through the shared <see cref="Infrastructure.Auth.ServiceBusSenderCache"/> sender for the L2 queue).</item>
 /// </list>
 ///
 /// <para>
@@ -86,10 +86,9 @@ public static class OnboardingModule
 
         services.AddSingleton<HmacSignatureVerifier>();
 
-        // Enqueuer — reuses the ServiceBusClient singleton registered by
-        // JobProcessingModule (Program.cs earlier line). No new SB client
-        // instance; no new connection string; no new NuGet package. Singleton
-        // because the underlying ServiceBusSender is thread-safe + long-lived.
+        // Enqueuer — sends through ServiceBusSenderCache (over the ServiceBusClient singleton registered by
+        // JobProcessingModule). No new SB client instance; no new connection string; no new NuGet package.
+        // The cache owns the sender (thread-safe, long-lived, replaced if closed).
         services.AddSingleton<IProvisioningEnqueuer, ServiceBusProvisioningEnqueuer>();
 
         return services;

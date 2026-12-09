@@ -246,7 +246,7 @@ STANDARD = nda_playbook()  # the declared NDA standard: the skills' baseline-mut
 class StandardKeyFormTests(unittest.TestCase):
     """Review F4: the key was read with a regex that took single quotes only. Every YAML spelling of it resolves."""
 
-    PATH = "practices/nda/positions/Spaarke NDA – Mutual v1.2.md"
+    PATH = "practices/nda/positions/Spaarke NDA – Mutual v1.3.md"
 
     def forms(self):
         with open(os.path.join(ACC, "practices", "nda", "accelerator.yaml"), encoding="utf-8") as f:
@@ -258,7 +258,7 @@ class StandardKeyFormTests(unittest.TestCase):
             "no quotes": f"standard: {{ source: {self.PATH} }}",
             "block": f"standard:\n  source: {self.PATH}",
             "block, quoted": f'standard:\n  source: "{self.PATH}"',
-            "escaped dash": 'standard: { source: "practices/nda/positions/Spaarke NDA \\u2013 Mutual v1.2.md" }',
+            "escaped dash": 'standard: { source: "practices/nda/positions/Spaarke NDA \\u2013 Mutual v1.3.md" }',
         }, base, line
 
     def test_every_spelling_of_the_key_resolves(self):
@@ -335,7 +335,7 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
         """Review F3: the whole-clause edits are the standard's own model language, filled in for each mutual
         standard in positions/, and --check-plan holds them to it (warnings none: the wording is the standard's)."""
         positions = os.path.join(ACC, "practices", "nda", "positions")
-        known = {"Spaarke NDA – Mutual v1.2.md": 1, "Spaarke NDA – Mutual v1.3.md": 2}  # whole clauses checked
+        known = {"Spaarke NDA – Mutual v1.3.md": 2}  # whole clauses checked
         seen = 0
         for name in sorted(os.listdir(positions)):
             path = os.path.join(positions, name)

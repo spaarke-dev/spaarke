@@ -4,7 +4,7 @@
     <title>Deploy the W3 server paths to dev and run the live checks (FR-18, FR-19, FR-20, FR-21)</title>
     <phase>3 W3 Product creators onto the service</phase>
     <gate>030-034 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Deploys the BFF to dev and live-verifies write-path invariants; tags include deploy, bff-api; any fix found here modifies Sprk.Bff.Api .cs.</rigor-reason>
     <model-tier>sonnet</model-tier>

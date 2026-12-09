@@ -111,13 +111,15 @@ internal sealed class CreateTaskTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: creating one Spaarke to-do or task (a Spaarke event) for the signed-in user, optionally filed under a matter or "
-        + "project (regardingRecordType 1 for a matter, 0 for a project, plus regardingRecordId). Needs a subject and an idempotencyKey "
-        + "you make up once per task and send again unchanged on a retry, so a retry never creates a second task. Optional: a "
-        + "description, a dueDate (yyyy-MM-dd) and a priority. It answers the task's id and a link that opens it in Spaarke. The user "
-        + "may only file a task under a record they can read and attach to. Use it whenever the user asks to create, add or "
-        + "be reminded of a Spaarke task or to-do: it applies Spaarke's filing and access rules, which writing records directly skips. Not for: calendar meetings or Outlook events; listing or "
-        + "opening tasks (use spaarke_list_tasks, spaarke_get_task); completing a task (use spaarke_complete_task).";
+        "Use for: creating a task, to-do or reminder in Spaarke for the signed-in user. Call it whenever the user asks to create, add "
+        + "or set up a task or to-do, or to be reminded to do something, above all on a matter or project (\"create a task on matter "
+        + "…\", \"add a to-do …\", \"remind me to … by Monday\"). This is Spaarke's task-creation tool: it files the task under the "
+        + "matter and applies Spaarke's access rules. For a matter named by number or name, get its id from spaarke_find_records "
+        + "first. Needs a subject and an idempotencyKey you make up once per task and send again unchanged on a retry, so a retry never "
+        + "creates a second task. Optional: a description, a dueDate (yyyy-MM-dd), a priority, and the record to file it under "
+        + "(regardingRecordType 1 for a matter, 0 for a project, plus regardingRecordId). It answers the task's id and a link. Not for: calendar meetings or "
+        + "Outlook events; listing or opening tasks (use spaarke_list_tasks, spaarke_get_task); completing a task (use "
+        + "spaarke_complete_task).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -143,8 +145,10 @@ internal sealed class CreateTaskTool : McpToolDefinition
             },
             [PriorityArgument] = new JsonObject
             {
+                // No "enum" on an integer: Copilot drops a tool whose schema has one (finding F6), so the range and the labels say it.
                 ["type"] = "integer",
-                ["enum"] = new JsonArray(EventPriority.All.Select(p => (JsonNode)JsonValue.Create(p.Value)!).ToArray()),
+                ["minimum"] = EventPriority.All.Min(p => p.Value),
+                ["maximum"] = EventPriority.All.Max(p => p.Value),
                 ["description"] = "Optional: the task's priority: "
                     + string.Join(", ", EventPriority.All.Select(p => $"{p.Value} = {p.Label}")) + ".",
             },
@@ -179,7 +183,7 @@ internal sealed class CreateTaskTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "Create a task",
+                Title = "Create a Spaarke task, to-do or reminder",
                 Description = Description,
                 ReadOnly = false,
                 Destructive = false,

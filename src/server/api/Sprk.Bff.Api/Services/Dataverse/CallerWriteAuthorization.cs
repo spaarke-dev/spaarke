@@ -461,9 +461,22 @@ internal static class CallerWriteAuthorization
     }
 
     /// <summary>AS THE CALLER, whether they may append to the one record <paramref name="lookup"/> names.</summary>
+    /// <remarks>Create-latency design 2026-12-07, item 3 (review F3): the target table's ownership type is used first only when it
+    /// costs nothing — the caller's client is the request's metadata memo and already holds the target table's metadata read (the
+    /// same <c>EntityDefinitions</c> read the privilege path makes). Then an ORGANIZATION- or BUSINESS-OWNED target goes straight to
+    /// the privilege path, where RetrievePrincipalAccess would only refuse the table; the answer is the one that path gave before.
+    /// Otherwise — any other client, a table not yet read, a user- or team-owned target, any other value — the order below is
+    /// today's: record rights first, then the privilege path (which reads, and the memo remembers, the metadata). No caller makes
+    /// a call it did not make before, and nothing is read only to decide the order.</remarks>
     private static async Task<bool> CallerMayAppendToAsync(
         IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
     {
+        var metadata = user is CallerMetadataReadMemo memo && memo.TryRemembered(TargetMetadataPath(lookup), out var remembered)
+            ? remembered
+            : null;
+        if (OwnershipTypeOf(metadata) is "OrganizationOwned" or "BusinessOwned")
+            return await CallerMayAppendToByPrivilegeAsync(user, me, lookup, metadata, ct).ConfigureAwait(false);
+
         var rights = await RightsOnAsync(user, me, lookup.RelatedEntitySet, lookup.RecordId, ct).ConfigureAwait(false);
 
         // An ORGANIZATION-OWNED target (the ADR-024 record-type catalog sprk_recordtype_ref, the matter-type and
@@ -475,8 +488,21 @@ internal static class CallerWriteAuthorization
         // (systemuser, team, businessunit) is refused the same way; there the privilege's DEPTH must cover the row's
         // business unit (CallerMayAppendToBusinessOwnedAsync).
         return rights.HasFlag(AccessRights.AppendTo)
-            || await CallerMayAppendToByPrivilegeAsync(user, me, lookup, ct).ConfigureAwait(false);
+            || await CallerMayAppendToByPrivilegeAsync(user, me, lookup, metadata, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The lookup target table's metadata read (ownership type, primary id, privileges) as the caller.</summary>
+    private static string TargetMetadataPath(DataverseWriteItemMapper.MappedLookup lookup) =>
+        $"EntityDefinitions(LogicalName='{lookup.RelatedTable}')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges";
+
+    /// <summary>The <c>OwnershipType</c> a successful metadata read names; <see langword="null"/> otherwise.</summary>
+    private static string? OwnershipTypeOf(DataverseUserResponse? metadata) =>
+        metadata is { IsSuccess: true, Body: { } body }
+        && body.ValueKind == JsonValueKind.Object
+        && body.TryGetProperty("OwnershipType", out var ownership)
+        && ownership.ValueKind == JsonValueKind.String
+            ? ownership.GetString()
+            : null;
 
     /// <summary>
     /// AS THE CALLER, for a lookup target RetrievePrincipalAccess cannot answer: the target table's own metadata says how it
@@ -487,11 +513,11 @@ internal static class CallerWriteAuthorization
     /// missing row and an unappendable one still look alike).
     /// </summary>
     private static async Task<bool> CallerMayAppendToByPrivilegeAsync(
-        IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
+        IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, DataverseUserResponse? alreadyRead,
+        CancellationToken ct)
     {
-        var metadata = await user.GetAsync(
-                $"EntityDefinitions(LogicalName='{lookup.RelatedTable}')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges", ct)
-            .ConfigureAwait(false);
+        // A successful read made by CallerMayAppendToAsync is used as it is; otherwise it is read here, as before.
+        var metadata = alreadyRead ?? await user.GetAsync(TargetMetadataPath(lookup), ct).ConfigureAwait(false);
         if (!metadata.IsSuccess
             || metadata.Body is not { } body
             || !body.TryGetProperty("OwnershipType", out var ownership)

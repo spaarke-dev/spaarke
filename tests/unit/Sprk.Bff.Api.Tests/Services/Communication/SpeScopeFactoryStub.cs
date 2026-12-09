@@ -52,10 +52,13 @@ internal static class SpeScopeFactoryStub
     /// <param name="userReader">
     /// The 197b user-flag read's client (FR-09 (b)); <c>null</c> (the default): none, so a Restricted source is refused.
     /// </param>
+    /// <param name="shares">spaarkeai-word-add-in-r1 task 158 round 5d (item 4): uac-r2's per-child sharee mirror the scope serves
+    /// (Scoped in the host), for a test that pins the send path's create-time helper is handed it; none by default.</param>
     public static IServiceScopeFactory Create(
         SpeFileStore speFileStore,
         CommunicationContainerResolver containerResolver,
         RecordContainerResolver? documentPointerResolver = null,
+        Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer? shares = null,
         Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer? messageAttachmentMaterializer = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.InternalRouteDocumentNarrowing? documentNarrowing = null,
         DataverseWebApiClient? userReader = null)
@@ -76,6 +79,9 @@ internal static class SpeScopeFactoryStub
             .Setup(sp => sp.GetService(typeof(RecordContainerResolver)))
             .Returns(documentPointerResolver
                 ?? TestRecordContainerResolver.ForBusinessUnitContainers(c => c.StartsWith("drive-", StringComparison.Ordinal)));
+        scopedProvider
+            .Setup(sp => sp.GetService(typeof(Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer)))
+            .Returns(shares!);
         var scope = new Mock<IServiceScope>();
         scope.Setup(s => s.ServiceProvider).Returns(scopedProvider.Object);
         var factory = new Mock<IServiceScopeFactory>();

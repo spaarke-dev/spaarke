@@ -2279,15 +2279,13 @@ public class FeatureRolePrivilegeGuardTests
     /// rule as <see cref="PendingNextReleaseRemovalGaps"/> for the config's <c>changes</c>: the published files are not edited, so the next
     /// release's expectations file must carry each entry in its role's present list; then the gap leaves this list. ISS-042 (event types
     /// readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried by 1.3.3.0.
-    /// Pending now: G5, the Billing Administrator's Read on sprk_procedure, raised from Deep to Global by ebilling-r1 task 121 (D-76,
-    /// uac-r2 agreement e876f5b6ff), raised against 1.3.7.0 (owner 2026-12-06: the 1.3.7.0 release goes first, #3810, so 121 ships in
-    /// 1.3.8.0). Until master holds the 1.3.7.0 file this entry fails by design. 1.3.8.0 carries it at Global, with the rest of 121's grants (Billing Administrator: Create and Write on sprk_procedure, Read on sprk_procedureversion, all Global). Core User's Read on the
-    /// Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1
-    /// applies it per environment after every release import.</summary>
+    /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
+    /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
+    /// list. None now. Core User's Read on the Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a,
+    /// option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
-            ["G5"] = new Version(1, 3, 7, 0),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>

@@ -88,6 +88,12 @@ public class DocumentAccessPermissionWriterGuardTests
             "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
             "(the same value + NON-provisional record pair, in the copy's one create)."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
+            "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
+            "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
+            "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
+            "unfiled with none of it written (condition 5)."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]

@@ -457,7 +457,7 @@ internal sealed partial class RecordCreationService
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable
-        // rules) is named once: not copied, because its source column is field-secured. An empty secured column fills nothing.
+        // rules) is named once, with why it is not copied (FieldSecuredSourceRule.NotCopiedReasonFor). An empty column fills nothing.
         if (securedSourced.Count > 0)
         {
             var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -466,7 +466,7 @@ internal sealed partial class RecordCreationService
                 moneyAttributes: moneyAttributes,
                 mappedColumns: wouldFill);
             foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
-                warnings.Add(Dropped(column, SourceColumnFieldSecured));
+                warnings.Add(Dropped(column, FieldSecuredSourceRule.NotCopiedReasonFor(securedSourced, column, reads.SourceColumnSecurity)));
         }
 
         // Task 080: each column a refused rule would still have filled (decided as above, on a copy of the row) is named once.
@@ -1097,6 +1097,10 @@ internal sealed partial class RecordCreationService
         /// <summary>Task 064: the source columns the rules read that are field-secured (read as the caller, beside the target's
         /// columns); <see langword="null"/> when that could not be read (step 3 then maps nothing, unless the source is the filing record).</summary>
         public IReadOnlySet<string>? SecuredSourceColumns { get; init; }
+
+        /// <summary>DI-052 (#3280): the same answer with the columns the table does not name told apart (the words of the
+        /// not-copied warning only; <see cref="SecuredSourceColumns"/> alone decides what is copied).</summary>
+        public FieldSecuredSourceRule.SourceColumnSecurity? SourceColumnSecurity { get; init; }
     }
 
     /// <summary>
@@ -1185,7 +1189,8 @@ internal sealed partial class RecordCreationService
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var securedTask = securedNames.Length == 0
-            ? Task.FromResult<IReadOnlySet<string>?>(new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+            ? Task.FromResult<FieldSecuredSourceRule.SourceColumnSecurity?>(new FieldSecuredSourceRule.SourceColumnSecurity(
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
             : SecuredColumnsAsync(user, source.EntityLogicalName, securedNames, attributesCancel.Token);
 
         MappingSourceRead read;
@@ -1209,10 +1214,10 @@ internal sealed partial class RecordCreationService
 
         // A source-columns read that faulted or was not answered is "not told": step 3 then maps nothing (fail closed), except from the
         // filing record (table and id), which never asks the answer.
-        IReadOnlySet<string>? secured;
+        FieldSecuredSourceRule.SourceColumnSecurity? security;
         try
         {
-            secured = await securedTask.ConfigureAwait(false);
+            security = await securedTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1222,21 +1227,27 @@ internal sealed partial class RecordCreationService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[RECORD-CREATE] whether the mapping source's columns are field-secured could not be read");
-            secured = null;
+            security = null;
         }
+        var secured = security?.Secured;
 
         // Awaited here, so nothing of it is in flight when the reads answer; its answer (a fault included) is taken by step 3
         // after the source is masked, in the order it always was.
         try
         {
             var attributes = await attributesTask.ConfigureAwait(false);
-            return new MappingReads(warnings, rules, sourceColumns, read.Record, attributes, null) { SecuredSourceColumns = secured };
+            return new MappingReads(warnings, rules, sourceColumns, read.Record, attributes, null)
+            {
+                SecuredSourceColumns = secured,
+                SourceColumnSecurity = security,
+            };
         }
         catch (Exception ex)
         {
             return new MappingReads(warnings, rules, sourceColumns, read.Record, null, ExceptionDispatchInfo.Capture(ex))
             {
                 SecuredSourceColumns = secured,
+                SourceColumnSecurity = security,
             };
         }
     }
@@ -1244,10 +1255,10 @@ internal sealed partial class RecordCreationService
     /// <summary>
     /// Task 064: the columns of <paramref name="columns"/> that <paramref name="table"/>'s metadata marks <c>IsSecured</c>, read AS
     /// THE CALLER (the request shape <see cref="CallerWriteAuthorization"/>'s field-security check reads); <c>null</c> when
-    /// Dataverse did not answer. Task 064c: a column asked for that the answer does not name counts as secured (fail closed),
-    /// as does one whose <c>IsSecured</c> is anything but an explicit false (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>).
+    /// Dataverse did not answer. Task 064c: a column asked for that the answer does not name counts as secured (fail closed; DI-052:
+    /// and is named in <see cref="FieldSecuredSourceRule.SourceColumnSecurity.NotFound"/> too), as does one whose <c>IsSecured</c> is anything but an explicit false (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>).
     /// </summary>
-    private static async Task<IReadOnlySet<string>?> SecuredColumnsAsync(
+    internal static async Task<FieldSecuredSourceRule.SourceColumnSecurity?> SecuredColumnsAsync(
         IDataverseUserClient user, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
     {
         // Task 064d: asked and compared by the trimmed, lower-case column name (Dataverse's logical names are lower case).
@@ -1280,9 +1291,11 @@ internal sealed partial class RecordCreationService
             }
         }
 
-        // A column asked for and not answered: its security cannot be told, so it counts as secured.
-        secured.UnionWith(columns.Where(c => !answered.Contains(c)));
-        return secured;
+        // A column asked for and not answered: its security cannot be told, so it counts as secured (nothing is copied from it).
+        // DI-052 (#3280): it is also named apart, since the table has no such column; only the warning's words differ.
+        var notFound = new HashSet<string>(columns.Where(c => !answered.Contains(c)), StringComparer.OrdinalIgnoreCase);
+        secured.UnionWith(notFound);
+        return new FieldSecuredSourceRule.SourceColumnSecurity(secured, notFound);
     }
 
     /// <summary>A read whose answer is not taken (an earlier answer in the fixed order decided): cancelled and awaited, so
