@@ -1237,3 +1237,15 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **K:** 213 changes plan JSON and hashes via the shared core.
   - **Clean:** SystemAdmin policy (Admin or SystemAdmin role required), the StoredFile purpose refusal (trusted read, before rights), ReleaseImporter paths and caps, the synthetic URL gate (fails closed; empty list or missing URL refuses).
   - **Cross-project:** Office Add In User's Write and Delete on sprk_processingjob also undermines data-onboarding 048 four-eyes (K3).
+- **2026-12-09 ~00:05Z (12-10): IP module task 032 (e2dfc55875..eece5e03eb; uac-r2 plus one Opus pass).**
+  - **Storage 1a ACCEPTED for R1, with conditions:**
+    - (a) fail closed on an unreadable business unit or family;
+    - (b) cross-unit re-own and re-parent move files via the ordinary-moves pass (show the IP tables are covered);
+    - (c) 031 walls on a family need 2b or the owner's explicit acceptance that the wall doesn't hold in SPE;
+    - (d) search and external unchanged.
+  - **2b:** agreed in principle; an access-model change (fourth Make Secure root), so owner decision.
+  - **191b listing NOT accepted.**
+    - F4: the app-only external `PostToRecordThreadAsync` uses `RegardingLookupMap` and now accepts IP tables. Refuse non-grant roots and IP inside it.
+    - F3: the guard exempts whole types. Make it exact-name exemptions.
+  - **K:** playbook task creation has no caller check (predates this; IP widens it).
+  - No reachable access hole today. Fix commit to be re-checked.
