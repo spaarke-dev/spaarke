@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Jobs;
@@ -23,6 +24,14 @@ namespace Sprk.Bff.Api.Services.Ai.Jobs;
 /// - System integrations
 ///
 /// Idempotency key pattern: <see cref="ProfileIdempotencyKey"/>.
+///
+/// <para><b>A finished profile queues one re-index of its document</b> (consolidation-r1 task 043, #3657; owner decision
+/// 2026-12-09). The profile writes the party names (<c>sprk_extractorganization</c>, <c>sprk_extractpeople</c>) that the files
+/// index stamps on every chunk, and on the app-only upload paths the first index is queued with the upload, before the profile
+/// exists: those chunks keep empty party lists until something indexes the document again. So, once the profile is Completed,
+/// this handler queues ONE <c>RagIndexing</c> job for the document through <see cref="IPostUploadIndexingEnqueuer"/>, whose job
+/// reads the names from the row. See <see cref="ReindexDiscriminator"/> for the key and <see cref="QueueReindexAsync"/> for the
+/// rules.</para>
 /// </remarks>
 public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 {
@@ -31,6 +40,11 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     private readonly DocumentTelemetry _telemetry;
     private readonly ILogger<AppOnlyDocumentAnalysisJobHandler> _logger;
     private readonly OfficeJobStatusService _officeJobs;
+    // Task 043: the re-index after a Completed profile. Optional so a construction without them (the handler's existing tests)
+    // queues no re-index; all three are registered unconditionally, so the host always passes them.
+    private readonly IDocumentDataverseService? _documents;
+    private readonly IPostUploadIndexingEnqueuer? _indexingEnqueuer;
+    private readonly IConfiguration? _configuration;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing analysis jobs.
@@ -48,18 +62,54 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             ? $"analysis-{documentId}-documentprofile-version-{id:N}"
             : $"analysis-{documentId}-documentprofile";
 
+    /// <summary>The <c>Source</c> the re-index job carries in its payload (telemetry and logs).</summary>
+    internal const string ReindexSource = "DocumentProfileReindex";
+
+    /// <summary>
+    /// The most the re-index (the document read and the queue send together) may add to a profile job: a send takes well under a
+    /// second. It runs on its own token, not the delivery's: a stop signal is not a reason to lose it (the delivery is redelivered and
+    /// repeats the same key), and a slow queue must not hold the job's message lock.
+    /// </summary>
+    private static readonly TimeSpan ReindexBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The key discriminator of the re-index a profile job queues: <c>profile-{jobId}</c>, which the enqueuer appends to the index
+    /// job's key as <c>rag-index-{driveId}-{itemId}-version-profile-{jobId}</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why the profile job's own id.</b> (a) The upload's own index job has the key <c>rag-index-{driveId}-{itemId}</c>, and
+    /// <c>RagIndexingJobHandler</c> marks a key processed for 7 days after a successful index, so the same key would be a silent no-op
+    /// for the whole week: the discriminator makes the key differ. (b) A Service Bus redelivery carries the same <see cref="JobContract"/>,
+    /// so it carries the same id: a delivery that re-runs the profile after a crash between the queue send and this handler's
+    /// processed marker repeats the key, and the second send is dropped by the index handler's marker. (c) Every profile request is
+    /// its own job (a version save, a Generate Profile request, a later automatic profile after the profile marker expired), so a
+    /// later re-profile of the same document has a new id and queues again, never meeting the earlier re-index's marker.</para>
+    /// <para><b>Why not something else.</b> The document id alone (<c>profile-{documentId}</c>) repeats for every profile of the document,
+    /// so a re-profile within 7 days would be a no-op and the index would keep the earlier profile's names. A hash of the names the
+    /// profile wrote repeats when the names return to an earlier value (A, then B, then A again), which would also be a no-op while the
+    /// index holds B. A timestamp is not stable across a redelivery. The job id is the only identity that is the same for one profile
+    /// request and different for the next.</para>
+    /// </remarks>
+    internal static string ReindexDiscriminator(Guid profileJobId) => $"profile-{profileJobId:N}";
+
     public AppOnlyDocumentAnalysisJobHandler(
         IAppOnlyAnalysisService analysisService,
         IIdempotencyService idempotencyService,
         DocumentTelemetry telemetry,
         ILogger<AppOnlyDocumentAnalysisJobHandler> logger,
-        OfficeJobStatusService officeJobs)
+        OfficeJobStatusService officeJobs,
+        IDocumentDataverseService? documents = null,
+        IPostUploadIndexingEnqueuer? indexingEnqueuer = null,
+        IConfiguration? configuration = null)
     {
         _analysisService = analysisService ?? throw new ArgumentNullException(nameof(analysisService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _officeJobs = officeJobs ?? throw new ArgumentNullException(nameof(officeJobs));
+        _documents = documents;
+        _indexingEnqueuer = indexingEnqueuer;
+        _configuration = configuration;
     }
 
     public string JobType => JobTypeName;
@@ -166,6 +216,12 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                         job.Attempt, stopwatch.Elapsed);
                 }
 
+                // The profile is Completed (the service wrote its fields and the status before it returned success). Queue ONE
+                // re-index of the document so its chunks pick up the names the profile just wrote (task 043). Before the processed
+                // marker on purpose: a crash after the send and before the marker redelivers this job, which repeats the same key.
+                // Best effort: it never fails, retries or reverses the profile.
+                await QueueReindexAsync(job, documentId);
+
                 // Mark as processed
                 await _idempotencyService.MarkEventAsProcessedAsync(
                     idempotencyKey,
@@ -211,6 +267,99 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             // Permanent failure
             return JobOutcome.Poisoned(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
+        }
+    }
+
+    /// <summary>
+    /// Queues ONE app-only <c>RagIndexing</c> job for a document whose profile just completed, so the files index picks up the party
+    /// names the profile wrote after the upload's first index (consolidation-r1 task 043, #3657). Never throws and never changes the
+    /// profile's outcome: a failure to queue is logged (identifiers and the exception type only, ADR-015) and the profile result stands.
+    /// </summary>
+    /// <remarks>
+    /// <para>Goes through <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/>, so it respects every switch and skip
+    /// rule that seam has (<c>Indexing:PostUploadEnqueueEnabled</c>, an empty or too large file, a type with no text); no new switch.
+    /// The key is <see cref="ReindexDiscriminator"/> on the document's item key. The queued job reads the party names from the row when
+    /// it runs, so it needs no names in the payload, and it recovers the chunks' parent from the row too.</para>
+    /// <para>Nothing is queued for a document with no file pointer, and nothing is queued without a tenant: both are logged and the
+    /// profile stands.</para>
+    /// </remarks>
+    private async Task QueueReindexAsync(JobContract job, Guid documentId)
+    {
+        if (_documents is null || _indexingEnqueuer is null)
+        {
+            _logger.LogDebug(
+                "Document {DocumentId}: no re-index after the profile (the indexing seam is not available to this handler)", documentId);
+            return;
+        }
+
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N") : job.CorrelationId;
+
+        try
+        {
+            using var budget = new CancellationTokenSource(ReindexBudget);
+
+            var tenantId = _configuration?["TENANT_ID"] ?? _configuration?["AzureAd:TenantId"];
+            if (string.IsNullOrWhiteSpace(tenantId))
+            {
+                _logger.LogWarning(
+                    "[ProfileReindex] No re-index after the profile: no tenant is configured (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    documentId, job.JobId, correlationId);
+                return;
+            }
+
+            var document = await _documents.GetDocumentAsync(documentId.ToString(), budget.Token).ConfigureAwait(false);
+            if (document is null
+                || string.IsNullOrWhiteSpace(document.GraphDriveId)
+                || string.IsNullOrWhiteSpace(document.GraphItemId))
+            {
+                _logger.LogInformation(
+                    "[ProfileReindex] No re-index after the profile: the document row has no file pointer (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    documentId, job.JobId, correlationId);
+                return;
+            }
+
+            var request = new PostUploadIndexingRequest(
+                TenantId: tenantId,
+                DriveId: document.GraphDriveId,
+                ItemId: document.GraphItemId,
+                FileName: document.FileName ?? document.Name,
+                FileSizeBytes: document.FileSize,
+                ContentType: document.MimeType,
+                DocumentId: documentId.ToString(),
+                ParentEntity: null,
+                Source: ReindexSource,
+                CorrelationId: correlationId,
+                VersionDiscriminator: ReindexDiscriminator(job.JobId == Guid.Empty ? Guid.NewGuid() : job.JobId));
+
+            var outcome = await _indexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, budget.Token).ConfigureAwait(false);
+
+            if (outcome.JobSubmitted)
+            {
+                _logger.LogInformation(
+                    "[ProfileReindex] Queued re-index job {ReindexJobId} after the profile (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    outcome.JobId, documentId, job.JobId, correlationId);
+            }
+            else if (outcome.FailureReason is { } failure)
+            {
+                // The queue refused the job (the enqueuer logged the exception type). The profile stands.
+                _logger.LogWarning(
+                    "[ProfileReindex] The re-index job after the profile could not be queued ({FailureReason}); the profile stands (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    failure, documentId, job.JobId, correlationId);
+            }
+            else
+            {
+                // A skip of the seam's own (indexing off, empty or too large file, a type with no text): a job would not index it either.
+                _logger.LogInformation(
+                    "[ProfileReindex] No re-index queued after the profile ({SkipReason}) (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    outcome.SkipReason ?? "unknown", documentId, job.JobId, correlationId);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The profile is done: a failed read or send of the re-index is never the profile's failure and is not retried by it.
+            _logger.LogWarning(
+                "[ProfileReindex] The re-index after the profile could not be queued ({ExceptionType}); the profile stands (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                ex.GetType().Name, documentId, job.JobId, correlationId);
         }
     }
 
