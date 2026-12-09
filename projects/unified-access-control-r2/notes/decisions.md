@@ -1065,3 +1065,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Filed:** #4000 (external visibility ignores a pair-only parent; it predates 030).
 - **2026-12-09 — ACME BFF SHA named: 87838be08e (candidate 69), rollback 4db44d0870 (68).** provisioning-r1's post-1.3.8.0 checks (a)–(d) pass: edge probe 162 columns / 35 tables present; unknown access permission 0; no IP tables; both settings unset. Neither SHA carries the import-batch edge, so the ACME onboarding hold doesn't apply. The move and latest.json are the owner's go in provisioning-r1. Candidate 70 (b929f9c416) is not for ACME until it gets a dev GATE PASS.
 - **2026-12-09 — ACME SHA corrected: master e5c2fe84e9, not 87838be08e.** 69 and 68 aren't on master (publish-bff-artifact.yml refuses them), and they carry the specialist spike: `git diff e5c2fe84e9 87838be08e -- src` = 19 files, +2,010/−0, all spike tools, facade and registrations marked "never merged". So 69's GATE PASS covers e5c2fe84e9's access behaviour: the difference is additive and on no access path. It contains #3722 (846f383f63) and task 154 (#3777). Rollback = ACME's current 582fa06fa7. provisioning-r1 re-runs the edge probe on an e5c2fe84e9 build. Note: dev candidates are built live + master, so they keep carrying the spike until a candidate is cut from master alone.
+- **2026-12-09: rules-engine task 305 (233ec7719e, private repo, read locally only): OK.**
+  - Stamps are engine metadata; none is an access column or a filing link. The narrowing-guard exemption for `EngineEventWriter::UpdateAsync` is accurate.
+  - **C1:** before 402 wires a caller, add an ArchTest caller guard limiting the writer to `Services/Rules/Execution`.
+  - **Task 402's create exemption: the shape is acceptable**, on these conditions:
+    - **C2:** it lifts only the stamp and `sprk_source = 5` refusal; ownership, ancestor stamp, filing and access inheritance still run.
+    - **C3:** it is keyed on a typed `EngineRunRoute`, never on the payload.
+    - **C4:** a run acting for a person checks that person's create rights first (G5).
+    - **C5:** tests cover a secure parent, a Restricted parent, and the non-engine refusal.
