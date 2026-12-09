@@ -10,6 +10,34 @@
 
 ## Open (in priority order)
 
+### ISS-083 — Two ControlPlane timing tests flake on loaded CI runners (Tier 2 rest)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-09 |
+| **Source** | PR #3973 CI run 48223328924, Tier 2 `rest` shard (2 failed of 4934; neither file in the PR diff; both pass locally) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3984 |
+
+**Description**
+
+`ArmSlotStickyAppSettingWriterTests.EnsureAsync_SwapStillInFlightAfterTheCeiling_…` uses a 60 ms swap-wait ceiling and asserts more than one conflict; on a slow runner the first conflict used the whole ceiling (ConflictCount 1). `PropagationWaitTests.E3_PropagationCodeThatNeverClears_…` asserts a 5 s wall-clock bound and took 7.3 s. A red `rest` shard on an unrelated PR blocks the all-green merge rule and costs a re-run.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/ArmSlotStickyAppSettingWriterTests.cs` (`FastSwapWait(TimeSpan.FromMilliseconds(60))`)
+- `src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/Credentials/PropagationWaitTests.cs` (E3, `clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5))`)
+
+**Suggested fix**
+
+As in the PR #3402 fix for E3's earlier flake: widen the ceiling (for example 500 ms) so several retries fit under load; rely on the call-count bound rather than wall clock.
+
+**Estimated effort**: under an hour
+**Blockers**: none
+**Related**: ISS-081 (#3972)
+
+---
 ### ISS-082 — H11b other-directory review: an advance approves the list as rewritten, not as read
 
 | Field | Value |
