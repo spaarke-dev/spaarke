@@ -56,6 +56,12 @@ namespace Spaarke.ArchTests;
 /// same method that calls one of its handler's collaborators (retry by redelivery, or re-send the delivered contract), and a
 /// follow-up enqueued from a method that also calls any collaborator of the follow-up's handler (every same-assembly dependency is a
 /// store candidate). Both are recorded in the task notes.</para>
+/// <para><b>Known unseen shape (owner decision 2026-12-09).</b> contracts-r2's general contract review sends ONE terminal follow-up
+/// job (<c>ContractReviewJobSender</c> → <c>ContractReviewJobHandler</c>) from <c>ContractEngineCompletionHandler</c>, an
+/// <c>IEngineCompletionHandler</c> that intake's completion job reaches through the interface, and the follow-up handler resolves
+/// <c>PlaybookRunRecordStore</c> from its scope. By the limits above this guard reports nothing for it, so it has no Baseline entry.
+/// The owner approved the shape as a one-shot hand-off, not a runner; contracts-r2's own source-scan guard proves the follow-up
+/// handler sends nothing. Task 063 folds it into the runner core's run kinds.</para>
 /// </summary>
 public sealed class NoThirdDurableHostGuardTests
 {

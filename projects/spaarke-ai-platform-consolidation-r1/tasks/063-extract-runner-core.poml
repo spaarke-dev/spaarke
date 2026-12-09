@@ -113,6 +113,7 @@
     <criterion testable="true">Every intake suite named in the constraints passes with no test file changed.</criterion>
     <criterion testable="true">A non-intake workflow starts with typed arguments, waits for an external job, resumes, completes and writes one sprk_playbookrun row; 061's argument document starts it.</criterion>
     <criterion testable="true">A generic run is created and claimed with no sprk_servicerequest; a duplicate delivery runs no step twice.</criterion>
+<criterion testable="true">Owner decision 2026-12-09: contracts-r2's general contract review (one review-segment dispatch, then one ContractReviewJobSender follow-up job to ContractReviewJobHandler) runs as a run kind of the runner core, and the "known unseen shape" paragraph in NoThirdDurableHostGuardTests is removed; any second-job dedupe gap (key not deduped on sdap-jobs) is closed by the core's claim.</criterion>
     <criterion testable="true">Cancel between steps stops the run and records it as cancelled.</criterion>
     <criterion testable="true">ProcessingJobType has no new value; NoThirdDurableHostGuardTests passes with the core allow-listed and still fires on its planted runner.</criterion>
     <criterion testable="true">Negative: a payload naming an unknown harness key is poisoned, not retried.</criterion>
