@@ -3225,7 +3225,7 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 
 **Suggested fix**: wrap VisualHost's chart rendering in `ChartThemeBridge`, or make the bridge the default inside `@spaarke/visuals` once VisualHost's owner agrees. Then check light, dark and high contrast in the browser, including whether SVG `fill="var(--token)"` bar colours resolve.
 
-**Estimated effort**: 2–4 hours, including a visual check. **Blockers**: PR #3915 must merge first (it adds the bridge). **Related**: ADR-012, ADR-021, PR #3915.
+**Estimated effort**: 2–4 hours, including a visual check. **Blockers**: none: the bridge reached master with PR #3915 (merged 2026-12-09, e5c2fe84e9). **Related**: ADR-012, ADR-021, PR #3915.
 
 ---
 

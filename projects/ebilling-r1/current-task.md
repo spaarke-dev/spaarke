@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-08 (202 and 202b merged; #3915 blocked on a stale-suppression lint check)
+> **Last Updated:** 2026-12-09 (202b and 200 merged; candidate 69 deploying)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -13,11 +13,11 @@
 
 - **Task 202b DONE:** PR #3958 merged b67ce2a17a (2026-12-08 21:55Z) after uac-r2's gate approved f4e7bd4ee4; closing status Completed (owner). TASK-INDEX ✅, POML completed, checklist AN has the 202b checks, C:\wt202b removed. uac-r2 has the SHA: it is NOT in candidate 68 (4db44d0870, live ~22:02Z, gate passed) and goes in candidate 69, which needs the owner's go in uac-r2's session.
 - **Task 202 DONE:** PR #3942 merged 20dc923205, live on dev with candidate 67 (875882bc14) and kept in candidate 68. Checklist AN and AL are ready to test.
-- **PR #3915 (task 200):** the Client lint failure was only a stale suppression (HeaderToolbar no-deprecated, fixed by the PR). On the owner's go (2026-12-08) auto-merge was paused, the `prune --package ui-components` commit 6f9a5911df pushed (check passes locally), and `--merge --auto` re-armed on that head. Do NOT push to it again.
-  - After merge: TASK-INDEX 200 ✅ with the SHA, checklist AM with the SHA.
+- **Task 200: PR #3915 MERGED 2026-12-09 00:31Z (e5c2fe84e9)** after the stale-suppression prune (6f9a5911df). C:\wt200 removed. uac-r2 candidate 69 (87838be08e = 4db44d0870 + master e5c2fe84e9, deploy started ~00:35Z) carries #3958 (202b) and #3915; #3915 has no BFF code, so the control itself needs its own PCF deploy. ISS-066 #3921 (VisualHost dark mode) is unblocked.
+  - Done: TASK-INDEX 200 row and checklist AM carry the merge SHA (row stays 🔄 until deploy, placement and UI test).
   - Ask the owner for the dev deploy go (pcf-deploy, own solution, Import-SolutionScoped).
   - Form placement on Matter and Project: the control is the only content of `tab_billing_section_financials` with showlabel false, and the two Matter SubgridRollup handlers are removed in the same change. Otherwise the form XML goes to task 153.
-  - UI test including dark mode; remove C:\wt200 via Remove-WorktreeSafe; POML 200 completed; portfolio +1; tell uac-r2.
+  - Then: UI test including dark mode; POML 200 completed and row ✅; portfolio +1; tell uac-r2.
 - **Filed today:**
   - ISS-067 #3934: the invoice create builder is invisible to the owner census. Fix after data-onboarding-r1's master PR merges: const table name, ownerid refusal with a seeded proof, OwnerSeam entry, test callers, delete the baseline entry. Their baseline reason cites #3934.
   - ISS-068 #3935: task 202.
