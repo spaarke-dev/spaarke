@@ -134,7 +134,10 @@ internal sealed record RecordFamilyChildren(
 /// its core record first (<see cref="RecordOwnershipContext.ForExistingRowAsync"/>), mapped to the edge that holds it, the stamp
 /// row first; then its subject; (b) a work assignment follows <see cref="SecureRootInheritance.TypedLookupsOf"/>, a project its
 /// regarding pair; (c) every other row ranks the Filing columns it holds by <see cref="RecordOwnershipContext.InPrimaryOrder"/>
-/// (the parents <see cref="RecordOwnershipContext.OrderedParentsOf"/> keeps) and takes the first. A message's thread column
+/// (the parents <see cref="RecordOwnershipContext.OrderedParentsOf"/> keeps) and takes the first. A communication of any type
+/// ranks its subject first (<see cref="RecordOwnershipContext.SubjectColumnOf(Entity)"/>: its primary record, the regarding lookup
+/// whose id is its <c>sprk_regardingrecordid</c>, #3866), the rule that decides its owner; a primary that files nothing (a person,
+/// an organization) leaves the lineage order. A message's thread column
 /// ranks at its place in that order (<see cref="RecordThreadFiling.QuestionWithThreadFiling"/>), when the thread files
 /// something: a Direct thread, or one regarding nothing, files nothing (<see cref="RecordThreadFiling.ParentsOf"/>), so the
 /// next column decides. ForExistingRowAsync itself is not called: its reads are app-only.</para>
@@ -1056,8 +1059,11 @@ internal sealed class RecordFamilyReader
                 }
             }
 
-            if (TodoRegardingBuilder.RegardingLookupsByHostTable.ContainsKey(table))
-                columns.Add(RecordFamilyEdges.PairIdColumn); // the subject (SubjectColumnOf)
+            // The subject (SubjectColumnOf): a host table of the regarding builder, and (#3866, task 158 part 3f) a communication
+            // of any type — its primary record decides where it is listed, as it decides its owner. Read with the row it ranks,
+            // so no further query is made for it.
+            if (TodoRegardingBuilder.RegardingLookupsByHostTable.ContainsKey(table) || RecordThreadFiling.AppliesTo(table))
+                columns.Add(RecordFamilyEdges.PairIdColumn);
             if (RecordOwnershipContext.CorePairTables.Contains(table))
             {
                 columns.Add(LookupValue(CoreRecordTypeColumn));

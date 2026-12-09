@@ -36,13 +36,14 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - PCFs: platform React 16/17, no bundled React, under 5 MB, and shared-library imports through `dist/` or `pcf-safe` only (NFR-04, ADR-022).
 - MUST NOT inject CSS into, or manipulate, platform dialog chrome (ADR-050).
 - Every code page and PCF that bundles a changed shared component is rebuilt. The list comes from the import graph at the time of the change (NFR-07).
-- Phase 6 (FR-20, FR-21, ADR-006 revision 2.3) starts only after spike A's note (FR-03) records a pass.
+- Phase 6 (FR-20, FR-21, ADR-006 revision 2.4) starts only after spike A's note (FR-03) records a pass.
 - Deferred work and newly found issues: `/project-defer-issue-tracking` writes `notes/defer-issues.md` AND a GitHub issue, never one without the other.
 
 ADR tensions approved for this project (root CLAUDE.md §6.5):
 - ADR-006, Path B: a form-level host mounts `InAppWizardHost`; ribbon scripts hand launches to it and fall back to `navigateTo`. Spec ADR Tensions row 1.
 - ADR-006, Path B: a named allowance for `sprk_ThemeMenu.js` to save the preference, reload the shell and swap the header logo (`src` only, FR-26). Spec ADR Tensions row 2. No other header or chrome DOM change is allowed.
 - Two revisions (owner, 2026-11-29, `notes/decisions.md#adr-006`): 2.2, the theme-menu allowance, is task 024 and merges in task 020's PR; 2.3, the form host, is task 062 and merges with task 061 after spike A. No PR that changes `sprk_ThemeMenu.js` behaviour merges before 2.2.
+- ADR-006, Path B (owner, 2026-12-07, `notes/decisions.md#adr-006-dialog-resume`): revision 2.3 is now theme-menu item (e), the dialog resume (a `sessionStorage` note, one reopen with `navigateTo`, 30 seconds, same theme), in PR #3867. The form host (task 062) becomes revision 2.4; spec.md and older notes that say "2.3, form host" mean 2.4.
 
 ## 3. Owner directives and standing decisions
 
@@ -61,6 +62,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 - **ebilling-r1:** owns #3359 and the Invoice Review correction wizard. PR #3369 (merged 2026-11-29) fixed the invoice double header. Don't edit `InvoiceSubmissionWizard` behaviour beyond what the guards require.
 - **smart-todo-r3:** owns the `sprk_eventtodo` table and ribbon cleanup on dev.
 - **field-mapping-server-write-path-r1:** requested the review, and its #3358/#3360 issues are folded in here.
+- **Command bars, split with field-mapping-r1 (owner 2026-12-06: "work it out with field-mapping-r1 … ensure that the hand off is clean and everything remains consistent"; detail `notes/decisions.md#command-bar-ownership`):** r3 owns bar LAYOUT decisions and live walk-throughs for every table and is the single voice to the owner on bar order. field-mapping-r1's `NativeCreateRibbons/Merge-NativeCreateRibbon.ps1` + `native-create-surfaces.json` stay the ONLY writer of `sprk.NativeCreate.*` and `sprk.<t>.fieldmapping.*` (Enforced by: `Assert-CommandBarRow` refuses such rows, Pester must-fire). For a New position, send field-mapping-r1 the exact location + Sequence. A dev import carrying its NativeCreate change needs the owner's go given IN field-mapping-r1's session (a relay doesn't count), so a bundled ask tells the owner to answer there too. One import at a time; after each, both verifiers run; one Regenerate per batch, requested by r3.
 - **SpaarkeAi projects:** `src/solutions/SpaarkeAi/src/App.tsx` is a hot path. Keep r3's edit narrow (toggle plus sync) and run `/conflict-check` before each PR.
 - **PR #1293 (draft):** edits UIC Jest tests and `jest.setup.js`. Coordinate if a guard test needs `jest.setup.js`.
 - **r2 (`spaarke-mda-darkmode-theme-r2`):** r3 corrects its status files (FR-25) and owns its open gaps from now on.

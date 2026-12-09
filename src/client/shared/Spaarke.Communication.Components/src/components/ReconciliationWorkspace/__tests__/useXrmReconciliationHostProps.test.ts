@@ -5,6 +5,7 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { XrmDataverseClient } from '@spaarke/ui-components';
+import { advanceAssociationStatus } from '../../../logic/connections/ConnectionsWriteHandler';
 import { resolveRegarding } from '../../../logic/connections/reconciliationResolvers';
 import type { EmailWorkspaceWebApi } from '../../EmailWorkspace/EmailWorkspace.types';
 import {
@@ -104,6 +105,30 @@ describe('useXrmReconciliationHostProps', () => {
     expect(review.writeContext.hostEntity).toBe('sprk_communication');
     expect(review.writeContext.hostRecordId).toBe(COMMUNICATION_ID);
     expect(typeof review.writeContext.refileThroughBff).toBe('function');
+  });
+
+  it("sends the review's Confirm to the BFF filing route with a status-only body (task 158 part 3c)", async () => {
+    const authenticatedFetch = bffFetch();
+    const updateRecord = jest.fn();
+    const { result } = renderHook(() =>
+      useXrmReconciliationHostProps(
+        options({
+          authenticatedFetch: asFetch(authenticatedFetch),
+          webApi: { ...webApi, updateRecord } as unknown as EmailWorkspaceWebApi,
+        })
+      )
+    );
+
+    const review = result.current.workspaceProps.resolveReview!(ROW);
+    const confirmed = await advanceAssociationStatus(review.writeContext);
+
+    expect(confirmed.success).toBe(true);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = authenticatedFetch.mock.calls[0];
+    expect(url).toBe(`${BFF}/api/communications/${COMMUNICATION_ID}/filing`);
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual({ sprk_associationstatus: 100000000 });
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it('does not call a bffBaseUrl getter during render, only when the re-file or the .eml hand-off runs', async () => {

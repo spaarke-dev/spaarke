@@ -36,6 +36,41 @@ internal static class FieldSecuredSourceRule
     internal const string NotCopiedReason = "the column it would be copied from is field-secured";
 
     /// <summary>
+    /// DI-052 (#3280): why a value is not copied from a source column the table's metadata does not name at all (a rule aimed
+    /// at a column that does not exist, or was renamed). Nothing is copied, as for a field-secured column (fail closed); only
+    /// the words differ, so the caller is not told a missing column is field-secured.
+    /// </summary>
+    internal const string SourceColumnNotFoundReason = "the column it would be copied from was not found";
+
+    /// <summary>
+    /// The answer of the source table's attribute metadata for the columns the rules read. <see cref="Secured"/> is every column
+    /// that is NOT copied (an explicit or unstated <c>IsSecured</c>, and every column the answer does not name: fail closed);
+    /// <see cref="NotFound"/> is the subset of those the answer does not name. It decides the words only, never what is copied.
+    /// </summary>
+    internal sealed record SourceColumnSecurity(IReadOnlySet<string> Secured, IReadOnlySet<string> NotFound);
+
+    /// <summary>
+    /// The words for the column <paramref name="targetColumn"/> that the not-copied <paramref name="securedSourcedRules"/> would
+    /// have filled: <see cref="SourceColumnNotFoundReason"/> when every source column that kept them from being copied is missing
+    /// from the metadata, otherwise <see cref="NotCopiedReason"/> (field-secured, or its security unstated). Pure.
+    /// </summary>
+    internal static string NotCopiedReasonFor(
+        IEnumerable<FieldMappingRuleEntity> securedSourcedRules, string targetColumn, SourceColumnSecurity? answer)
+    {
+        if (answer is null)
+            return NotCopiedReason;
+
+        var blocking = securedSourcedRules
+            .Where(r => string.Equals(r.TargetField?.Trim(), targetColumn, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(r => CreateTimeFieldMapping.CollectSourceColumns([r]))
+            .Select(c => c.Trim().ToLowerInvariant())
+            .Where(answer.Secured.Contains)
+            .ToList();
+
+        return blocking.Count > 0 && blocking.All(answer.NotFound.Contains) ? SourceColumnNotFoundReason : NotCopiedReason;
+    }
+
+    /// <summary>
     /// Whether a column whose metadata answered <paramref name="isSecured"/> counts as field-secured: anything but an explicit
     /// JSON <c>false</c> (a missing, null, non-boolean or <c>true</c> answer) does. The one predicate.
     /// </summary>

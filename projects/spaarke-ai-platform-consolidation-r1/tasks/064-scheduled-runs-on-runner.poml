@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="064" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Scheduled playbook runs on the BFF runner</title>
+    <phase>6 Durable</phase>
+    <gate>after 063</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; moves a live scheduled job onto the runner behind a parity test.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>First non-intake user of the new runner; parity on recorded inputs and restart behaviour; an open PR may delete the code it changes.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential on the runner core from 063</parallel-reason>
+    <deps>063</deps>
+    <tags>bff-api, worker, job, background</tags>
+  </metadata>
+
+  <prompt>First check open PR #1507, which deletes PlaybookSchedulerJob.cs and its tests. Only if scheduled playbook runs still exist, move each scheduled run onto the BFF runner through the contract, writing run rows, behind a parity test on recorded inputs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in IScheduledJob (ADR-036), ADR-004 job handlers and parity testing.</role>
+  <goal>Either a recorded owner decision on #1507 and FR-27's first user, or: PlaybookSchedulerJob starts one runner run per due playbook; a parity test on recorded inputs passes before the switch; a restart-mid-run test passes; each run writes a sprk_playbookrun row with the schedule's owner as "on behalf of".</goal>
+
+  <context>
+    <background>FR-27, NFR-06. PlaybookSchedulerJob (743 lines, JobId "notification-playbook-scheduler") is an IScheduledJob; each tick runs due playbooks through Parallel.ForEachAsync and PlaybookOrchestrationService.ExecuteAppOnlyAsync (:523). Each scheduled run becomes one sequential runner run. PR #1507 (ontology, "delete unused notification code", open, last updated 2026-10-09) deletes this file and both PlaybookSchedulerJobTests files (notes/pipeline-findings.md item 1, an owner item).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSchedulerJob.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunJobHandler.cs (from 063)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/IScheduledJob.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/PlaybookSchedulerJobTests.cs</file>
+      <file role="canonical-reference">tests/integration/Sprk.Bff.Api.IntegrationTests/Scheduling/PlaybookSchedulerJobTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/ScheduledRunParitySeamTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/ScheduledRunRestartSeamTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="063" status="pending">Runner core, arguments, cancel, run record</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: PR #1507. Before any code, check its state with `gh pr view 1507`. If merged: do not restore the deleted files; find what replaced scheduled playbook runs (or confirm none exist) and escalate. If open: run /conflict-check and agree the order with its owner before editing PlaybookSchedulerJob.cs.</constraint>
+    <constraint source="project">Scope: switch-off. The old in-process path stays until the parity test passes on recorded inputs (NFR-06).</constraint>
+    <constraint source="ADR-036">Scope: scheduling. PlaybookSchedulerJob stays the IScheduledJob with one dispatch per tick; no hand-rolled timer and no new JobType.</constraint>
+    <constraint source="ADR-052">Scope: runs. Each scheduled run is sequential on the BFF runner: no fan-out inside a run, no durable timer.</constraint>
+    <constraint source="project">Scope: identity. "On behalf of" is the schedule's owner, set by the server (FR-24a); the run executes app-only and no user token is created.</constraint>
+    <constraint source="ADR-015">Scope: payloads and logs. Identifiers, counts and timings only.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/notes/pipeline-findings.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Check PR #1507's state; record it in notes. If merged or the owner says scheduled runs are dead, stop and escalate.</step>
+    <step order="2">If open: run /conflict-check, agree order with #1507's owner, record the reply.</step>
+    <step order="3">Record inputs and outputs of today's scheduled path for a fixed set of playbooks; write ScheduledRunParitySeamTests against them.</step>
+    <step order="4">Express a scheduled run as a runner workflow (declared host BffRunner, arguments, on-behalf-of = schedule owner); have the tick start one run per due playbook.</step>
+    <step order="5">Pass parity; then switch and remove the in-process call.</step>
+    <step order="6">Write ScheduledRunRestartSeamTests: stop mid-run, redeliver, the run completes once.</step>
+    <step order="7">Run tests: both PlaybookSchedulerJobTests files, the new seam tests, tests/Spaarke.ArchTests.</step>
+    <step order="8">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If PR #1507 has merged, STOP: report what replaced scheduled playbook runs (or that none exist) and ask the owner for FR-27's first non-intake user. Write no code.</trigger>
+    <trigger>If #1507 is open and its owner wants to delete the scheduler, STOP and ask the owner which goes first.</trigger>
+    <trigger>If a scheduled playbook needs fan-out or a timer inside one run, STOP: it routes to Durable Task (FR-26).</trigger>
+    <trigger>If parity differs on any recorded input, STOP with the diff; do not switch.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>New files are tests only; PlaybookSchedulerJob is modified in place on 063's core (reuse-scan row 1). Both PlaybookSchedulerJobTests files cover cadence and dispatch, not parity or restart.</existing>
+    <extension>Parity and restart need the runner and recorded inputs, so they are seam tests; the existing files are extended where they fit.</extension>
+    <cost-of-doing-nothing>The switch would break NFR-06, and FR-27's "survives a restart mid-run" stays unproven.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool><tool name="gh">PR #1507 state</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSchedulerJob.cs</output>
+    <output type="test">tests/integration/seam/Ai/ScheduledRunParitySeamTests.cs</output>
+    <output type="test">tests/integration/seam/Ai/ScheduledRunRestartSeamTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes record #1507's state and the decision taken (proceed, or the owner's answer).</criterion>
+    <criterion testable="true">ScheduledRunParitySeamTests passes on recorded inputs before the in-process call is removed.</criterion>
+    <criterion testable="true">A scheduled run stopped mid-run completes once after redelivery, with no step run twice.</criterion>
+    <criterion testable="true">Each scheduled run writes one sprk_playbookrun row with the schedule's owner as "on behalf of" and no sprk_triggeredby user.</criterion>
+    <criterion testable="true">Negative: a playbook not due on this tick starts no run; a failed run row write does not fail the run.</criterion>
+    <criterion testable="true">Both existing PlaybookSchedulerJobTests files pass (cadence unchanged).</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-27, NFR-06; design §5.6. #1507 shows 740 deletions in PlaybookSchedulerJob.cs; the job id matches its "notification code" scope. The tick's Parallel.ForEachAsync over independent playbooks is dispatch, not fan-out inside a workflow.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
