@@ -82,4 +82,44 @@ Test placement: next to the harnesses that already hold the send/job and the cre
 `tests/unit/Sprk.Bff.Api.Tests/Services/...`; only the listener helper and the helper tests are in `tests/unit/Sprk.Bff.Api.Tests/Telemetry/`.
 The two harness classes became `partial` (one word) and gained an optional `telemetry` argument.
 
-RESULTS_PLACEHOLDER
+**Fail-before evidence.** The new tests cannot compile against the branch tip (`bff.step.duration`, `TimeStepAsync` and the optional
+`telemetry` arguments do not exist there), so the proof is a must-fire mutation run on the finished code (restored afterwards):
+renaming the send's `enqueue-post-send` stage, replacing the `StepTrace` recording line with a no-op and renaming the job's
+`archive` stage made 4 of the 10 new tests fail (both modes of the send/job theory: `Expected inline {...} to contain {... "enqueue-post-send"}`;
+both create tests: `Expected capture.Steps ... to be equal to ...` and `Expected capture.Faults to be greater than 0 ... but found 0`);
+restored, all 10 pass.
+
+## Results
+
+- BFF build: succeeded, 0 warnings, 0 errors.
+- New tests: 10 passed (`StepTimingTests` 4, create 2, send/job 4 including the 2-case theory).
+- Scoped regression `FullyQualifiedName~Communication|RouteCallBudget|RecordCreation|StepTiming|BudgetInquiry|AssignTask|SendEmailTool|Telemetry|RecordOwnership`
+  on `Sprk.Bff.Api.Tests` (includes `tests/integration/data-mutation/RouteBudgets/`, unchanged): 8813 passed, 0 failed, 2 skipped.
+- ArchTests: 3129/3129 passed.
+- Route budgets: the budget tests and the baseline file are unchanged and pass (timing adds no Dataverse, Graph or Service Bus call).
+- Lint: the pre-commit hook ran `dotnet format whitespace` on the 11 changed `.cs` files; it changed nothing that failed the commit.
+
+## Publish size
+
+Compared with the branch tip rather than a fresh master, because this task changes source only (no package, no new file) and the
+tip's own delta against a fresh master was measured in task 021 (+20,456 bytes at master 905dd6309f; the tip has since gained tasks
+010 and 021's fixes). Method as in task 021: `dotnet publish -c Release` of a `git archive` of each commit (`src/server`, `config`,
+`Directory.Build.props`, `global.json`), zipped.
+
+- Branch tip c127caba85: 44,280,444 bytes, 186 files.
+- This task 386e5af55c: 44,283,668 bytes, 186 files.
+- Delta +3,224 bytes (+0.003 MB). No new file or package. Under every threshold. The publish folders were deleted by the script.
+
+## Known limits
+
+- A create step's duration is the time since the previous step was recorded (the Debug log's `stepMs`), so a skipped step carries the
+  time of the work before it only if that work was not itself a recorded step; read p95 per step together with the `outcome` tag.
+- A stage that throws before its work starts (a lambda body that throws synchronously) is recorded `failed` like any other throw.
+- Metrics from the post-send job are only as present as the job runs: an inline-fallback send records the tail stages on
+  `communication-send` instead.
+- The nightly p95 alert that reads these is out of scope (owner 2026-12-08).
+
+## Placement for the PR (root §10)
+
+BFF, existing Telemetry class and existing send/create/job code (ADR-010: no new Meter, interface or DI registration; ADR-004/052
+unchanged). Public repo: the notes describe behaviour only.
