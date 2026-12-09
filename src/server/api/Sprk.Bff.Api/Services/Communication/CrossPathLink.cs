@@ -129,9 +129,22 @@ public static class CrossPathLink
                 continue;
             }
 
-            // Task 155d: the linked archive and its own children go to task 158's filing machinery. Never fails the link.
-            var handover = await HandOverToCommunicationFilingAsync(dataverse, filingMirror, communicationId, row.Id, logger, ct)
-                .ConfigureAwait(false);
+            // Task 155d: the linked archive and its own children go to task 158's filing machinery. Never fails the link. Task 155e
+            // F6: a fault is a Warning; cancellation propagates.
+            FilingHandover handover;
+            try
+            {
+                handover = await HandOverToCommunicationFilingAsync(dataverse, filingMirror, communicationId, row.Id, logger, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "FR-C4: archive document {DocumentId} was not handed to the filing of communication {CommunicationId} "
+                    + "({ExceptionType}); the link stands.", row.Id, communicationId, ex.GetType().Name);
+                continue;
+            }
+
             logger.LogInformation(
                 "FR-C4: archive document {DocumentId} linked to communication {CommunicationId}; children stamped={ChildrenStamped}, "
                 + "filing entries={FilingEntries}, faults={Faults}.",
@@ -263,12 +276,15 @@ public static class CrossPathLink
         var helper = mirror.AtCreate;
         foreach (var documentId in children.Prepend(archiveId))
         {
+            // Task 155e F6: cancellation ends the loop and propagates (the entry writer runs on its own token, so the loop asks).
+            ct.ThrowIfCancellationRequested();
+
             EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome outcome;
             try
             {
                 outcome = await helper.AddCreateEntryAsync(communicationId, documentId, raceCheck: true).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 handover.Faults++;
                 logger.LogWarning(
