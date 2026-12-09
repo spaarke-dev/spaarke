@@ -57,3 +57,15 @@ public enum PlanExecutionState
 /// <param name="State">How it ended.</param>
 /// <param name="Code">A stable code (<c>rules.exec.none</c>), never text built from rule, fact or document content (ADR-015). Null when there is nothing to say.</param>
 public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null);
+
+/// <summary>
+/// Task 402: what the executor did with one intent: ids, kind and gate names and a stable code, never rule or document text (ADR-015).
+/// </summary>
+/// <param name="IntentId">The intent id (the claim key).</param>
+/// <param name="Kind">The intent kind name.</param>
+/// <param name="Gate">The effective gate name (the rule's, tightened by settings or the caller; never loosened).</param>
+/// <param name="State">The intent state name (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>,
+/// <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>Failed</c>, <c>NotReached</c>).</param>
+/// <param name="Code">The stable code for a held, refused or failed intent.</param>
+/// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one.</param>
+public sealed record IntentOutcome(string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null);
