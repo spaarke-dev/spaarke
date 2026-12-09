@@ -4,7 +4,7 @@
     <title>`sprk_eventtype_ref` codes, completion outcomes and catalog sync</title>
     <phase>1 Phase 1 build - data and schema</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds BFF services, DI registrations and endpoints with more than 6 steps and a hot-path module skeleton (task-create Step 3.5.5, "create service" and BFF triggers).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -116,7 +116,7 @@
     <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
   </acceptance-criteria>
 
-  <notes>Placement: BFF; the sync writes Dataverse at import time.</notes>
+  <notes>Placement: BFF; the sync writes Dataverse at import time. Done 2026-12-09, uncommitted; see notes/task-301-eventtype-catalog-sync.md (reviewer F1 alternate-key fix, owner decision on picker flood).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

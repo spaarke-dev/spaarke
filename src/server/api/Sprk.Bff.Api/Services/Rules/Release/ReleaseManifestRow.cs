@@ -81,6 +81,23 @@ public static class ReleaseManifestRow
         return DerivedId($"rules-release-manifest-{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{releaseId}");
     }
 
+    /// <summary>
+    /// The deterministic <c>sprk_eventtype_ref</c> id of the catalog type <paramref name="code"/> of <paramref name="kind"/> (task 301;
+    /// the same rules-engine namespace, a different name). The catalog sync creates a row under this id, so two syncs that both find the
+    /// code missing create ONE row (the second create is refused by the platform), as the release rows are. The two kinds are separate
+    /// code namespaces, so the kind is part of the name.
+    /// </summary>
+    /// <exception cref="ArgumentException">A blank code, or one with surrounding white space.</exception>
+    public static Guid EventTypeIdFor(int kind, string code)
+    {
+        if (string.IsNullOrWhiteSpace(code) || code.Trim().Length != code.Length)
+        {
+            throw new ArgumentException("A catalog code is required and has no surrounding white space.", nameof(code));
+        }
+
+        return DerivedId($"rules-eventtype-{kind.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{code}");
+    }
+
     private static void RequireReleaseId(string releaseId)
     {
         if (string.IsNullOrWhiteSpace(releaseId) || releaseId.Trim().Length != releaseId.Length)
