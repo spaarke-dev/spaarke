@@ -1027,3 +1027,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - K-d: a start-up warning when four-eyes is off.
   - K-c: an ArchTest or POML rule in 042/045 that every path into Staged and every validation start creates a stage run.
   - K-e and K-f are accepted.
+- **036c conditions verified at 93c1fe0818: OK.**
+  - K-a: id-only for the approver capability; name-only fails start-up.
+  - K-b: the record's facts are bound on Validated→Approved, with 9 refusal tests.
+  - K-d: warning when four-eyes is off.
+  - K-c is pinned in 042/045; its ArchTest gets checked when those tasks arrive.
