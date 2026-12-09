@@ -109,3 +109,39 @@ own type gates still see the `DataverseUserClient`.
   `OnlyTheChatToolHandlers_CallChatToolMetadataReads` fail ("1 call(s) ... outside .../Services/Ai/Handlers/"); file removed; 6/6 pass.
 - After: unit scoped run (ChatToolMetadataReadsTests + create/update/delete/describe/read_query/email-draft/grid/memo suites)
   549 passed / 0 failed; `RequestMetadataScopeCallerGuardTests` 6/6 passed (3 existing + 3 new). BFF and test projects build with no errors.
+
+## uac-r2 conditions
+
+Conditions from the uac-r2 access review of the request-scoped metadata store (`ChatToolMetadataReads.For`).
+
+1. **Nothing that outlives the request may call `ChatToolMetadataReads.For` with a captured accessor.** A detached runner, a job or a
+   continuation has no `HttpContext` (or an ended one), so `For` gives it a memo of its own: no shared store, nothing from an earlier
+   request's store reused. Do not hand such code the request's accessor to "borrow" the store.
+2. **A cached metadata answer only replaces a metadata read, never an access check.** Only a successful `EntityDefinitions(...)` answer
+   is kept (never a row, an access answer or a failure). Write paths keep their own access check before the write; a table the caller
+   cannot read still fails at its own first read in the request.
+
+Pinned in `ChatToolMetadataReadsTests` (no production change):
+- `WithNoHttpContext_EachCall_GetsAMemoOfItsOwn_SoTwoCallsBothReadDataverse`: two `For` calls with an accessor whose `HttpContext` is null
+  give different memos and both read Dataverse (2 GETs).
+- `WithNoHttpContext_NothingFromAnEarlierRequestsStore_IsReused`: after a request populated its store (control: its second call is
+  answered from the store, 1 GET), a no-`HttpContext` call asks again (2 GETs).
+- `TwoDifferentHttpContexts_NeverShareAnAnswer`: request B does not reuse request A's answer (2 GETs; each request shares its own).
+
+Harness note: a real `DataverseUserClient` fails closed without an ambient `HttpContext`, so it cannot send for truly detached code.
+The tests keep the AMBIENT request (the client's bearer source, so the read reaches the counted wire) separate from the accessor passed
+to `For` (which picks the store); a null-`HttpContext` accessor is what a continuation outliving its request holds.
+
+Fail-before proof: see the result lines below.
+
+### uac-r2 conditions: results
+
+- Fail-before (a): `ChatToolMetadataReads.For` temporarily used `RequestScope.Of(requests?.HttpContext ?? SharedStaticContext)` (a no-`HttpContext`
+  call shares one static store). Scoped run: 2 failed / 6 passed. Failed: `WithNoHttpContext_EachCall_GetsAMemoOfItsOwn...` (expected 2
+  GETs, found 1) and `WithNoHttpContext_NothingFromAnEarlierRequestsStore_IsReused` (expected 2, found 1; the static store already held
+  the answer). The request-sharing and two-HttpContexts tests pass, as they should. Restored.
+- Fail-before (b): `For` temporarily used `RequestScope.Of(SharedStaticContext)` (every call, every request, one static store). Scoped
+  run: 5 failed / 3 passed. All three new tests failed (`TwoDifferentHttpContexts_NeverShareAnAnswer` on its control step: the static
+  store kept answers from earlier tests, so even request A found 0 GETs), plus two pre-existing sharing/negative tests that the leak
+  also breaks. Restored (`git checkout` of the production file; no production change in the commit).
+- After: `ChatToolMetadataReadsTests` 8/8 passed (5 existing + 3 new).

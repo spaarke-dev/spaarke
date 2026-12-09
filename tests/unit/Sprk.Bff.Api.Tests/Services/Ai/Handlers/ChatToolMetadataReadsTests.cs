@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 using Xunit;
@@ -215,6 +216,73 @@ public sealed class ChatToolMetadataReadsTests : TypedToolHandlerTestFixture
         _wire.Calls.Select(c => c.Authorization).Distinct().Should().Equal(
             new[] { "Bearer " + RealCallerClientRig.DataverseTokenFor() },
             "every read, the one metadata read included, went out with the caller's own Dataverse token");
+    }
+
+    // ---- uac-r2 access review conditions: the request's store is the request's alone --------------------------------------
+    //
+    // A real DataverseUserClient fails closed without an ambient HttpContext (it never reaches the wire), so code that truly has
+    // no request (a detached runner, a job, a continuation) cannot be watched on the wire. These tests therefore separate the two
+    // contexts the production code never separates: the AMBIENT request (what the client takes its bearer from, so the read can
+    // be sent and counted) and the accessor handed to ChatToolMetadataReads.For (what picks the store). An accessor whose
+    // HttpContext is null is exactly what a continuation that outlived its request holds; the ambient request only lets the
+    // wire see whether that call shared anything.
+
+    private static IHttpContextAccessor NoRequest()
+    {
+        var accessor = new Mock<IHttpContextAccessor>();
+        accessor.SetupGet(a => a.HttpContext).Returns((HttpContext?)null);
+        return accessor.Object;
+    }
+
+    [Fact(DisplayName = "uac-r2 condition: with no HttpContext, each call gets a memo of its own; two calls both read Dataverse")]
+    public async Task WithNoHttpContext_EachCall_GetsAMemoOfItsOwn_SoTwoCallsBothReadDataverse()
+    {
+        _ = InAChatRequest(); // the ambient request only so the client can send; the accessor below is the detached one
+        var detached = NoRequest();
+
+        var first = ChatToolMetadataReads.For(_rig.NewClient(_wire), detached);
+        var second = ChatToolMetadataReads.For(_rig.NewClient(_wire), detached);
+        await first.GetAsync(AccountMetadata, CancellationToken.None);
+        await second.GetAsync(AccountMetadata, CancellationToken.None);
+
+        first.Should().NotBeSameAs(second);
+        _wire.Count(HttpMethod.Get, AccountMetadata).Should().Be(2,
+            "no request means no shared store: the second detached call read Dataverse itself");
+    }
+
+    [Fact(DisplayName = "uac-r2 condition: with no HttpContext, nothing from an earlier request's store is reused")]
+    public async Task WithNoHttpContext_NothingFromAnEarlierRequestsStore_IsReused()
+    {
+        var requests = InAChatRequest();
+
+        // Control: inside the request the store IS shared (else this test could pass for the wrong reason).
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+        _wire.Count(HttpMethod.Get, AccountMetadata).Should().Be(1, "control: the request's own second call was answered from its store");
+
+        // The same table, asked with no HttpContext after the request populated its store: asked again, never answered from it.
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), NoRequest()).GetAsync(AccountMetadata, CancellationToken.None);
+
+        _wire.Count(HttpMethod.Get, AccountMetadata).Should().Be(2, "the detached call read Dataverse; it did not reuse the request's answer");
+    }
+
+    [Fact(DisplayName = "uac-r2 condition: two different HttpContexts never share an answer")]
+    public async Task TwoDifferentHttpContexts_NeverShareAnAnswer()
+    {
+        var requests = new HttpContextAccessor { HttpContext = RealCallerClientRig.Request() };
+        var requestA = requests.HttpContext!;
+
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+        _wire.Count(HttpMethod.Get, AccountMetadata).Should().Be(1, "control: request A shares its own answer");
+
+        requests.HttpContext = RealCallerClientRig.Request(); // a different request B
+        requests.HttpContext.Should().NotBeSameAs(requestA);
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+        await ChatToolMetadataReads.For(_rig.NewClient(_wire), requests).GetAsync(AccountMetadata, CancellationToken.None);
+
+        _wire.Count(HttpMethod.Get, AccountMetadata).Should().Be(2,
+            "request B read Dataverse once for itself (not answered from A's store), then shared its own");
     }
 
     [Fact(DisplayName = "Task 011 negative: a table the caller cannot read fails at the metadata read, and nothing is deleted")]
