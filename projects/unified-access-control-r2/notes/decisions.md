@@ -1102,3 +1102,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-09: #3933 (external event PATCH, one owner for status/due).** Fine from the access side, on two conditions:
   - the Completed event log on the external path goes through the ownership resolver (ForChild, secure-if-any), like the internal `/complete`;
   - the pre-write read uses the edit check's scope. `sprk_RescheduledBy` comes from the authenticated caller only.
+  - **Opus pass, same day:** C1, C2 and C3 hold, and C5 holds for its three cases. Two fixes are required before handlers are wired (403–407):
+    - **F4:** outcome columns can carry the ADR-024 regarding pair or `sprk_accesspermission`. That pair is not in the `sprk_event` lineage set, and `Lookups` lists only `sprk_regardingevent`, so a second filing bypasses ownership and I-16. Fix: allowlist the columns, or refuse `@`/`.` keys, the pair and the access permission.
+    - **F3:** the `ReleaseClaimAsync` delete guard has no test. Fix: a seam test against the real creator.
+    - **K:** `sprk_eventnumber` is not refused.
+  - I verify the fix SHA myself.
