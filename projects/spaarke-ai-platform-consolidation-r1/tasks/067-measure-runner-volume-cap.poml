@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="067" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Measure the BFF runner's volume cap on dev</title>
+    <phase>6 Durable</phase>
+    <gate>after 063 deployed; owner go via uac-r2</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 6 dev measurement with explicit constraints; no product code is written.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A fixed measurement procedure against a deployed build; the cap is computed from recorded figures.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment-environment load plus a .claude/ ADR write (main session)</parallel-reason>
+    <deps>063,068</deps>
+    <tags>deploy, azure, adr</tags>
+  </metadata>
+
+  <prompt>Measure on dev, with the owner's go, how the BFF runner behaves at about 1,000 runs: Dataverse writes per run, throughput, throttling and step latency. Set the runner's volume cap from the figures and hand the number to the main session, which writes it into ADR-052 (NFR-07).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse service-protection limits, Application Insights queries and load measurement.</role>
+  <goal>notes/runner-volume-measurement.md records the method, the figures and the proposed cap with its headroom; the main session has the number to replace the ADR-052 placeholder "{cap: set by consolidation-r1 task 067}".</goal>
+
+  <context>
+    <background>NFR-07, FR-26; design §5.6 (volume row: every step writes sprk_processingjob under the app identity, so Dataverse service-protection limits bite first). The routing rule sends work above the cap to Durable Task. Dev deploys and dev setting changes go through uac-r2 with the owner's go per SHA (CLAUDE.md §5). The ADR edit is .claude/ work: only the main session writes it.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/adr/ADR-052-workload-placement.md (cap placeholder from 060)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunStore.cs (from 063: the writes per step)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs (run inspection)</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/notes/phase6-dev-deploy.md (from 068)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="063" status="pending">Runner core</dependency>
+      <dependency task="068" status="pending">Phase 6 on dev</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: load on dev. The measurement plan (workflow, run count, route, expected AI cost, duration) is approved by the owner before any run starts; every dev setting change goes through uac-r2 with the owner's go per SHA.</constraint>
+    <constraint source="project">Scope: product code. No new endpoint, job or setting is added to drive the load; use existing routes and scripts under projects/spaarke-ai-platform-consolidation-r1/notes/spikes/.</constraint>
+    <constraint source="project">Scope: the ADR. This task writes the number into notes and hands it to the main session; it edits .claude/ only when run in the main session.</constraint>
+    <constraint source="ADR-016">Scope: the driver. Bounded concurrency and a stop on sustained 429s; no unbounded parallel starts.</constraint>
+    <constraint source="ADR-015">Scope: notes. Counts, timings and identifiers only.</constraint>
+    <constraint source="project">No production action of any kind.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-016-ai-rate-limits.md</file>
+      <file>docs/architecture/background-workers-architecture.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 068 is done; record the deployed SHA.</step>
+    <step order="2">Count Dataverse writes per run statically from the core (per step, per wait, per claim) as the expected figure.</step>
+    <step order="3">Write the measurement plan; get the owner's go.</step>
+    <step order="4">Pilot with about 50 runs; check writes per run against the static count.</step>
+    <step order="5">Run about 1,000 runs with bounded concurrency; record writes per run, runs completed per minute, Dataverse 429 count, step latency p50/p95, backlog over time.</step>
+    <step order="6">Set the cap (runs per hour and runs waiting at once) below the first sign of throttling, with the headroom stated.</step>
+    <step order="7">Write notes/runner-volume-measurement.md; send the cap to the main session for the ADR-052 placeholder.</step>
+    <step order="8">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If about 1,000 runs cannot be started on dev without new product code, STOP and give the owner options (smaller N with extrapolation, or a dev-only driver).</trigger>
+    <trigger>If throttling or failures appear below a volume the current users (intake, scheduled runs) already need, STOP and escalate: the routing rule may need revisiting.</trigger>
+    <trigger>If the owner's go for the plan is not given, STOP and wait.</trigger>
+  </escalation>
+
+  <tools><tool name="terminal">Load driver and Application Insights queries</tool></tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/runner-volume-measurement.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The notes record the SHA, the owner's go, the plan and the run count actually reached.</criterion>
+    <criterion testable="true">Measured Dataverse writes per run are recorded beside the static count, with any gap explained.</criterion>
+    <criterion testable="true">Throughput, 429 count and step latency p50/p95 at about 1,000 runs are recorded.</criterion>
+    <criterion testable="true">The proposed cap is a number with units and stated headroom, and the main session has received it.</criterion>
+    <criterion testable="true">Negative: no load ran without the owner's go; no product code or setting was added for the measurement.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md NFR-07, FR-26; design §5.6 item 4 (the measurement list). The ADR-052 placeholder text is set by task 060.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

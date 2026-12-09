@@ -49,6 +49,7 @@ import { SearchResultsTreemap } from './components/SearchResultsTreemap';
 import { SearchResultsTimeline } from './components/SearchResultsTimeline';
 import { VisualizationSettings } from './components/VisualizationSettings';
 import { useSavedSearches } from './hooks/useSavedSearches';
+import { resolveTenantIdSync } from '@spaarke/auth';
 import { useDocumentActions } from '@spaarke/ui-components/hooks/useDocumentActions';
 // Deep import (not the barrel) per ADR-012: the barrel pulls the Lexical editor, which this webpack build cannot resolve.
 import { ThemeToggle } from '@spaarke/ui-components/components/ThemeToggle';
@@ -391,6 +392,8 @@ export const App: React.FC<AppProps> = ({
   const { openInWeb, openInDesktop, download, deleteDocuments, emailLink, sendToIndex, actionError } =
     useDocumentActions({
       bffBaseUrl: getBffBaseUrl(),
+      // Send to Index posts the tenant id; resolved at click time from the runtime config initAuth was built with.
+      getTenantId: resolveTenantIdSync,
     });
 
   // --- Active Domain Derivation ---
