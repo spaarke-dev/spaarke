@@ -211,6 +211,7 @@ public sealed class IntakeRequestSubmitServiceTests
         if (kind is "secure" or "fail-closed")
         {
             world.Registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(EntitySecurability.Securable);
+            world.Registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
             world.Bed.Dataverse.PlatformDefaults[IntakeRunStore.RequestEntity] = row =>
             {
                 row["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId);
