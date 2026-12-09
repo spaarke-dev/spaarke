@@ -134,4 +134,6 @@ Options (owner decision):
 | 3. Task 303 `Deploy-RulesSimulationTable.ps1 -IncludeStoredFile` | created 25, secured 2 | created 0, skipped 25 | PASS, exit 0 (the task-210 BFF schema gate is now met on DEV) |
 | 4. Task 301 `Deploy-RulesEventTypeSchema.ps1` | created 6 | created 0, skipped 6 | PASS, exit 0 |
 
-Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`. No row written. Not yet done: steps 5 (job type 9), 6 (`rules-files` container), 10 (SpaarkeMaster sync), 11 (BFF via uac-r2), 12 (import); each needs its own owner yes.
+Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`. No row written. Not yet done: steps 10 (SpaarkeMaster sync), 11 (BFF via uac-r2), 12 (import); each needs its own owner yes.
+| 5. `Deploy-RulesProcessingJobType.ps1` (owner: "Yes, add both") | created 1 (`sprk_jobtype` = 9 Rules evaluation), published `sprk_processingjob` | created 0, skipped 1 | PASS, exit 0 |
+| 6. `ebilling-file-store.bicep` (deployment `ebilling-file-store-dev`) | what-if: create `rules-files` + its role assignment; re-assert the 3 existing containers, their assignments, the role definition and blob service; Succeeded | - | `Test-EbillingFileStoreRole.ps1` exit 0: one assignment per container (4), none above container scope; data-plane 403 proof is run in the App Service SSH console (not done here) |
