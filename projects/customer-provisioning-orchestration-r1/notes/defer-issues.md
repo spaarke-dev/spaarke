@@ -10,6 +10,39 @@
 
 ## Open (in priority order)
 
+### ISS-082 — H11b other-directory review: an advance approves the list as rewritten, not as read
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-09 |
+| **Source** | uac-r2 gate on #3973 (K1); the remedy-text minimum ships in #3973 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3978 |
+
+**Description**
+
+`h11b-other-tenant-guests-review` approves the directory list as it stands when the operator advances. If a guest
+from a new directory joins after the operator read the evidence, a re-run rewrites the list. The advance then approves
+a directory the operator never saw, and its guests are marked external without review. Marking only restricts access,
+so this is a review gap, not an exposure.
+
+**Entry-points**
+
+- `Handlers/GuestExternalFlag/H11bGuestExternalFlagHandler.cs` (gate approval); `Rollback/RunControlService.cs`
+  `AdvanceGateAsync`; `POST /api/runs/{id}/gates/{gateId}/advance`
+
+**Suggested fix**
+
+The advance carries the approved directory ids, or a hash of the evidence that was read, and H11b refuses a mismatch.
+The skill sends what it showed the operator.
+
+**Estimated effort**: half a day
+**Blockers**: #3973 merged
+**Related**: #3973
+
+---
+
 ### ISS-081 — Tier 2 unit-test shards rest and api-seam run at their 40-minute limit
 
 | Field | Value |

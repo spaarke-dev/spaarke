@@ -2,7 +2,9 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Previous state: `notes/handoff-history/current-task-2026-12-06-archived-2026-12-09.md` (and `current-task-archive-2026-12-05.md`), git history.
 
-> **Last Updated**: 2026-12-09 ~02:30Z (SpaarkeMaster 1.3.8.0 merged and published; P2 PR #3973 in fix round 2 for uac-r2's gate).
+> **Last Updated**: 2026-12-09 ~04:30Z (checkpoint at 85% context). **NEXT ACTION:** wait for the implementer agent (K2 + K1 + round-trip test on the P2 branch); verify its commit; send it to uac-r2 for the scoped diff check; confirm #3973 CI (ArchTests + every check terminal/green, read job logs); then ask the owner "Merge #3973?". Owner question OPEN: "Start the ACME run that imports SpaarkeMaster 1.3.8.0, keeping its current BFF?" (asked, unanswered).
+>
+> **P2 status update:** uac-r2 gate on `5c28ab7476..d58bed1368` = all 5 PASS, **APPROVED with 2 conditions before the owner's merge go**: K2 — when a flag was written this pass, re-probe freshness right before the switch write (failed probe = not fresh), with tests; K1 minimum — the `h11b-other-tenant-guests-review` remedy tells the operator to re-read the list right before advancing (the stronger fix is ISS-082 #3978); plus one serialization round-trip test (AdvanceRequestedAt + the two new InterStepState fields). An implementer agent (opus) is doing all three on the P2 branch now. Fix commits so far: `a07eaecd61` (5 gate items), `d58bed1368` (guide + skill). PR body updated. ACME pre-checks for uac-r2 (b) #3722 0 unknown / (c) no sprk_ip* tables / (d) both person-set settings unset on both slots — PASS, sent; (a) the edge probe runs after the ACME import.
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
