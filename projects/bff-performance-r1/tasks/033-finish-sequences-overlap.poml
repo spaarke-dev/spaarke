@@ -104,6 +104,7 @@
 
   <acceptance-criteria>
     <criterion testable="true">Each of the six sequences runs file chains concurrently and keeps result order and warnings.</criterion>
+    <criterion testable="true">Each file runs as one chain (upload, then create, then attach) under the cap from task 032: a file's document is created as soon as its own upload finishes, without waiting for other files' uploads (task 032 left two phases; decisions.md#chains-ok). Large-file isolation and same-name ordering from task 032 still hold.</criterion>
     <criterion testable="true">An email without wizard files starts without waiting for documents.</criterion>
     <criterion testable="true">An email that attaches wizard files starts only after those documents exist.</criterion>
     <criterion testable="true">Create Matter's "distribute summary" and "send email" run concurrently when both are chosen.</criterion>

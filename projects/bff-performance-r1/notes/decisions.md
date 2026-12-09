@@ -47,3 +47,12 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
 - **Who:** coordinator, applying R2 "failure not silent"; reported to the owner. **Binds:** FR-02, task 030 fix round.
 - If the attach route cannot queue the index job (fault or a short timeout), the uploader gets the same document-index-failed
   bell at once; the attach response is unchanged. Tenant for queued indexing = the caller's tenant, as the inline route did.
+
+## 2026-12-08 — Concurrent wizard document chains approved by the access gate {#chains-ok}
+- **Who:** uac-r2 (access gate review of task 032, commit 5a8391c808). **Binds:** FR-03, tasks 032 and 033.
+- Up to 3 document creates/attaches at once under one parent need no serialising: each post-create step (I-1, I-16, sharee
+  mirror, owner decision, membership event) writes only to its own new document, and an upload never provisions a container.
+  Cap 3 accepted. Non-gate notes: cap the `/analyze` fan-out too (done in 032's fix round); each chain's failure is reported for
+  its own file. Task 033 goes back to uac-r2 before merge.
+- **Coordinator (from the 032 review):** 032 runs two phases (all uploads, then all document chains). Joining them into one
+  per-file chain (upload → create → attach) is task 033's job; a criterion was added to 033.

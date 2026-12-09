@@ -16,7 +16,7 @@
 | 020 | Post-send job parity for interactive sends | 2 | ✅ [done] | none | Group A | opus / high |
 | 021 | Defer the post-send tail for interactive sends | 2 | 🔲 [open] | 020 | Group B | opus / high |
 | 030 | Attach endpoint enqueues app-only indexing; failure bell | 3 | ✅ [done] | none | Group A | opus / high |
-| 031 | Create wizards (and Document Upload wizard) stop calling index-file | 3 | 🔄 [wip] | 030 | Group B | sonnet / high |
+| 031 | Create wizards (and Document Upload wizard) stop calling index-file | 3 | ✅ [done] | 030 | Group B | sonnet / high |
 | 032 | Order-preserving concurrent file chains in EntityCreationService | 3 | 🔄 [wip] | 031 | Group C | opus / high |
 | 033 | Overlap steps in every Create wizard Finish sequence | 3 | 🔲 [open] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | 🔲 [open] | 021 | Group C | sonnet / high |
