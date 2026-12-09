@@ -18,7 +18,7 @@
 
 ## Open owner questions
 
-1. Cleanup of the 2026-12-08 test records: matter MAT-000121 (79168f39-e1b8-48ca-915b-46320e6a1cdc), document 9c973da9-35af-4df6-b0f3-3d1bb3c2a5da (TEST-fm-retime-2026-12-08.pdf, with its SPE file) and the sent-email record under MAT-000121. Delete or keep? (Owner said cleanup only on a later yes.)
+1. (Answered 2026-12-08: keep the test records — MAT-000121 (79168f39-e1b8-48ca-915b-46320e6a1cdc), document 9c973da9-35af-4df6-b0f3-3d1bb3c2a5da with its SPE file, and the sent-email record. They stay on dev like MAT-000117–120.)
 2. DI-013: delete the two `scripts/backfill-multi-container-multi-index/` scripts (contradict FR-40) or keep with a warning?
 
 ## Peers
