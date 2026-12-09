@@ -2065,9 +2065,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
     /// </summary>
     public StubRecordContactAccessService ContactAccess { get; } = new();
 
+    /// <summary>
+    /// #3933: the event log the External event PATCH writes when it moves an event to Completed (the complete core's side effect,
+    /// <c>EventsCapability.LogCompletionAsync</c>), at its module boundary. No external route reads or writes anything else through it.
+    /// </summary>
+    public Moq.Mock<Spaarke.Dataverse.IEventDataverseService> Events { get; } = new();
+
     /// <summary>Clears per-test state. The fixture is class-scoped, so tests must not leak into each other.</summary>
     public void Reset()
     {
+        Events.Reset();
         Data.Reset();
         ContactAccess.Reset();
         Probe.Reset();
@@ -2095,6 +2102,9 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             services.AddScoped<CallerRecordAccessProbe>(_ => Probe);
             // R4 task 014b: the assignable set (RecordContactAccessService's virtual seam).
             services.AddScoped<RecordContactAccessService>(_ => ContactAccess);
+            // #3933: the completion's event log (the External event PATCH's side effect on a move to Completed).
+            services.RemoveAll<Spaarke.Dataverse.IEventDataverseService>();
+            services.AddSingleton(_ => Events.Object);
         });
     }
 

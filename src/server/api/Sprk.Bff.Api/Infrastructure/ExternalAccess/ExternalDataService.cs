@@ -246,7 +246,7 @@ public class ExternalDataService
     // of record; the deprecated second status column is neither read nor written here. The SPA wire names (sprk_name / sprk_status on
     // ExternalEventDto) are unchanged; only the Dataverse side is mapped here.
     internal const string EventNameColumn = "sprk_eventname";
-    internal const string EventStatusColumn = "statuscode";
+    internal const string EventStatusColumn = EventStateColumns.StatusCode;
 
     /// <summary>
     /// The statuses an external caller may create an event in (review F9): Draft or Open — both Active. Any other value
@@ -3791,8 +3791,14 @@ public class ExternalDataService
     /// <c>sprk_issecure</c> or the event type (S-4) (uac-r2 2026-11-16, condition 3). The assignee is never emitted HERE: the
     /// route adds the internal reassign's columns (R4 task 014c, <c>ExternalProjectDataEndpoints.BuildEventUpdateWithReassign</c>)
     /// only after its own checks. Pure; the route has validated each value first, and anything out of shape throws here.
+    /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status and the due date are written by their one owner,
+    /// <see cref="EventStateColumns"/>, as on every internal route: a due date brings its reschedule stamps
+    /// (<c>sprk_rescheduleddate</c>, and <c>sprk_rescheduledby</c> = <paramref name="rescheduledByContactId"/> when it is a contact),
+    /// and a move to Completed brings <paramref name="completedDate"/>, which the route passes only when the event was not already
+    /// Completed (the complete core's transition). The route runs the completion's event log after the write.</para>
     /// </summary>
-    internal static Dictionary<string, object?> BuildEventUpdatePayload(UpdateExternalEventRequest request)
+    internal static Dictionary<string, object?> BuildEventUpdatePayload(
+        UpdateExternalEventRequest request, DateTimeOffset now, Guid? rescheduledByContactId = null, DateOnly? completedDate = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.EventTypeIdSent)
@@ -3807,9 +3813,8 @@ public class ExternalDataService
         }
 
         if (request.DueDateSent)
-            body["sprk_duedate"] = request.SprkDuedate is null
-                ? null
-                : DataverseDateOnly.Format(DataverseDateOnly.Parse(request.SprkDuedate));
+            EventStateColumns.AddDueDate(body,
+                request.SprkDuedate is null ? null : DataverseDateOnly.Parse(request.SprkDuedate), rescheduledByContactId, now);
 
         if (request.PrioritySent)
         {
@@ -3829,8 +3834,7 @@ public class ExternalDataService
         {
             if (request.SprkStatus is not { } status || !EventStatusCode.IsDefined(status))
                 throw new ArgumentOutOfRangeException(nameof(request), request.SprkStatus, "sprk_status must be a sprk_event statuscode.");
-            body[EventStatusColumn] = status;
-            body["statecode"] = EventStatusCode.GetStateCode(status);
+            EventStateColumns.AddStatus(body, status, status == EventStatusCode.Completed ? completedDate : null);
         }
 
         return body;
@@ -3844,8 +3848,12 @@ public class ExternalDataService
     /// </summary>
     internal static readonly IReadOnlySet<string> EventUpdateColumns = new HashSet<string>(StringComparer.Ordinal)
     {
-        EventNameColumn, "sprk_duedate", EventPriorityColumn, EventDescriptionColumn, EventStatusColumn, "statecode",
+        EventNameColumn, EventStateColumns.DueDate, EventPriorityColumn, EventDescriptionColumn, EventStateColumns.StatusCode,
+        EventStateColumns.StateCode,
         "sprk_AssignedTo@odata.bind", "sprk_reassigneddate", "sprk_ReassignedBy@odata.bind",
+        // #3933: the owner's stamps of the two invariants — the completion date of a move to Completed, and the reschedule
+        // stamps of a due-date change. Audit and date columns only: no ownership, access or type column.
+        EventStateColumns.CompletedDate, EventStateColumns.RescheduledDate, EventStateColumns.RescheduledByBind,
     };
 
     /// <summary>
