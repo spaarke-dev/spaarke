@@ -55,6 +55,9 @@ public class SpeContainerMembershipSync
     private const int PageSize = 500;
     private const int MaxPages = 200;
 
+    /// <summary>The column that names a secure record's own container.</summary>
+    internal const string ContainerColumn = "sprk_containerid";
+
     private static readonly string[] UserColumns =
     [
         "systemuserid", "domainname", "azureactivedirectoryobjectid", "isdisabled", "accessmode", "applicationid",
@@ -100,10 +103,14 @@ public class SpeContainerMembershipSync
     /// <param name="FlaggedRoleSweep">Task 191g: whether the removal of flagged users' container roles ran
     /// (<see cref="Sprk.Bff.Api.Services.Documents.OfficeEditAccessService.FlaggedOfficeEditEnabledConfigKey"/>).</param>
     /// <param name="FlaggedRolesRemoved">Task 191g: container roles of flagged-external users removed from secure containers.</param>
+    /// <param name="TablesWithoutContainerColumn">#3955: securable tables whose metadata has no <c>sprk_containerid</c>
+    /// column (e.g. <c>sprk_ipfamily</c>, <c>sprk_ipright</c>). Such a table owns no container, so it is skipped; not a
+    /// failure.</param>
     public sealed record JitResult(
         int SecureContainers, int GrantsSeen, int Removed, int MarkersCleared, int Kept, int Unknown, int Failed,
         int Unresolvable, bool Truncated, IReadOnlyList<string> Problems,
-        int ItemGrantsSeen = 0, bool FlaggedRoleSweep = false, int FlaggedRolesRemoved = 0);
+        int ItemGrantsSeen = 0, bool FlaggedRoleSweep = false, int FlaggedRolesRemoved = 0,
+        int TablesWithoutContainerColumn = 0);
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Pass 1 — standing writers (round 70)
@@ -307,6 +314,7 @@ public class SpeContainerMembershipSync
         var securable = await _securableEntities.GetSecurableEntitiesAsync(ct).ConfigureAwait(false);
 
         int containers = 0, seen = 0, removed = 0, cleared = 0, kept = 0, unknown = 0, failed = 0, unresolvable = 0;
+        int noContainerColumn = 0;
         int itemSeen = 0, flaggedRolesRemoved = 0;
         var problems = new List<string>();
         var truncated = false;
@@ -346,10 +354,24 @@ public class SpeContainerMembershipSync
             string entitySet;
             try
             {
+                // #3955: a securable table with no container column (sprk_ipfamily, sprk_ipright) owns no container, so no
+                // record of it can name one and there is no grant of its own to remove. The table's metadata says so, not
+                // the fault text of a failed query. A metadata read that fails is a failure like any other below: the
+                // grants are kept and the run reports it.
+                var columns = await _dataverse.GetColumnMetadataAsync(entity, ct).ConfigureAwait(false);
+                if (!columns.ContainsKey(ContainerColumn))
+                {
+                    _logger.LogDebug(
+                        "[SPE-MEMBERSHIP-SYNC] Secure {Entity} has no {Column} column; it owns no container and is skipped.",
+                        entity, ContainerColumn);
+                    noContainerColumn++;
+                    continue;
+                }
+
                 entitySet = await _dataverse.GetEntitySetNameAsync(entity, ct).ConfigureAwait(false);
-                var query = new QueryExpression(entity) { ColumnSet = new ColumnSet("sprk_containerid") };
+                var query = new QueryExpression(entity) { ColumnSet = new ColumnSet(ContainerColumn) };
                 query.Criteria.AddCondition("sprk_issecure", ConditionOperator.Equal, true);
-                query.Criteria.AddCondition("sprk_containerid", ConditionOperator.NotNull);
+                query.Criteria.AddCondition(ContainerColumn, ConditionOperator.NotNull);
                 records = await ReadAllAsync(query, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -540,7 +562,7 @@ public class SpeContainerMembershipSync
         }
 
         return new JitResult(containers, seen, removed, cleared, kept, unknown, failed, unresolvable, truncated, problems,
-            itemSeen, sweep, flaggedRolesRemoved);
+            itemSeen, sweep, flaggedRolesRemoved, noContainerColumn);
     }
 
     /// <summary>One item-grant marker (task 191g), parsed.</summary>

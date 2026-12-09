@@ -347,7 +347,7 @@ public class SpeContainerMembershipSyncJobTests
     public async Task ExecuteAsync_Run_LogsOneInformationHeartbeatWithAttemptAndCounts()
     {
         StandingReturns(CleanStanding with { Containers = 4, Granted = 2, AlreadyHeld = 6, Removed = 3, Unknown = 8, Failed = 1, Capped = true });
-        JitReturns(CleanJit with { SecureContainers = 9, GrantsSeen = 10, ItemGrantsSeen = 12, Removed = 5, Kept = 14, Unknown = 15, Failed = 16, Unresolvable = 18, Truncated = true, FlaggedRoleSweep = true, FlaggedRolesRemoved = 7 });
+        JitReturns(CleanJit with { SecureContainers = 9, GrantsSeen = 10, ItemGrantsSeen = 12, Removed = 5, Kept = 14, Unknown = 15, Failed = 16, Unresolvable = 18, Truncated = true, FlaggedRoleSweep = true, FlaggedRolesRemoved = 7, TablesWithoutContainerColumn = 2 });
 
         await RunAsync(attempt: 3);
 
@@ -355,7 +355,7 @@ public class SpeContainerMembershipSyncJobTests
         heartbeat.Level.Should().Be(LogLevel.Information);
         heartbeat.Message.Should().Contain("attempt=3")
             .And.Contain("standing={containers=4, granted=2, alreadyHeld=6, removed=3, unknown=8, failed=1, capped=True}")
-            .And.Contain("jit={secureContainers=9, grants=10, itemGrants=12, removed=5, kept=14, unknown=15, failed=16, unresolvable=18, truncated=True, flaggedRoleSweep=True, flaggedRolesRemoved=7}");
+            .And.Contain("jit={secureContainers=9, grants=10, itemGrants=12, removed=5, kept=14, unknown=15, failed=16, unresolvable=18, truncated=True, flaggedRoleSweep=True, flaggedRolesRemoved=7, tablesWithoutContainerColumn=2}");
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────

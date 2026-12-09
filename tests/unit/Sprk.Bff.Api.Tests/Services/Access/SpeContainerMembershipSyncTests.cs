@@ -66,6 +66,9 @@ public class SpeContainerMembershipSyncTests
             })
             { MoreRecords = false });
         _dataverse.Setup(d => d.GetEntitySetNameAsync("sprk_project", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_projects");
+        // #3955: every table in these tests has a container column unless a test says otherwise.
+        _dataverse.Setup(d => d.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ColumnsWith(SpeContainerMembershipSync.ContainerColumn));
         _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_project" });
         _membership.Setup(m => m.GrantMarkedWriterAsync(
@@ -1060,5 +1063,64 @@ public class SpeContainerMembershipSyncTests
         Membership.TryParseMarkerKey(key, Membership.StandingWriterMarkerPrefix, out _).Should().BeFalse();
         Membership.TryParseMarkerKey("SprkJitnot-a-guid", Membership.JitWriterMarkerPrefix, out _).Should().BeFalse();
         Membership.TryParseMarkerKey("sprk-business-unit", Membership.JitWriterMarkerPrefix, out _).Should().BeFalse();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // #3955 — securable tables without a container column
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private static IReadOnlyDictionary<string, ColumnMetadata> ColumnsWith(params string[] names) =>
+        names.ToDictionary(n => n, n => new ColumnMetadata(n, "String", true, false, 100), StringComparer.OrdinalIgnoreCase);
+
+    [Fact(DisplayName = "#3955: a securable table with no sprk_containerid is skipped, not queried, and is not a failure")]
+    public async Task Jit_TableWithoutContainerColumn_IsSkippedNotFailed()
+    {
+        SecureContainerWithJitGrant(Alice);
+        Holder(Alice);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read);
+        _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { "sprk_ipfamily", "sprk_project" });
+        _dataverse.Setup(d => d.GetColumnMetadataAsync("sprk_ipfamily", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ColumnsWith("sprk_ipfamilyid", "sprk_issecure"));
+
+        var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        result.Failed.Should().Be(0);
+        result.Problems.Should().BeEmpty();
+        result.TablesWithoutContainerColumn.Should().Be(1);
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()), Times.Never());
+        // The other securable table is still processed in the same run.
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Once());
+        result.Removed.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "#3955: a table WITH sprk_containerid is still queried (control)")]
+    public async Task Jit_TableWithContainerColumn_IsQueried()
+    {
+        var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        result.TablesWithoutContainerColumn.Should().Be(0);
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_project"), It.IsAny<CancellationToken>()), Times.AtLeastOnce());
+    }
+
+    [Fact(DisplayName = "#3955: when the column metadata cannot be read the run FAILS and the table's grants are kept (fail closed)")]
+    public async Task Jit_ColumnMetadataReadFails_IsAFailureAndKeepsGrants()
+    {
+        SecureContainerWithJitGrant(Alice);
+        Holder(Alice);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read);
+        _dataverse.Setup(d => d.GetColumnMetadataAsync("sprk_project", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("metadata unavailable"));
+
+        var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        result.Failed.Should().Be(1);
+        result.TablesWithoutContainerColumn.Should().Be(0);
+        result.Problems.Should().Contain(p => p.Contains("sprk_project: secure records could not be listed"));
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Never());
     }
 }
