@@ -222,14 +222,16 @@ public class CommunicationPostSendTests
     // ── The guard ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Deferred_OnAMessage_OrIntoAThread_IsRefusedBeforeAnythingIsSent()
+    public async Task Deferred_OnAMessage_OrWithServerSendOptions_IsRefusedBeforeAnythingIsSent()
     {
+        // bff-performance-r1 task 021: a send into a thread, or with attachments, may now be deferred (see the Interactive_ tests);
+        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline.
         var h = Build();
 
         await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { CommunicationType = CommunicationType.Message }, UserContext()))
             .Should().ThrowAsync<InvalidOperationException>();
-        await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { ThreadId = Guid.NewGuid() }, UserContext()))
-            .Should().ThrowAsync<InvalidOperationException>();
+        await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { ServerSend = new ServerSendOptions() }, UserContext()))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("A deferred post-send*");
 
         h.SendCalls.Should().Be(0);
         h.Created.Should().BeEmpty();
@@ -1203,6 +1205,144 @@ public class CommunicationPostSendTests
         h.Bells.Should().BeEmpty();
     }
 
+    // ── bff-performance-r1 task 021 (FR-01): an interactive send (POST /api/communications/send) queues its tail ─────────────────
+    //
+    // The route sets DeferPostSend and ResolveThreadInline on every email. The request sends, records, threads and creates the
+    // attachment rows; then it queues the job (or, when the queue does not answer, runs the tail inline once).
+
+    /// <summary>An email as <c>POST /api/communications/send</c> hands it to the service (task 021).</summary>
+    private static SendCommunicationRequest Interactive(SendCommunicationRequest request) =>
+        request with { DeferPostSend = true, ResolveThreadInline = true };
+
+    private static CommunicationPostSendPayload PayloadOf(JobContract job) =>
+        job.Payload!.Deserialize<CommunicationPostSendPayload>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+
+    [Theory]
+    [InlineData(SendMode.SharedMailbox)]
+    [InlineData(SendMode.User)]
+    public async Task Interactive_ReturnsWithItsThread_BeforeTheArchiveAndEnrichment_WhichTheJobRuns(SendMode mode)
+    {
+        var h = Build();
+
+        var response = await h.Sut.SendAsync(Interactive(AssignTaskShape(defer: false) with { SendMode = mode }), UserContext());
+
+        var id = response.CommunicationId!.Value;
+        h.ThreadCalls.Should().ContainSingle("the thread step runs in the request");
+        h.Rows[id].GetAttributeValue<EntityReference>("sprk_communicationthread").Should().NotBeNull(
+            "a message with no thread is not on its record's timeline");
+        h.ArchivedEmls.Should().BeEmpty("the archive is queued");
+        h.EnrichCalls.Should().Be(0, "enrichment is queued");
+        h.ParticipantRows.Should().BeEmpty("the participant index is queued");
+        response.ArchivedDocumentId.Should().BeNull("nothing is archived before the job runs");
+        response.ArchivalWarning.Should().BeNull();
+        var job = h.PostSendJobs.Should().ContainSingle().Subject;
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.ThreadCalls.Should().ContainSingle("the job finds the row threaded: no second thread");
+        h.ArchivedEmls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        h.ParticipantRows.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task Interactive_WithAttachments_IsQueuedAfterTheirRows_CarryingTheVersionsItSent_AndTheJobsEmlHoldsThem()
+    {
+        // Sent in the order exhibit, brief. The brief is edited after the send: the .eml still holds what the recipient received.
+        var (exhibit, brief) = (SourceDocuments[1], SourceDocuments[0]);
+        Harness h = null!;
+        var rowsWhenQueued = -1;
+        h = Build(postSendSubmit: _ =>
+        {
+            rowsWhenQueued = h.AttachmentRows.Count;
+            return Task.CompletedTask;
+        });
+        var request = Interactive(AssignTaskShape(defer: false) with
+        {
+            AttachmentDocumentIds = [exhibit.Id.ToString(), brief.Id.ToString()],
+            ArchiveToSpe = true,
+        });
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        rowsWhenQueued.Should().Be(2, "the job is queued after the attachment rows exist");
+        response.AttachmentRecordWarning.Should().BeNull();
+        h.ArchivedEmls.Should().BeEmpty("the precondition: the archive is queued");
+        var job = h.PostSendJobs.Should().ContainSingle().Subject;
+        PayloadOf(job).SentAttachments.Should().Equal(
+            [new CommunicationPostSendAttachment(exhibit.Id.ToString(), "1.0"), new CommunicationPostSendAttachment(brief.Id.ToString(), "1.0")],
+            "the payload carries the documents in send order, each with the version the send read");
+        var edited = Encoding.UTF8.GetBytes("BRIEF-EDITED-AFTER-THE-SEND");
+        h.Files.Edit(brief.ItemId, edited);
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var eml = h.EmlText;
+        eml.Should().Contain(Base64(exhibit.Content)).And.Contain(Base64(brief.Content)).And.NotContain(Base64(edited));
+        eml.IndexOf(Base64(exhibit.Content), StringComparison.Ordinal)
+            .Should().BeLessThan(eml.IndexOf(Base64(brief.Content), StringComparison.Ordinal), "the send's order");
+        h.AttachmentDocuments.Should().HaveCount(2, "ArchiveToSpe: each attachment is saved as its own document");
+        h.Bells.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Interactive_IntoAnExistingThread_IsQueued_AndTheRowHasThatThreadOnReturn()
+    {
+        var h = Build();
+        var thread = Guid.NewGuid();
+
+        var response = await h.Sut.SendAsync(Interactive(AssignTaskShape(defer: false) with { ThreadId = thread }), UserContext());
+
+        var id = response.CommunicationId!.Value;
+        var job = h.PostSendJobs.Should().ContainSingle("a send into a thread is deferred too").Subject;
+        h.Rows[id].GetAttributeValue<EntityReference>("sprk_communicationthread")?.Id.Should().Be(thread, "the thread is stamped in the request");
+        h.ThreadCalls.Should().BeEmpty("a named thread is stamped, never found or created");
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.Rows[id].GetAttributeValue<EntityReference>("sprk_communicationthread")!.Id.Should().Be(thread, "the job keeps the thread");
+        h.ThreadCalls.Should().BeEmpty();
+        h.Log.Lines.Count(l => l.Message.Contains("Stamped explicit thread target", StringComparison.Ordinal)).Should().Be(1,
+            "the thread is stamped once, in the request");
+        h.ArchivedEmls.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Interactive_TheQueueFails_TheTailRunsInlineOnce_AndTheResponseIsFilledAsToday()
+    {
+        var h = Build(postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem));
+        var request = Interactive(AssignTaskShape(defer: false) with
+        {
+            AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(),
+            ArchiveToSpe = true,
+        });
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.PostSendJobs.Should().BeEmpty("the precondition: nothing was queued");
+        var eml = h.ArchivedEmls.Should().ContainSingle("the inline fallback archived the .eml once").Subject;
+        response.ArchivedDocumentId.Should().Be(eml.Id);
+        response.ArchivalWarning.Should().BeNull();
+        h.ThreadCalls.Should().ContainSingle("the thread step ran once, before the enqueue; the fallback does not run it again");
+        h.EnrichCalls.Should().Be(1);
+        h.ParticipantRows.Should().NotBeEmpty();
+        h.AttachmentRows.Should().HaveCount(SourceDocuments.Length, "each attachment row created once");
+        h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "each attachment document created once");
+        foreach (var doc in SourceDocuments)
+            h.EmlText.Should().Contain(Base64(doc.Content));
+    }
+
+    [Fact]
+    public void Interactive_ARequestBodyCannotSetTheDeferralFlags()
+    {
+        var read = JsonSerializer.Deserialize<SendCommunicationRequest>(
+            """{"to":["a@example.com"],"subject":"s","body":"b","deferPostSend":true,"resolveThreadInline":true,"DeferPostSend":true,"ResolveThreadInline":true}""",
+            JsonSerializerOptions.Web)!;
+
+        read.DeferPostSend.Should().BeFalse("server code sets it; a request body never can");
+        read.ResolveThreadInline.Should().BeFalse();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -1299,6 +1439,8 @@ public class CommunicationPostSendTests
             .Where(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync)).Select(i => (Guid?)i.Arguments[3]).ToList();
 
         public List<(Entity Entity, Guid Id)> Communications { get { lock (Created) return Created.Where(c => c.Entity.LogicalName == "sprk_communication").ToList(); } }
+        /// <summary>Task 021: the <c>sprk_communicationattachment</c> rows the send created.</summary>
+        public List<(Entity Entity, Guid Id)> AttachmentRows { get { lock (Created) return Created.Where(c => c.Entity.LogicalName == "sprk_communicationattachment").ToList(); } }
         public List<(Entity Entity, Guid Id)> ParticipantRows { get { lock (Created) return Created.Where(c => c.Entity.LogicalName == "sprk_communicationparticipant").ToList(); } }
         public List<JobContract> PostSendJobs { get { lock (Jobs) return Jobs.Where(j => j.JobType == CommunicationPostSendJobHandler.JobTypeName).ToList(); } }
 

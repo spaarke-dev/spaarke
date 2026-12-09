@@ -567,6 +567,12 @@ public static class CommunicationEndpoints
         HttpContext context,
         CancellationToken ct)
     {
+        // bff-performance-r1 task 021 (FR-01): an interactive email returns once it is sent, recorded, threaded and its attachment rows
+        // exist; the archive, enrichment, participant index and communication-arrived run in the CommunicationPostSend job (or inline
+        // when the job cannot be queued). A Message takes its own path and is not deferred.
+        if (request.CommunicationType == CommunicationType.Email)
+            request = request with { DeferPostSend = true, ResolveThreadInline = true };
+
         var response = await communicationService.SendAsync(request, context, ct);
         return TypedResults.Ok(response);
     }

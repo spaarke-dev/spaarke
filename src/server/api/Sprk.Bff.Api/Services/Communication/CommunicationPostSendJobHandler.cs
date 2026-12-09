@@ -73,8 +73,9 @@ public static class CommunicationPostSendEvents
 /// <summary>
 /// ISS-010 part E (#3184): the ADR-004 <see cref="IJobHandler"/> that runs a deferred send's post-send work off the request
 /// (<see cref="SendCommunicationRequest.DeferPostSend"/>): thread → .eml archive → enrichment (with the archive id) → participant index
-/// → communication-arrived, today's order. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp and the archive
-/// opt-in read already ran in the request.
+/// → communication-arrived, today's order. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the attachment
+/// rows and the archive opt-in read already ran in the request; for an interactive send (<c>POST /api/communications/send</c>,
+/// bff-performance-r1 task 021) the thread step did too, so this job finds the row threaded and skips it.
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing

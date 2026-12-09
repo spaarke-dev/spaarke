@@ -4,7 +4,7 @@
     <title>Defer the post-send tail for interactive sends</title>
     <phase>2 Communications send</phase>
     <gate>after 020</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code on the shared send path (tag bff-api); plan Risk Register items 1-2</rigor-reason>
     <model-tier>opus</model-tier>
@@ -105,4 +105,8 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-09. POST /api/communications/send now defers the post-send tail for every email (shared mailbox and user mode, with attachments, into a thread): the thread step and the attachment rows run in the request, then the CommunicationPostSend job is queued (inline fallback once when the queue does not answer). Response fields kept, null when queued. Server senders unchanged. Route test: Dataverse calls per send 22 -> 10 (baseline left for task 010). Details, tests, review triage and open questions: notes/task-021-notes.md. Out-of-scope defect filed: ISS-002 (GitHub issue pending, coordinator).
+    rework: fix-round-1 task 021
+  </notes>
 </task>

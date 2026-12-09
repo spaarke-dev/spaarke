@@ -196,13 +196,26 @@ public sealed record SendCommunicationRequest
     /// ISS-010 part E (#3184; spaarkeai-mcp-bff-api-r1 spec ADR Tensions, ADR-052 row): the work after a successful send (thread,
     /// .eml archive, enrichment, participant index, communication-arrived) runs in the queued <c>CommunicationPostSend</c> job
     /// instead of in the request. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the archive opt-in
-    /// read and the attachment rows stay inline. Set only by the decision senders (Assign Task, the budget inquiry, the decision's
-    /// send-email / send-reminder). Email only, and never with attachments, a thread, system mail or server-send options (refused
-    /// before anything is sent). Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it,
-    /// a request body never can.
+    /// read and the attachment rows stay inline, and the job is queued after the attachment rows exist. Set by the decision senders
+    /// (Assign Task, the budget inquiry, the decision's send-email / send-reminder) and, since bff-performance-r1 task 021 (FR-01), by
+    /// <c>POST /api/communications/send</c> for every email (with <see cref="ResolveThreadInline"/>). Email only, and never with system
+    /// mail or server-send options (refused before anything is sent): a server send's in-memory attachments have no document whose
+    /// version the job could read, so those sends keep their tail inline. Internal and
+    /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool DeferPostSend { get; init; }
+
+    /// <summary>
+    /// bff-performance-r1 task 021 (FR-01): with <see cref="DeferPostSend"/>, the thread step (resolve or create, or stamp the named
+    /// <see cref="ThreadId"/>) runs in the request before the rest of the tail is queued, so the sent message is on its record's
+    /// timeline when the response returns (a message with no thread is not listed there). Set by <c>POST /api/communications/send</c>;
+    /// the decision senders leave it off, so their job resolves the thread as before. Without <see cref="DeferPostSend"/> it changes
+    /// nothing (the thread step is inline anyway). Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>:
+    /// server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ResolveThreadInline { get; init; }
 }
 
 /// <summary>

@@ -100,6 +100,12 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _host.EmailSender.Sent.Should().ContainSingle("the email went out once");
+        // bff-performance-r1 task 021 (FR-01): the route queues the post-send tail instead of running it in the request, and threads the
+        // message first (a message with no thread is not on its record's timeline).
+        var queued = profile.Calls.Should().ContainSingle(c => c.Boundary == CallBoundary.ServiceBus && c.Target == CommunicationPostSendJobHandler.JobTypeName,
+            "an interactive email's archive, enrichment and participant index run in the CommunicationPostSend job").Subject;
+        profile.Calls.Should().Contain(c => c.Seq < queued.Seq && c.IsWrite && c.Target == "sprk_communicationthread",
+            "the route creates the message's thread in the request, before it queues the rest:" + Environment.NewLine + profile.WriteTranscript());
         RouteCallBudgets.AssertWithinBaseline("communication-send", profile);
     }
 

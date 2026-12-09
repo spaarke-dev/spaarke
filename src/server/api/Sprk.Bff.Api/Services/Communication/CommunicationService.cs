@@ -2582,16 +2582,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A reply parent set by server code must be on a shared-mailbox email that names its parent message.");
         }
 
-        // ISS-010 part E (#3184): the deferred post-send tail is defined for a plain email only. Refused before anything is sent.
+        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email only. bff-performance-r1 task 021 (FR-01): since task
+        // 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
+        // explicit thread are allowed. Server-send options (in-memory attachments the job cannot read again) and system mail keep their
+        // tail inline. Refused before anything is sent.
         if (request.DeferPostSend
             && (request.CommunicationType != CommunicationType.Email
-                || request.AttachmentDocumentIds is { Length: > 0 }
                 || request.ServerSend is not null
-                || request.SystemMail is not null
-                || request.ThreadId.HasValue))
+                || request.SystemMail is not null))
         {
             throw new InvalidOperationException(
-                "A deferred post-send must be an email with no attachments, thread, server-send options or system mail.");
+                "A deferred post-send must be an email with no server-send options or system mail.");
         }
 
         // Ebilling-r1 task 151c-2 (uac-r2 K5): the batch the email is linked to and the record its owner follows are one decision made twice. If
@@ -2790,11 +2791,55 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
-            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
-            if (communicationId.HasValue && !request.DeferPostSend)
+            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
+            // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
+            if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
                 await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
             }
+
+            // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
+            string? attachmentRecordWarning = null;
+            async Task CreateAttachmentRowsAsync()
+            {
+                if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
+                {
+                    // Extract file names from the downloaded attachments for display names
+                    var attachmentNames = fileAttachments?
+                        .Select(fa => fa.Name ?? "Unknown")
+                        .ToArray() ?? Array.Empty<string>();
+
+                    try
+                    {
+                        await CreateAttachmentRecordsAsync(
+                            communicationId.Value,
+                            request.AttachmentDocumentIds,
+                            attachmentNames,
+                            correlationId,
+                            afterSendCt,
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                    }
+                    catch (Exception attEx)
+                    {
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        _logger.LogWarning(
+                            attEx,
+                            "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                            communicationId.Value,
+                            correlationId);
+                    }
+                }
+                else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
+                {
+                    attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
+                    _logger.LogWarning(
+                        "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
+                        correlationId);
+                }
+            }
+
+            if (request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
             // Check ArchiveOutgoingOptIn on the sender's CommunicationAccount (default true if not set)
@@ -2821,8 +2866,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
-            // ISS-010 part E (#3184): a deferred send hands the thread, archive, enrichment, participant index and arrived steps to the
-            // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
+            // ISS-010 part E (#3184): a deferred send hands the archive, enrichment, participant index and arrived steps (and the thread,
+            // unless it ran above) to the CommunicationPostSend job, queued after the attachment rows exist. When the job cannot be queued
+            // within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
             // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
@@ -2840,7 +2886,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     // landed late does only what is left.
                     inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId.Value, correlationId);
                     deferred = inlinePostSendOwner is null;
-                    if (!deferred)
+                    if (!deferred && !request.ResolveThreadInline)
                     {
                         await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
                     }
@@ -2869,7 +2915,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 try
                 {
-                    // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
+                    // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
                     archivedDocumentId = await ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
@@ -2916,42 +2962,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId);
             }
 
-            // Step 7: Create sprk_communicationattachment records (best-effort)
-            string? attachmentRecordWarning = null;
-            if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
-            {
-                // Extract file names from the downloaded attachments for display names
-                var attachmentNames = fileAttachments?
-                    .Select(fa => fa.Name ?? "Unknown")
-                    .ToArray() ?? Array.Empty<string>();
-
-                try
-                {
-                    await CreateAttachmentRecordsAsync(
-                        communicationId.Value,
-                        request.AttachmentDocumentIds,
-                        attachmentNames,
-                        correlationId,
-                        afterSendCt,
-                        Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
-                }
-                catch (Exception attEx)
-                {
-                    attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
-                    _logger.LogWarning(
-                        attEx,
-                        "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                        communicationId.Value,
-                        correlationId);
-                }
-            }
-            else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
-            {
-                attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
-                _logger.LogWarning(
-                    "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
-                    correlationId);
-            }
+            // Step 7: Create sprk_communicationattachment records (best-effort); a deferred send created them before the enqueue.
+            if (!request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 8: Direction-agnostic enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-06).
             // Closes the previously-missing OUTBOUND RAG-indexing half; full association/analysis
@@ -3177,11 +3190,56 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
             }
 
-            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
-            if (communicationId.HasValue && !request.DeferPostSend)
+            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
+            // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
+            if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
                 await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
             }
+
+            // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
+            string? attachmentRecordWarning = null;
+            async Task CreateAttachmentRowsAsync()
+            {
+                if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
+                {
+                    // Document attachments come first in the list; a server-only attachment (task 151c-1a) has no row.
+                    var attachmentNames = fileAttachments?
+                        .Take(request.AttachmentDocumentIds.Length)
+                        .Select(fa => fa.Name ?? "Unknown")
+                        .ToArray() ?? Array.Empty<string>();
+
+                    try
+                    {
+                        await CreateAttachmentRecordsAsync(
+                            communicationId.Value,
+                            request.AttachmentDocumentIds,
+                            attachmentNames,
+                            correlationId,
+                            afterSendCt,
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                    }
+                    catch (Exception attEx)
+                    {
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        _logger.LogWarning(
+                            attEx,
+                            "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                            communicationId.Value,
+                            correlationId);
+                    }
+                }
+                else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
+                {
+                    attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
+                    _logger.LogWarning(
+                        "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
+                        correlationId);
+                }
+            }
+
+            if (request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
             // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is always the signed-in user: the
@@ -3212,8 +3270,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
-            // ISS-010 part E (#3184): a deferred send hands the thread, archive, enrichment, participant index and arrived steps to the
-            // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
+            // ISS-010 part E (#3184): a deferred send hands the archive, enrichment, participant index and arrived steps (and the thread,
+            // unless it ran above) to the CommunicationPostSend job, queued after the attachment rows exist. When the job cannot be queued
+            // within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
             // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
@@ -3230,7 +3289,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     // landed late does only what is left.
                     inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId.Value, correlationId);
                     deferred = inlinePostSendOwner is null;
-                    if (!deferred)
+                    if (!deferred && !request.ResolveThreadInline)
                     {
                         await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
                     }
@@ -3258,7 +3317,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 try
                 {
-                    // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
+                    // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
                     archivedDocumentId = await ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
@@ -3305,43 +3364,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId);
             }
 
-            // Step 7: Create sprk_communicationattachment records (best-effort)
-            string? attachmentRecordWarning = null;
-            if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
-            {
-                // Document attachments come first in the list; a server-only attachment (task 151c-1a) has no row.
-                var attachmentNames = fileAttachments?
-                    .Take(request.AttachmentDocumentIds.Length)
-                    .Select(fa => fa.Name ?? "Unknown")
-                    .ToArray() ?? Array.Empty<string>();
-
-                try
-                {
-                    await CreateAttachmentRecordsAsync(
-                        communicationId.Value,
-                        request.AttachmentDocumentIds,
-                        attachmentNames,
-                        correlationId,
-                        afterSendCt,
-                        Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
-                }
-                catch (Exception attEx)
-                {
-                    attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
-                    _logger.LogWarning(
-                        attEx,
-                        "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                        communicationId.Value,
-                        correlationId);
-                }
-            }
-            else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
-            {
-                attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
-                _logger.LogWarning(
-                    "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
-                    correlationId);
-            }
+            // Step 7: Create sprk_communicationattachment records (best-effort); a deferred send created them before the enqueue.
+            if (!request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 8: Direction-agnostic enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-06).
             // Closes the previously-missing OUTBOUND RAG-indexing half; full association/analysis
