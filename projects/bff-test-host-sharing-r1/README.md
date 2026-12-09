@@ -1,5 +1,7 @@
 # BFF Test Host Sharing R1
 
+> **Portfolio**: [Project #4018](https://github.com/spaarke-dev/spaarke/issues/4018) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#425](https://github.com/spaarke-dev/spaarke/issues/425) — _registered 2026-12-09 by /devops-project-register_
+
 > **Last Updated**: 2026-12-09
 >
 > **Status**: In Progress
