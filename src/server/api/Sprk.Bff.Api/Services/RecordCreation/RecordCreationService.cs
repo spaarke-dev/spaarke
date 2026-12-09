@@ -242,7 +242,7 @@ internal sealed partial class RecordCreationService
             {
                 // Rules-engine task 402: for an engine create the duplicate is the intent key (another create holds the claim) or the
                 // event number. Read which; a held claim is the answer, anything else is the number's, as before.
-                if (request.EngineRoute is { IsKnown: true } && await EngineClaimHeldAsync(decision.Item!, ct).ConfigureAwait(false))
+                if (request.EngineRoute is { IsKnown: true } && await EngineClaimHeldTracedAsync(decision.Item!, trace, ct).ConfigureAwait(false))
                 {
                     return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, EngineClaimHeldCode,
                         $"The {noun} was not created: the engine has already created it."));

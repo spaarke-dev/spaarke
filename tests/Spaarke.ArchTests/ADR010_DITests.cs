@@ -472,7 +472,12 @@ public class ADR010_DITests
         // IReleaseImportedHandler (task 210's post-import seam, declared for several handlers: the event type catalog sync is the first;
         // later tasks may add more) has one implementation for now: EventTypeCatalogSync.
         // Accepted. Falsifiable: when a second handler is registered the interface is no longer a 1:1 mapping and the ceiling drops by 1.
-        const int knownOneToOneCeiling = 177;
+        // ───────── Ceiling 177 → 178, 2026-12-09 (spaarke-rules-engine-r1 task 403) ─────────
+        // IOutcomeHandler -> CreateTaskHandler. IOutcomeHandler is task 402's closed outcome-handler registry seam: OutcomeHandlerRegistry
+        // takes IEnumerable<IOutcomeHandler> keyed by IntentKind, and tasks 404-409 each add a handler (CloseTask, reschedule, and so on).
+        // 403's CreateTaskHandler is the first, so it is 1:1 for now. Doubled in tests (PlanExecutorTests handler fakes). Accepted.
+        // Falsifiable: when the second handler is registered the mapping is no longer 1:1 and the ceiling drops by 1.
+        const int knownOneToOneCeiling = 178;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

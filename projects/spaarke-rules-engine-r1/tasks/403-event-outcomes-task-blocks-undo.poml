@@ -4,7 +4,7 @@
     <title>Event outcomes, task blocks, completion Actions, undo</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 300, 305 and 402</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; implements the CreateTask and CloseTask outcome handlers over the engine write route.</rigor-reason>
     <model-tier>opus</model-tier>

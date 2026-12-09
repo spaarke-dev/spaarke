@@ -128,6 +128,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>The filing lookup column itself.</summary>
     internal const string RegardingEventColumn = "sprk_regardingevent";
 
+    /// <summary>
+    /// Task 403: the navigation property of the provenance stamp <c>sprk_sourceaction</c> (task 300 script: schema <c>sprk_SourceAction</c>,
+    /// self-lookup to <c>sprk_event</c>). Writer-only: set here, once, to the run's source Action on every engine row.
+    /// </summary>
+    internal const string SourceActionBind = "sprk_SourceAction@odata.bind";
+
     /// <summary>The engine's confirmation state column (writer-only).</summary>
     internal const string ConfirmationStateColumn = EngineEventColumns.ConfirmationState;
 
@@ -166,6 +172,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         {
             if (OwnedByTheCreator(key) is { } owned)
                 throw new ArgumentException($"'{key}' is written by the engine creator ({owned}), never by an outcome's columns.", nameof(create));
+            if (!OutcomeColumns.Contains(key))
+                throw new ArgumentException($"'{key}' is not an outcome column (EngineEventCreator.OutcomeColumns): a filing, the Access Permission, the number and the status are the creator's or no one's.", nameof(create));
             body[key] = value;
         }
 
@@ -183,6 +191,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         body[ConfirmationStateColumn] = (int)create.Confirmation;
         body[ConfidenceBandColumn] = (int)create.Band;
         body[RegardingEventBind] = $"/sprk_events({create.SourceActionId:D})";
+
+        // Task 403 (402 hand-off): the provenance stamp names the Action whose evaluation made the row, so undo and the docket can find
+        // what an Action (a completion Action included) created.
+        body[SourceActionBind] = $"/sprk_events({create.SourceActionId:D})";
         return body;
     }
 
@@ -259,6 +271,18 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         _logger.LogInformation("[RULES-EXEC] Released the claim row {EventId} of run {RunId} after its intent failed.", eventId, route.RunId);
         return true;
     }
+
+    /// <summary>
+    /// Task 403 (uac-r2 review of task 402, F4 and K): the ONLY ordinary columns an outcome's <see cref="EngineEventCreate.Columns"/> may
+    /// name, by their plain logical name. An allowlist, not a denylist: a filing (any <c>@odata.bind</c>, the regarding pair
+    /// <c>sprk_regardingrecordid</c> / <c>sprk_RegardingRecordType</c>), <c>sprk_accesspermission</c>, the event number, the status triple or a
+    /// stamp would each decide something the creator must decide once from the source Action (C4: the owner and the Access Permission come
+    /// from that one parent; a named number is never retried). A new outcome column is added here, with its review.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> OutcomeColumns = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "sprk_eventname", "sprk_eventtypecode", "sprk_description", "sprk_basedate", EngineEventColumns.FinalDueDate,
+    };
 
     private const int IntentKeyMaxLength = 200;
 

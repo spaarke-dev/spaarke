@@ -64,6 +64,20 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         StringOf(fields, EngineEventColumns.RunId).Should().Be(EngineRunId.ToString("D"));
     }
 
+    // ── Task 403: the provenance stamp sprk_sourceaction passes the one server create on the engine route ─────────
+
+    [Fact]
+    public async Task EngineCreate_StampsItsSourceAction_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+
+        var result = await Creator().CreateAsync(EngineRoute, TheTask(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_sourceaction is writer-only and the engine route lifts only that refusal (C2)");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+    }
+
     // ── C5 (2): an engine create under a Restricted parent inherits Restricted ─────────────────────────────────────
 
     [Fact]
@@ -184,7 +198,15 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [Fact]
     public void EngineCreate_ColumnsNamingAStampTheOriginOrAFiling_AreRefusedBeforeAnything()
     {
-        foreach (var key in new[] { EngineEventColumns.RuleKey, EngineEventColumns.Source, "ownerid", "sprk_RegardingMatter@odata.bind" })
+        // Task 403 (uac-r2 review of 402, F4 and K): the regarding pair, the Access Permission and the event number are not an outcome's
+        // either: a second filing would decide nothing about the owner or the Access Permission (C4), and a named number is never retried.
+        foreach (var key in new[]
+                 {
+                     EngineEventColumns.RuleKey, EngineEventColumns.Source, "ownerid", "sprk_RegardingMatter@odata.bind",
+                     "sprk_regardingrecordid", "sprk_RegardingRecordType@odata.bind", "sprk_regardingrecordtype",
+                     Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column, "sprk_eventnumber", "sprk_AssignedTo@odata.bind",
+                     "sprk_eventname.x", "statecode", "SPRK_EventName", " sprk_eventname",
+                 })
         {
             var act = () => EngineEventCreator.BodyOf(EngineRoute, TheTask(new Dictionary<string, object?> { [key] = "x" }));
             act.Should().Throw<ArgumentException>(key);
@@ -192,6 +214,49 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         var unknown = () => EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Unknown, EngineRunId), TheTask());
         unknown.Should().Throw<InvalidOperationException>("FR-14: never a bare engine row");
+
+        foreach (var key in EngineEventCreator.OutcomeColumns)
+        {
+            var allowed = () => EngineEventCreator.BodyOf(EngineRoute, TheTask(new Dictionary<string, object?> { [key] = "x" }));
+            allowed.Should().NotThrow(key);
+        }
+    }
+
+    // ── Task 403 (uac-r2 review of 402, F3): compensation deletes only the claim THIS run holds, on the real creator ─────
+
+    private static readonly Guid ClaimRow = Guid.Parse("a0130000-0000-4000-8000-0000000004c1");
+
+    [Theory]
+    [InlineData("other-event")]
+    [InlineData("other-run")]
+    [InlineData("no-holder")]
+    public async Task ReleaseClaim_OfARowThisRunDoesNotHold_IsFalse_AndDeletesNothing(string which)
+    {
+        var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        var holder = new Entity(EngineEventColumns.Table, which == "other-event" ? Guid.NewGuid() : ClaimRow)
+        {
+            [EngineEventColumns.RunId] = which == "other-run" ? Guid.NewGuid().ToString("D") : EngineRunId.ToString("D"),
+        };
+        reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(which == "no-holder" ? [] : [holder]));
+
+        var released = await Creator(reads).ReleaseClaimAsync(EngineRoute, ClaimRow, EngineIntentKey, CancellationToken.None);
+
+        released.Should().BeFalse();
+        reads.Verify(r => r.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
+    public async Task ReleaseClaim_OfTheRowThisRunHolds_DeletesExactlyIt()
+    {
+        var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity(EngineEventColumns.Table, ClaimRow) { [EngineEventColumns.RunId] = EngineRunId.ToString("D") }]));
+
+        var released = await Creator(reads).ReleaseClaimAsync(EngineRoute, ClaimRow, EngineIntentKey, CancellationToken.None);
+
+        released.Should().BeTrue();
+        reads.Verify(r => r.DeleteAsync(EngineEventColumns.Table, ClaimRow, It.IsAny<CancellationToken>()), Times.Once());
     }
 
     private static int? IntOf(IReadOnlyDictionary<string, object?> fields, string key) =>

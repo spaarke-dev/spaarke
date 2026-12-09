@@ -40,6 +40,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 403">Open blocks are still [] in the run state: engine rows have no link back to their IP right; needs a design decision (401 follow-up) before blocks can be computed.</constraint>
     <constraint source="task 402">Build the gate settings snapshot GatePolicy reads (empty today: rule gates apply, never loosened).</constraint>
     <constraint source="task 401">Supply the settings version recorded on each run (401 writes &quot;none&quot; today).</constraint>
     <constraint source="task 210">Add the docketing-admin marker to POST /api/rules/releases and GET /api/rules/releases/current (now SystemAdmin only) and to the route-authorization guard lists (GovernedFiles, AdminOnlyRoutes).</constraint>

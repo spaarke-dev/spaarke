@@ -89,6 +89,26 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>
+    /// <see cref="EngineClaimHeldAsync"/> inside step 11's catch, with its own fault traced (rules-engine task 403, uac-r2 review of 402, K):
+    /// a read that faults is recorded as the create step's failure and logged by exception type (never the message, ADR-015), then
+    /// rethrown; the engine executor maps the exception to a claim fault and the run is retried.
+    /// </summary>
+    private async Task<bool> EngineClaimHeldTracedAsync(DataverseWriteItemMapper.MappedItem item, StepTrace trace, CancellationToken ct)
+    {
+        try
+        {
+            return await EngineClaimHeldAsync(item, ct).ConfigureAwait(false);
+        }
+        catch (Exception readFault) when (readFault is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the engine claim read faulted after a duplicate key");
+            _logger.LogWarning("[RECORD-CREATE] An engine create hit a duplicate key and the claim read faulted ({ExceptionType}); nothing was created.",
+                readFault.GetType().Name);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Step 11, after an engine create was refused as a duplicate: whether a row already holds the create's intent key (the claim is
     /// taken), as opposed to the event number's key. Read app-only; a create with no intent key holds no claim.
     /// </summary>

@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 403">The IP renewal path uses CompletionActionKey under its own recorder id: record period N before enqueueing, and test that completing N yields exactly one N+1.</constraint>
     <constraint source="task 402">Handler must be idempotent on the intent id (the claim key, sprk_event_intentkey).</constraint>
     <constraint source="R4c-7">Scope: plan diagnostics. PlanDiagnosticKind.NotStarted (R4c-7) is information only: never a review item, never blocking; show or log its stageCode and startStageCodes, and make every switch over diagnostic kinds handle it explicitly so a default branch never turns it into a defect.</constraint>
     <constraint source="task 207">Scope: RaiseRenewal mapping for trademarks. Section 71 ten-year declarations use periodKind MAINTENANCE and US renewal uses RENEWAL_TERM; both have basis kind REGISTRATION (asset.dates.registration). Renewal periods number in ten-year steps from registration (G207-11; imported history must follow it).</constraint>

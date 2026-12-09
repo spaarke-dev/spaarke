@@ -37,6 +37,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 403">Write sprk_duedate on engine Tasks (403 creates them with sprk_finalduedate only); build the CloseTask handler on ClosureGroupDecision (Services/Rules/Execution/Outcomes/Events/ClosureGroup.cs); the undo cancel write (UndoService). Handle Conflict and a deleted row (EngineEventWriter returns NotFound, with a test). Status/due date only via EventStateColumns (PR #4009).</constraint>
     <constraint source="#3933 fix (PR #4009)">sprk_event statuscode, statecode, sprk_completeddate and sprk_duedate have ONE owner once PR #4009 merges: Spaarke.Dataverse.EventStateColumns (ArchTest EventStateWriteOwnerGuardTests). Any engine write of those columns must go through that owner, or the guard fails. After #4009 is on master and merged into this branch, add one OwnedSets row for task 305&apos;s columns: OwnedColumnSet(Name, Holder: typeof(EngineEventColumns), Columns: EngineEventColumns.WriterOnly, OwnerFiles: [EngineEventWriter.cs path], Baseline: {}). Generic-writer bypasses are tracked as #4007.</constraint>
     <constraint source="task 402">Handler must be idempotent on the intent id (the claim key, sprk_event_intentkey); a repeat delivery re-applies without compensating.</constraint>
     <constraint source="task 305">Implement the manual-value guard and the UpdateField allow-list inside EngineEventWriter (EngineManualValueGuard default holds any changed non-empty value).</constraint>

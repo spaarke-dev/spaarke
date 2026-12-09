@@ -1,7 +1,25 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
-// The EventOutcomes area of the docketing rules engine (spaarke-rules-engine-r1 task 210 skeleton). Empty on purpose: the task that owns this
-// area implements `static partial void AddEventOutcomes(IServiceCollection services)` here, in this file only (ADR-010).
+// The EventOutcomes area of the docketing rules engine (spaarke-rules-engine-r1 task 210 skeleton; task 403 fills it). Registered here only
+// (ADR-010). Placement (CLAUDE.md section 10, design 16.3): the BFF, beside the executor whose registry resolves the handlers.
 public static partial class RulesModule
 {
+    static partial void AddEventOutcomes(IServiceCollection services)
+    {
+        // The CreateTask handler: an IOutcomeHandler the executor's closed registry (task 402) resolves. EngineEventWriter, the engine
+        // creator and the manual-value guard are registered by the Executor area (task 402), so this area adds none of them again.
+        // No CloseTask handler is registered: the close writes the status triple, which waits for issue #3933's single owner; until then
+        // the executor holds CloseTask intents (HeldNoHandler) and writes nothing.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, CreateTaskHandler>());
+
+        // Completion Actions (keyed claim + rules.evaluate) and the undo decision (it reads the completion's run through the Evaluation
+        // area's RunRecorder). Callers: the closure routes (task 409) and the IP raise
+        // path (task 405).
+        services.TryAddScoped<CompletionActionEnqueuer>();
+        services.TryAddScoped<UndoService>();
+    }
 }
