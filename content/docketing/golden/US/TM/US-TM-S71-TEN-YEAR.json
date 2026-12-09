@@ -81,6 +81,41 @@
       }
     },
     {
+      "key": "p3-leap-day-certificate",
+      "title": "Certificate of extension of protection of Sunday 2004-02-29 imported with no history as of 2026-12-08: the current period is the third (period 2 grace ended 2024-08-29). Due Tuesday 2034-02-28 (30 years on, clamped to the short February); the 6-month grace counts from that date, so grace end Monday 2034-08-28 (not 2034-08-29); window opens Monday 2033-02-28 (review R4c-3)",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2), 7.39; 37 CFR 2.196; TMEP 1613.04",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2004-02-29" },
+      "facts": {
+        "asset.dates.registration": "2004-02-29",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2034-02-28",
+            "due": "2034-02-28",
+            "finalDue": "2034-08-28"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2004-02-29",
+            "basisDateKind": "REGISTRATION",
+            "due": "2034-02-28",
+            "graceEnd": "2034-08-28",
+            "windowOpen": "2033-02-28",
+            "nextRenewal": "2034-02-28"
+          }
+        ]
+      }
+    },
+    {
       "key": "neg-stage-published-for-opposition",
       "title": "Not started: a registration milestone recorded while the stage is PUBLISHED_FOR_OPPOSITION plans nothing",
       "source": "rule US-TM-S71-TEN-YEAR startStageCodes (review R4c-2 keeps pre-acceptance stages out)",

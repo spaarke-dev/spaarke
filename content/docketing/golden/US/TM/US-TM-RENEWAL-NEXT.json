@@ -51,6 +51,45 @@
       }
     },
     {
+      "key": "leap-day-registration-next",
+      "title": "Registered Tuesday 2000-02-29, second renewal filed 2019-10-01: the third is due Thursday 2030-02-28 (clamped to the short February); the grace counts 6 months from that date, so grace end Wednesday 2030-08-28 (not 2030-08-29); window opens Wednesday 2029-02-28 (review R4c-3)",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1606.03",
+      "action": { "typeCode": "US.TM.RENEWAL.FILED", "baseDate": "2019-10-01" },
+      "asOf": "2019-10-01",
+      "facts": {
+        "asset.dates.registration": "2000-02-29",
+        "asset.dates.expiry": "2030-02-28",
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 2,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2030-02-28",
+            "due": "2030-02-28",
+            "finalDue": "2030-08-28"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2000-02-29",
+            "basisDateKind": "REGISTRATION",
+            "due": "2030-02-28",
+            "graceEnd": "2030-08-28",
+            "windowOpen": "2029-02-28",
+            "nextRenewal": "2030-02-28"
+          }
+        ]
+      }
+    },
+    {
       "key": "stage-still-accepted-awaiting-registration",
       "title": "Registered 2016-08-23, first renewal filed 2026-06-01, stage still lagging at ACCEPTED_AWAITING_REGISTRATION: the next renewal is planned (review R4c-2). Due Saturday 2036-08-23 rolls to Monday 2036-08-25; window opens 2035-08-23; grace end Monday 2037-02-23",
       "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1606.03",

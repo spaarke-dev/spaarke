@@ -50,6 +50,44 @@
       }
     },
     {
+      "key": "p3-leap-day-certificate",
+      "title": "Certificate of extension of protection of Sunday 2004-02-29; the second ten-year declaration filed 2023-11-01; the third is due Tuesday 2034-02-28 (clamped to the short February); the 6-month grace counts from that date, so grace end Monday 2034-08-28 (not 2034-08-29); window opens Monday 2033-02-28 (review R4c-3)",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2); 37 CFR 2.196; TMEP 1613.04",
+      "action": { "typeCode": "US.TM.S71.TENTH_YEAR.FILED", "baseDate": "2023-11-01" },
+      "asOf": "2023-11-01",
+      "facts": {
+        "asset.dates.registration": "2004-02-29",
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 2,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2034-02-28",
+            "due": "2034-02-28",
+            "finalDue": "2034-08-28"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2004-02-29",
+            "basisDateKind": "REGISTRATION",
+            "due": "2034-02-28",
+            "graceEnd": "2034-08-28",
+            "windowOpen": "2033-02-28",
+            "nextRenewal": "2034-02-28"
+          }
+        ]
+      }
+    },
+    {
       "key": "p2-stage-still-accepted-awaiting-registration",
       "title": "Certificate of extension of protection 2016-10-11, first ten-year declaration filed 2026-10-05, stage still lagging at ACCEPTED_AWAITING_REGISTRATION: the second is planned (review R4c-2). Due Saturday 2036-10-11 rolls past Columbus Day (Monday 2036-10-13) to Tuesday 2036-10-14; window opens 2035-10-11; grace end Saturday 2037-04-11 rolls to Monday 2037-04-13",
       "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2); 37 CFR 2.196; 5 U.S.C. 6103(a); TMEP 1613.04",

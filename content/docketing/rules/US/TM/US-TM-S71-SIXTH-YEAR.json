@@ -4,7 +4,7 @@
   "ruleKey": "US-TM-S71-SIXTH-YEAR",
   "version": 1,
   "title": "US Madrid extension of protection: Section 71 declaration of use between the fifth and sixth year",
-  "description": "Draft - not counsel-verified. Promoted by task 207 from the task 004 spike draft US-TM-MADRID-S71 (legacy rules 1234 and 1869), corrected: the draft started 9 years after the protection-granted Action with an 18-month grace. A US extension of protection of an international registration (Section 66(a)) needs a Section 71 declaration of use within the year before the sixth anniversary of the date the USPTO issued the certificate of extension of protection (the right's registration date), or with a surcharge in the 6-month grace period after it (15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36). The window opens on the fifth anniversary and is shown in the description only (G207-09). The ten-year declarations are US-TM-S71-TEN-YEAR; the international registration itself is renewed at WIPO (WO pack). Section 15 for a registered extension is not modelled (G207-13).",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from the task 004 spike draft US-TM-MADRID-S71 (legacy rules 1234 and 1869), corrected: the draft started 9 years after the protection-granted Action with an 18-month grace. A US extension of protection of an international registration (Section 66(a)) needs a Section 71 declaration of use within the year before the sixth anniversary of the date the USPTO issued the certificate of extension of protection (the right's registration date), or with a surcharge in the 6-month grace period after it (15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36). The window opens on the fifth anniversary and is shown in the description only (G207-09). The ten-year declarations are US-TM-S71-TEN-YEAR; the international registration itself is renewed at WIPO (WO pack). Section 15 for a registered extension is not modelled (G207-13). The grace member counts 6 months after the end of the sixth year (plus 6 years, then graceAfter 6 months), not 6 years 6 months in one step (15 U.S.C. 1141k(c); review R4c-3).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [1234, 1869],
@@ -45,7 +45,8 @@
       "gate": "Auto",
       "formula": [
         { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
-        { "op": "plus", "period": "P6Y6M" },
+        { "op": "plus", "period": "P6Y" },
+        { "op": "graceAfter", "period": "P6M" },
         { "op": "roll", "mode": "forward", "calendar": "USPTO" }
       ],
       "terminal": true

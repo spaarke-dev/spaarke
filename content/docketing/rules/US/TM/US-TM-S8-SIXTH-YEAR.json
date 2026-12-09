@@ -4,7 +4,7 @@
   "ruleKey": "US-TM-S8-SIXTH-YEAR",
   "version": 1,
   "title": "US registration: Section 8 declaration of use between the fifth and sixth year, and Section 15",
-  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rules 1187 and 4005 (task 203 drafts US-TM-L1187, US-TM-L4005), corrected: the legacy due date at 5 years is the opening of the filing window, not the deadline. The Section 8 declaration is due within the year before the sixth anniversary of the registration date, and can be filed with a surcharge in the 6-month grace period after it (15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3)). The window opens on the fifth anniversary and is shown in the description only (G207-09). The Section 15 declaration of incontestability is optional: it can be filed within one year after any five consecutive years of use after registration and is usually filed with the Section 8 declaration (15 U.S.C. 1065, 37 CFR 2.167); it is not available on the Supplemental Register, which the facts cannot tell apart (G207-08). Counts from the right's own registration date (G207-10 for a divided registration). Effective for registration dates from 1993-10-30, so every sixth-year deadline it computes falls under the grace period of the Trademark Law Treaty Implementation Act (1999-10-30). The ten-year Section 8 and 9 renewal is US-TM-RENEWAL; a Madrid Section 66(a) registration uses US-TM-S71-SIXTH-YEAR.",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rules 1187 and 4005 (task 203 drafts US-TM-L1187, US-TM-L4005), corrected: the legacy due date at 5 years is the opening of the filing window, not the deadline. The Section 8 declaration is due within the year before the sixth anniversary of the registration date, and can be filed with a surcharge in the 6-month grace period after it (15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3)). The window opens on the fifth anniversary and is shown in the description only (G207-09). The Section 15 declaration of incontestability is optional: it can be filed within one year after any five consecutive years of use after registration and is usually filed with the Section 8 declaration (15 U.S.C. 1065, 37 CFR 2.167); it is not available on the Supplemental Register, which the facts cannot tell apart (G207-08). Counts from the right's own registration date (G207-10 for a divided registration). Effective for registration dates from 1993-10-30, so every sixth-year deadline it computes falls under the grace period of the Trademark Law Treaty Implementation Act (1999-10-30). The ten-year Section 8 and 9 renewal is US-TM-RENEWAL; a Madrid Section 66(a) registration uses US-TM-S71-SIXTH-YEAR. The grace member counts 6 months after the end of the sixth year (plus 6 years, then graceAfter 6 months), not 6 years 6 months in one step: for a registration of 29 February the declaration is due 2026-02-28 and the grace ends 2026-08-28 (15 U.S.C. 1058(c); review R4c-3).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [1187, 4005],
@@ -45,7 +45,8 @@
       "gate": "Auto",
       "formula": [
         { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.registration" },
-        { "op": "plus", "period": "P6Y6M" },
+        { "op": "plus", "period": "P6Y" },
+        { "op": "graceAfter", "period": "P6M" },
         { "op": "roll", "mode": "forward", "calendar": "USPTO" }
       ],
       "terminal": true

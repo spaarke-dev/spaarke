@@ -95,4 +95,10 @@ Golden coverage against the acceptance criteria: completed renewal producing the
 - **405:** S71 ten-year uses `periodKind MAINTENANCE`, US renewal `RENEWAL_TERM`; both `basisDateKind REGISTRATION`.
 - **D-206-2 owner:** the 5 TM cycle cases need `expect.renewals` support; no TM change is needed when it lands.
 
+## Wave 4c content, R4c-3 (grace origin for trademarks)
+
+- The four trademark cycles (`US-TM-RENEWAL`, `-NEXT`, `US-TM-S71-TEN-YEAR`, `-NEXT`) set `graceAndWindowFrom: due`: the 6-month grace runs after the end of the period (15 USC 1059(a), 1141k(a)(2), (c); 37 CFR 2.182, 7.36), and the window opens one year before that end. Patents keep the default `anchor` (37 CFR 1.362(e)).
+- The Section 8 and Section 71 sixth-year grace members are `plus P6Y`, `graceAfter P6M`, roll, so a 29-February registration gives sixth year 2026-02-28 (2020 registration) and grace 2026-08-28, not 2026-08-29. The 5-year window opening is shown in the description only (G207-09), so there is no member to change.
+- Golden (8 cases, all with a 29-February registration or certificate): period 3 of a 2000-02-29 registration is due 2030-02-28, grace end 2030-08-28, window 2029-02-28 (renewal and next); period 3 of a 2004-02-29 certificate is due 2034-02-28, grace end 2034-08-28, window 2033-02-28 (ten-year and next); sixth year of 2024-02-29 is 2030-02-28 with grace 2030-08-28; sixth year of 2020-02-29 is Saturday 2026-02-28, rolled to Monday 2026-03-02, grace Friday 2026-08-28 (S8 and S71). Dates were checked with a separate script against `calendars/USPTO.json`.
+- Open for counsel (owner question): whether the grace period runs from the clamped last day of February (the reading here, earlier by one day) or from the registration anniversary; the earlier date is the conservative docket.
 rework: none — task 207

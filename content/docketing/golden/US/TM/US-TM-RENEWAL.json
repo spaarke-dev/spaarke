@@ -76,6 +76,41 @@
       }
     },
     {
+      "key": "p3-leap-day-registration",
+      "title": "Registration of Tuesday 2000-02-29 imported with no renewal history as of 2026-12-08: the current period is the third (period 2 grace ended 2020-08-29). Due Thursday 2030-02-28 (30 years on, clamped to the short February); the 6-month grace counts from that date, so grace end Wednesday 2030-08-28 (not 2030-08-29); window opens Wednesday 2029-02-28 (review R4c-3)",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1606.03",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2000-02-29" },
+      "facts": {
+        "asset.dates.registration": "2000-02-29",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2030-02-28",
+            "due": "2030-02-28",
+            "finalDue": "2030-08-28"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2000-02-29",
+            "basisDateKind": "REGISTRATION",
+            "due": "2030-02-28",
+            "graceEnd": "2030-08-28",
+            "windowOpen": "2029-02-28",
+            "nextRenewal": "2030-02-28"
+          }
+        ]
+      }
+    },
+    {
       "key": "p1-stage-still-accepted-awaiting-registration",
       "title": "The registration milestone (2026-11-03) arrives while the right's stage still lags at ACCEPTED_AWAITING_REGISTRATION: the renewal is planned (the milestone is the evidence of registration; review R4c-2). Due Monday 2036-11-03; window opens 2035-11-03; grace end Sunday 2037-05-03 rolls to Monday 2037-05-04",
       "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1604.04, 1606.03",
