@@ -1,8 +1,8 @@
 # sprk_importbatch (Import Batch)
 
 > **Project**: spaarke-data-onboarding-r1, task 011 (FR-02, FR-03, FR-09, FR-22, NFR-09)
-> **Last Updated**: 2026-12-07
-> **Status**: Draft. The script is written and dry-run tested; the live DEV apply waits for the owner's OK, so this page describes the schema the script creates, not yet a table read back from DEV.
+> **Last Updated**: 2026-12-08
+> **Status**: Current. Applied on DEV (spaarkedev1) on 2026-12-08 with the owner's OK. `-VerifyOnly` passes and a second run changes nothing. The table, its columns and relationships ship in SpaarkeMaster from the DEV export: they first appear in the first release after 1.3.8.0. Customer environments import the solution, then run the script with `-VerifyOnly`.
 > **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section).
 > **Spec**: `projects/spaarke-data-onboarding-r1/spec.md`. Design: `design.md`.
 
@@ -14,7 +14,7 @@ One row per onboarding batch for one customer: a pre-load, a main load, a delta 
 - **The validation report is a `sprk_storedfile` row** (purpose "Import report", 100000004) whose parent lookup `sprk_importbatch` names the batch (FR-09). See [`sprk_storedfile.md`](sprk_storedfile.md).
 - Every row the batch loads carries `sprk_importbatch` on its own table (landing columns, task 012). Rollback and suppression work from that.
 
-User-owned (like `sprk_processingjob`), primary name `sprk_name` (text 200), auditing on. Expected entity set `sprk_importbatches`; the script's verify step fails if the live name differs, because the C# `StoredFileSchema.ImportBatchEntitySet` pins it. No form, view, plugin, business rule, workflow or calculated column is created (ADR-002).
+User-owned (like `sprk_processingjob`), primary name `sprk_name` (text 200), auditing on for the table and every column, the nine lookups included. Expected entity set `sprk_importbatches`; the script's verify step fails if the live name differs, because the C# `StoredFileSchema.ImportBatchEntitySet` pins it. The script creates no form, view, plugin, business rule, workflow or calculated column (ADR-002); the Dataverse default forms and views ship as exported. The BFF treats the table as writer-only (`RecordTableRules`, `CreatedOnlyByItsWriter`): generic create, update and delete paths, playbook nodes included, refuse it.
 
 ## Fields
 
@@ -86,7 +86,7 @@ All cascades other than delete are NoCascade; no relationship is parental. Relat
 
 ## Writers and the server-only rule (ADR-002)
 
-- No plugin, business rule, workflow, calculated column, form or view is created for this table. Every column is written only by the BFF or the onboarding job through the server write path: the job writes kind-specific facts (counts, metrics, hashes, versions at validate, `sprk_failurecode`); the BFF writes `sprk_approval`, the sign-off, the signed hash, the approved version and hash, and the status at approve, release and rollback.
+- No plugin, business rule, workflow or calculated column is created for this table, and the script adds no form or view. Every column is written only by the BFF or the onboarding job through the server write path: the job writes kind-specific facts (counts, metrics, hashes, versions at validate, `sprk_failurecode`); the BFF writes `sprk_approval`, the sign-off, the signed hash, the approved version and hash, and the status at approve, release and rollback.
 - Invariants (illegal transitions, approval hash match, crosswalk gate) have one owner each in that code. A wizard may preview them.
 - `sprk_importbatch.sprk_approval` and `sprk_crosswalksignoff` are the batch's references into the append-only Decision Record; the batch holds no copy of the decision.
 
