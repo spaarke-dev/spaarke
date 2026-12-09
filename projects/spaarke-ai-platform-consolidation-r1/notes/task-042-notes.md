@@ -1,6 +1,38 @@
 # Task 042 notes — records index fills organizations and people
 
-Status: STOPPED at the POML escalation trigger 1 (which lookup means "organization" or "person" is ambiguous). No code, test or index change was made. The POML `<status>`, TASK-INDEX.md and `current-task.md` are untouched.
+Status: STOPPED again (2026-12-09 second run) at the owner-decision verification: two columns in the owner's mapping are missing or point at a different table than the owner named, so no code, test or index change was made. The POML `<status>`, TASK-INDEX.md and `current-task.md` are untouched. Section "Verification of the 2026-12-09 mapping" below is the finding; the earlier first-run list follows it unchanged.
+
+## Verification of the 2026-12-09 mapping (second run)
+
+Sources: `src/dataverse/solutions/SpaarkeMaster/Entities/<entity>/Entity.xml` (column exists) and `Other/Relationships/{sprk_Organization,Contact,SystemUser}.xml` (lookup target), plus `docs/data-model/sprk_matter-related-tables.md`, `entity-relationship-model.md` and `sprk_invoice-matter-project.md` (live-metadata dumps).
+
+| Entity | Column | In solution Entity.xml | Lookup target (relationship XML) | Owner named | Result |
+|---|---|---|---|---|---|
+| sprk_matter, sprk_project | sprk_assignedattorney1, sprk_assignedattorney2, sprk_assignedparalegal1, sprk_assignedparalegal2, sprk_assignedtointernal, sprk_assignedtoexternal | yes (all six, both entities) | contact (`sprk_matter_AssignedAttorney1_contact_n1` and the same pattern for the rest; project: `sprk_project_AssignedAttorney1_contact_n1`, `sprk_project_AssignedParaleagl1_contact_n1` (typo in the relationship name, column is `sprk_AssignedParalegal1`), ...) | people (contact) | OK |
+| sprk_matter, sprk_project | sprk_assignedlawfirm1, sprk_assignedlawfirm2 | yes | sprk_organization (`sprk_matter_AssignedLawFirm1_sprk_organization_n1`, `sprk_project_AssignedLawFirm1_sprk_organization_n1`, and the 2s) | organizations | OK |
+| sprk_matter, sprk_project | sprk_billingfirm | yes | sprk_organization (`sprk_matter_billingfirm_organization`, `sprk_project_billingfirm_organization`) | organizations | OK |
+| sprk_matter, sprk_project | **sprk_billingresponsible** (the only "billing" lookup that is not the firm) | yes | **sprk_organization** (`sprk_matter_billingresponsible_organization`, `sprk_project_billingresponsible_organization`); description: "The client's billing entity" | **a contact ("billing contact", people)** | **MISMATCH**. It is an organization, not a contact. |
+| sprk_matter, sprk_project | **a billing contact lookup to contact** | **no** (`sprk_billingcontact` is not on matter or project; the only such column is `sprk_organization.sprk_billingcontact` -> contact, relationship `sprk_organization_billingcontact_contact`) | n/a | people | **MISSING** |
+| sprk_matter | **sprk_assignedoutsidecounsel** | **no** (absent from the solution's Entity.xml and relationship XML) | the dumps say sprk_organization (`entity-relationship-model.md:186`, `sprk_invoice-matter-project.md:29`: "Targets: sprk_organization") | organizations | **NOT IN SOLUTION FILES.** Exists only in the live-metadata dump docs (a pre-existing dev column, not deployed from this repo's solution). Target agrees with the owner. |
+| sprk_project | **sprk_assignedoutsidecounsel** | **no** | not in any dump either; `sprk_invoice-matter-project.md` lists it for Matter only | organizations | **MISSING** on project (no evidence it exists) |
+| sprk_invoice | sprk_vendororg | yes | sprk_organization (`sprk_sprk_organization_sprk_invoice_sprk_vendororg`) | organizations | OK |
+| sprk_invoice | sprk_createdbyperson | yes | systemuser (`sprk_systemuser_sprk_invoice_createdbyperson`) | not a person | OK (excluded as decided) |
+| contact | sprk_organization | yes | sprk_organization (`sprk_contact_Organization_sprk_organization`) | organizations | OK |
+| account | none | n/a | n/a | both lists empty | OK |
+
+Matter and project lookups that are `sprk_organization` targets besides those above: none other that is a party. So, per the owner's rule "organizations = sprk_organization rows only", `sprk_billingresponsible` itself belongs in organizations if kept at all.
+
+### What the owner must decide before this task can resume
+
+1. Billing contact. Two readings, neither is a column that exists as the owner described:
+   - (a) `sprk_billingresponsible` is the "billing" party the notes meant, but it targets sprk_organization, so it goes to `organizations`, and `people` has no billing entry on matter and project. (Matches the owner's own table rule.)
+   - (b) The billing contact is the contact on the billing organization (`sprk_organization.sprk_billingcontact`). That is not a column on matter or project; reading it needs a second hop (an expand or a join), which the agreed design and ADR-016 rule out, or a new column.
+   - (c) Drop the billing contact from people.
+   Recommended: (a) plus (c): add `sprk_billingresponsible` to `organizations` and leave `people` without a billing entry.
+2. `sprk_assignedoutsidecounsel`. It is not in `SpaarkeMaster` Entity.xml or relationships (matter or project) and the dumps show it on matter only. Options: (a) include it for matter only, selected as `_sprk_assignedoutsidecounsel_value`, after reading it on dev to confirm it exists and targets sprk_organization (a query against a missing column would fail the whole page, so this check matters); (b) leave it out until it is added to the solution. Recommended: (b) now, because an unverified column in the select can break every matter sync page; add it in a follow-up once it is in the solution files or confirmed on dev by an owner-go read. For project: leave out (no evidence the column exists).
+3. If the owner prefers (a) for the outside counsel, say who reads dev (uac-r2 owner-go) to confirm the column and its target before the code is written.
+
+The design in the section below is unchanged and ready: with the answers it is about one source file, one admin-path line and one test file.
 
 ## What was checked
 
