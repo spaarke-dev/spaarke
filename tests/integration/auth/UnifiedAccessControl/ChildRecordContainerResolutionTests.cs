@@ -2906,6 +2906,9 @@ public partial class ChildRecordContainerResolutionTests
             "sprk_recordtype_ref", "sprk_memo", "sprk_timekeeper",
             // ebilling-r1 task 026: the Invoice Line (live; no sprk_issecure column).
             "sprk_billingevent",
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F3): the IP tables (live; the family and the right carry
+            // sprk_issecure but no sprk_containerid).
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
         };
 
         private readonly Dictionary<string, EntitySecurability> _classificationOverrides = new(StringComparer.Ordinal);
@@ -2918,9 +2921,9 @@ public partial class ChildRecordContainerResolutionTests
         /// Naming the column on one faults, as Dataverse does.</param>
         public World(string[]? securable = null, string[]? unknown = null, string[]? noContainerColumn = null)
         {
-            _noContainerColumn.UnionWith(noContainerColumn ?? []);
+            _noContainerColumn.UnionWith(noContainerColumn ?? ["sprk_ipfamily", "sprk_ipright"]);
             _securable = new HashSet<string>(
-                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment"], StringComparer.Ordinal);
+                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright"], StringComparer.Ordinal);
             _known.ExceptWith(unknown ?? []);
 
             _service

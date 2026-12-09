@@ -1523,6 +1523,8 @@ public sealed class IncomingCommunicationProcessor
                or "communication_secure_container_ambiguous"
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorAmbiguousCode
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorUnverifiableCode
+               // spaarke-ip-module-r1 task 030 fix (uac-r2 F3): filed under an IP family; no retry changes that until task 032.
+               or Infrastructure.Dataverse.RecordContainerResolver.IpStorageNotDecidedCode
            || (ex.Code == Infrastructure.Dataverse.RecordContainerResolver.AncestorUnresolvedCode
                && ex.StatusCode == 409);
 

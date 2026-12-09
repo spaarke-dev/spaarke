@@ -50,7 +50,8 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// carries no copy), — task 156 — <c>container_ancestor_stale</c> (409: a child's copy of its intermediate's root
 /// differs from that intermediate's LIVE root; the stale row is enqueued for re-stamping); and
 /// <c>secure_flag_unreadable</c> (503, task 150: <c>sprk_issecure</c> came back absent on the record or a root above
-/// it — the field-secured value was masked from this identity).</para>
+/// it — the field-secured value was masked from this identity); and <c>container_ip_storage_not_decided</c> (409,
+/// spaarke-ip-module-r1 task 030: the record is or belongs to an IP family, whose storage task 032 decides).</para>
 ///
 /// <para>Registered <b>Scoped</b> and <b>unconditionally</b> (Program.cs, beside
 /// <see cref="IDocumentStorageResolver"/>). Unconditional registration is deliberate: a feature-gated
@@ -297,6 +298,13 @@ public sealed partial class RecordContainerResolver
         }
 
         var isSecurable = securability == EntitySecurability.Securable;
+
+        // spaarke-ip-module-r1 task 030 fix (uac-r2 ruling on review F3): an IP family itself is refused before any read;
+        // its storage is task 032's decision (IpStorageNotDecidedCode). A row UNDER a family is refused by the walk below.
+        if (Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(normalizedEntity))
+        {
+            throw IpStorageNotDecided(normalizedEntity, recordId, via: null);
+        }
 
         // CHILD records (task 155, owner C10 part 2: "every child of a secure record is secure"). A to-do, event
         // or invoice filed under a SECURE project / matter / work assignment must store its content in that
@@ -680,6 +688,30 @@ public sealed partial class RecordContainerResolver
     internal const string AncestorStaleCode = "container_ancestor_stale";
 
     /// <summary>
+    /// Problem code (spaarke-ip-module-r1 task 030 fix, uac-r2 ruling on review F3, 2026-12-09): the record IS, or its walk
+    /// reaches, a secure root that grants no external access (<c>SecureChildLineage.NonGrantRoots</c>: the IP family). Where
+    /// IP content is stored is task 032's decision, so until then such a record is refused explicitly (409), never given a
+    /// business-unit or any other container.
+    /// </summary>
+    internal const string IpStorageNotDecidedCode = "container_ip_storage_not_decided";
+
+    /// <summary>The <see cref="IpStorageNotDecidedCode"/> refusal for <paramref name="entity"/> <paramref name="recordId"/>,
+    /// which is (<paramref name="via"/> null) or is filed under (<paramref name="via"/>) the IP family.</summary>
+    private SdapProblemException IpStorageNotDecided(string entity, Guid recordId, string? via)
+    {
+        _logger.LogWarning(
+            "[SECURE-CONTAINER] {Entity} {RecordId} is or belongs to an IP family ({Via}); IP storage is not decided yet "
+            + "(task 032). Refusing ({Code}).",
+            entity, recordId, via ?? "the record itself", IpStorageNotDecidedCode);
+        return new SdapProblemException(
+            code: IpStorageNotDecidedCode,
+            title: "IP storage is not available yet",
+            detail: $"This {entity} belongs to an IP family. Where IP content is stored has not been decided yet, so "
+                    + "nothing can be stored for it.",
+            statusCode: 409);
+    }
+
+    /// <summary>
     /// How many root hops ABOVE the record the walk follows (task 155 f4). The deepest live shape spaarkedev1 can hold
     /// is three — a to-do → its work assignment → that work assignment's project → (through the project's polymorphic
     /// pair) a matter — so four leaves one hop of slack. A chain that needs more is REFUSED, never truncated into "no
@@ -790,6 +822,13 @@ public sealed partial class RecordContainerResolver
                     // Reached twice — a diamond (the to-do names matter M directly AND through its work assignment) or a
                     // cycle. That record is already on the walk, so it adds nothing; it is not a second root.
                     continue;
+                }
+
+                // spaarke-ip-module-r1 task 030 fix (uac-r2 ruling on review F3): a walk that reaches an IP family (directly,
+                // through the family stamp, or through a right) refuses before the family is read; IP storage is task 032's.
+                if (Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(hop.Entity))
+                {
+                    throw IpStorageNotDecided(normalizedEntity, recordId, hop.Via);
                 }
 
                 var classification = await _securableEntities

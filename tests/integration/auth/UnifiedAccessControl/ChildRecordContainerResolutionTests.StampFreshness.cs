@@ -77,19 +77,100 @@ public partial class ChildRecordContainerResolutionTests
         return data;
     }
 
-    [Theory(DisplayName = "Task 030 (DEF-8): a child filed under an IP right resolves NO container — refused, fail closed, until task 032 decides IP storage")]
+    private static readonly Guid IpFamilyId = Guid.Parse("03000000-0000-0000-0000-0000000000f1");
+
+    [Theory(DisplayName = "Task 030 (DEF-8, uac-r2 F3): a child filed under an IP right resolves NO container — refused with container_ip_storage_not_decided, until task 032 decides IP storage")]
     [MemberData(nameof(EveryIpFamilyRootedSource))]
     public async Task IpFamilyRooted_FailsClosed(string child, string intermediate)
     {
+        // The child names the right and carries the right's family as its (fresh) copy; the right is an ordinary,
+        // NOT secure right of that family. Nothing on the walk is secure, so before the F3 fix nothing refused it as
+        // secure: the family hop is what refuses.
         var world = new World()
-            .WithRow(child, ChildId, [(SourceColumnOf(child, intermediate), intermediate, IntermediateId)])
-            .WithRow(intermediate, IntermediateId, [])
+            .WithRow(child, ChildId,
+            [
+                (SourceColumnOf(child, intermediate), intermediate, IntermediateId),
+                ("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId),
+            ])
+            .WithRow(intermediate, IntermediateId,
+                [("sprk_familyid", "sprk_ipfamily", IpFamilyId), ("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)],
+                isSecure: false)
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false)
             .WithBusinessUnit(BusinessUnitContainer);
 
         var act = () => world.Resolver().ResolveForRecordAsync(child, ChildId);
 
-        await act.Should().ThrowAsync<SdapProblemException>("no shared container may be in scope while the IP storage is undecided");
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>(
+            "no shared container may be in scope while the IP storage is undecided")).Which;
+        ex.Code.Should().Be(RecordContainerResolver.IpStorageNotDecidedCode);
+        ex.StatusCode.Should().Be(409);
         world.Reads("businessunit").Should().Be(0);
+        world.Reads("sprk_ipfamily").Should().Be(0, "the family refuses before it is read");
+    }
+
+    [Theory(DisplayName = "Task 030 (uac-r2 F3): a to-do / event filed straight under a NOT secure IP family is refused with container_ip_storage_not_decided; the business unit is never read")]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_event")]
+    public async Task ARecordUnderANonSecureIpFamily_IsRefused_IpStorageNotDecided(string child)
+    {
+        var world = new World()
+            .WithRow(child, ChildId, [("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)])
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var act = () => world.Resolver().ResolveForRecordAsync(child, ChildId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.IpStorageNotDecidedCode);
+        ex.StatusCode.Should().Be(409);
+        world.Reads("businessunit").Should().Be(0, "a shared container must never be in scope");
+    }
+
+    [Fact(DisplayName = "Task 030 (uac-r2 F3): an IP family or an IP right asked about directly is refused with container_ip_storage_not_decided")]
+    public async Task AnIpFamilyOrRight_AskedDirectly_IsRefused_IpStorageNotDecided()
+    {
+        var world = new World()
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false)
+            .WithRow("sprk_ipright", IntermediateId, [("sprk_familyid", "sprk_ipfamily", IpFamilyId)], isSecure: false)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        foreach (var (entity, id) in new[] { ("sprk_ipfamily", IpFamilyId), ("sprk_ipright", IntermediateId) })
+        {
+            var act = () => world.Resolver().ResolveForRecordAsync(entity, id);
+            (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code
+                .Should().Be(RecordContainerResolver.IpStorageNotDecidedCode, entity);
+        }
+
+        world.Reads("businessunit").Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Task 030 (uac-r2 F3): an inbound email filed under an IP family is refused with container_ip_storage_not_decided, PERMANENT for the inbound processor (skipped, not retried); never the archive container")]
+    public async Task ACommunicationUnderAnIpFamily_IsRefused_AndThatIsPermanentForTheInboundProcessor()
+    {
+        var world = new World()
+            .WithRow("sprk_communication", CommunicationId, [("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)])
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false);
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.IpStorageNotDecidedCode);
+        IncomingCommunicationProcessor.IsPermanentContainerRefusal(ex).Should().BeTrue(
+            "no retry can change the answer until task 032 decides IP storage; a transient code would retry the message forever");
+    }
+
+    [Fact(DisplayName = "Task 030 (uac-r2 F3): a to-do under a matter only is unchanged — it resolves its secure matter's container")]
+    public async Task ATodoUnderAMatterOnly_StillResolvesTheMattersContainer()
+    {
+        var world = new World()
+            .WithChild("sprk_todo", regardingMatter: MatterId)
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var decision = await world.Resolver().ResolveForRecordAsync("sprk_todo", ChildId);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedSecure);
+        decision.ContainerId.Should().Be(RootContainer);
     }
 
     [Fact(DisplayName = "Task 144: the StampFreshness theory leaves out only the pinned exemption (Signal, Decision Record), which the storage resolver has no links for")]
