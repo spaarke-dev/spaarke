@@ -1120,3 +1120,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - `sprk_sourceaction` is writer-only provenance with the same Action as the regarding link; no access reader uses it.
     - **Deploy precondition:** `sprk_sourceaction` must be live in the target environment (task 700) before any build carrying this code deploys.
     - Q-403-2 (filing under the Task) comes back to uac-r2 first.
+- **2026-12-09: messaging-r4 task 005, re-check at db1c3459ae: PASS.**
+  - **B:** the veto is decided before the internal-only skip; an asked row that didn't come back counts as vetoed.
+  - **K7:** the narrow `MessageAttachmentSourceRule` consumer.
+  - **F1:** external thread reads keep only Visible attachment refs, with one batched narrowing per read; every failure path fails closed.
+  - **#3924:** compensation census entries accurate.
+  - The 002–005 PR may open (owner: no longer waits on #3880).
