@@ -304,7 +304,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// compared against a <c>systemuserid</c>.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
-    private async Task<string> ResolveContainerAsync(
+    /// <returns>The container, and whether it is a SECURE record's own (the resolver's
+    /// <see cref="ContainerDecisionOutcome.ResolvedSecure"/>); a business-unit or configured default container is not
+    /// (task 155f C2).</returns>
+    private async Task<(string ContainerId, bool IsSecure)> ResolveContainerAsync(
         SaveRequest request,
         string? actingUserObjectId,
         CancellationToken ct)
@@ -341,7 +344,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     "Office save container derived from {EntityType} {EntityId} (outcome: {Outcome})",
                     target.EntityType, target.EntityId, decision.Outcome);
 
-                return decision.ContainerId!;
+                return (decision.ContainerId!, decision.Outcome == ContainerDecisionOutcome.ResolvedSecure);
             }
 
             // Unresolved: a non-secure record with no container and no business-unit default. Falling
@@ -374,7 +377,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         + "business unit (outcome: {Outcome}).",
                         actingUserDecision.Outcome);
 
-                    return actingUserDecision.ContainerId!;
+                    return (actingUserDecision.ContainerId!, false);
                 }
 
                 // A business unit with no sprk_containerid stamped is a legitimate configuration state
@@ -406,7 +409,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 + "a container.");
         }
 
-        return configured;
+        return (configured, false);
     }
 
     /// <inheritdoc />
@@ -632,7 +635,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     // what it cannot place. The add runs the same derivation, with the same refusals; if the record's
                     // documents now belong elsewhere than the .eml (e.g. the record became secure), nothing is added
                     // there: the answer is the duplicate one, as before this task.
-                    var currentContainer = await ResolveContainerAsync(request, userId, cancellationToken);
+                    var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
                     {
                         _logger.LogWarning(
@@ -983,6 +986,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // record, where its other documents are, never the pick's.
             // Task 155e F2: a C with no governing record places the .eml with the first record of its filing (a service request, an
             // organization), as a save resolves a record's container; one that yields none refuses here, before any write.
+            // Task 155f C2: on the whole Filed path, a secure owner with a container that is not secure refuses here too.
             string derivedContainerId;
             if (versionTarget is not null)
             {
@@ -1003,15 +1007,16 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     },
                 };
 
+                bool containerIsSecure;
                 if (!filedLike.GoverningIsFirstFiled)
                 {
-                    derivedContainerId = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+                    (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
                 }
                 else
                 {
                     try
                     {
-                        derivedContainerId = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+                        (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                     {
@@ -1044,10 +1049,33 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         };
                     }
                 }
+
+                // Task 155f C2 (uac-r2's condition, option b; the whole Filed path): the .eml keeps the container of the record
+                // it is placed with, but a SECURE owner (the plan's, a Secure Record owner team) is never placed in a container
+                // that is not a secure record's own: SPE permissions are additive-only, so that cannot be undone. Refused here,
+                // before any write; ids only, the refusal names no record of C's filing (M5).
+                if (filedLike.FiledOwner is { IsSecureOwner: true } && !containerIsSecure)
+                {
+                    _logger.LogWarning(
+                        "Email save refused: the .eml of communication {CommunicationId} has a secure owner, and the container of "
+                        + "record {RecordId} of its filing is not a secure record's own; nothing was saved.",
+                        emailCommunicationId, governingRecord.Id);
+                    return new SaveResponse
+                    {
+                        Success = false,
+                        Error = new SaveError
+                        {
+                            Code = OfficeErrorCodes.DataverseError,
+                            Message = "This email is already filed in Spaarke, and where to store this item with it could not "
+                                      + "be determined, so it was not saved.",
+                            Retryable = false,
+                        },
+                    };
+                }
             }
             else
             {
-                derivedContainerId = await ResolveContainerAsync(request, userId, cancellationToken);
+                (derivedContainerId, _) = await ResolveContainerAsync(request, userId, cancellationToken);
             }
 
             // The request's METADATA for sprk_payload, never its content (task 060, #1084): the content's base64 made
@@ -2533,7 +2561,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
-            var currentContainer = await ResolveContainerAsync(request, userId, cancellationToken);
+            var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
             {
                 _logger.LogWarning(
