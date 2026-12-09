@@ -3,7 +3,7 @@
   <metadata>
     <title>Configurable record-section PCF (header, toolbar, collapsible body, Refresh); first use: the Financials section on Matter and Project</title>
     <phase>3 R1 fix (owner 2026-12-07 "yes add the PCF task", EB-D-276)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>pcf tag; new or extended PCF control plus shared @spaarke/ui-components changes (.ts/.tsx).</rigor-reason>
     <model-tier>opus</model-tier>

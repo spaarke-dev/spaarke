@@ -375,6 +375,17 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
+
+## AO. Financials figures follow invoice changes (task 203, PR #4004): NOT YET ON DEV (waits on merge + BFF deploy)
+
+After the deploy, about one minute after each step, open the Matter (or Project) and look at the Financials section. No Refresh click.
+
+- [ ] Approve an In Review invoice on a matter: Total spend and Invoice count go up by that invoice; Pending spend goes down.
+- [ ] Add an adjustment to an approved invoice: Total spend goes down by the adjustment.
+- [ ] Submit a new invoice to the matter (In Review): Pending spend goes up; Total spend does not change.
+- [ ] Reject or return an In Review invoice: Pending spend goes down.
+- [ ] An old matter whose figures were never calculated still needs Refresh once (or the one-time recalculation, if you approve it).
+
 ## AN. "Invoice Pending" to-dos go to the invoice's approvers (task 202, PR #3942) and close after review (202b, PR #3958): ALL LIVE on dev (202 since candidate 67; 202b since candidate 69, 87838be08e). The to-dos appear after the next to-do generation pass
 
 - [ ] Put an invoice In Review on a matter whose approver role names two people. After the next pass, each of them has an "Invoice Pending: {invoice name}" to-do on their to-do list, linked to the invoice. The matter's responsible person does not get one unless they are an approver.
@@ -385,7 +396,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] (202b) A to-do you created yourself for that invoice, in the Console or on the to-do form, stays open after approval.
 - [ ] (202b) A superseded invoice: its to-dos stay open (it can be reopened), as designed.
 
-## AM. Financials section control (task 200, PR #3915 merged e5c2fe84e9; placement PR #3983): LIVE on dev. Placed on the Matter and Project main forms 2026-12-09 (your go); re-applied the same day after review (cell type only), published and verified. READY TO TEST
+## AM. Financials section control (task 200, PR #3915 merged e5c2fe84e9; placement PR #3983 merged 37f47a69ee): PASSED by the owner 2026-12-09 ("it looks good"). The stale figures it showed are task 203 (PR #4004): the totals now follow every invoice change; old records need Refresh or a one-time recalculation
 
 New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
 
