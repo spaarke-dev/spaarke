@@ -68,8 +68,11 @@ export interface IUseComposerAttachmentsOptions {
 }
 
 export interface IUseComposerAttachmentsResult {
-  /** Attach to the hidden `<input type="file">` the composer renders. */
-  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  /**
+   * Attach to the hidden `<input type="file">` the composer renders. Typed `RefObject<HTMLInputElement>` so it is a valid
+   * `ref` under both React 18 types (`LegacyRef`, the decisions widget and PCF hosts) and React 19 types; see the cast below.
+   */
+  fileInputRef: React.RefObject<HTMLInputElement>;
   /** Ids of local files whose upload is still running. */
   resolvingIds: ReadonlySet<string>;
   /** The last upload failure, or undefined. */
@@ -138,7 +141,8 @@ export function useComposerAttachments(options: IUseComposerAttachmentsOptions):
   const limitsRef = React.useRef(limits);
   limitsRef.current = limits;
 
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  // React 19 types return RefObject<T | null> here, React 18 types RefObject<T>; one cast keeps the result a valid ref in both.
+  const fileInputRef = React.useRef<HTMLInputElement>(null) as React.RefObject<HTMLInputElement>;
   const [pickErrors, setPickErrors] = React.useState<string[]>([]);
   const [resolvingIds, setResolvingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [uploadError, setUploadError] = React.useState<string | undefined>();
