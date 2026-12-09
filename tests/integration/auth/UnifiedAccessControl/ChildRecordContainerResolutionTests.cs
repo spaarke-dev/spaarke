@@ -3188,6 +3188,8 @@ public partial class ChildRecordContainerResolutionTests
                         : TestEntityCatalog.Classify(entity, _securable, _known)));
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                 .Returns(Task.FromResult<IReadOnlySet<string>>(_securable));
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult<IReadOnlySet<string>>(_securable));
             return registry.Object;
         }
 

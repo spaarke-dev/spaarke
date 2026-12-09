@@ -370,7 +370,10 @@ public sealed partial class RecordContainerResolver
         if (isSecurable)
         {
             columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-            columns.Add(ContainerColumn);
+            if (await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false))
+            {
+                columns.Add(ContainerColumn);
+            }
         }
 
         if (ancestorLinks is not null)
@@ -563,8 +566,12 @@ public sealed partial class RecordContainerResolver
             throw SecurabilityIndeterminate(normalizedEntity, recordId, securability);
         }
 
-        var record = await ReadRecordAsync(
-            normalizedEntity, recordId, [SecurableEntityRegistry.SecureFlagAttribute, ContainerColumn], ct).ConfigureAwait(false);
+        // #3980: a securable table without the container column is never asked for it. Its secure record then has no
+        // container of its own and SecureContainerDecision refuses it, as it refuses any secure record without one.
+        string[] ownColumns = await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false)
+            ? [SecurableEntityRegistry.SecureFlagAttribute, ContainerColumn]
+            : [SecurableEntityRegistry.SecureFlagAttribute];
+        var record = await ReadRecordAsync(normalizedEntity, recordId, ownColumns, ct).ConfigureAwait(false);
 
         if (!record.Contains(SecurableEntityRegistry.SecureFlagAttribute))
         {
@@ -811,7 +818,10 @@ public sealed partial class RecordContainerResolver
                 if (isSecurableHop)
                 {
                     columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-                    columns.Add(ContainerColumn);
+                    if (await CarriesContainerColumnAsync(hop.Entity, ct).ConfigureAwait(false))
+                    {
+                        columns.Add(ContainerColumn);
+                    }
                 }
 
                 if (hopLinks is not null)
@@ -1443,7 +1453,10 @@ public sealed partial class RecordContainerResolver
         if (securable)
         {
             columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-            columns.Add(ContainerColumn);
+            if (await CarriesContainerColumnAsync(link.Intermediate, ct).ConfigureAwait(false))
+            {
+                columns.Add(ContainerColumn);
+            }
         }
 
         walk.Reads++;
@@ -2416,6 +2429,14 @@ public sealed partial class RecordContainerResolver
     private static string NormalizeEntityName(string entityName)
         => DocumentAssociationMap.ToLogicalName(entityName) ?? entityName.Trim().ToLowerInvariant();
 
+    /// <summary>
+    /// #3980: whether a SECURABLE table carries the container column, so a read or a query may name it. From the
+    /// registry's catalog (one lookup per scope); a metadata failure propagates, never read as "no column".
+    /// </summary>
+    private async Task<bool> CarriesContainerColumnAsync(string entityLogicalName, CancellationToken ct)
+        => (await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false))
+            .Contains(NormalizeEntityName(entityLogicalName));
+
     private SdapProblemException UnknownEntity(string suppliedName)
     {
         var safeName = SanitizeForMessage(suppliedName);
@@ -2693,7 +2714,9 @@ public sealed partial class RecordContainerResolver
 
         var normalizedContainer = containerId.Trim();
 
-        var securableEntities = await _securableEntities.GetSecurableEntitiesAsync(ct).ConfigureAwait(false);
+        // #3980: only the securable tables that carry the container column. A table without it (sprk_ipfamily,
+        // sprk_ipright) cannot claim a container, and a query naming the column on it faults, so it is not queried.
+        var securableEntities = await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false);
 
         var secureClaimants = new List<OwningSecureRecord>();
         var nonSecureClaimantCount = 0;
