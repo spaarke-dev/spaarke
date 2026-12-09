@@ -202,6 +202,14 @@ internal sealed class ContractRedlineContinuation
             return ContractReviewContinuationResult.NoLongerRunning;
         }
 
+        // Only a committed summary completes the run (consolidation-r1 review of 74a6f419d1): a closing row an earlier delivery left with another
+        // count would otherwise leave a Completed run whose summary never reads back. That is not repairable by a retry, so the run fails closed.
+        if (!await store.IsRedlineSummaryCommittedAsync(runId, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("Redline run {RunId}: the stored summary does not read back whole ({Code})", runId, ContractEngineCodes.RedlineSummaryInvalid);
+            return await EndFailedAsync(store, runId, ContractEngineCodes.RedlineSummaryInvalid, ct).ConfigureAwait(false);
+        }
+
         if (!await store.CompleteRunIfRunningAsync(runId, _time.GetUtcNow(), ct).ConfigureAwait(false))
         {
             _logger.LogInformation("Redline run {RunId}: the run ended before its summary could complete it; it is left as it is", runId);

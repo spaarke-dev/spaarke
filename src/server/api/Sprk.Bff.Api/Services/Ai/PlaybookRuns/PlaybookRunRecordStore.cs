@@ -748,6 +748,14 @@ public sealed class PlaybookRunRecordStore
         return true;
     }
 
+    /// <summary>
+    /// Whether the run's redline summary is committed: its closing row exists and counts exactly the change rows stored (the same test the
+    /// read uses, <see cref="RedlineRows.IsCommitted"/>). A run is completed only after this reads true, so a Completed redline run always
+    /// has a readable summary, even when an earlier delivery left a closing row that counts a different set.
+    /// </summary>
+    public async Task<bool> IsRedlineSummaryCommittedAsync(Guid runId, CancellationToken cancellationToken) =>
+        (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).IsCommitted;
+
     private static Entity RedlineRow(Guid runId, Guid rowId, string name, int sequence, DateTimeOffset at) =>
         new(NodeRunEntity, rowId)
         {

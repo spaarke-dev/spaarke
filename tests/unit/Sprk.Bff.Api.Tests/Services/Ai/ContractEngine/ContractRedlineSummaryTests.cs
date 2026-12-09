@@ -493,6 +493,30 @@ public sealed class ContractRedlineSummaryTests
         rig.Engine.Bed.Run.Logs.AllText().Should().NotContain("six (6) months").And.NotContain("Changes the position");
     }
 
+    [Fact]
+    public async Task Job_WhenAnEarlierClosingRowCountsAnotherSet_FailsTheRunClosed_NeverCompletesWithAnUnreadableSummary()
+    {
+        // consolidation-r1 review of 74a6f419d1: a closing row left with another count means the summary never reads back, so the run must not
+        // be completed on it.
+        var (rig, runId) = await StartedAsync();
+        rig.Dataverse.Seed(new Entity("sprk_playbooknoderun", Guid.NewGuid())
+        {
+            ["sprk_name"] = RedlineChangeRowName.BuildEnd(1),
+            ["sprk_playbookrunid"] = new EntityReference(RunTable, runId),
+            ["sprk_status"] = new OptionSetValue(3),
+            ["sprk_sequence"] = 99,
+            ["sprk_outputjson"] = "{\"formatOnlyCount\":0,\"formatOnly\":[]}",
+            ["createdon"] = rig.Engine.Bed.Run.Time.GetUtcNow().UtcDateTime.AddSeconds(-1),
+        });
+
+        var outcome = await CompleteAndRunAsync(rig, runId);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.StatusOf(runId).Should().Be(3, "the run fails rather than completing with a summary that never reads back");
+        (await rig.ReadAsync(runId))!.FailureCode.Should().NotBeNull();
+        rig.Engine.Bed.Run.Logs.AllText().Should().Contain(ContractEngineCodes.RedlineSummaryInvalid);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------
     // Strict validation, the change cap, a bad staged document: the run fails with a closed code and stores nothing partial
     // ---------------------------------------------------------------------------------------------------------------------------
