@@ -20,8 +20,8 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - MUST NOT put document ids, URLs or SAS links in any transport payload (NFR-03).
 - MUST reuse the email composer's attachment pieces; lift into a shared hook rather than fork (FR-03, root §11).
 - MUST keep the client and server communication allow-lists equal (test-pinned) and leave the SprkChat list unchanged (FR-12).
-- MUST NOT edit `MessageAttachmentMaterializer`'s document-create block (word-add-in-r1 owns filing, #3880); its `AllowedContentTypes` constant is ours.
-- MUST NOT merge the BFF caller (task 004) before word-add-in-r1's #3880 change is on master.
+- MUST NOT change `MessageAttachmentMaterializer`'s document-create field values beyond the `OwnAccessPermission` line (word-add-in-r1 owns filing, #3880); `AllowedContentTypes` and the #3924 compensation are ours.
+- The BFF caller (004+005 PR) may merge before #3880 (owner, 2026-12-09); the Attach button stays hidden in an environment until #3880 is live there.
 - MUST NOT remove ACS code before the owner confirms the task-020 assessment and the ADR-046 amendment merges (FR-13/14).
 - Every BFF task: Placement Justification in the PR, publish size vs a fresh master build, `/conflict-check` (root §10).
 - Deferred work and newly found issues: `/project-defer-issue-tracking` writes `notes/defer-issues.md` AND a GitHub issue — never one without the other.
