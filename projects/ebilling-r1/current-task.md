@@ -15,7 +15,7 @@
 - **Task 202 DONE:** PR #3942 merged 20dc923205, live on dev with candidate 67 (875882bc14) and kept in candidate 68. Checklist AN and AL are ready to test.
 - **Task 200: PR #3915 MERGED 2026-12-09 00:31Z (e5c2fe84e9)** after the stale-suppression prune (6f9a5911df). C:\wt200 removed. uac-r2 candidate 69 (87838be08e = 4db44d0870 + master e5c2fe84e9, LIVE on dev with gate passed, rollback 4db44d0870) carries #3958 (202b) and #3915; #3915 has no BFF code, so the control itself needs its own PCF deploy. ISS-066 #3921 (VisualHost dark mode) is unblocked.
   - Done: TASK-INDEX 200 row and checklist AM carry the merge SHA (row stays 🔄 until deploy, placement and UI test).
-  - Ask the owner for the dev deploy go (pcf-deploy, own solution, Import-SolutionScoped).
+  - Done 2026-12-09 on the owner's go: RecordSectionPcf 1.0.0.0 imported on dev from master e5c2fe84e9 (import job 100, served bundle byte-identical, 875,322 bytes; scoped publish; uac-r2 BEFORE/AFTER sent). Deploy worktree C:wt200d (detached at e5c2fe84e9) can be removed.
   - Form placement on Matter and Project: the control is the only content of `tab_billing_section_financials` with showlabel false, and the two Matter SubgridRollup handlers are removed in the same change. Otherwise the form XML goes to task 153.
   - Then: UI test including dark mode; POML 200 completed and row ✅; portfolio +1; tell uac-r2.
 - **Filed today:**

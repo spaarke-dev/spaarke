@@ -186,3 +186,12 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 | Sonnet | Spinner not announced inside the labelled button | K | Known limit; the busy state is exposed by `aria-disabled` |
 | Sonnet | Currency parse ignores Arabic-Indic digits and bidi marks | K | Known limit |
 | Sonnet | Narrow races (stale outcome vs effect; initial read vs silent re-read) | K | Harmless leftovers; known limit |
+
+## Dev deploy (2026-12-09, owner's go)
+
+- Source: master e5c2fe84e9 (PR #3915 merge), fresh detached worktree, shared libs built first (Spaarke.Auth, Spaarke.UI.Components; Spaarke.Visuals installed), `Invoke-PcfBuildProd.ps1` reported Succeeded.
+- Bundle 875,322 bytes. Content equal to the committed `Solution/Controls/sprk_Spaarke.Records.RecordSection/bundle.js` apart from line endings, so no version bump (first deploy at 1.0.0 / 1.0.0.0).
+- Imported with `scripts/Import-SolutionScoped.ps1` as the unmanaged solution `RecordSectionPcf`; scoped publish of its one web resource, no tenant-wide publish.
+- Verified on spaarkedev1: solution version 1.0.0.0; import job progress 100 (completed 02:34:49Z); custom control `sprk_Spaarke.Records.RecordSection` 1.0.0; the served `cc_Spaarke.Records.RecordSection/bundle.js` is byte-identical to the build.
+- uac-r2 BEFORE and AFTER notices sent; it reported no collision.
+- Not done: form placement on Matter and Project (`tab_billing_section_financials`), which needs its own owner go, then the UI test including dark mode.
