@@ -1180,11 +1180,6 @@
       "count": 1
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
     "@typescript-eslint/no-deprecated": {
       "count": 3
