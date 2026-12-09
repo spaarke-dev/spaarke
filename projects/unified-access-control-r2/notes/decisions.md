@@ -1086,3 +1086,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - Intake runs are owned through `RecordOwnershipResolver` (ForChild, secure-if-any; config/secure-record-owner-role.json), so a run under a secure request belongs to Secure Record Owners, whose unit no role reaches (NFR-05).
     - Office job-tracking rows are not team-owned.
     - Deep read therefore reaches only non-secure rows within the unit tree, the same reach accepted for every non-secure record. Not a defect.
+- **2026-12-09 — ebilling PR #4004 (task 203, automatic finance roll-up job, head 713d41ee2b): OK from the access side.**
+  - The job is app-only and update-only on the existing roll-up columns; no route, owner write or share. No census entry is needed. Full ArchTests must pass in CI before the merge go.
+  - A dev bulk recalculation is fine on their owner's go, with BEFORE/AFTER notices and a start time sent to me.
+  - **Gap (pre-existing):** a generic re-file of an invoice triggers no roll-up, so the old parent keeps the moved invoice's amounts. Fix by recalculating the old and new parent, or file it.
