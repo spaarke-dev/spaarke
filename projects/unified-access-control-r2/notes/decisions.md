@@ -987,3 +987,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Q2: rule (b) at the pre-flight covers the sender and To/Cc/Bcc. An unresolved or outside address, or a flagged user, refuses a Restricted source. Other readers are covered by the copy carrying its own Restricted (D7) in the create. That is materializer code, so word-add-in-r1 is notified.
   - Q3: 422 `ATTACHMENT_SOURCE_PROTECTED` is approved; `failedDocumentId` is allowed.
   - §4: refusing a local upload when a business-unit container is shared is the right fail-closed answer (a known limit; see the census).
+- **Candidate 69 (`87838be08e`) BUILT, 2026-12-09** on the owner's "Yes, build 69": live 4db44d0870 + master e5c2fe84e9. Edge check passed. The deploy waits for a separate go.
+- **#3973 (provisioning L2 P2) gate: CHANGES REQUESTED.**
+  - Fix now:
+    - (1) the wholesale guard counts only Customer rows resolved by domain;
+    - (2) on a stamp that isn't proven fresh, step 8 is required when any guest is flagged;
+    - (3) `upgradeOfProvisionedOn` means not fresh;
+    - (4) a review gate for guests from other tenants before the first write;
+    - (5) non-ASCII is rejected before lowercasing.
+  - All five were accepted. Known limit: classification is by domain.
+- **bff-performance task 011: OK.** Conditions: nothing that outlives the request uses the shared store, and a cached metadata answer never replaces an access check.
