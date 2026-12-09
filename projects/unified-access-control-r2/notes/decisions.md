@@ -1221,3 +1221,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **K3:** Office Add In User has Delete Basic on sprk_processingjob; the owner of the run rows decides whether that's fix-now.
   - **K1:** 034 binds its row-version guard with a test.
   - Accepted as implemented: condition 4, the Draft rule, the server-only person, the run query, and Decision Record createdBy.
+- **2026-12-09 ~23:25Z: rules-engine asked for a DEV deploy of its branch 1c20f6b0b2, with 2 new app settings (its owner's go was given in its session). Not deployed as asked.**
+  - **Blockers:**
+    - (1) The deploy go must come from the owner in uac-r2's session for the exact SHA.
+    - (2) The branch lacks live 71's specialist spike (19 files not on master), so deploying it alone would remove those tools. The shape is candidate 73 = 72 + the branch.
+    - (3) Tasks 210, 213, 401 and the synthetic IP portfolio (6abc01dab9) haven't had an access review; ranges requested.
+    - (4) App settings are the owner's to set; they restart the BFF.
+  - Dev BFF Dataverse calls go to spaarkedev1 (App Insights dependency targets); no Key Vault read.
