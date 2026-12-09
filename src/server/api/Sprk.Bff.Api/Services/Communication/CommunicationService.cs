@@ -1941,7 +1941,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>To ∪ Cc ∪ Bcc, each normalized as the participant index does, empty entries dropped and duplicates counted once.</summary>
-    private static List<string> DistinctRecipientAddresses(SendCommunicationRequest request) =>
+    internal static List<string> DistinctRecipientAddresses(SendCommunicationRequest request) =>
         (request.To ?? Array.Empty<string>())
             .Concat(request.Cc ?? Array.Empty<string>())
             .Concat(request.Bcc ?? Array.Empty<string>())
@@ -4769,7 +4769,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </list>
     /// Faults propagate; each caller fails closed on them.
     /// </summary>
-    private static async Task<SourceSecurity> DecideSourceSecurityAsync(
+    internal static async Task<SourceSecurity> DecideSourceSecurityAsync(
         RecordContainerResolver containerResolver, Guid sourceId, string sourceDriveId, CancellationToken ct)
     {
         var derivation = await containerResolver.DeriveDocumentContainersAsync(sourceId, ct);
@@ -4804,7 +4804,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// The answer of <see cref="DecideSourceSecurityAsync"/>: the source's secure container (<see cref="SecureContainerId"/>), not
     /// secure (both null), or why it cannot be decided (<see cref="UndecidedReason"/>; for logs only, it names ids).
     /// </summary>
-    private sealed record SourceSecurity(string? SecureContainerId, string? UndecidedReason)
+    internal sealed record SourceSecurity(string? SecureContainerId, string? UndecidedReason)
     {
         public static SourceSecurity NotSecure { get; } = new(null, null);
 
@@ -5196,8 +5196,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         /// <summary>
         /// FR-09 (c) (messaging-communication-app-r4 task 005, owner 2026-12-08): the copy's OWN Access Permission —
         /// <see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted"/> when the Message pre-flight found the
-        /// source Restricted for copy (<see cref="IsRestrictedForCopy"/>), else <see langword="null"/> (the copy follows its
-        /// parents, as before). Set only by <see cref="RefuseProtectedAttachmentSourcesAsync"/>; the email send never sets it.
+        /// source Restricted for copy (<see cref="MessageAttachmentSourceRule.IsRestrictedForCopy"/>), else <see langword="null"/>
+        /// (the copy follows its parents, as before). Set only by <see cref="MessageAttachmentSourceRule.RefuseProtectedAttachmentSourcesAsync"/>;
+        /// the email send never sets it.
         /// </summary>
         public int? OwnAccessPermission { get; init; }
     }
@@ -5611,8 +5612,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // SECURE-SOURCE RULE (r4 task 005, FR-09): "a copy is as protected as its source" refuses here, over the checked sources,
         // before anything is sent. Nothing else may run between the check above and the send. FR-09 (c): the sources it returns
-        // carry each copy's own Restricted, from the same narrowing read.
-        return await RefuseProtectedAttachmentSourcesAsync(request, preparedRecord, senderSystemUserId, sources, correlationId, ct);
+        // carry each copy's own Restricted, from the same narrowing read. K7 (uac-r2 2026-12-09): the rule lives in its own
+        // top-level type, the one allow-listed consumer of the app-only narrowing seam; this service never touches the seam.
+        return await MessageAttachmentSourceRule.RefuseProtectedAttachmentSourcesAsync(
+            request, preparedRecord, senderSystemUserId, sources, _scopeFactory, _options.ArchiveContainerId, _contactIdentities,
+            _logger, correlationId, ct);
     }
 
     /// <summary>The FR-09 refusal's code (messaging-communication-app-r4 task 005; wording signed off by unified-access-control-r2).</summary>
@@ -5624,242 +5628,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>The FR-09 refusal's detail. It names no record, container, document or participant.</summary>
     internal const string AttachmentSourceProtectedDetail =
         "The message was not sent: one or more of the attached documents is protected and cannot be shared in this conversation.";
-
-    /// <summary>
-    /// The secure-source copy rule of the Message pre-flight (messaging-communication-app-r4 task 005, FR-09; design §6, owner
-    /// decision 2026-10-06 "a copy is as protected as its source"; the rule as decided by unified-access-control-r2 on
-    /// 2026-12-08, notes/decisions.md). The materializer writes a NEW <c>sprk_document</c> in the message's container, readable by
-    /// every reader of the message, so a source whose audience is narrower is refused BEFORE anything is sent:
-    /// <list type="bullet">
-    /// <item><b>(a)</b> the source sits in a SECURE record's container (<see cref="DecideSourceSecurityAsync"/>, the email
-    /// archive's composition) and the message's destination container differs. The destination is the materializer's own
-    /// decision (<see cref="CommunicationContainerResolver.ResolvePreparedContainerAsync"/> over the PREPARED row, with the
-    /// materializer's fallback <c>Communication:ArchiveContainerId</c>), asked only when a source is secure.</item>
-    /// <item><b>(b) layer 1</b> the source is Restricted or under a Restricted parent (THE narrowing,
-    /// <see cref="Infrastructure.ExternalAccess.InternalRouteDocumentNarrowing"/>: every hidden reason except the communication
-    /// leg) and a participant — the sender or an addressee in To ∪ Cc ∪ Bcc — is flagged external (uac-r2 197b's user read,
-    /// <see cref="Infrastructure.ExternalAccess.RestrictedExternalShareRemover.ReadUsersAsync"/>) or is an outside recipient
-    /// (an address with no enabled systemuser, <see cref="Infrastructure.ExternalAccess.IContactIdentityStore.FindEnabledSystemUsersByEmailAsync"/>).</item>
-    /// </list>
-    /// </summary>
-    /// <remarks>
-    /// <para><b>Fails closed.</b> Anything that cannot be decided — a source or destination that is undecidable, ambiguous, not
-    /// found or faulted; a narrowing that faults or does not decide a document; an address or user flag that cannot be read; a
-    /// seam the host does not compose — refuses. One refusal (<see cref="AttachmentSourceProtectedCode"/>, 422) for every case: it
-    /// carries the correlation id and the caller's own document id, and names no record, container, participant or rule (the log
-    /// line says which rule fired). Throws; nothing is sent or written.</para>
-    /// <para><b>A local upload passes by construction:</b> a record-less <c>sprk_document</c> with no Access Permission (Standard)
-    /// in the sender's business-unit container is neither secure nor Restricted. Known limit (accepted by uac-r2): it is refused
-    /// when a misprovisioned secure record claims that business-unit container (fail closed; the secure-record census reports it).</para>
-    /// <para><b>(c), owner 2026-12-08:</b> a Restricted-for-copy source that is allowed (no widening participant) is returned with
-    /// <see cref="CheckedAttachmentSource.OwnAccessPermission"/> = Restricted, from the SAME narrowing answer (not read again), so
-    /// the materializer creates its copy with that own narrowing (D7: a person-equivalent own Restricted with its non-provisional
-    /// record). Every other source is returned unchanged.</para>
-    /// </remarks>
-    /// <returns>The sources, each Restricted-for-copy one marked with its copy's own Restricted.</returns>
-    private async Task<IReadOnlyList<CheckedAttachmentSource>> RefuseProtectedAttachmentSourcesAsync(
-        SendCommunicationRequest request,
-        DataverseEntity preparedRecord,
-        Guid senderSystemUserId,
-        IReadOnlyList<CheckedAttachmentSource> sources,
-        string correlationId,
-        CancellationToken ct)
-    {
-        if (sources.Count == 0)
-            return sources;
-
-        using var scope = (_scopeFactory ?? throw new InvalidOperationException(
-            "IServiceScopeFactory is required to check message attachment sources.")).CreateScope();
-        var services = scope.ServiceProvider;
-
-        // ── Rule (a): a secure source may be copied only into its own secure container ──────────────────────────────
-        var containerResolver = services.GetService<RecordContainerResolver>();
-        var destinationAsked = false;
-        string? destination = null;
-        foreach (var source in sources)
-        {
-            if (containerResolver is null || !Guid.TryParse(source.DocumentId, out var sourceId))
-                throw SourceProtected(source, "a", "the source cannot be decided", correlationId, null);
-
-            SourceSecurity security;
-            try
-            {
-                security = await DecideSourceSecurityAsync(containerResolver, sourceId, source.DriveId, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw SourceProtected(source, "a", "the source's container could not be decided", correlationId, ex);
-            }
-
-            if (security.UndecidedReason is { } undecided)
-                throw SourceProtected(source, "a", undecided, correlationId, null);
-
-            if (security.SecureContainerId is not { } secureContainer)
-                continue;
-
-            if (!destinationAsked)
-            {
-                destinationAsked = true;
-                var communicationContainers = services.GetService<CommunicationContainerResolver>();
-                if (communicationContainers is null)
-                    throw SourceProtected(source, "a", "the message's container cannot be decided", correlationId, null);
-                try
-                {
-                    destination = await communicationContainers.ResolvePreparedContainerAsync(
-                        preparedRecord, _options.ArchiveContainerId, ct);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    throw SourceProtected(source, "a", "the message's container could not be decided", correlationId, ex);
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(destination) || !RecordContainerResolver.IsSameContainerId(secureContainer, destination))
-                throw SourceProtected(source, "a", "the source is in a secure record's container and the message's container differs", correlationId, null);
-        }
-
-        // ── Rule (b) layer 1: a Restricted source may not be copied to a flagged-external or outside participant ────────
-        var narrowing = services.GetService<Infrastructure.ExternalAccess.InternalRouteDocumentNarrowing>();
-        if (narrowing is null)
-            throw SourceProtected(sources[0], "b", "the document narrowing is not composed", correlationId, null);
-
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.DocumentNarrowingResult narrowed;
-        try
-        {
-            narrowed = await narrowing(sources.Select(s => Guid.Parse(s.DocumentId)).ToList(), ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw SourceProtected(sources[0], "b", "the sources' Access Permission could not be read", correlationId, ex);
-        }
-
-        var restricted = sources.FirstOrDefault(s => IsRestrictedForCopy(narrowed, Guid.Parse(s.DocumentId)));
-        if (restricted is null)
-            return sources;
-
-        var widening = await FirstWideningParticipantAsync(request, senderSystemUserId, services, ct);
-        if (widening is not null)
-            throw SourceProtected(restricted, "b", widening, correlationId, null);
-
-        // ── (c): allowed, so each Restricted-for-copy source's copy is created with its own Restricted ─────────────────
-        return sources
-            .Select(s => IsRestrictedForCopy(narrowed, Guid.Parse(s.DocumentId))
-                ? s with { OwnAccessPermission = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted }
-                : s)
-            .ToList();
-    }
-
-    /// <summary>
-    /// FR-09 (b): the source is "Restricted or under a Restricted parent" — every reason THE narrowing hides it for (its own or an
-    /// ancestor's Restricted or unreadable value, and a chain that cannot be known), and any answer that is not a decision (a
-    /// faulted read, a document not decided). Not the communication leg (<c>CommunicationHidden</c>): a document hidden only by its
-    /// message is not Restricted.
-    /// </summary>
-    private static bool IsRestrictedForCopy(Sprk.Bff.Api.Infrastructure.ExternalAccess.DocumentNarrowingResult narrowed, Guid documentId) =>
-        narrowed.Faulted
-        || narrowed.ReasonFor(documentId) is not (Sprk.Bff.Api.Infrastructure.ExternalAccess.DocumentNarrowingReason.Visible
-            or Sprk.Bff.Api.Infrastructure.ExternalAccess.DocumentNarrowingReason.CommunicationHidden);
-
-    /// <summary>
-    /// FR-09 (b) layer 1's participants — the sender and every addressee in To ∪ Cc ∪ Bcc — and the first reason one of them
-    /// widens a Restricted source's audience (for the log), or <c>null</c> when none does. An address that resolves to no enabled
-    /// systemuser, or whose read does not complete, is an OUTSIDE RECIPIENT. A systemuser the 197b user read does not return, or a
-    /// read that faults, counts as flagged external; a stored <c>sprk_isexternal = true</c> is flagged (a blank flag is internal,
-    /// owner round 67, as everywhere the read is used).
-    /// </summary>
-    private async Task<string?> FirstWideningParticipantAsync(
-        SendCommunicationRequest request, Guid senderSystemUserId, IServiceProvider services, CancellationToken ct)
-    {
-        var participants = new HashSet<Guid> { senderSystemUserId };
-        foreach (var address in DistinctRecipientAddresses(request))
-        {
-            if (_contactIdentities is null)
-                return "an addressee cannot be resolved to a user";
-
-            Sprk.Bff.Api.Infrastructure.ExternalAccess.SystemUserEmailLookup lookup;
-            try
-            {
-                lookup = await _contactIdentities.FindEnabledSystemUsersByEmailAsync(address, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                return "an addressee could not be resolved to a user";
-            }
-
-            var matches = Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.MatchingEnabledSystemUserIds(lookup, address);
-            if (lookup.Status != Sprk.Bff.Api.Infrastructure.ExternalAccess.LookupStatus.Read || matches.Count == 0)
-                return "an addressee is an outside recipient";
-
-            participants.UnionWith(matches);
-        }
-
-        if (participants.Contains(Guid.Empty))
-            return "a participant has no user id";
-
-        var userReader = services.GetService<DataverseWebApiClient>();
-        if (userReader is null)
-            return "the participants' external flag cannot be read";
-
-        Dictionary<Guid, Sprk.Bff.Api.Api.ExternalAccess.InternalShareEndpoints.SystemUserRow> users;
-        try
-        {
-            users = await Sprk.Bff.Api.Infrastructure.ExternalAccess.RestrictedExternalShareRemover.ReadUsersAsync(
-                userReader, participants.ToList(), ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return "the participants' external flag could not be read";
-        }
-
-        return participants.Any(id => !users.TryGetValue(id, out var user) || user.IsExternal == true)
-            ? "a participant is flagged external or could not be read"
-            : null;
-    }
-
-    /// <summary>
-    /// THE FR-09 refusal (422 <see cref="AttachmentSourceProtectedCode"/>): one text for both rules, the correlation id and the
-    /// caller's own document id (signed off by uac-r2). The rule and the reason go to the log only.
-    /// </summary>
-    private SdapProblemException SourceProtected(
-        CheckedAttachmentSource source, string rule, string reason, string correlationId, Exception? fault)
-    {
-        _logger.LogWarning(
-            fault,
-            "Message attachment refused by the secure-source rule (FR-09 {Rule}: {Reason}); nothing was sent | DocumentId: {DocumentId}, "
-            + "CorrelationId: {CorrelationId}",
-            rule, reason, source.DocumentId, correlationId);
-
-        return new SdapProblemException(
-            code: AttachmentSourceProtectedCode,
-            title: AttachmentSourceProtectedTitle,
-            detail: AttachmentSourceProtectedDetail,
-            statusCode: 422,
-            extensions: new Dictionary<string, object>
-            {
-                ["correlationId"] = correlationId,
-                ["failedDocumentId"] = source.DocumentId,
-            });
-    }
 
     /// <summary>
     /// The transport's fallback line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,

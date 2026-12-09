@@ -462,11 +462,13 @@ public class ExternalDocumentNarrowingGuardTests
             "#1548 (D-98): asks the visibility seam, for a notification recipient flagged external only, whether the ONE record " +
             "the notification names is Visible; anything else withholds the notification. No rows, nothing returned to any " +
             "caller but a yes/no on writing the notification.",
-        ["Sprk.Bff.Api.Services.Communication.CommunicationService"] =
-            "messaging-communication-app-r4 task 005 (FR-09 (b) layer 1, uac-r2 decision 2026-12-08): the Message pre-flight asks " +
-            "the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every hidden reason " +
-            "except CommunicationHidden; a fault counts as Restricted) and REFUSES the send (one fixed 422 text); no rows, no " +
-            "reasons and nothing app-only returned to the caller.",
+        // K7 (uac-r2 2026-12-09): the FR-09 rule's own small top-level type, not all of CommunicationService (the key is the
+        // OUTERMOST type, so a nested type would not narrow the entry); CommunicationService only calls it.
+        ["Sprk.Bff.Api.Services.Communication.MessageAttachmentSourceRule"] =
+            "messaging-communication-app-r4 task 005 (FR-09 (b) layer 1, uac-r2 decisions 2026-12-08 and 2026-12-09): the Message " +
+            "pre-flight asks the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every " +
+            "hidden reason except CommunicationHidden, so CommunicationRestricted counts; a fault counts as Restricted) and " +
+            "REFUSES the send (one fixed 422 text); no rows, no reasons and nothing app-only returned to the caller.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",

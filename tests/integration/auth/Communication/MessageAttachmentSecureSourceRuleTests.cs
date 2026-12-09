@@ -317,6 +317,39 @@ public class MessageAttachmentSecureSourceRuleTests
         await RefusedBeforeTheSendAsync(MessageTo(ExternalAddress).WithAttachments(unreadable));
     }
 
+    /// <summary>
+    /// Decision B (uac-r2 2026-12-09): a source whose ONLY narrowing is its message's OWN Restricted value (the message is also
+    /// internal-only, as every inbound email starts) is Restricted for copy, so it refuses to a flagged-external addressee.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_WithASourceWhoseMessageIsOwnRestricted_AndAFlaggedExternalAddressee_Is422SourceProtected_AndNothingIsSentOrWritten()
+    {
+        var restrictedMessage = _narrowing.Communication(
+            internalOnly: true, _narrowing.Thread(OpenThread), permission: RestrictedPermission);
+        var filedToMessage = await SeedAsync("Thread-attachment.pdf", permission: StandardPermission, communication: restrictedMessage);
+        var premise = await EA.ExternalDocumentNarrowing.ReadAndDecideAsync(new[] { filedToMessage.Id }, _narrowing.Query, CancellationToken.None);
+        premise.ReasonFor(filedToMessage.Id).Should().Be(EA.DocumentNarrowingReason.CommunicationRestricted,
+            "the premise: its own value is Standard, and only its message's own Restricted narrows it");
+
+        var refusal = await RefusedBeforeTheSendAsync(MessageTo(ExternalAddress).WithAttachments(filedToMessage));
+
+        refusal.Extensions!["failedDocumentId"].Should().Be(filedToMessage.Id.ToString());
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("FR-09 b"));
+    }
+
+    /// <summary>Decision B: a source whose message's re-file of its email documents is still pending is Restricted for copy.</summary>
+    [Fact]
+    public async Task SendMessage_WithASourceWhoseMessageHasAPendingDocumentFiling_AndAFlaggedExternalAddressee_Is422SourceProtected()
+    {
+        var pendingMessage = _narrowing.Communication(
+            internalOnly: false, _narrowing.Thread(OpenThread), filingPending: "[\"00000000-0000-0000-0000-000000000001\"]");
+        var filedToMessage = await SeedAsync("Thread-attachment.pdf", permission: StandardPermission, communication: pendingMessage);
+        var premise = await EA.ExternalDocumentNarrowing.ReadAndDecideAsync(new[] { filedToMessage.Id }, _narrowing.Query, CancellationToken.None);
+        premise.ReasonFor(filedToMessage.Id).Should().Be(EA.DocumentNarrowingReason.CommunicationRestricted, "the premise");
+
+        await RefusedBeforeTheSendAsync(MessageTo(ExternalAddress).WithAttachments(filedToMessage));
+    }
+
     /// <summary>Fail closed: with a Restricted source, a participant's external flag that cannot be read counts as flagged.</summary>
     [Fact]
     public async Task SendMessage_WithARestrictedSource_WhenTheUserFlagReadFaults_Is422SourceProtected()
@@ -416,6 +449,23 @@ public class MessageAttachmentSecureSourceRuleTests
         var response = await Service().SendAsync(MessageTo(ExternalAddress).WithAttachments(filedToMessage), Caller(), CancellationToken.None);
 
         response.Status.Should().Be(CommunicationStatus.Send);
+    }
+
+    /// <summary>Decision B, must not fire: a document hidden only because its message's thread is not Open is not Restricted.</summary>
+    [Fact]
+    public async Task SendMessage_WithASourceHiddenOnlyByItsMessagesNonOpenThread_AndAFlaggedExternalAddressee_IsSent()
+    {
+        var privateThread = _narrowing.Thread(100000001);
+        var message = _narrowing.Communication(internalOnly: false, privateThread);
+        var filedToMessage = await SeedAsync("Thread-attachment.pdf", permission: StandardPermission, communication: message);
+
+        var premise = await EA.ExternalDocumentNarrowing.ReadAndDecideAsync(new[] { filedToMessage.Id }, _narrowing.Query, CancellationToken.None);
+        premise.ReasonFor(filedToMessage.Id).Should().Be(EA.DocumentNarrowingReason.CommunicationHidden, "the premise: only its thread hides it");
+
+        var response = await Service().SendAsync(MessageTo(ExternalAddress).WithAttachments(filedToMessage), Caller(), CancellationToken.None);
+
+        response.Status.Should().Be(CommunicationStatus.Send);
+        CopyOf("Thread-attachment.pdf").Contains(DV.InheritedAccessPermission.Column).Should().BeFalse("not Restricted for copy");
     }
 
     /// <summary>A local upload — a record-less document with no Access Permission in the sender's business-unit container — passes by construction.</summary>
@@ -856,7 +906,10 @@ public class MessageAttachmentSecureSourceRuleTests
             return id;
         }
 
-        public Guid Communication(bool internalOnly, Guid? thread, Guid? communicationId = null)
+        /// <param name="permission">The communication's own Access Permission (null: an explicit null, not narrowed).</param>
+        /// <param name="filingPending">The task 154 re-file retry marker (null: an explicit null, finished).</param>
+        public Guid Communication(
+            bool internalOnly, Guid? thread, Guid? communicationId = null, int? permission = null, string? filingPending = null)
         {
             var id = communicationId ?? Guid.NewGuid();
             _sets["sprk_communications"].Rows.Add(Json(new Dictionary<string, object?>
@@ -864,8 +917,8 @@ public class MessageAttachmentSecureSourceRuleTests
                 ["sprk_communicationid"] = id.ToString(),
                 ["sprk_isinternalonly"] = internalOnly,
                 ["_sprk_communicationthread_value"] = thread?.ToString(),
-                ["sprk_accesspermission"] = null,
-                ["sprk_documentfilingpending"] = null,
+                ["sprk_accesspermission"] = permission,
+                ["sprk_documentfilingpending"] = filingPending,
             }));
             return id;
         }
