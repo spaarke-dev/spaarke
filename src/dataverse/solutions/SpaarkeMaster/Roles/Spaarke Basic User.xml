@@ -444,8 +444,6 @@
     <RolePrivilege name="prvReadsprk_OrganizationType_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_OutputTypes" level="Deep" />
     <RolePrivilege name="prvReadsprk_playbooknode" level="Global" />
-    <RolePrivilege name="prvReadsprk_playbooknoderun" level="Global" />
-    <RolePrivilege name="prvReadsprk_playbookrun" level="Global" />
     <RolePrivilege name="prvReadsprk_PracticeArea_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_ProcessingJob" level="Deep" />
     <RolePrivilege name="prvReadsprk_Project" level="Deep" />
