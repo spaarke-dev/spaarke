@@ -376,7 +376,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
 
-## AO. Financials figures follow invoice changes (task 203, PR #4004): NOT YET ON DEV (waits on merge + BFF deploy)
+## AO. Financials figures follow invoice changes (task 203, PR #4004 merged 9ad51dddfe): NOT YET ON DEV (dev BFF deploy requested from uac-r2 on your go)
 
 After the deploy, about one minute after each step, open the Matter (or Project) and look at the Financials section. No Refresh click.
 
