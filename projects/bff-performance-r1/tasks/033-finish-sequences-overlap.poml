@@ -4,7 +4,7 @@
     <title>Overlap steps in every Create wizard Finish sequence</title>
     <phase>3 Wizard Finish</phase>
     <gate>after 032; uac-r2 review before merge</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx across 6 consumers of a shared helper</rigor-reason>
     <model-tier>opus</model-tier>

@@ -68,3 +68,10 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
   fallback stops if the queued job already finished.
 - **Coordinator (task 033):** Create Matter's sends keep waiting for the counsel update when counsel is chosen (no UI offers
   counsel today; the cautious order stays).
+
+## 2026-12-09 — Overlapping Finish steps approved by the access gate {#finish-overlap-ok}
+- **Who:** uac-r2 (access gate review of task 033, commit 79c468787f). **Binds:** FR-03, task 033.
+- Nothing in the overlapped Finish sequences needs to stay in order for access: sibling document creates (including the
+  queued `.eml` archive) each decide their own row's access, and the Document Profile writer cannot change access. Project's
+  secure-setup hold-back stays; other secure parents fail closed server-side if the client gets ahead. Detail:
+  `notes/task-033-notes.md` § uac-r2 review.

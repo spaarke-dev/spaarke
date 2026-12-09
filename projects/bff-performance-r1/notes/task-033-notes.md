@@ -111,3 +111,14 @@ After the fix round (fix diff: the widget `.finally`, test files, two doc commen
 - UI tests on dev (three-file Finish, dark mode) need a deploy of the shared-library consumers: waits for task 040 and the owner's OK.
 
 rework: none task 033 (one review fix round, inside the task)
+
+## uac-r2 review (2026-12-09)
+
+**OK — nothing needs to stay in order for access.** (a) The queued `.eml` archive create overlapping the wizard's own
+document creates under the same parent is fine: each create runs its own server-side decision on its own row (owner, Access
+Permission, container, sharee mirror) and none reads or writes a sibling's. (b) A send attaching documents, or an analysis
+bound to a document, overlapping the Document Profile jobs is fine: the profile writer cannot change a document's access, so
+the send and the analysis read the same access either way. Still relied on: Project keeps its secure-setup hold-back; for the
+other wizards an upload, create or post-send archive aimed at a secure parent whose container is not ready is refused
+server-side ("provision first"), so the worst case is a refused file with a warning. The secure-source copy rule for
+attachments is server-side in the send and unaffected (an email with wizard files still starts after the last attach).

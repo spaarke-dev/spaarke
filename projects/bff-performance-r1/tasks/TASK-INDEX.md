@@ -18,7 +18,7 @@
 | 030 | Attach endpoint enqueues app-only indexing; failure bell | 3 | ✅ [done] | none | Group A | opus / high |
 | 031 | Create wizards (and Document Upload wizard) stop calling index-file | 3 | ✅ [done] | 030 | Group B | sonnet / high |
 | 032 | Order-preserving concurrent file chains in EntityCreationService | 3 | ✅ [done] | 031 | Group C | opus / high |
-| 033 | Overlap steps in every Create wizard Finish sequence | 3 | 🔄 [wip] | 032 | Group D | opus / high |
+| 033 | Overlap steps in every Create wizard Finish sequence | 3 | ✅ [done] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | 🔄 [wip] | 021 | Group C | sonnet / high |
 | 040 | Deploy to dev through the uac-r2 gate | 4 | 🔲 [open] | 003, 004, 010, 011, 012, 021, 030, 031, 033, 034 | serial | sonnet / high |
 | 041 | Re-measure on dev and apply the stop rules | 4 | 🔲 [open] | 040 | serial | sonnet / high |
