@@ -40,6 +40,8 @@ public sealed class InvoiceParentRollupJobHandlerTests
         public Exception? ReadFault { get; set; }
         public Exception? MatterFault { get; set; }
         public Exception? ProjectFault { get; set; }
+        public bool MatterPendingStale { get; set; }
+        public bool ProjectPendingStale { get; set; }
         public bool EbillingEnabled { get; set; } = true;
         public List<QueryExpression> Reads { get; } = [];
         public List<Guid> MatterCalls { get; } = [];
@@ -78,13 +80,13 @@ public sealed class InvoiceParentRollupJobHandlerTests
                 .Returns((Guid id, CancellationToken _) =>
                 {
                     MatterCalls.Add(id);
-                    return MatterFault is { } fault ? throw fault : Task.FromResult(new RecalculateFinanceResponse());
+                    return MatterFault is { } fault ? throw fault : Task.FromResult(new RecalculateFinanceResponse { PendingSpendUpdated = !MatterPendingStale });
                 });
             rollup.Setup(r => r.RecalculateProjectAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Returns((Guid id, CancellationToken _) =>
                 {
                     ProjectCalls.Add(id);
-                    return ProjectFault is { } fault ? throw fault : Task.FromResult(new RecalculateFinanceResponse());
+                    return ProjectFault is { } fault ? throw fault : Task.FromResult(new RecalculateFinanceResponse { PendingSpendUpdated = !ProjectPendingStale });
                 });
 
             var ebilling = Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = EbillingEnabled });
@@ -250,6 +252,31 @@ public sealed class InvoiceParentRollupJobHandlerTests
         outcome.ErrorMessage.Should().Be(nameof(InvalidOperationException));
         h.MatterCalls.Should().Equal(MatterId);
         h.ProjectCalls.Should().Equal(ProjectId);
+    }
+
+    [Fact(DisplayName = "203 (PR #4004 review): Pending Spend not updated on the matter is a retryable failure, not success, and the project still runs")]
+    public async Task MatterPendingSpendNotUpdated_IsARetryableFailure()
+    {
+        var h = new Harness { InvoiceRow = Invoice(MatterId, ProjectId), MatterPendingStale = true };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "completing would leave a stale Pending Spend that no later change may correct");
+        outcome.ErrorMessage.Should().Be(InvoiceParentRollupJobHandler.PendingSpendNotUpdated);
+        h.MatterCalls.Should().Equal(MatterId);
+        h.ProjectCalls.Should().Equal(ProjectId);
+        h.LogEntries().Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(MatterId.ToString()));
+    }
+
+    [Fact(DisplayName = "203 (PR #4004 review): Pending Spend not updated on the project alone is a retryable failure")]
+    public async Task ProjectPendingSpendNotUpdated_IsARetryableFailure()
+    {
+        var h = new Harness { InvoiceRow = Invoice(null, ProjectId), ProjectPendingStale = true };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(InvoiceParentRollupJobHandler.PendingSpendNotUpdated);
     }
 
     [Fact(DisplayName = "203: both recalculations faulting is one failure naming both exception types, and both were attempted")]

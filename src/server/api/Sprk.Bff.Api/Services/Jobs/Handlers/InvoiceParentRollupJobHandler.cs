@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Finance;
 
 namespace Sprk.Bff.Api.Services.Jobs.Handlers;
@@ -194,13 +195,25 @@ public sealed class InvoiceParentRollupJobHandler : IJobHandler
         }
     }
 
+    /// <summary>The failure message part for a parent whose counted roll-up was written but whose Pending Spend was not.</summary>
+    internal const string PendingSpendNotUpdated = "PendingSpendNotUpdated";
+
     /// <summary>Runs one parent's recalculation; a fault is logged (ids and type only) and its exception type name added to <paramref name="failures"/>.</summary>
     private async Task TryRecalculateAsync(
-        string parent, Guid parentId, Guid invoiceId, Guid jobId, List<string> failures, Func<Task> recalculate, CancellationToken ct)
+        string parent, Guid parentId, Guid invoiceId, Guid jobId, List<string> failures, Func<Task<RecalculateFinanceResponse>> recalculate, CancellationToken ct)
     {
         try
         {
-            await recalculate().ConfigureAwait(false);
+            var result = await recalculate().ConfigureAwait(false);
+            if (!result.PendingSpendUpdated)
+            {
+                // The counted figures were written but Pending Spend was not (FinanceRollupService logged the fault): retry, never complete with
+                // a stale Pending Spend that no later change may correct (an accept or a reject is often the invoice's last pending move).
+                _logger.LogWarning(
+                    "Invoice parent roll-up job {JobId}: Pending Spend of the {Parent} {ParentId} of invoice {InvoiceId} was not updated; the job will retry",
+                    jobId, parent, parentId, invoiceId);
+                failures.Add(PendingSpendNotUpdated);
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

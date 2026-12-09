@@ -375,7 +375,7 @@ public class FinanceRollupService
 
         // Pending Spend (D-104): In Review and not held, kept apart from actual spend; it feeds nothing else here. Task 165b-4: the one
         // pending reader (InvoiceBlockedHold's hold, read in a batch), which logs the In Review invoices it leaves out as unlinked.
-        await WriteRollupAsync(
+        var pendingSpendUpdated = await WriteRollupAsync(
             _fieldMappingService, _logger, parentEntityName, parentId, fields,
             async token => (await FinanceBaseValues.ReadPendingSpendAsync(_dataverseService, parentEntityName, [parentId], token, _logger))
                 .GetValueOrDefault(parentId),
@@ -397,7 +397,8 @@ public class FinanceRollupService
             BudgetUtilizationPercent = utilization,
             MonthOverMonthVelocity = velocity ?? 0m,
             AverageInvoiceAmount = averageInvoice,
-            MonthlySpendTimeline = timelineJson
+            MonthlySpendTimeline = timelineJson,
+            PendingSpendUpdated = pendingSpendUpdated
         };
     }
 
