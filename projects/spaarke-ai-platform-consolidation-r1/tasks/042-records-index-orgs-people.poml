@@ -4,7 +4,7 @@
     <title>Records index fills organizations and people</title>
     <phase>4 D6</phase>
     <gate>after 012</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; modifies .cs sync code</rigor-reason>
     <model-tier>sonnet</model-tier>

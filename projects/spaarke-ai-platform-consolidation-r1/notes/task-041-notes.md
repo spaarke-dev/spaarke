@@ -55,3 +55,6 @@ The writer sends `organizations` and `people` (an empty list when the profile fo
 - `tests/Spaarke.ArchTests`, final run in-repo (Debug, no `--artifacts-path`): 3125 passed, 0 failed, 0 skipped (21 min under load). That includes `SearchIndexCatalogSeedParityTests` (acceptance criterion 3: the JSON declares both fields filterable; the parity test does not read the JSON, see deviation 4).
 - The control-plane schema-embedding test (`SearchIndexClientProvisionerTests.LoadAndStripSchema_...`) was built (ArchTests references that project) but not run; the new JSON entries use the same keys and `// override-sortable` comment style as the neighbouring fields, and comment keys are stripped before PUT.
 - Not run: live search, dev filter check (task 044), a publish-size measurement.
+
+## Owner decision 2026-12-08 (escalation trigger 1)
+The owner chose to have task 043's catch-up sweep re-index documents whose profile completed after their last index (the app-only upload paths). No new job is added in 041. The rule is written into 043's acceptance criteria. 041 is complete.

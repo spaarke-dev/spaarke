@@ -67,3 +67,14 @@
 - contracts-r2 task 020 shape (one review-segment dispatch; the completion runs IAgreementAi.BuildPositionPlanAsync inline and ends the run; markup and library-grid are separate single-dispatch runs): confirmed it passes the 022 guard (no job sent from the completion; the timeout type flows through the dispatcher argument). They run the guard after rebasing. Any chain comes to consolidation-r1 first. 014-B pushed (e35472f6e3 + 9820b00284).
 - uac-r2 candidate 68: LIVE about 22:02Z, GATE PASS (dev BFF 4db44d0870; /healthz 200; 0 5xx; rollback 875882bc14).
 - 040 (local 14a5b84ccf): VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync is the one rule for similar documents as the caller. The first NDA-review or intake caller of it owes a notice to consolidation-r1. The publish-size check is owed at PR time.
+- #3944 CI (2026-12-08): the re-run CI succeeded. The Office Add-ins gate shards "rest" and "office-version-save" hit their 20-min timeout. That is pre-existing on master (latest master run 48170676999 cancelled the same two shards; 3 of the last 5 master runs were cancelled), not caused by #3944.
+- acclerator-r1 status (2026-12-08): #3945 merged (7be95c68, 16:06Z). edit-plan.schema.json review_basis.side has the ten playbook sides in the accelerator schema and the BFF copy (byte-identical, blob 7f1585316e), kept equal by test_edit_plan_side_matches_the_playbook_side. D7-1: intake E1 done (v1.3 live on dev, candidates 67/68). The Mutual v1.2 delete (step 4) waits only on the owner's go and does not touch D7SharedNdaStandardGuardTests. 025 condition met by cffe602870 (confirmed to acclerator-r1).
+- acclerator-r1: D7-1 step 4 PR #3974 opened (deletes Mutual v1.2; touches src/accelerators only: the file, three tests, sources.md). D7SharedNdaStandardGuardTests untouched; ArchTests D7 4/4 on their branch. Merge waits on the owner's go.
+- uac-r2 candidate 69 (87838be08e = live 4db44d0870 + master e5c2fe84e9): BEFORE notice. #3944 is not merged, so it is not in this candidate.
+- uac-r2 candidate 69: LIVE, GATE PASS (dev BFF 87838be08e; /healthz 200; 0 5xx; rollback 4db44d0870).
+
+## 2026-12-08 owner decisions (in the main session)
+- 021: deny-list of components with a facade counterpart (start at IRagService), not a literal "facades only" rule.
+- 033: delete both settings from the code regardless; demo app settings left in place (ignored keys); no tenant read.
+- 041: task 043's catch-up sweep re-indexes documents profiled after their last index (app-only paths). Written into the 043 POML.
+- #3944 merge: a go relayed by specialist-legal-agents-r1 was not taken as owner approval; asked the owner directly.
