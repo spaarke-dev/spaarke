@@ -194,4 +194,18 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 - Imported with `scripts/Import-SolutionScoped.ps1` as the unmanaged solution `RecordSectionPcf`; scoped publish of its one web resource, no tenant-wide publish.
 - Verified on spaarkedev1: solution version 1.0.0.0; import job progress 100 (completed 02:34:49Z); custom control `sprk_Spaarke.Records.RecordSection` 1.0.0; the served `cc_Spaarke.Records.RecordSection/bundle.js` is byte-identical to the build.
 - uac-r2 BEFORE and AFTER notices sent; it reported no collision.
-- Not done: form placement on Matter and Project (`tab_billing_section_financials`), which needs its own owner go, then the UI test including dark mode.
+- Form placement: done separately (next section).
+
+## Dev form placement (2026-12-09, owner's go: "Yes, place it")
+
+- Script `scripts/ebilling/Set-EbillingFinancialsSection.ps1` (PR #3983, branch `feat/ebilling-financials-placement`). Modes: report, `-Apply`, `-Apply -WhatIf`, `-Verify`, `-UpdateSource`. Pester 5.7.1 suite of 33 tests; ArchTest `ScriptMetadataStrongConsistencyGuardTests` passes.
+- Report and `-WhatIf` before the write: READY. No pending (unpublished) items on `sprk_matter` or `sprk_project`.
+- `-Apply` changed the following on Matter main form `4fa382f2-…` and Project main form `5aa00242-…`:
+  - section `tab_billing_section_financials` now holds only the RecordSection control (control id `{number}_financials`, bound to `sprk_matternumber` / `sprk_projectnumber`), with showlabel false and columns 1;
+  - the nine finance field controls are off both forms;
+  - Matter only: the two `Spaarke.SubgridRollup.onLoad` handlers and the `sprk_subgrid_parent_rollup.js` form library are off.
+- `-Apply` then ran one entity-scoped PublishXml (both tables) and a read-back verify, which passed.
+- The published formxml was backed up before the PATCH, to a local session folder. The pre-change source on master also serves as the rollback shape.
+- uac-r2 was sent BEFORE and AFTER notices.
+- SpaarkeMaster form source (both forms and their `_managed` copies) carries the same change through `-UpdateSource`. Only the `<form>` element changed; a second run changes nothing.
+- The built-in browser could not sign in, so there was no visual check here. The owner UI test (checklist AM, including dark mode) is open.

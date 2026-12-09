@@ -385,7 +385,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] (202b) A to-do you created yourself for that invoice, in the Console or on the to-do form, stays open after approval.
 - [ ] (202b) A superseded invoice: its to-dos stay open (it can be reopened), as designed.
 
-## AM. Financials section control (task 200, PR #3915): MERGED 2026-12-09 00:31Z (e5c2fe84e9). The control is IMPORTED on dev (RecordSectionPcf 1.0.0.0, 2026-12-09 02:34Z, your go) but on no form yet. Test after the form placement on Matter and Project (needs your go)
+## AM. Financials section control (task 200, PR #3915 merged e5c2fe84e9; placement PR #3983): LIVE on dev. Placed on the Matter and Project main forms 2026-12-09 (your go), published and verified by read-back. READY TO TEST
 
 New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
 
