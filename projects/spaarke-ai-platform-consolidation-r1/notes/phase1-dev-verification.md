@@ -7,9 +7,9 @@
 ## Deploys (uac-r2)
 | Target | Candidate / SHA | Live | Owner go | Size / delta / SHA-256 |
 |---|---|---|---|---|
-| BFF | candidate 71, 5665e73d58 (includes 7ec565ee5d) | 2026-12-09 22:37:28Z; gate passed (no 5xx) | given in uac-r2's session | asked of uac-r2 |
-| sprk_spaarkeai | asked of uac-r2 | | | |
-| sprk_semanticsearch | asked of uac-r2 | | | |
+| BFF | candidate 71, 5665e73d58 (includes 7ec565ee5d) | 2026-12-09 22:37:28Z; gate passed (no 5xx) | given in uac-r2's session | 44.04 MB (+0.01 MB vs candidate 70); SHA-256: all 4 critical files match; /healthz 200; rollback b929f9c416 |
+| sprk_spaarkeai | auto-published by deploy-spaarke-ai.yml from master 7547a2a13d (contains 7ec565ee5d) | web resource modified 2026-12-09 22:32:22Z | auto-publish on master | n/a |
+| sprk_semanticsearch | NOT deployed: last modified 2026-12-08 17:54:58Z, before 7ec565ee5d. Manual code-page deploy (code-page-deploy skill), not uac-r2's lane; needs the owner's go for the exact SHA in the deploying session | | | |
 
 ## Smoke checks (owner, signed in)
 | Check | Result | When |
