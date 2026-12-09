@@ -44,6 +44,30 @@ public sealed class StepTimingTests
     }
 
     [Fact]
+    public async Task TimeStepAsync_ACancelledWork_RecordsCancelled_NotFailed_AndThrowsTheSameExceptionUnchanged()
+    {
+        using var telemetry = new CommunicationTelemetry();
+        using var capture = new StepTimingCapture(telemetry);
+        var cancelled = new OperationCanceledException("the caller went away");
+        var cancelledTask = new TaskCanceledException("the request was cancelled");
+
+        var typed = () => CommunicationTelemetry.TimeStepAsync(telemetry, "r", "typed", async () =>
+        {
+            await Task.Yield();
+            throw cancelled;
+        });
+        var untyped = () => CommunicationTelemetry.TimeStepAsync<int>(telemetry, "r", "untyped", async () =>
+        {
+            await Task.Yield();
+            throw cancelledTask;
+        });
+
+        (await typed.Should().ThrowAsync<OperationCanceledException>()).Which.Should().BeSameAs(cancelled);
+        (await untyped.Should().ThrowAsync<TaskCanceledException>()).Which.Should().BeSameAs(cancelledTask);
+        capture.Steps.Select(s => (s.Name, s.Outcome)).Should().Equal(("typed", "cancelled"), ("untyped", "cancelled"));
+    }
+
+    [Fact]
     public async Task TimeStepAsync_AThrowingMetricsListener_DoesNotFailTheWork()
     {
         using var telemetry = new CommunicationTelemetry();

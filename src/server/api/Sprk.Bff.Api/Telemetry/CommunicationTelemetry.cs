@@ -16,12 +16,15 @@ namespace Sprk.Bff.Api.Telemetry;
 /// the record-create pipeline's steps (route "{table}-create"), the email send's stages (route "communication-send") and the post-send job's
 /// stages (route "communication-post-send"). Component justification (root CLAUDE.md §11): Existing - this Meter, and no other class fits
 /// the create pipeline better (DocumentTelemetry is about downloads); Extension - one instrument here rather than a new Meter;
-/// Cost of doing nothing - step latency stays a Debug log line that is read by hand, with no p95 to watch.
+/// Cost of doing nothing - step latency stays a Debug log line that is read by hand, with no per-step series to watch.
 ///
-/// Application Insights custom queries:
-/// - Step p95: customMetrics | where name == "bff.step.duration" | summarize percentile(value, 95) by tostring(customDimensions["route"]), tostring(customDimensions["step"])
+/// Application Insights custom queries. The Azure Monitor distro exports a histogram as ONE aggregated row per export interval
+/// (valueSum, valueCount, valueMin, valueMax), without buckets, so a percentile over <c>value</c> is a percentile of per-interval sums, not
+/// of durations: do not use <c>percentile(value, 95)</c> on <c>customMetrics</c>. Read the mean and the maximum instead; a true p95 needs
+/// a sink that keeps the buckets (Azure Monitor workspace / Prometheus) or the request traces.
+/// - Step mean and max: customMetrics | where name == "bff.step.duration" | summarize mean = sum(valueSum) / sum(valueCount), max = max(valueMax) by tostring(customDimensions.route), tostring(customDimensions.step)
 /// - Conversion success rate: customMetrics | where name startswith "communication.conversion" | summarize count() by customDimensions["communication.status"]
-/// - Webhook latency: customMetrics | where name == "communication.webhook.duration" | summarize avg(value), percentile(value, 95)
+/// - Webhook latency: customMetrics | where name == "communication.webhook.duration" | summarize mean = sum(valueSum) / sum(valueCount), max = max(valueMax)
 /// - Filter rule hits: customMetrics | where name == "communication.filter.matched" | summarize count() by customDimensions["communication.filter.action"]
 /// </summary>
 public class CommunicationTelemetry : IDisposable
@@ -650,6 +653,10 @@ public class CommunicationTelemetry : IDisposable
     public const string OutcomeOk = "ok";
 
     /// <inheritdoc cref="OutcomeOk"/>
+    /// <remarks>The work was cancelled (an <see cref="OperationCanceledException"/>): not a fault, so it is kept apart from <c>failed</c>.</remarks>
+    public const string OutcomeCancelled = "cancelled";
+
+    /// <inheritdoc cref="OutcomeOk"/>
     public const string OutcomeFailed = "failed";
 
     /// <summary>
@@ -673,7 +680,7 @@ public class CommunicationTelemetry : IDisposable
     }
 
     /// <summary>
-    /// Runs <paramref name="work"/> and records its duration (outcome <c>ok</c>, or <c>failed</c> when it throws). The result and any
+    /// Runs <paramref name="work"/> and records its duration (outcome <c>ok</c>; <c>cancelled</c> when it throws an <see cref="OperationCanceledException"/>; <c>failed</c> when it throws anything else). The result and any
     /// exception are the work's own, unchanged (<c>throw;</c> keeps the stack). With no telemetry (<c>null</c>) it just runs the work.
     /// </summary>
     public static async Task<T> TimeStepAsync<T>(
@@ -687,6 +694,11 @@ public class CommunicationTelemetry : IDisposable
         try
         {
             return await work().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = OutcomeCancelled;
+            throw;
         }
         catch
         {
@@ -714,6 +726,11 @@ public class CommunicationTelemetry : IDisposable
         try
         {
             await work().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = OutcomeCancelled;
+            throw;
         }
         catch
         {

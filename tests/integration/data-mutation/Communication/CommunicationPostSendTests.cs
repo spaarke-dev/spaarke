@@ -1836,7 +1836,7 @@ public partial class CommunicationPostSendTests
     /// but the archive (row, attachment rows, thread), so the job archives the very send the inline path would have.</param>
     private static Harness Build(
         Exception? sendFault = null, Func<CancellationToken, Task>? postSendSubmit = null, bool realCache = false, bool arrived = false,
-        bool archiveOptIn = true, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        bool archiveOptIn = true, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null, bool stampMessageId = false)
     {
         var arrivedEmits = new List<Guid>();
         var options = new CommunicationOptions
@@ -1929,7 +1929,8 @@ public partial class CommunicationPostSendTests
                 sendCount++;
                 if (sendFault is not null) throw sendFault;
                 harness?.OnSent?.Invoke(); // Graph accepted the email (a test fires the caller's token here)
-                return new ChannelSendResult { FromAddress = r.FromAddress };
+                // A channel that captured the provider's message id (the Internet-Message-Id) gets it stamped on the row (stamp-message-id stage).
+                return new ChannelSendResult { FromAddress = r.FromAddress, ProviderMessageId = stampMessageId ? "<sent-message@example.com>" : null };
             });
         var dispatcher = new CommunicationChannelDispatcher(
             new[] { sender.Object },
