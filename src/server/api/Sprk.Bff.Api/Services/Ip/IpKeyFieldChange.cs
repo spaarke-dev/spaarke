@@ -254,7 +254,7 @@ internal static class IpKeyFieldChange
 
         // ── Task 023 (DEF-8): a change to a PARENT's filing type or office is checked on each child that names it ───────
         if (entity == IpFamilyInvariant.RightTable && ParentFacingChange(change, stored.Values) && await CheckChildrenAsync(
-                id, row, user, read, logger, traceId, ct).ConfigureAwait(false) is { } childRefusal)
+                id, row, user, entities, read, logger, traceId, ct).ConfigureAwait(false) is { } childRefusal)
         {
             return childRefusal;
         }
@@ -462,8 +462,8 @@ internal static class IpKeyFieldChange
     /// caller cannot see is not checked (known limit, as for the links).
     /// </summary>
     private static async Task<IResult?> CheckChildrenAsync(
-        Guid parentId, IpRuleRow parent, IDataverseUserClient user, InvoiceFamilyCoreRecordGuard.RecordLookup read, ILogger logger,
-        string traceId, CancellationToken ct)
+        Guid parentId, IpRuleRow parent, IDataverseUserClient user, IGenericEntityService entities,
+        InvoiceFamilyCoreRecordGuard.RecordLookup read, ILogger logger, string traceId, CancellationToken ct)
     {
         var children = await user.GetAsync(
                 $"sprk_iprights?$select=_sprk_filingtypeid_value,_sprk_officeid_value&$filter=_sprk_parentrightid_value eq {parentId:D}", ct)
@@ -475,6 +475,32 @@ internal static class IpKeyFieldChange
         {
             return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                 "The rights filed under this one could not all be read, so nothing was changed.", traceId);
+        }
+
+        // Children the caller cannot see are not checked, and that must not let the change through (fail closed): ask app-only whether
+        // more children exist than the caller read (a count of the right's children, never their content), and refuse when they do.
+        try
+        {
+            var all = new Microsoft.Xrm.Sdk.Query.QueryExpression(IpFamilyInvariant.RightTable)
+            {
+                ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(false),
+                TopCount = rows.GetArrayLength() + 1,
+            };
+            all.Criteria.AddCondition(IpClassificationRules.ParentColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, parentId);
+            var counted = await entities.RetrieveMultipleAsync(all, ct).ConfigureAwait(false);
+            if (counted.Entities.Count > rows.GetArrayLength())
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Id}: a child right the caller cannot read names it as parent; nothing was changed (traceId={TraceId})",
+                    parentId, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "Some rights filed under this one could not be checked, so nothing was changed.", traceId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "[IP-KEY-CHANGE] the children of {Id} could not be counted; nothing was changed (traceId={TraceId})", parentId, traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
         }
 
         // The parent as the children's check reads it: its filing type and office as they will be, never the stored ones.

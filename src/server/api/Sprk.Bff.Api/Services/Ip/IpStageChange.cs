@@ -210,18 +210,19 @@ internal static class IpStageChange
         }
 
         // ── A non-routine close is a Decision (FR-14): not writable in the same operation yet (escalation) ────────────────
-        if (derived.IsClosed && status.ClosedReason is { NonRoutine: true } nonRoutine)
+        if (IpStatusRules.NonRoutineCloseRefusal(status) is { } nonRoutine)
         {
             logger.LogWarning(
                 "[IP-STAGE-CHANGE] {Id}: closing for non-routine reason {Reason} needs a Decision Record entry in the same operation, which is not available; " +
-                "nothing was changed (traceId={TraceId})", id, nonRoutine.Code, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "Closing for this reason must be recorded as a Decision, which this release cannot do yet, so nothing was changed.", traceId);
+                "nothing was changed (traceId={TraceId})", id, status.ClosedReason!.Code, traceId);
+            return IpKeyFieldChange.RefusalResult(nonRoutine, traceId);
         }
 
         // ── The approval stamp (design §5.5.6): a move to Approved to file stamps what the caller did not give ──────────────
         var given = new IpStatusRules.Approval(change.UserId, change.ContactId, change.On);
-        var stamps = string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
+        // A re-send of the stage the right is already at is not a move: it stamps nothing (a retry must not replace the approver).
+        var alreadyThere = stored.Values.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) && Equals(storedStage, stage.Id);
+        var stamps = !alreadyThere && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
         var acting = Guid.Empty;
         if (stamps && given.UserId is null && given.ContactId is null)
         {

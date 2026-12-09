@@ -35,6 +35,9 @@ public class IpKeyFieldChangeTests
     private const long Patent = 100000000;
 
     private readonly ScriptedCaller _caller = new();
+
+    /// <summary>How many children of the right the app-only count finds (the caller's read finds the scripted ones).</summary>
+    private int AppOnlyChildren { get; set; }
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
 
     public IpKeyFieldChangeTests()
@@ -62,6 +65,9 @@ public class IpKeyFieldChangeTests
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 023: a filing-type or office change reads the rights filed under this one (none here).
         _caller.Rows["sprk_iprights"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+        // Task 023: the app-only count of the right's children (more than the caller read means a hidden child): none hidden by default.
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
     }
@@ -665,6 +671,16 @@ public class IpKeyFieldChangeTests
 
         (await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") })).Should().BeOfType<NoContent>();
         _caller.Patches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingAParentsFilingType_WhenAChildTheCallerCannotReadExists_Is500CheckFailed_AndWritesNothing()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP,OTHER-PAT-UP");
+        AppOnlyChildren = 2; // the caller read one
+
+        Problem(await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty();
     }
 
     [Fact]

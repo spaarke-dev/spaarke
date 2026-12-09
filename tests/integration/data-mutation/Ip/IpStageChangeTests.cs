@@ -262,6 +262,19 @@ public class IpStageChangeTests
     }
 
     [Fact]
+    public async Task ApplyAsync_ReSendingTheStageAlreadyHeld_StampsNothing_AndKeepsTheApprover()
+    {
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = ApprovedToFile.ToString("D");
+
+        (await Change(new { sprk_stageid = ApprovedToFile.ToString("D") })).Should().BeOfType<NoContent>();
+
+        var written = Written();
+        written.TryGetProperty("sprk_ApprovedByUserId@odata.bind", out _).Should().BeFalse("a retry must not replace the approver");
+        written.TryGetProperty("sprk_approvedtofileon", out _).Should().BeFalse();
+        _caller.Reads.Should().NotContain("WhoAmI()");
+    }
+
+    [Fact]
     public async Task ApplyAsync_BothAnApproverUserAndContact_Is400()
     {
         Problem(await Change(new

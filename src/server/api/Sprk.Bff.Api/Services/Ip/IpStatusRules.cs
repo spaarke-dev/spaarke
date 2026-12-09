@@ -23,9 +23,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Fail closed (ADR-002).</b> A stage or closed reason that cannot be read, or whose row lacks what the derivation needs (a
 /// lifecycle, an ST.27 state on a closed reason), is <see cref="IpErrorCodes.CheckFailed"/> (undecided), never admitted; one that
 /// does not exist is the uniform not-found.</para>
-/// <para><b>Non-routine closes are not decided here.</b> Whether a close needs a Decision Record entry is the stage change's
-/// question (<see cref="IpClosedReason.NonRoutine"/>); a create at a closed stage (an import of a historic right) records no
-/// decision. See <c>notes/task-023-notes.md</c>, "Escalation".</para>
+/// <para><b>Non-routine closes are refused on every path (escalation, <c>notes/task-023-notes.md</c>).</b> A close for a
+/// non-routine reason (<see cref="IpClosedReason.NonRoutine"/>) must be recorded as a Decision Record entry in the same operation,
+/// which the Decision Record writer cannot do yet; <see cref="NonRoutineCloseRefusal"/> refuses it, fail closed, on the create
+/// (<see cref="CheckAsync"/>) and on the stage change alike, so no route writes such a close without its decision. A historic
+/// import of an abandoned right needs the owner's decision on that path.</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names codes, never a title or a number.</para>
 /// </remarks>
 internal static class IpStatusRules
@@ -247,8 +249,21 @@ internal static class IpStatusRules
         var resolution = await ResolveAsync(row, read, ct).ConfigureAwait(false);
         if (resolution.Refusal is { } refusal)
             return PreWriteResult.Refuse(refusal);
+        if (NonRoutineCloseRefusal(resolution) is { } nonRoutine)
+            return PreWriteResult.Refuse(nonRoutine);
         return resolution.Derived is { } derived ? PreWriteResult.Add(derived.AsColumns()) : PreWriteResult.Admit;
     }
+
+    /// <summary>
+    /// The refusal for a close whose reason is non-routine (it needs a Decision Record entry this release cannot write): undecided
+    /// <see cref="IpErrorCodes.CheckFailed"/>, nothing written; <c>null</c> when the resolution is not such a close. Never names the
+    /// reason's number or a title (ADR-015).
+    /// </summary>
+    internal static PreWriteRefusal? NonRoutineCloseRefusal(Resolution resolution) =>
+        resolution.Derived is { IsClosed: true } && resolution.ClosedReason is { NonRoutine: true }
+            ? PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
+                "closing for this reason must be recorded as a Decision, which this release cannot do yet")
+            : null;
 
     // =====================================================================================
     // Reads
@@ -278,7 +293,8 @@ internal static class IpStatusRules
         if (state != IpRuleRow.ReadState.Read)
             return state == IpRuleRow.ReadState.Missing ? IpRecordRead<IpClosedReason>.Missing : IpRecordRead<IpClosedReason>.Unreadable;
 
-        return IpFilingTypeReader.TextOf(row!, "sprk_code") is { Length: > 0 } code
+        // A row that does not say whether its close is non-routine cannot be decided (fail closed), never taken as routine.
+        return IpFilingTypeReader.TextOf(row!, "sprk_code") is { Length: > 0 } code && IpFilingTypeReader.TextOf(row!, "sprk_nonroutine") is not null
             ? new IpRecordRead<IpClosedReason>(IpRuleRow.ReadState.Read,
                 new IpClosedReason(id, code, IpFilingTypeReader.FlagOf(row!, "sprk_nonroutine"), IpFilingTypeReader.NumberOf(row!, St27StateColumn),
                     IpFilingTypeReader.FlagOf(row!, "sprk_continuedinlaterfilings")))

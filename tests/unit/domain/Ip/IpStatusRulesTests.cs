@@ -34,6 +34,7 @@ public class IpStatusRulesTests
     private static readonly Guid StopProsecution = Guid.Parse("a0230000-0000-4000-8000-0000000000a4");
     private static readonly Guid Expired = Guid.Parse("a0230000-0000-4000-8000-0000000000a5");
     private static readonly Guid NoStateReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a6");
+    private static readonly Guid NoFlagReason = Guid.Parse("a0230000-0000-4000-8000-0000000000a7");
     private static readonly Guid Missing = Guid.Parse("a0230000-0000-4000-8000-0000000000ff");
 
     private static Entity Stage(string code, long ipType, long lifecycle, long? state, long? stage) => new("sprk_ipstage_ref")
@@ -66,6 +67,7 @@ public class IpStatusRulesTests
             [StopProsecution] = Reason("STOP_PROSECUTION", true, NotActive),
             [Expired] = Reason("EXPIRED", false, Terminated),
             [NoStateReason] = Reason("BROKEN", false, null),
+            [NoFlagReason] = new Entity("sprk_ipclosedreason_ref") { ["sprk_code"] = "NOFLAG", ["sprk_st27state"] = NotActive.ToString() },
         };
 
         public List<(string Table, Guid Id)> Reads { get; } = [];
@@ -186,6 +188,29 @@ public class IpStatusRulesTests
         (await Resolve(Right(Patent, ClosedStage, StopProsecution))).ClosedReason!.NonRoutine.Should().BeTrue();
         (await Resolve(Right(Patent, ClosedStage, Expired))).ClosedReason!.NonRoutine.Should().BeFalse();
         (await Resolve(Right(Patent, ClosedStage, NotFiled))).ClosedReason!.NonRoutine.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheCreatePathCore_RefusesANonRoutineClose_FailClosed_AndAdmitsARoutineOne()
+    {
+        var nonRoutine = await IpStatusRules.CheckAsync(Right(Patent, ClosedStage, Abandoned), new Reference().Reader, CancellationToken.None);
+        nonRoutine.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        nonRoutine.Refusal.IsUndecided.Should().BeTrue();
+        nonRoutine.AdditionalColumns.Should().BeEmpty();
+
+        var routine = await IpStatusRules.CheckAsync(Right(Patent, ClosedStage, Expired), new Reference().Reader, CancellationToken.None);
+        routine.Refusal.Should().BeNull();
+        routine.AdditionalColumns["sprk_lifecycle"].Should().Be(Closed);
+    }
+
+    [Fact]
+    public async Task AClosedReasonThatDoesNotSayWhetherItIsNonRoutine_IsUnreadable_NeverTakenAsRoutine()
+    {
+        var resolution = await IpStatusRules.ResolveAsync(
+            Right(Patent, ClosedStage, NoFlagReason), new Reference().Reader, CancellationToken.None);
+
+        resolution.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        resolution.Refusal.IsUndecided.Should().BeTrue();
     }
 
     [Fact]

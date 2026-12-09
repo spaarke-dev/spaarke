@@ -2808,7 +2808,7 @@ public partial class RouteAuthorizationGuardTests
             + "the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER through "
             + "IDataverseUserClient (IpStageChange.cs:163, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
             + "stage, closed-reason and linked records as the caller (IpStageChange.cs:177, OwnedChildWrite.CallerDisplayRecords); the acting user for the approval stamp is "
-            + "WhoAmI as the caller (IpStageChange.cs:228); the one write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:258), conditional on the version read, so Dataverse "
+            + "WhoAmI as the caller (IpStageChange.cs:229); the one write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:259), conditional on the version read, so Dataverse "
             + "decides Write and Append on the right and on every record it binds. A non-routine close is refused (500 ip_check_failed, nothing "
             + "written) until the Decision Record path is decided."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
