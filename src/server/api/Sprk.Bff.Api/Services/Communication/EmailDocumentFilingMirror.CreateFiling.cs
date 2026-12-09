@@ -349,16 +349,19 @@ public sealed partial class EmailDocumentFilingMirror
         /// when nothing of C's filing applies, a filed plan (the columns, the owner and the Access Permission to write), or an
         /// undecided one with its reason code. <paramref name="document"/> is not changed. Never throws (cancellation aside): an
         /// unexpected fault anywhere in the decision (a malformed row, the classifier, the staging) is undecided
-        /// (<see cref="PlanFault"/>, condition 5), so the caller's create is never aborted by it.
+        /// (<see cref="PlanFault"/>, condition 5), so the caller's create is never aborted by it. <paramref name="valueNeedsItsRecord"/>:
+        /// see <see cref="DecideAccessOnlyAsync"/>.
         /// </summary>
         internal async Task<Plan> PlanAsync(
-            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
+            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct,
+            bool valueNeedsItsRecord = false)
         {
             ArgumentNullException.ThrowIfNull(document);
             ArgumentNullException.ThrowIfNull(communication);
             try
             {
-                return await DecideAsync(document, communicationId, communication, requestedBy, ct).ConfigureAwait(false);
+                return await DecideAsync(document, communicationId, communication, requestedBy, ct, valueNeedsItsRecord)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -370,7 +373,8 @@ public sealed partial class EmailDocumentFilingMirror
         }
 
         private async Task<Plan> DecideAsync(
-            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
+            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct,
+            bool valueNeedsItsRecord)
         {
             if (!IsEmail(communication) || IsSubmissionDocument(document))
                 return Plan.NotConfirmed;
@@ -436,7 +440,7 @@ public sealed partial class EmailDocumentFilingMirror
                 return Plan.Undecided(OwnerRefused);
             }
 
-            var access = await DecideAccessOnlyAsync(staged, communicationId, ct).ConfigureAwait(false);
+            var access = await DecideAccessOnlyAsync(staged, communicationId, ct, valueNeedsItsRecord).ConfigureAwait(false);
             if (!access.IsDecided)
                 return Plan.Undecided(access.ReasonCode!);
             if (access.Permission is { } level)
@@ -464,7 +468,15 @@ public sealed partial class EmailDocumentFilingMirror
         /// over <paramref name="staged"/> exactly as the plan does; <paramref name="staged"/> is not changed. Never throws
         /// (cancellation aside): a fault is not decided (<see cref="AccessUnreadable"/>).
         /// </summary>
-        internal async Task<AccessDecision> DecideAccessOnlyAsync(Entity staged, Guid communicationId, CancellationToken ct)
+        /// <param name="valueNeedsItsRecord">
+        /// Task 155f (C1, uac-r2's gate condition on PR #3987): the caller creates through the typed Office create, whose stager
+        /// refuses an Access Permission without its <c>sprk_accessinheritance</c> record (task 189), so a value to write with no
+        /// record (an environment without the record column: the value is only raised) is NOT decided (<see cref="AccessUndecided"/>):
+        /// it must never be dropped into a wider document. False (this helper's own <see cref="CreateAsync"/>, the task 158 paths):
+        /// the generic create writes the value without a record, as before.
+        /// </param>
+        internal async Task<AccessDecision> DecideAccessOnlyAsync(
+            Entity staged, Guid communicationId, CancellationToken ct, bool valueNeedsItsRecord = false)
         {
             ArgumentNullException.ThrowIfNull(staged);
             try
@@ -476,9 +488,18 @@ public sealed partial class EmailDocumentFilingMirror
                 var own = staged.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                 var fields = staged.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
                 var decided = await _decideAccess(DocumentTable, fields!, own, ct).ConfigureAwait(false);
-                return decided.Target is null
-                    ? new AccessDecision(false, null, null, AccessUndecided)
-                    : new AccessDecision(true, decided.Write, decided.Record, null);
+                if (decided.Target is null)
+                    return new AccessDecision(false, null, null, AccessUndecided);
+
+                if (valueNeedsItsRecord && decided.Write is not null && string.IsNullOrWhiteSpace(decided.Record))
+                {
+                    _logger.LogWarning(
+                        "Email-document create: the Access Permission of a document of communication {CommunicationId} was decided "
+                        + "without its own-narrowing record, which the create cannot write; it is not decided.", communicationId);
+                    return new AccessDecision(false, null, null, AccessUndecided);
+                }
+
+                return new AccessDecision(true, decided.Write, decided.Record, null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

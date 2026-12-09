@@ -1977,8 +1977,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 ["sprk_isemailarchive"] = true,
                 ["sprk_relatedcommunication"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", communicationId),
             };
+            // Task 155f (C1): the typed create cannot write a value without its record, so such a value is not decided.
             plan = await helper.PlanAsync(
-                probe, communicationId, current, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId), ct);
+                probe, communicationId, current, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId), ct,
+                valueNeedsItsRecord: true);
 
             switch (plan.Outcome)
             {
@@ -2023,7 +2025,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             staged[pickField.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(pickField.TargetEntityLogicalName, pick.EntityId);
         }
 
-        var access = await helper.DecideAccessOnlyAsync(staged, communicationId, ct);
+        // Task 155f (C1): a value the typed create cannot record is not decided, so it takes the provisional Restricted below.
+        var access = await helper.DecideAccessOnlyAsync(staged, communicationId, ct, valueNeedsItsRecord: true);
         return new EmailSaveFiling(
             null,
             new EmailFilingAtCreate(new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(), access),

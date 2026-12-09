@@ -815,6 +815,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // Task 155c: the filing and Access Permission the save decided for its .eml under the communication, carried on the
         // payload (null for a message from before task 155c, and for every save that decides none). Never decided again here.
         var carried = CarriedEmailFiling(payload, payload.RelatedCommunicationId, payload.EmailFilingDecision, out var plannedOn);
+        ThrowIfFiledWithoutItsTeam(payload, carried);
 
         // Task 030b (FR-18): the association is part of the create, the same column the owner question above was asked over
         // (shared with attachment children so they inherit the same "File to" association). Task 155c: a .eml filed like its
@@ -1355,6 +1356,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     var documentName = SpeUploadPath.AttachmentDocumentName(
                         attachment.FileName, storedName, EmailAttachmentAddPlanner.IsRepeatedName(saveable, attachment.FileName));
 
+                    // Task 155f (N1): a child of a carried filed decision is never created on an owner nobody carried.
+                    ThrowIfFiledWithoutItsTeam(
+                        payload, CarriedEmailFiling(null, payload.RelatedCommunicationId, payload.EmailFilingDecision, out _));
+
                     await ProcessSingleAttachmentAsync(
                         attachment,
                         storedName,
@@ -1539,6 +1544,23 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         }
 
         return EmailFilingAtCreate.FromPayload(emailFilingDecision, communicationId, out plannedOn);
+    }
+
+    /// <summary>
+    /// Task 155f (N1, field-mapping-r1): a document filed like its communication (a carried decision with filing targets) takes the
+    /// owner team the save decided with that filing, carried with it (<see cref="UploadFinalizationPayload.OwningTeamId"/>). Without
+    /// it, <see cref="ResolveDocumentOwnerTeamAsync(UploadFinalizationPayload, string, CancellationToken)"/> answers over the pick's
+    /// association, so the owner would come from a different record than the filing: the message is incomplete, and this throws
+    /// as an incomplete carried decision does (<see cref="EmailFilingAtCreate.FromPayload"/>), so the document is not created.
+    /// </summary>
+    private static void ThrowIfFiledWithoutItsTeam(UploadFinalizationPayload payload, EmailFilingAtCreate? carried)
+    {
+        if (carried is { IsFiled: true } && (payload.OwningTeamId ?? Guid.Empty) == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                "A carried filed decision is carried with its owner team (task 155f); this message names none, so the document is "
+                + "not created.");
+        }
     }
 
     /// <summary>

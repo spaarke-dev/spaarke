@@ -137,7 +137,20 @@ An Office save whose C is filed to records the caller lacks Read or AppendTo on 
 
 **Publish size:** +0.03 MB against the merge-base build (42.21 → 42.24 MB zipped, 186 files, no package changes).
 
-**Open with the owner:** whether the standalone attachment save (task 143) follows C. Today it is hand-linked (`LinkedOnly`), so it stays on the pick with M6 access only. `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`.
+**Gate fixes (155f, 2026-12-09), from uac-r2's conditions and field-mapping-r1's nits on PR #3987:**
+- **C1 (uac-r2):** a decided Access Permission without its `sprk_accessinheritance` record never creates a wider document. The typed stager refuses a value without its record (task 189), and the Office setter used to drop it, so the document was created Standard. This happens only where documents have no record column (the decision then only raises the value).
+  - `CreateFiling.DecideAccessOnlyAsync` (and `PlanAsync`) take `valueNeedsItsRecord`; the Office save passes true, so such a value is undecided (`access_undecided`).
+  - A Resolved C is refused before any write (OFFICE_014, not retryable). D3 takes the provisional Restricted through `ApplyEmailCommunicationOutcome`.
+  - The setter itself never drops a value above Standard that has no record: it takes the provisional Restricted. A Standard with no record writes nothing, which is the same value.
+  - The 158 paths (`CreateAsync`, the retry) pass false and are unchanged: their generic create writes the value without a record.
+  - Known limit: in an environment without the record column, the provisional fallback itself writes `sprk_accessinheritance`, so the Dataverse create fails there. The save then fails rather than creating a wider document. This was already true of the unidentified-email fallback.
+- **C2 (uac-r2): not done; it needs a decision.** Resolving the F2 container through C's own ancestry (`ResolveForRecordAsync("sprk_communication", C)`) refuses every C regarding a service request: the resolver holds that link (`container_ancestor_unverifiable`, 409). The service-request-only save, which lands today, would become a permanent OFFICE_014. The organization-only save would take C's container instead of the organization's. Open for the main session.
+- **N1 (field-mapping-r1):** the worker refuses a carried filed decision with no owner team, as it does an incomplete carried decision. The fallback create fails the message and creates nothing; each attachment child counts as a failed attachment. The owner never comes from the pick for a document filed like C.
+- **N3:** the G1 guard's comment says how the filed path applies its filing (`EmailDocumentFilingMap.TryApply(CreateDocumentRequest, …)`, create-only by type, callers guarded by F7).
+
+**uac-r2's accepted known limit:** a legacy user-owned .eml, or one holding a value with no record, gives its added children the pick's team or Standard until the reconcile pass. The ancestor leg still hides them externally. After C1, a child of an .eml holding a value above Standard with no record is created provisional Restricted, not Standard.
+
+**Open with the owner:** whether the standalone attachment save (task 143) follows C. Today it is hand-linked (`LinkedOnly`), so it stays on the pick. It gets the C link (`sprk_relatedcommunication`) but no access decision at create, so its Access Permission is null, which reads as Standard. That is unchanged from before. `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`.
 
 ## 5a. Questions as asked
 

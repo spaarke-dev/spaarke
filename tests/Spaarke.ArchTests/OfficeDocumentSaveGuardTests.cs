@@ -165,7 +165,10 @@ public class OfficeDocumentSaveGuardTests
     }
 
     /// <summary>Today: the save's create, the worker's fallback create (through ApplyAssociationLookup) and the helper's own
-    /// TryApply. A drop means a site moved out of view.</summary>
+    /// TryApply. A drop means a site moved out of view. The pick's association only: a .eml filed like its Resolved communication
+    /// (task 155) applies that filing through <c>EmailDocumentFilingMap.TryApply(CreateDocumentRequest, …)</c>, which the compiler
+    /// limits to a create (its only overload takes a <c>CreateDocumentRequest</c>) and <c>EmailDocumentFilingApplyCallerGuardTests</c>
+    /// (F7) limits to approved callers, so it is not counted here.</summary>
     private const int ExpectedAssociationApplySites = 4;
 
     [Fact(DisplayName = "Task 030b G1: every Office sprk_document is filed in its CREATE, never by an update")]

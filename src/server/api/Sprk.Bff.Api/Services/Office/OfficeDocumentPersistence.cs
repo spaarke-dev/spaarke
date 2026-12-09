@@ -138,8 +138,9 @@ public class OfficeDocumentPersistence
     /// Task 155b-2 (owner rule M6, uac-r2's conditions on the D3 fallback): the Office email save's decided Access Permission for
     /// its <c>.eml</c> under the communication (<c>EmailDocumentFilingMirror.CreateFiling.DecideAccessOnlyAsync</c>, or a filed
     /// plan's). Applies to a LINKED create only. <see langword="null"/>: as before, nothing is written. Decided with a value and its
-    /// record: both are written in the create (decided with no value, or a value without its record — an environment without the
-    /// record column — writes none). NOT decided: the document is never refused; it is created Restricted with the provisional
+    /// record: both are written in the create (decided with no value, or Standard without its record, writes none; task 155f: a
+    /// value above Standard without its record — an environment without the record column — is never dropped, it is created as NOT
+    /// decided is). NOT decided: the document is never refused; it is created Restricted with the provisional
     /// own narrowing (<see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilEmailIdentified"/>) and keeps its
     /// link, so the reconciler releases it to what its parents give once they can be read. Returns <see langword="false"/> for
     /// all of these (the document is linked; the caller logs the undecided case itself).
@@ -170,7 +171,8 @@ public class OfficeDocumentPersistence
         if (linked)
         {
             create.RelatedCommunicationId = relatedCommunicationId;
-            if (linkedAccess is { Permission: { } decidedPermission, Record: { } decidedRecord, IsDecided: true })
+            if (linkedAccess is { Permission: { } decidedPermission, Record: { } decidedRecord, IsDecided: true }
+                && !string.IsNullOrWhiteSpace(decidedRecord))
             {
                 // Task 155b-2 (M6): the Access Permission decided for the new document, with its record, in the create.
                 create.AccessPermission = decidedPermission;
@@ -178,7 +180,13 @@ public class OfficeDocumentPersistence
                 return false;
             }
 
-            if (linkedAccess is not { IsDecided: false })
+            // Task 155f (C1, uac-r2): a decided value above Standard with no record cannot be written (the stager refuses a value
+            // without its record, task 189), and dropping it would create the document WIDER than decided. It takes the provisional
+            // Restricted below instead. A decided Standard with no record writes none: the row's default is that value.
+            var unrecordedNarrowing = linkedAccess is { IsDecided: true, Permission: { } unrecorded }
+                && Sprk.Bff.Api.Services.Access.SecureRootInheritance.RankOf(unrecorded) != 0;
+
+            if (linkedAccess is not { IsDecided: false } && !unrecordedNarrowing)
             {
                 create.AccessPermission = null;
                 create.AccessInheritanceRecord = null;
