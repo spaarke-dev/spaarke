@@ -1,43 +1,38 @@
 # Current Task State — `unified-access-control-r2`
 
-> **Format:** CURRENT state only. Rewrite at each checkpoint (never prepend); keep ≤ 10 KB.
-> - **Standing rules:** project `CLAUDE.md`. **Decisions:** `notes/decisions.md` (every 2026-12-09 ruling is there).
-> - Private details only in `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (the run-table gap is in `private-access-gaps.md`).
+> **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every 2026-12-09 ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-09 ~21:05Z (uac-r2; candidate 70 LIVE; run-table privilege fix in review).
+> **Last Updated**: 2026-12-09 ~23:50Z (uac-r2; candidate 71 LIVE; 72 built awaiting the deploy go; #4013 merged, not applied).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization work; two adversarial passes for auth or security work. |
-| **Live** | Dev BFF **b929f9c416 (candidate 70)**, GATE PASS ~20:55Z. Rollback = 87838be08e (C:/wtdep69). Every failure seen predates 70 (assigned-access undecidable flags; membership sync IP faults until #3979; the census demo accounts, accepted). |
-| **Active 1** | **Run-table privilege fix** (uac-r2 owns; gap reported by specialist-legal-agents). Worktree `C:/wtrun`, branch `fix/playbook-run-app-only-read`, commit **89ff9c0f4e**: removes 4 Read grants (Basic/Core User on sprk_playbookrun/sprk_playbooknoderun), guard `PlaybookRunRoleGuardTests`, script `scripts/Remove-PlaybookRunEndUserPrivileges.ps1`. NOT pushed. Two Opus reviews: the script review is DONE (F3 platform-member check, F2 Entra group teams, K no names in evidence); the implementer is fixing them now. The completeness review is still RUNNING. |
-| **Next action** | 1. When the implementer reports: check its fix commit. 2. When the completeness review reports: fix its findings. 3. Push, open the PR (neutral title "align playbook run table privileges with app-only access"), and ask the owner for (a) the merge go and (b) the dev apply go: the script dry run, then `-Apply`. 4. Tell specialist-legal-agents when it's live on dev (their 021 storage waits on it). |
-| **Next candidate 71** | master now has #4004 (9ad51dddfe, ebilling roll-up), and once merged #4008 (intake CORS; the Console bundle auto-publishes, so expect intake 400s until 71) and #4009 (#3933). **Needs the owner's deploy go in THIS session** (ebilling's relayed go doesn't count). Tell intake-r1 and ebilling when 71 is LIVE. |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. |
+| **Live** | Dev BFF **5665e73d58 (candidate 71)**, started 22:37:28Z, GATE PASS. Rollback b929f9c416 (C:/wtdep70). Live carries the specialist spike (19 files under Api/Mcp/LegalOperations/Spike, NOT on master): every candidate must be live + master, never a branch alone. |
+| **Candidate 72** | BUILT **0830dc898e** (71 + master 27936c9f03) in C:/wtdep72: #4008 (restores dev Console intake submits, which get 400 until then), #4017 (mcp task tools), #4013 role files, #4014. Edge OK, build OK, CI basis OK. **Waiting on the owner's deploy go.** After the deploy: gate, then LIVE/GATE to the notice list plus #3933, intake-r1 (A1 re-run), mcp-r2 (tools/list). |
+| **Candidate 73 (next)** | 72 + rules-engine branch `origin/work/spaarke-rules-engine-r1` 1c20f6b0b2. The access review is DONE (OK, with latent F1 on run rows; see decisions). Needs the owner's BUILD go and DEPLOY go here. The OWNER sets 2 app settings: `Rules__Facts__SyntheticPortfolio__Enabled`, `Rules__Facts__SyntheticPortfolio__AllowedEnvironmentUrls__0` (values in rules-engine's request). Keep `Rules__Facts__IpAdapterEnabled` unset. LIVE/GATE to rules-engine. |
+| **#4013** | MERGED 3e0339c3e3. NOT applied. Next: ask the owner for the dev apply go, then `scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1` (dry run, `-Apply`, `-Verify`) from a master checkout. Then notify specialist-legal-agents (021 waits), consolidation (031 waits) and provisioning-r1 (ACME steps). |
 
-## Gates in flight (peers)
-- **rules-engine:** 402 + 403 fixes accepted (fe1113de5a). Deploy precondition: `sprk_sourceaction` must be live before any build with it. Q-403-2 (filing under the Task) comes back to me.
-- **IP module:** C1 accepted. The search question (an M+F document must not reach a caller with Read on M only) is being answered on `ip-r1/task-030-search`; check that diff. The branch can't reach master before 046.
-- **data-onboarding 048:** answers sent (a/b/c agreed; d conditional). Their diff → my check + one Opus pass.
-- **word-add-in #3987:** 155g OK at head 8eaeff585f.
-- **messaging-r4 005:** PASS; their PR is opening.
-- **#4009 (#3933):** OK. **ebilling #4004:** merged. **theme-r3 065:** access OK; their secure-child smoke test is due.
-- **Identity.Web GHSA-699m:** fixed in 4.16.1 (#4006); the bump needs owner review plus the auth checks.
+## Gates in flight
+- **data-onboarding 048:** my F1 ruling (B) was WITHDRAWN. A durable PUT author is required, (A) a column or (A') an immutable run row. Also K2 (writer requires CreatedBy) and K3 (run-row ownership versus Office Add In User Delete). Waiting for their fix commit → re-check the fix diff and callers.
+- **IP module 032:** an Opus review of `e2dfc55875..eece5e03eb` is RUNNING (regarding wiring plus the ArchTest listing). Storage ruling on 1a/2b is still to send; my view: 1a OK for R1, with conditions (walls on a family need 2b or an owner-accepted limit before 031 ships; re-own and re-parent moves go through the ordinary-moves pass; fail closed on an unreadable BU). 2b is an access-model change needing the owner.
+- **IP 030 search:** ACCEPTED (ruling on post-index links recorded).
+- **Cross-project to file:** "Spaarke Office Add In User" has C/R/W/D/Share Basic on sprk_processingjob. It undermines rules run rows and onboarding four-eyes; decide whether end users need write there.
 
 ## Owner questions open
-- Candidate 71 deploy go (once built).
-- Run-table fix: PR merge go, then the dev apply go.
-- #3979 merge; delete the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402.
+- Deploy go for 72 (0830dc898e).
+- #4013 dev apply go.
+- Build and deploy go for 73, plus the 2 settings.
+- #3979 merge (fixes the membership-sync IP faults seen in every gate); delete the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402.
 
 ## Notice list
-- **BEFORE / LIVE / GATE:** specialist-legal-agents-r1, mcp-r2, field-mapping-r1, word-add-in-r1, intake-pipeline-r1, ebilling-r1, consolidation, bff-performance-r1, doc-twins-3093.
-- **GATE only:** provisioning-r1.
-- ontology-r1 is not live; skip it. Don't send to code-reuse-r1.
-- Gate script: scratchpad `gate-now.ps1 <t0>`.
+- **BEFORE / LIVE / GATE:** specialist-legal-agents, mcp-r2, field-mapping, word-add-in, intake-r1, ebilling, consolidation, bff-performance, doc-twins (31d5d378).
+- **GATE only:** provisioning-r1. Add #3933 (316c4206) and rules-engine (d24ab78c) when their work is in the build.
+- Gate script: scratchpad `gate-now.ps1 <startup time>`. Find the startup time first ("Application started" trace).
 
 ## Leave alone
-- the untracked 0-byte `tests/integration/data-mutation/ExternalAccess/DirectMessageParticipantSharesTests.cs`;
+- the untracked 0-byte DirectMessageParticipantSharesTests.cs;
 - stash e7cf90513a;
 - `C:\wtD\scripts\logs\`;
 - C:/wtrib's RibbonDiff.xml.
