@@ -1586,7 +1586,7 @@ RUN PLAN
     H9        BFF deploy to customer stamp (blue-green via staging slot; runs AFTER H4 + H4b so BFF boots with config in place — HANDLER-01 DAG fix SESSION 15)
     H11       user provisioning — identityPreset + users from Step 1e-bis (every run, both models)
     H12a      AI seed chain (playbooks + embeddings)
-    H12b      playbook consumers seed
+    H12b      app-config seed (incl. docketing-settings: Deferred, not failed, without the rules-engine policy-store schema)
     H12c      agents seed
     H13       acceptance gate (all traps clear + invariants pass + the stamp proved keyless + cost envelope)
     H14       Exchange mailbox roles scoped to the customer's group (T4)
