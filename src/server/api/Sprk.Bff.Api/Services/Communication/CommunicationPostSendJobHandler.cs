@@ -28,9 +28,20 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// every payload queued before this member existed) archives the .eml alone.</param>
 /// <param name="ThreadId">Task 020: the thread the send named (respond into a thread), so the thread step, when the row has no
 /// thread yet, stamps that thread as the inline step does instead of finding or creating one. Null: find-or-create.</param>
+/// <param name="SentAttachments">Task 020 review fix (owner decision #archive-pin): the documents the send attached, in send order,
+/// each with the file version it sent. The archive embeds (and copies) exactly these versions; the attachment rows are never read
+/// to choose them. Null (every payload queued before this member existed, and a send with none) archives no attachment.</param>
 public sealed record CommunicationPostSendPayload(
     Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
-    bool ArchiveAttachments = false, Guid? ThreadId = null);
+    bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null);
+
+/// <summary>
+/// One attachment a send transmitted (task 020 review fix, owner decision #archive-pin): the <c>sprk_document</c> it was read from and
+/// the SharePoint Embedded file version that was read (the Graph driveItem version id). Ids only (ADR-004). A null
+/// <paramref name="VersionId"/> means the send could not tell which version it read; the job then raises the archive bell instead of
+/// archiving bytes that may differ.
+/// </summary>
+public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId);
 
 /// <summary>Event ids of <see cref="CommunicationPostSendJobHandler"/>.</summary>
 public static class CommunicationPostSendEvents
@@ -287,9 +298,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
             threadStep = "resolved";
         }
 
-        // 2. Archive, as the send's inline archive (task 020): the .eml embeds the attachments sent, and the attachments become their
-        //    own documents only when the send asked for the archive (ArchiveToSpe). The requester is the sender's object id alone,
-        //    the shape both inline paths pass (RecordRequester.OfCaller / OfObjectId).
+        // 2. Archive, as the send's inline archive (task 020): the .eml embeds the attachments sent (the payload's documents and
+        //    versions, in send order; a recorded version that cannot be read is a 409 that bells at once), and the attachments become
+        //    their own documents only when the send asked for the archive (ArchiveToSpe). The requester is the sender's object id
+        //    alone, the shape both inline paths pass (RecordRequester.OfCaller / OfObjectId).
         Guid? archivedDocumentId = null;
         var archiveStep = payload.Archive ? "failed" : "not-requested";
         JobOutcome? archiveFailure = null;
@@ -300,7 +312,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 var result = await _communication.ArchiveExistingAsync(
                     id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(objectId: payload.RequestedByObjectId),
                     archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture),
-                    archiveSentAttachments: payload.ArchiveAttachments).ConfigureAwait(false);
+                    archiveSentAttachments: payload.ArchiveAttachments,
+                    sentAttachments: payload.SentAttachments ?? []).ConfigureAwait(false);
                 archivedDocumentId = result.ArchiveDocumentId;
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;

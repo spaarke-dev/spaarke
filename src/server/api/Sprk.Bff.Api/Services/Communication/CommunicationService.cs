@@ -284,13 +284,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <param name="archiveLockOwner">ISS-010 part E (Q3): who holds the archive lock (the job id, or the request's trace id); a new id when null.</param>
     /// <param name="archiveSentAttachments">bff-performance-r1 task 020: null for the on-demand archive (unchanged). Set by the
     /// <c>CommunicationPostSend</c> job archiving a SENT email, so its output is the send's inline archive: the .eml embeds the
-    /// attachments the send transmitted (read again, app-only, from the source documents its attachment rows name), the
-    /// on-demand attachment pass does not run, and <c>true</c> (the send asked for the archive, <c>ArchiveToSpe</c>) also saves
-    /// each attachment as its own document after the .eml; <c>false</c> (the D-217 auto-archive of a filed send) creates the
-    /// .eml alone.</param>
+    /// attachments the send transmitted (<paramref name="sentAttachments"/>), the on-demand attachment pass does not run, and
+    /// <c>true</c> (the send asked for the archive, <c>ArchiveToSpe</c>) also saves each attachment as its own document after the
+    /// .eml; <c>false</c> (the D-217 auto-archive of a filed send) creates the .eml alone.</param>
+    /// <param name="sentAttachments">Task 020 review fix (owner decision #archive-pin), with <paramref name="archiveSentAttachments"/>
+    /// only: the documents the send attached, in send order, each with the file version it sent. Exactly those versions are read
+    /// again (app-only, through SpeFileStore); the attachment rows are not read. A recorded version that cannot be read is a 409
+    /// <see cref="AttachmentVersionUnavailableCode"/> and nothing is archived.</param>
     public async Task<ArchiveCommunicationResult> ArchiveExistingAsync(
         Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
-        string? archiveLockOwner = null, bool? archiveSentAttachments = null)
+        string? archiveLockOwner = null, bool? archiveSentAttachments = null,
+        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null)
     {
         // 1. Load the persisted communication.
         DataverseEntity record;
@@ -332,6 +336,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             _logger.LogInformation(
                 "Communication {CommunicationId} .eml already archived (Document {DocumentId}); returning idempotently",
                 communicationId, existingArchiveId);
+
+            // Task 020 review fix: a redelivery of the post-send job after the .eml was archived still owes the copies a stopped run
+            // did not make. Only the missing ones are created.
+            if (archiveSentAttachments == true)
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy);
+
             return new ArchiveCommunicationResult
             {
                 CommunicationId = communicationId,
@@ -348,6 +358,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         await using var archiveLock = await AcquireArchiveLockAsync(communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
+            if (archiveSentAttachments == true)
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy);
+
             return new ArchiveCommunicationResult
             {
                 CommunicationId = communicationId,
@@ -403,10 +416,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             From = from,
         };
 
-        // Task 020: a sent email's post-send job embeds the bytes the send transmitted, as the inline archive does (Review F1b). They
-        // are read again from the source documents the attachment rows name: app-only through SpeFileStore (ADR-007), behind the
-        // same pointer check as the send's download. A read that fails is an archive fault (the job retries it, then bells).
-        var sent = archiveSentAttachments is null ? null : await DownloadSentAttachmentsAsync(communicationId, ct);
+        // Task 020: a sent email's post-send job embeds the bytes the send transmitted, as the inline archive does (Review F1b). Review
+        // fix (#archive-pin): exactly the documents and file versions the send recorded, in its order, read again app-only through
+        // SpeFileStore (ADR-007) behind the same pointer check as the send's download; the attachment rows do not decide. A recorded
+        // version that cannot be read is a 409 (the job bells at once); any other failed read is a fault (retried, then the bell).
+        var sent = archiveSentAttachments is null ? null : await DownloadSentAttachmentsAsync(sentAttachments ?? [], communicationId, ct);
 
         // 5. Archive the .eml (reuses the same path as send-side archival; ADR-045 archiver seam),
         // stamping the correct direction on the archive Document.
@@ -442,25 +456,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // EnqueueDocumentAnalysisAsync swallows and logs any failure internally.
         await EnqueueDocumentAnalysisAsync(archiveDocumentId, Guid.NewGuid().ToString(), ct);
 
-        // Task 020: the send's ArchiveToSpe rule (review F1a). Only when the send asked for the archive, and only by the call that
-        // archived the .eml, as inline: each attachment is saved as its own new file and document. Best-effort, as inline. A
-        // repeat never makes a second copy: the copy uploads refuse an existing file (ConflictBehavior.Fail), and a redelivery
-        // finds the .eml archived above and stops there.
-        if (archiveSentAttachments == true && sent is { Attachments.Count: > 0 })
-        {
-            try
-            {
-                await ArchiveOutboundAttachmentsAsync(
-                    communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), ct, requestedBy);
-            }
-            catch (Exception attArchEx) when (attArchEx is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(
-                    attArchEx,
-                    "Outbound attachment archival failed (non-fatal) | CommunicationId: {CommunicationId}",
-                    communicationId);
-            }
-        }
+        // Task 020: the send's ArchiveToSpe rule (review F1a). Only when the send asked for the archive, as inline: each attachment
+        // is saved as its own new file and document. Best-effort, as inline, and on CancellationToken.None as inline (review fix F4):
+        // once the .eml exists a host stop must not cut the copies short. A redelivery that finds the .eml archived creates only the
+        // copies still missing (above).
+        if (archiveSentAttachments == true)
+            await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent, requestedBy);
 
         return new ArchiveCommunicationResult
         {
@@ -2649,7 +2650,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
             var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken);
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend);
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -2830,7 +2831,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 deferred = await TryEnqueuePostSendAsync(
                     communicationId.Value, archive && archiveOutgoingOptIn, request,
                     CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
-                    correlationId);
+                    correlationId, attachmentSources);
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -3077,7 +3078,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
             var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, ct);
+                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend);
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -3220,7 +3221,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (request.DeferPostSend && communicationId.HasValue)
             {
                 deferred = await TryEnqueuePostSendAsync(
-                    communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId);
+                    communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
+                    attachmentSources);
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -4323,35 +4325,86 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .GetRequiredService<Engine.CommunicationContainerResolver>()
             .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct);
 
+    /// <summary>The 409 code of a post-send archive whose recorded attachment version cannot be read (task 020 review fix,
+    /// owner decision #archive-pin): nothing is archived and the job raises the archive bell at once.</summary>
+    internal const string AttachmentVersionUnavailableCode = "ATTACHMENT_VERSION_UNAVAILABLE";
+
     /// <summary>
-    /// bff-performance-r1 task 020: the attachments a SENT email transmitted, for its post-send job's archive — the source
-    /// document each <c>sprk_communicationattachment</c> row names (the send writes one row per attached document, in the
-    /// order sent), downloaded through the send's own <see cref="DownloadAndBuildAttachmentsAsync"/> (app-only, the same pointer
-    /// check and limits). None when the send had none. A failed read throws, as it does for the send.
+    /// bff-performance-r1 task 020 (review fix, owner decision #archive-pin): the attachments a SENT email transmitted, for its
+    /// post-send job's archive — exactly the documents and file versions the send recorded, in send order, downloaded through the
+    /// send's own <see cref="DownloadAndBuildAttachmentsAsync"/> (app-only, the same pointer check) pinned to those versions. The
+    /// attachment rows are not read. None when the send had none. A failed read throws.
     /// </summary>
-    private async Task<PreparedAttachments> DownloadSentAttachmentsAsync(Guid communicationId, CancellationToken ct)
+    private async Task<PreparedAttachments> DownloadSentAttachmentsAsync(
+        IReadOnlyList<CommunicationPostSendAttachment> sent, Guid communicationId, CancellationToken ct) =>
+        sent.Count == 0
+            ? new PreparedAttachments([], [])
+            : await DownloadAndBuildAttachmentsAsync(
+                sent.Select(a => a.DocumentId).ToArray(), communicationId.ToString(), ct,
+                pinnedVersionIds: sent.Select(a => a.VersionId).ToArray());
+
+    /// <summary>
+    /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
+    /// <see cref="CancellationToken.None"/> as the inline path runs them: once the .eml exists, a host stop must not cut the copies
+    /// short. Creates only the copies not made yet (<see cref="CountAttachmentCopiesAsync"/>), so a redelivery after a stopped run
+    /// completes them without a second copy of any. <paramref name="sent"/> is the bytes already read for the .eml (null: read the
+    /// recorded versions now). Best-effort, as inline: a failure is logged and never fails the archive.
+    /// </summary>
+    private async Task ArchiveSentAttachmentCopiesAsync(
+        Guid communicationId, IReadOnlyList<CommunicationPostSendAttachment> sentAttachments, PreparedAttachments? sent,
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy)
     {
-        var query = new QueryExpression("sprk_communicationattachment")
+        if (sentAttachments.Count == 0)
+            return;
+
+        var afterArchiveCt = CancellationToken.None;
+        try
         {
-            ColumnSet = new ColumnSet("sprk_document"),
+            var existingCopies = await CountAttachmentCopiesAsync(communicationId, afterArchiveCt);
+            if (existingCopies.Values.Sum() >= sentAttachments.Count)
+                return;
+
+            sent ??= await DownloadSentAttachmentsAsync(sentAttachments, communicationId, afterArchiveCt);
+            if (sent.Attachments.Count == 0)
+                return;
+
+            await ArchiveOutboundAttachmentsAsync(
+                communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), afterArchiveCt, requestedBy, existingCopies);
+        }
+        catch (Exception attArchEx)
+        {
+            _logger.LogWarning(
+                attArchEx,
+                "Outbound attachment archival failed (non-fatal) | CommunicationId: {CommunicationId}",
+                communicationId);
+        }
+    }
+
+    /// <summary>
+    /// Task 020 (review fix F4): how many attachment copies (<c>sprk_document</c>, source type Email Attachment, related to the
+    /// communication) already exist per attachment name (<c>sprk_filename</c>, case-insensitive, as the copies' stored names are kept
+    /// apart).
+    /// </summary>
+    private async Task<Dictionary<string, int>> CountAttachmentCopiesAsync(Guid communicationId, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_document")
+        {
+            ColumnSet = new ColumnSet("sprk_filename"),
             Criteria =
             {
-                Conditions = { new ConditionExpression("sprk_communication", ConditionOperator.Equal, communicationId) },
+                Conditions =
+                {
+                    new ConditionExpression("sprk_relatedcommunication", ConditionOperator.Equal, communicationId),
+                    new ConditionExpression("sprk_sourcetype", ConditionOperator.Equal, 659490004), // Email Attachment
+                },
             },
         };
-        query.AddOrder("createdon", OrderType.Ascending);
 
         var rows = await _genericEntityService.RetrieveMultipleAsync(query, ct);
-        var documentIds = rows.Entities
-            .Select(row => row.GetAttributeValue<EntityReference>("sprk_document")?.Id)
-            .OfType<Guid>()
-            .Where(id => id != Guid.Empty)
-            .Select(id => id.ToString())
-            .ToArray();
-
-        return documentIds.Length == 0
-            ? new PreparedAttachments([], [])
-            : await DownloadAndBuildAttachmentsAsync(documentIds, communicationId.ToString(), ct);
+        return rows.Entities
+            .Select(row => row.GetAttributeValue<string>("sprk_filename") ?? string.Empty)
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -4573,7 +4626,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource> sources,
         string correlationId,
         CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        IReadOnlyDictionary<string, int>? existingCopies = null)
     {
         // Task 146: each attachment document is owned like its communication. Resolved FIRST, so a refusal leaves
         // neither bytes in SPE nor a row (logged; best-effort — the send is already complete).
@@ -4608,10 +4662,28 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
+        // bff-performance-r1 task 020 (review fix F4): a post-send job redelivered after a stopped run skips the copies already made
+        // (the n-th attachment of a name is made when fewer than n copies of that name exist), keeping their stored names reserved so
+        // the copies still missing get the names the first run would have given them.
+        var seenByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
             var fileName = string.IsNullOrWhiteSpace(attachment.Name) ? $"Attachment {i + 1}" : attachment.Name;
+
+            if (existingCopies is not null)
+            {
+                var occurrence = seenByName[fileName] = seenByName.GetValueOrDefault(fileName) + 1;
+                if (existingCopies.TryGetValue(fileName, out var made) && occurrence <= made)
+                {
+                    _ = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                    _logger.LogInformation(
+                        "Outbound attachment {Index}/{Total} already archived; not copied again | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                        i + 1, attachments.Count, communicationId, correlationId);
+                    continue;
+                }
+            }
 
             try
             {
@@ -4816,10 +4888,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// The <c>CommunicationPostSend</c> payload of a sent email (ids and flags only, ADR-004): the archive decision already made,
     /// the request's <c>ArchiveToSpe</c> (whether the attachments are archived as their own documents too, task 020) and its
     /// explicit thread, and the sender's object id, which the job passes as the archive's requester exactly as the inline path
-    /// does (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId"/>).
+    /// does (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId"/>). Review fix (#archive-pin):
+    /// <paramref name="sentAttachments"/> are the documents the send attached, in send order, with the file version of each as sent;
+    /// null or empty when it attached none.
     /// </summary>
     internal static CommunicationPostSendPayload PostSendPayloadFor(
-        Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId) =>
+        Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
+        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null) =>
         new(
             communicationId,
             Guid.TryParse(requestedByObjectId, out var oid) && oid != Guid.Empty ? oid : null,
@@ -4828,7 +4903,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             CreateThreadPrivate: request.CreateThreadPrivate,
             SenderSystemUserId: senderSystemUserId is { } sender && sender != Guid.Empty ? sender : null,
             ArchiveAttachments: request.ArchiveToSpe,
-            ThreadId: request.ThreadId);
+            ThreadId: request.ThreadId,
+            SentAttachments: sentAttachments is { Count: > 0 } ? sentAttachments : null);
 
     /// <summary>
     /// ISS-010 part E (#3184): queues the <c>CommunicationPostSend</c> job for a sent, persisted email
@@ -4841,12 +4917,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="senderSystemUserId">The sending systemuser resolved at send time (the row's <c>sprk_sentby</c>); the job bells it
     /// when the row names no sender (ontology-r1 condition b).</param>
+    /// <param name="attachmentSources">The documents the send attached and the version of each it read (task 020 review fix).</param>
     private async Task<bool> TryEnqueuePostSendAsync(
         Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
-        string correlationId)
+        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources)
     {
         var job = CommunicationPostSendJobHandler.CreateJob(
-            PostSendPayloadFor(communicationId, archive, request, requestedByObjectId, senderSystemUserId), correlationId);
+            PostSendPayloadFor(
+                communicationId, archive, request, requestedByObjectId, senderSystemUserId,
+                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId)).ToArray()),
+            correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
         try
@@ -5082,8 +5162,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>The source document an attachment's bytes were read from: its <c>sprk_document</c> id and the drive its
-    /// row points at (already verified by task 166's pointer check on the download).</summary>
-    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId);
+    /// row points at (already verified by task 166's pointer check on the download). bff-performance-r1 task 020 (review fix,
+    /// #archive-pin): <paramref name="VersionId"/> is the file version the bytes are, when the download recorded or was pinned to
+    /// one; null otherwise.</summary>
+    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId, string? VersionId = null);
 
     /// <summary>The attachments a send transmits, index-aligned with the source documents they were read from.</summary>
     private sealed record PreparedAttachments(
@@ -5169,10 +5251,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Thrown when attachment count exceeds 150, total size exceeds 35MB,
     /// or an individual file download fails.
     /// </exception>
+    /// <param name="recordVersions">bff-performance-r1 task 020 (review fix, #archive-pin): a send whose post-send work is queued
+    /// records the file version of each attachment it reads (<see cref="OutboundAttachmentSource.VersionId"/>), so the job archives
+    /// exactly those bytes. The version is read before and after the download; when it moved meanwhile, or cannot be read, none is
+    /// recorded (the send is never failed for it; the job then raises the archive bell).</param>
+    /// <param name="pinnedVersionIds">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
+    /// (<see cref="ReadPinnedVersionAsync"/>). The send already applied the size limit to these bytes, so it is not applied again
+    /// against today's file size.</param>
     private async Task<PreparedAttachments> DownloadAndBuildAttachmentsAsync(
         string[] attachmentDocumentIds,
         string correlationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool recordVersions = false,
+        IReadOnlyList<string?>? pinnedVersionIds = null)
     {
         // Validate count limit
         if (attachmentDocumentIds.Length > MaxAttachmentCount)
@@ -5335,7 +5426,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // Track total size and validate before downloading content
             totalSize += metadata.Size ?? 0;
-            if (totalSize > MaxTotalAttachmentSizeBytes)
+            if (pinnedVersionIds is null && totalSize > MaxTotalAttachmentSizeBytes)
             {
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LIMIT_EXCEEDED",
@@ -5351,6 +5442,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         ["failedAtIndex"] = i
                     });
             }
+
+            // bff-performance-r1 task 020 (review fix, #archive-pin): the post-send job reads exactly the version the send recorded.
+            if (pinnedVersionIds is not null)
+            {
+                var pinnedVersionId = i < pinnedVersionIds.Count ? pinnedVersionIds[i] : null;
+                var pinnedBytes = await ReadPinnedVersionAsync(
+                    speFileStore, sprkDocumentId, driveId, itemId, pinnedVersionId, correlationId, i, ct);
+                attachments.Add(new ChannelAttachment
+                {
+                    Name = metadata.Name ?? "attachment",
+                    ContentType = InferContentType(metadata.Name ?? "attachment"),
+                    Content = pinnedBytes
+                });
+                sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, pinnedVersionId));
+                continue;
+            }
+
+            // Task 020 (review fix): the version a send whose post-send work is queued reads — before the download, checked after it.
+            var versionId = recordVersions ? await TryReadCurrentVersionIdAsync(speFileStore, driveId, itemId, correlationId, ct) : null;
 
             // Download file content
             Stream? contentStream;
@@ -5402,13 +5512,24 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 contentBytes = ms.ToArray();
             }
 
+            // The file changed while it was read: these bytes are not a version the job could read again, so none is recorded.
+            if (versionId is not null
+                && !string.Equals(
+                    await TryReadCurrentVersionIdAsync(speFileStore, driveId, itemId, correlationId, ct), versionId, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "Attachment {Index}/{Total} changed while it was read; its version is not recorded | CorrelationId: {CorrelationId}",
+                    i + 1, attachmentDocumentIds.Length, correlationId);
+                versionId = null;
+            }
+
             attachments.Add(new ChannelAttachment
             {
                 Name = metadata.Name ?? "attachment",
                 ContentType = InferContentType(metadata.Name ?? "attachment"),
                 Content = contentBytes
             });
-            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId));
+            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, versionId));
 
             _logger.LogDebug(
                 "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
@@ -5420,6 +5541,95 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             attachments.Count, totalSize, correlationId);
 
         return new PreparedAttachments(attachments, sources);
+    }
+
+    /// <summary>Task 020 (review fix, #archive-pin): the file's current version id (app-only, SpeFileStore), or null when it cannot be
+    /// read. Never fails the send: an unrecorded version only means the queued archive raises the bell instead.</summary>
+    private async Task<string?> TryReadCurrentVersionIdAsync(
+        SpeFileStore speFileStore, string driveId, string itemId, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Attachment version could not be read ({ExceptionType}); it is not recorded | CorrelationId: {CorrelationId}",
+                ex.GetType().Name, correlationId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Task 020 (review fix, owner decision #archive-pin): the bytes of exactly <paramref name="versionId"/> of one attachment's file,
+    /// app-only through SpeFileStore (ADR-007). Graph does not serve the CURRENT version through the versions API, so when the recorded
+    /// version is still current the file itself is read, and the version is checked again after the read (a version id only ever moves
+    /// forward, so an unchanged id means the bytes are that version); when it moved, the recorded version is now a prior one and is
+    /// read through the versions API. A version that was not recorded, or that no longer exists, is a 409
+    /// <see cref="AttachmentVersionUnavailableCode"/>: the caller archives nothing rather than different bytes.
+    /// </summary>
+    private async Task<byte[]> ReadPinnedVersionAsync(
+        SpeFileStore speFileStore, string documentId, string driveId, string itemId, string? versionId, string correlationId, int index,
+        CancellationToken ct)
+    {
+        SdapProblemException Unavailable(string why) => new(
+            code: AttachmentVersionUnavailableCode,
+            title: "Attachment version unavailable",
+            detail: $"The version of document '{documentId}' that was sent {why}.",
+            statusCode: 409,
+            extensions: new Dictionary<string, object>
+            {
+                ["correlationId"] = correlationId,
+                ["failedDocumentId"] = documentId,
+                ["attachmentIndex"] = index
+            });
+
+        if (string.IsNullOrWhiteSpace(versionId))
+            throw Unavailable("was not recorded");
+
+        try
+        {
+            if (string.Equals(await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct), versionId, StringComparison.Ordinal)
+                && await speFileStore.DownloadFileAsync(driveId, itemId, ct) is { } current)
+            {
+                var bytes = await ReadAllBytesAsync(current, ct);
+                if (string.Equals(await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct), versionId, StringComparison.Ordinal))
+                    return bytes;
+            }
+
+            var prior = await speFileStore.DownloadFileVersionAsync(driveId, itemId, versionId, ct);
+            return prior is null ? throw Unavailable("can no longer be read") : await ReadAllBytesAsync(prior, ct);
+        }
+        catch (Exception ex) when (ex is not SdapProblemException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            _logger.LogError(
+                ex,
+                "Failed to download the sent version of an attachment | ItemId: {ItemId}, CorrelationId: {CorrelationId}",
+                itemId, correlationId);
+
+            throw new SdapProblemException(
+                code: "ATTACHMENT_DOWNLOAD_FAILED",
+                title: "Attachment Download Failed",
+                detail: $"Failed to download the sent version of document '{itemId}': {ex.Message}",
+                statusCode: 502,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId,
+                    ["failedDocumentId"] = itemId,
+                    ["attachmentIndex"] = index
+                });
+        }
+
+        static async Task<byte[]> ReadAllBytesAsync(Stream stream, CancellationToken ct)
+        {
+            await using (stream)
+            {
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms, ct);
+                return ms.ToArray();
+            }
+        }
     }
 
     /// <summary>
