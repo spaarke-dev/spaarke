@@ -194,10 +194,8 @@ export interface ICreateEventWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * AAD tenant ID. Forwarded to `EntityCreationService.indexUploadedFiles()` so
-   * post-upload RAG indexing via the SDAP client (`services/sdap`) can route to the
-   * correct multi-tenant index. When omitted, indexing is skipped (files still
-   * upload to SPE successfully). Typically sourced from solution
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling. Typically sourced from solution
    * `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -283,7 +281,6 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
   authenticatedFetch: authFetch,
   bffBaseUrl,
   resolveSpeContainerId,
-  tenantId,
   initialAssociation,
   lockAssociation,
   showAssociateToStep,
@@ -459,21 +456,7 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
               }
               documentIdByFileId = docResult.documentIdByClientFileId ?? {};
 
-              // Trigger RAG indexing per file (canonical sync OBO path via
-              // SdapApiClient.indexFile in services/sdap). Non-fatal.
-              const indexingWarnings = await entityService.indexUploadedFiles(
-                uploadResult.uploadedFiles,
-                tenantId ?? '',
-                {
-                  entityType: 'sprk_event',
-                  entityId: eventId,
-                  entityName: eventName,
-                },
-                documentIdByFileId
-              );
-              if (indexingWarnings.length > 0) {
-                warnings.push(...indexingWarnings);
-              }
+              // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : 'File processing failed';

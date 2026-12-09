@@ -37,7 +37,7 @@ const BFF = 'https://bff.example.test';
 const mockCalls: string[] = [];
 /** The arguments of every `createDocumentRecords` call, so the parent bind of the project's files can be pinned. */
 const mockDocumentCalls: unknown[][] = [];
-/** The arguments of every `indexUploadedFiles` call (task 022: no index is named, FR-40). */
+/** Every call to the removed `indexUploadedFiles` (a sentinel on the double: the wizard must never call it, FR-02). */
 const mockIndexCalls: unknown[][] = [];
 /** Task 049 fix round 2: whether the project double reports it was created secure from creation. */
 const mockCreated = { securedAtCreate: false };
@@ -267,14 +267,15 @@ describe('CreateProjectWizard — a secure-requested project whose provisioning 
   });
 
   it.each([true, false])(
-    'makes no client Assigned-To sync, and indexes the files without naming an index (task 022; secure: %s)',
+    'makes no client Assigned-To sync, and makes no index request for the files (task 022, bff-performance-r1 FR-02; secure: %s)',
     async isSecure => {
-      await finish(isSecure, bffFetch(provisioned));
+      const success = await finish(isSecure, bffFetch(provisioned));
 
       expect(mockCalls).not.toContain('assigned-access-sync');
-      // FR-40: the index follows the content type; the server's FileIndexRequest has no searchIndexName.
-      expect(mockIndexCalls).toHaveLength(1);
-      expect(mockIndexCalls[0]).toHaveLength(4);
+      // FR-02: the server queues indexing when a file is attached; the wizard asks for none and adds no indexing warning.
+      expect(mockCalls).toContain('document-records');
+      expect(mockIndexCalls).toHaveLength(0);
+      expect((success.warnings ?? []).filter(w => /index/i.test(w))).toEqual([]);
     }
   );
 

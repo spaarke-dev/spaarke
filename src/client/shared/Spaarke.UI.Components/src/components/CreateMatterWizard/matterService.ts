@@ -123,7 +123,6 @@ function _resolveNavProp(navPropMap: Record<string, string>, columnLogical: stri
 export class MatterService {
   private readonly _dataService: IDataService;
   private readonly _entityService: EntityCreationService;
-  private readonly _tenantId: string;
   /** Drives the BFF create (`createRecordViaBffWithWarnings`) and the post-create access sync in `createMatter`. */
   private readonly _authenticatedFetch: AuthenticatedFetchFn;
   private readonly _bffBaseUrl: string;
@@ -134,14 +133,11 @@ export class MatterService {
     bffBaseUrl: string,
     private readonly _containerId?: string,
     /**
-     * AAD tenant ID. Required to trigger post-upload RAG indexing via
-     * `EntityCreationService.indexUploadedFiles()`. When omitted or empty,
-     * the file upload still succeeds but indexing is skipped with a warning.
-     * Provided by the host solution (e.g. `config.tenantId` in main.tsx).
+     * AAD tenant ID. No longer read: the server queues post-upload RAG indexing (bff-performance-r1, FR-02), so the
+     * client sends no index request. Kept so existing hosts keep compiling.
      */
-    tenantId?: string
+    _tenantId?: string
   ) {
-    this._tenantId = tenantId ?? '';
     this._dataService = dataService;
     this._authenticatedFetch = authenticatedFetch;
     this._bffBaseUrl = bffBaseUrl;
@@ -339,22 +335,9 @@ export class MatterService {
         }
         documentIdByFileId = linkResult.documentIdByClientFileId ?? {};
 
-        // -- Step 2b: Trigger RAG indexing for uploaded files --
-        // Uses the canonical sync-OBO path via `SdapApiClient.indexFile()` (`services/sdap`).
-        // Non-fatal — failures are surfaced as warnings; the matter + documents are already saved.
-        const indexingWarnings = await this._entityService.indexUploadedFiles(
-          uploadResult.uploadedFiles,
-          this._tenantId,
-          {
-            entityType: 'sprk_matter',
-            entityId: matterId,
-            entityName: form.matterName.trim(),
-          },
-          documentIdByFileId
-        );
-        if (indexingWarnings.length > 0) {
-          warnings.push(...indexingWarnings);
-        }
+        // No indexing call here (bff-performance-r1, FR-02): the server queues the RAG indexing job when the file is
+        // attached to its document, and a final failure reaches the uploader as a notification. The result carries no
+        // per-file indexing warning.
       }
 
       if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {

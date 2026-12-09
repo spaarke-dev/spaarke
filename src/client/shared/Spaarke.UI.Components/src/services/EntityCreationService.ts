@@ -37,7 +37,7 @@
 import { createChildRecordViaBff, isBffChildCreateTable } from '../utils/adapters/bffChildWriteAdapter';
 import type { IWebApiLike, IWebApiWithCreate } from '../types/WebApiLike';
 import type { IUploadedFile } from '../components/FileUpload/fileUploadTypes';
-import { SdapApiClient, type DriveItem, type IndexFileRequest, type IndexFileResult } from './sdap';
+import { SdapApiClient, type DriveItem } from './sdap';
 import { cleanGuid } from '../utils/guid';
 import type { ResponseFetchFn } from '../utils/fetchTypes';
 // PolymorphicResolverService not needed — document records use canonical field set only
@@ -91,7 +91,7 @@ export interface ISpeFileMetadata {
   webUrl?: string;
   /**
    * SPE drive ID this item belongs to. Populated from `DriveItem.parentReference.driveId`
-   * on the BFF upload response. Required to call `SdapApiClient.indexFile()` after upload.
+   * on the BFF upload response.
    * Optional for backwards compatibility with response payloads that pre-date the field.
    */
   driveId?: string;
@@ -181,7 +181,7 @@ export type AuthenticatedFetchFn = ResponseFetchFn;
 // ---------------------------------------------------------------------------
 
 export class EntityCreationService {
-  /** Lazily-constructed SDAP API client for BFF operations (currently: post-upload indexing). */
+  /** Lazily-constructed SDAP API client for BFF operations (upload and attach). */
   private _sdapClient: SdapApiClient | null = null;
 
   constructor(
@@ -202,97 +202,6 @@ export class EntityCreationService {
       });
     }
     return this._sdapClient;
-  }
-
-  /**
-   * Trigger RAG indexing for files uploaded via {@link uploadFilesToSpe}.
-   *
-   * Iterates `uploadedFiles` and posts one `POST /api/ai/rag/index-file` per file
-   * via `SdapApiClient.indexFile()` (`services/sdap`). Indexing runs under
-   * the caller's OBO identity inside the BFF request — same canonical path as
-   * DocumentUploadWizard's `triggerRagIndexing` and the "Send to Index" ribbon
-   * command. Pattern 4 compliant (writer-identity matching).
-   *
-   * Each call is **non-fatal**: an individual failure is logged + collected in
-   * the returned warnings array; remaining files continue. The wizard contract
-   * with the user is "files uploaded successfully" — searchability is best-effort.
-   *
-   * @param uploadedFiles Result of `uploadFilesToSpe` (must include `id` and `driveId`)
-   * @param tenantId AAD tenant GUID — required for multi-tenant index routing
-   * @param parentEntity Optional parent entity context for entity-scoped search
-   *   (e.g. `{ entityType: 'sprk_matter', entityId: matterId, entityName: matterName }`)
-   * @param documentIdByClientFileId Optional `IDocumentLinkResult.documentIdByClientFileId` from
-   *   `createDocumentRecords`: the document GUID by `ISpeFileMetadata.clientFileId`. A file's document is found
-   *   by that key, never by position (a failed upload or document create drops its file from the result lists).
-   *   A file with an entry gets its `sprk_searchindexed` + tracking fields updated by the BFF; a file with none
-   *   is indexed without a document id.
-   * @returns Warnings array describing per-file failures (empty when all succeed).
-   */
-  async indexUploadedFiles(
-    uploadedFiles: ISpeFileMetadata[],
-    tenantId: string,
-    parentEntity?: { entityType: string; entityId: string; entityName: string },
-    documentIdByClientFileId?: Readonly<Record<string, string>>
-  ): Promise<string[]> {
-    const warnings: string[] = [];
-    if (uploadedFiles.length === 0) return warnings;
-
-    if (!tenantId || tenantId.trim() === '') {
-      warnings.push('RAG indexing skipped: tenantId is required.');
-      return warnings;
-    }
-
-    const client = this._getSdapClient();
-
-    for (const file of uploadedFiles) {
-      if (!file.driveId) {
-        warnings.push(`RAG indexing skipped for ${file.name}: missing driveId on upload response.`);
-        continue;
-      }
-
-      // multi-container-multi-index-r1 UAT 2026-06-09: the BFF entity-scope
-      // filter (`SearchFilterBuilder.BuildFilter`) compares chunks'
-      // `parentEntityType` against the LOWERCASED, UN-PREFIXED form
-      // ("matter" / "project" / "invoice" / etc.). DocumentUploadWizard's
-      // `triggerRagIndexing` strips `sprk_` before sending; our wizards
-      // were passing the Dataverse logical name ("sprk_matter") directly,
-      // which got indexed verbatim → entity-scoped search returned 0 results
-      // because filter expected "matter" but the chunks said "sprk_matter".
-      // Normalize at the single seam so all 4 Create wizards + future
-      // callers automatically conform.
-      const normalizedParentEntity = parentEntity
-        ? {
-            entityType: parentEntity.entityType.startsWith('sprk_')
-              ? parentEntity.entityType.substring('sprk_'.length)
-              : parentEntity.entityType,
-            entityId: parentEntity.entityId,
-            entityName: parentEntity.entityName,
-          }
-        : undefined;
-
-      const request: IndexFileRequest = {
-        driveId: file.driveId,
-        itemId: file.id,
-        fileName: file.name,
-        tenantId,
-        documentId: file.clientFileId ? documentIdByClientFileId?.[file.clientFileId] : undefined,
-        parentEntity: normalizedParentEntity,
-      };
-
-      try {
-        const result: IndexFileResult = await client.indexFile(request);
-        if (!result.success) {
-          warnings.push(`RAG indexing failed for ${file.name}: ${result.errorMessage ?? 'unknown error'}`);
-        } else {
-          console.info(`[EntityCreationService] Indexed ${file.name} — ${result.chunksIndexed ?? '?'} chunks`);
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        warnings.push(`RAG indexing threw for ${file.name}: ${message}`);
-      }
-    }
-
-    return warnings;
   }
 
   // -------------------------------------------------------------------------
@@ -403,8 +312,8 @@ export class EntityCreationService {
    * deliberate: it makes every un-migrated call site a COMPILE ERROR rather than a silent
    * pass-through of a string that happens to still fit.
    *
-   * Post-upload RAG indexing is the caller's responsibility — invoke `indexUploadedFiles`, which
-   * already reads the SERVER's `driveId` off each result rather than any client-side container.
+   * No post-upload indexing call is needed: the server queues RAG indexing when a file is attached to its document
+   * (bff-performance-r1, FR-02), and a final failure reaches the uploader as a notification.
    *
    * @param entityLogicalName Dataverse logical name of the owning record (e.g. `'sprk_matter'`)
    * @param recordId GUID of the owning record — must already exist when this is called

@@ -4,7 +4,7 @@
     <title>Create wizards stop calling index-file</title>
     <phase>3 Wizard Finish</phase>
     <gate>after 030</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts code in the shared library consumed by several wizards</rigor-reason>
     <model-tier>sonnet</model-tier>

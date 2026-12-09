@@ -96,7 +96,6 @@ function doubleUploads(uploadedFiles: ReturnType<typeof uploaded>, documentIdByC
     documentIdByClientFileId,
     warnings: [],
   });
-  jest.spyOn(EntityCreationService.prototype, 'indexUploadedFiles').mockResolvedValue([]);
 }
 
 describe('MatterService Finish: the email attaches the wizard files the user kept (#3897)', () => {

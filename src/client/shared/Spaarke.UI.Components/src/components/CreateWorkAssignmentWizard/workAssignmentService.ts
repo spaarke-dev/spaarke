@@ -67,7 +67,6 @@ const ASSIGNED_TO_NOT_SET_WARNING = 'Assigned To could not be set; the record us
 export class WorkAssignmentService {
   private readonly _dataService: IDataService;
   private readonly _entityService: EntityCreationService;
-  private readonly _tenantId: string;
   private readonly _authenticatedFetch: AuthenticatedFetchFn;
   private readonly _bffBaseUrl: string;
 
@@ -77,12 +76,11 @@ export class WorkAssignmentService {
     bffBaseUrl: string,
     private readonly _containerId?: string,
     /**
-     * AAD tenant ID for post-upload RAG indexing routing. When omitted,
-     * indexing is skipped (files still upload to SPE successfully).
+     * AAD tenant ID. No longer read: the server queues post-upload RAG indexing (bff-performance-r1, FR-02).
+     * Kept so existing hosts keep compiling.
      */
-    tenantId?: string
+    _tenantId?: string
   ) {
-    this._tenantId = tenantId ?? '';
     // UAC-r2 task 147 r1 (owner round 28 item 1): every CHILD create / re-file this service makes (and the file step's
     // documents) goes through the BFF (G5) — the server decides the owner; nothing is created as the user.
     this._dataService = withBffChildWrites(dataService, authenticatedFetch, bffBaseUrl);
@@ -524,22 +522,7 @@ export class WorkAssignmentService {
             warnings.push(...createResult.warnings);
           }
           documentIdByFileId = createResult.documentIdByClientFileId ?? {};
-
-          // Trigger RAG indexing per file (canonical sync OBO path via
-          // SdapApiClient.indexFile in services/sdap). Non-fatal.
-          const indexingWarnings = await this._entityService.indexUploadedFiles(
-            uploadResult.uploadedFiles,
-            this._tenantId,
-            {
-              entityType: 'sprk_workassignment',
-              entityId: workAssignmentId,
-              entityName: form.name.trim(),
-            },
-            documentIdByFileId
-          );
-          if (indexingWarnings.length > 0) {
-            warnings.push(...indexingWarnings);
-          }
+          // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
         } catch (err) {
           console.warn('[WorkAssignmentService] Document record creation failed:', err);
           warnings.push('Uploaded files saved to storage but document records could not be created.');

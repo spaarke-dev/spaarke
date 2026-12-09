@@ -52,7 +52,6 @@ jest.mock('../../../services/EntityCreationService', () => ({
       createdDocumentIds: ['doc-for-u1', 'doc-for-u3'],
       documentIdByClientFileId: { u1: 'doc-for-u1', u3: 'doc-for-u3' },
     }),
-    indexUploadedFiles: jest.fn().mockResolvedValue([]),
   })),
 }));
 
