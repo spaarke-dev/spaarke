@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Party names on the files index</title>
+    <phase>4 D6</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; modifies .cs indexing code and an index schema</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Additive fields on one index and one writer with explicit canonical references</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, azure-search, ai</tags>
+  </metadata>
+
+  <prompt>Add the organization and people names the document profile extracted (sprk_extractorganization, sprk_extractpeople) to the files index as filterable text, written by FileIndexingService, so precedent search can filter by counterparty.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure AI Search index schemas and the BFF file indexing pipeline.</role>
+  <goal>spaarke-files-index.json declares two new filterable collection fields; every chunk FileIndexingService writes carries them from the document row; the index catalog doc and its parity test agree.</goal>
+
+  <context>
+    <background>FR-19 (D6); assumption accepted: names as text, not linked records. The files index has parent-entity fields only (spaarke-files-index.json:25-27). The profile writes the two columns to sprk_document (DocumentProfileOutputMapper.cs:70-71). FileIndexingService builds one KnowledgeDocument per chunk (:357, ParentEntityName :379). Deploying the schema to dev is task 044.</background>
+    <relevant-files>
+      <file role="modify">infrastructure/ai-search/spaarke-files-index.json</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Models/Ai/KnowledgeDocument.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/FileIndexingService.cs (:357-379)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/DocumentProfileOutputMapper.cs (:70-71)</file>
+      <file role="modify">docs/architecture/AI-SEARCH-INDEX-CATALOG.md</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/SearchIndexCatalogSeedParityTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/FileIndexingServiceTests.cs</file>
+      <file role="canonical-reference">tests/unit/domain/Ai/FileIndexingServiceMatterTypeTests.cs (how a document-row field reaches each chunk)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the files index and its writer change; the records index (042) and other indexes are untouched.</constraint>
+    <constraint source="project">Index changes are additive (new fields only); no existing field's attributes change, so no index rebuild is needed.</constraint>
+    <constraint source="ADR-015">The names are written to the index only; logs carry document ids and counts, never the names.</constraint>
+    <constraint source="ADR-013">FileIndexingService reads the two columns from the document row it already reads; no new CRUD-to-AI dependency.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Run /conflict-check before the PR; FileIndexingService is on the hot path (spec Hot-Path Declaration).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/patterns/ai/indexing-pipeline.md</file>
+      <file>docs/architecture/AI-SEARCH-INDEX-CATALOG.md</file>
+      <file>docs/guides/ai-search-azure-setup.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+    </files>
+    <patterns>
+      <pattern name="Indexing pipeline" location=".claude/patterns/ai/indexing-pipeline.md">Per-chunk document fields set from the document row</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Choose field names (e.g. organizations, people, matching the records index) and attributes (Collection(Edm.String), filterable, searchable, facetable, not sortable) per the catalog policy.</step>
+    <step order="2">Add them to spaarke-files-index.json and the catalog doc; make SearchIndexCatalogSeedParityTests pass.</step>
+    <step order="3">Add the properties to KnowledgeDocument and set them in FileIndexingService from the document row (split the stored text into names the way the profile writes it).</step>
+    <step order="4">Add unit tests in FileIndexingServiceTests.</step>
+    <step order="5">Run tests: the BFF unit tests and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the profile usually completes after the first index write, so new documents would be indexed with empty party fields and need a re-index trigger not already present, STOP and escalate with the timing evidence rather than adding a new job.</trigger>
+    <trigger>If the stored column format is not a parseable list of names, STOP and escalate rather than guessing a parser.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 7 (verdict: extend; add files-index fields via FileIndexingService); spec "New Components" row FR-19. CAPABILITY-INDEX: FileIndexingService and the files index (grep "organization" in spaarke-files-index.json: none).</existing>
+    <extension>Yes: two fields on the existing index and writer; no new service.</extension>
+    <cost-of-doing-nothing>Precedent search for NDA review cannot filter documents by counterparty, so it returns unrelated agreements.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="config">infrastructure/ai-search/spaarke-files-index.json</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Models/Ai/KnowledgeDocument.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/FileIndexingService.cs</output>
+    <output type="docs">docs/architecture/AI-SEARCH-INDEX-CATALOG.md</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/FileIndexingServiceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a document row with extracted organizations and people, every chunk written carries both lists.</criterion>
+    <criterion testable="true">Given empty or null columns, chunks carry empty lists and indexing succeeds.</criterion>
+    <criterion testable="true">The index JSON declares both fields filterable; SearchIndexCatalogSeedParityTests passes.</criterion>
+    <criterion testable="true">Negative: no log line written by this change contains a party name.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-19; the dev filter check is in task 044.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

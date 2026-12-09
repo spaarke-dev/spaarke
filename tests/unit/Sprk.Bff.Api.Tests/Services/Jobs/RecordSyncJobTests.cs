@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Azure;
+using Azure.Core.Pipeline;
 using Azure.Identity;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
@@ -414,6 +416,87 @@ public class RecordSyncJobTests
         doc.RecordName.Should().Be("Jane Doe");
         doc.ReferenceNumbers.Should().BeEmpty("contacts have no reference field");
         doc.Keywords.Should().Be("Jane Doe");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // (h) #3655 — MapToSearchDocument is the one records-index mapper (the admin re-sync calls it too)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void MapToSearchDocument_Matter_WritesTenantMatterTypeAndEmptyPrivilegeGroups()
+    {
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": "Acme Corp Matter",
+                "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_mattertype_value": "3165E000-0000-4000-8000-0000000000A1"
+            }
+            """);
+
+        var doc = RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var wire = JsonNode.Parse(JsonSerializer.Serialize(doc))!.AsObject();
+        wire["tenantId"]!.GetValue<string>().Should().Be("tenant-1");
+        wire["matterTypeId"]!.GetValue<string>().Should().Be("3165e000-0000-4000-8000-0000000000a1", "the matter type id is written lower-case");
+        wire["privilege_group_ids"]!.AsArray().Should().BeEmpty("a records-index row carries the field, empty, so the privilege filter sees it");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_RecordWithEmptyNameDescriptionAndReference_MapsWithoutThrowing()
+    {
+        // Dataverse answers an empty column as null (or leaves it out of a $select that does not name it).
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": null,
+                "sprk_matterdescription": "",
+                "modifiedon": "2026-05-17T09:00:00Z"
+            }
+            """);
+
+        var act = () => RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var doc = act.Should().NotThrow().Subject;
+        doc.Id.Should().Be("sprk_matter_abc-123");
+        doc.RecordName.Should().BeEmpty();
+        doc.RecordDescription.Should().BeEmpty();
+        doc.ReferenceNumbers.Should().BeEmpty();
+        doc.Keywords.Should().BeEmpty();
+        doc.MatterTypeId.Should().BeNull("a record with no matter type leaves the field off the wire");
+    }
+
+    [Fact]
+    public async Task WriteBatchAsync_WhenTheIndexRejectsOneDocument_ReturnsOnlyTheAcceptedCount()
+    {
+        var handler = new IndexResponseHandler(
+            """{"value":[{"key":"a","status":true,"statusCode":201},{"key":"b","status":false,"statusCode":400,"errorMessage":"bad field"}]}""");
+        var client = new SearchClient(
+            new Uri("https://test.search.windows.net"),
+            "spaarke-records-index",
+            new AzureKeyCredential("test-key"),
+            new SearchClientOptions { Transport = new HttpClientTransport(new HttpClient(handler)), Retry = { MaxRetries = 0 } });
+
+        var accepted = await RecordSyncJob.WriteBatchAsync(
+            client,
+            new List<RecordSearchDocument> { new() { Id = "a" }, new() { Id = "b" } },
+            "sprk_matter",
+            Mock.Of<ILogger<RecordSyncJob>>(),
+            CancellationToken.None);
+
+        accepted.Should().Be(1, "the rejected document is logged and not counted");
+        handler.Requests.Should().ContainSingle().Which.Should().Contain("mergeOrUpload");
+    }
+
+    private sealed class IndexResponseHandler(string body) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
     }
 
 

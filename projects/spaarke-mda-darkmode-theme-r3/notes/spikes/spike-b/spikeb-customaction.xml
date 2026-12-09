@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Spike B (task 004): one Theme command at the ribbon TEMPLATE locations, limited to one test table by an EntityRule.
+
+  Not a shipped file. merge-spikeb.ps1 inserts the three sections below into the RibbonDiffXml of a FRESH
+  ApplicationRibbon export (CustomActions, CommandDefinitions, RuleDefinitions/DisplayRules + EnableRules).
+  Every id starts with sprk.SpikeB. so the dry-run diff can prove nothing else changed.
+
+  Locations (template form: {!EntityLogicalName} stands for any table):
+    Mscrm.HomepageGrid.{!EntityLogicalName}.MainTab.Actions.Controls._children   views
+    Mscrm.Form.{!EntityLogicalName}.MainTab.Actions.Controls._children           main forms
+  No SubGrid location is added on purpose (spec D3: views and main forms only).
+
+  Test table: sprk_budget (owner choice 2026-12-03). It has no per-entity sprk.ThemeMenu copy.
+  The command calls only the existing Spaarke.Theme functions in sprk_ThemeMenu.js (ADR-006); no new script.
+  Clicking it runs setTheme("dark"): it changes the clicking user's own stored theme and reloads the shell.
+-->
+<SpikeBFragment>
+  <CustomActions>
+    <CustomAction Id="sprk.SpikeB.ThemeMenu.Grid.CustomAction" Location="Mscrm.HomepageGrid.{!EntityLogicalName}.MainTab.Actions.Controls._children" Sequence="905">
+      <CommandUIDefinition>
+        <Button Id="sprk.SpikeB.ThemeMenu.Grid.Button" Command="sprk.SpikeB.ThemeMenu.Command" LabelText="Theme (spike B)" ToolTipTitle="Theme (spike B)" ToolTipDescription="Spike B: template-location render test. Switches to the dark theme." Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.SpikeB.ThemeMenu.Form.CustomAction" Location="Mscrm.Form.{!EntityLogicalName}.MainTab.Actions.Controls._children" Sequence="905">
+      <CommandUIDefinition>
+        <Button Id="sprk.SpikeB.ThemeMenu.Form.Button" Command="sprk.SpikeB.ThemeMenu.Command" LabelText="Theme (spike B)" ToolTipTitle="Theme (spike B)" ToolTipDescription="Spike B: template-location render test. Switches to the dark theme." Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.SpikeB.ThemeMenu.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.SpikeB.ThemeMenu.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.SpikeB.ThemeMenu.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
+  <RuleDefinitions>
+    <DisplayRules>
+      <DisplayRule Id="sprk.SpikeB.ThemeMenu.DisplayRule">
+        <EntityRule EntityName="sprk_budget" Default="false" InvertResult="false" />
+      </DisplayRule>
+    </DisplayRules>
+    <EnableRules>
+      <EnableRule Id="sprk.SpikeB.ThemeMenu.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
+  </RuleDefinitions>
+</SpikeBFragment>
