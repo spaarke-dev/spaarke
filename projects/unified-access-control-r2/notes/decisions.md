@@ -1043,3 +1043,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The pick-path gap is #3988. Merge needs CI green (billing block) and the owner's go in their session.
 - **2026-12-09 — bff-performance task 033 (Finish steps overlap): OK.** Each create is decided on its own row, and the Document Profile writer drops access columns (DocumentProfileOutputMapper.cs:133). Secure parents fail closed server-side; Project keeps its secure hold-back.
 - **2026-12-09 — data-onboarding approver role, prvReadsprk_StoredFile: AGREED at User (Basic) depth only; NO at Local.** Local reaches every stored file in the business unit. The guard records exactly (role, privilege, Basic), and a control shows Local still fails. Suggested Basic for the importbatch and processingjob reads too.
+- **2026-12-09 — messaging-r4 task 005 (FR-09 copy rule, 3c690f6fd2): FIX FIRST** (Opus).
+  - Decision 1: B. A new CommunicationRestricted reason in ExternalDocumentNarrowing, computed before the internal-only continue, with its own CodeOf code. A is the stopgap only if B can't land.
+  - Decision 2: no change; a document-level Limited is not enforced.
+  - K7: allow-list a small top-level type, not CommunicationService.
+  - F1: attachment file names reach flagged-external readers in thread reads. Fix in LoadAttachmentsAsync (it also covers the pre-existing email case); the minimum is a neutral sprk_name.
+  - Accepted: rule (b) reads request addressees; SPE container membership.
