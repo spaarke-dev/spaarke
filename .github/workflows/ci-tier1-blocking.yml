@@ -444,7 +444,12 @@ jobs:
     # 10 -> 20 (2026-11-12, GATE REPAIR; #2527): at 2,507 tests successful runs take 6-10 min (05:51-06:01Z and
     # 07:27-07:37Z on 2026-11-12 both 9m53s), and two runs that day were cancelled at 10 min, which turns Router red.
     # Revisit at ~5,000 tests or a run over 14 minutes.
-    timeout-minutes: 20
+    # 20 -> 30 (2026-12-09, GATE REPAIR, STOPGAP): at 3,126 tests successful runs take 13-17 min (build ~3.5 min +
+    # tests 10-13 min) and 7 of ~45 runs on 2026-12-09 were cancelled at 20 min, 3 of them on master, turning Router
+    # red. Not a hang: the TRX of master run 48329624235 shows 1,658 test-seconds, a quarter of it in ~10 source-scan
+    # guards (the slowest, ClientDocumentPointerWriteGuardTests "FLS script's detector agrees", 188 s). The real fix is
+    # speeding those guards up (shared scan cache), owned by the test-suite performance work; lower this cap again then.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6

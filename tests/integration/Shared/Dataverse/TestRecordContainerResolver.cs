@@ -101,6 +101,8 @@ internal static class TestRecordContainerResolver
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(SecurableRoots);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SecurableRoots);
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, KnownEntities));
 
@@ -122,6 +124,8 @@ internal static class TestRecordContainerResolver
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(fault);
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(fault);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(fault);
 
         return new RecordContainerResolver(
@@ -329,6 +333,8 @@ internal static class TestRecordContainerResolver
         {
             var registry = new Mock<ISecurableEntityRegistry>();
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SecurableRoots);
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(SecurableRoots);
             registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, DocumentWorldEntities));
@@ -649,6 +655,8 @@ internal static class TestRecordContainerResolver
     {
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SecurableRoots);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(SecurableRoots);
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, KnownEntities));
