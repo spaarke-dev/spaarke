@@ -1,6 +1,6 @@
 # Task 036a: platform
 
-Part 036a of task 036 (split table in `tasks/036-BLOCKED.md`). FULL rigor. The binding inputs are the ontology-r1 Option B ruling and these uac-r2 rulings of 2026-12-08:
+Part 036a of task 036 (split table in `notes/036-split-and-rulings.md`). FULL rigor. The binding inputs are the ontology-r1 Option B ruling and these uac-r2 rulings of 2026-12-08:
 
 1. The import batch is an ownership parent. Its answer, for everything filed under it, is the batch approver team. The answer refuses when that team is outside the customer subtree.
 2. The import batch is treated exactly like `sprk_servicerequest`: a non-secure core of its own family, outside the Secure family.

@@ -201,7 +201,7 @@ public class RegardingBuilderHostTableTests
         TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_decisionrecord"].Should().Contain("sprk_importbatch", column,
             "the Decision Record's own map carries it");
 
-        // The five Signal readers' column lists (036-BLOCKED.md, ontology-r1): read as built, so a reader that starts reading another
+        // The five Signal readers' column lists (notes/036-split-and-rulings.md, ontology-r1): read as built, so a reader that starts reading another
         // map is caught here too.
         IEnumerable<string> Read(Type type, string field)
         {

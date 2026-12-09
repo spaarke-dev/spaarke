@@ -4,7 +4,7 @@
     <title>Batch state machine and approval endpoint</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 011</gate>
-    <status>blocked</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and auth: a new BFF endpoint group with an authorization filter, a new Decision Record entry and a shared state model in `Spaarke.Dataverse`.</rigor-reason>
     <model-tier>opus</model-tier>

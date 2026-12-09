@@ -1,18 +1,17 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-08 evening (checkpoint at 86% context)
+> **Last Updated**: 2026-12-09 (task 036 closed)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | **036c**: approve endpoint (POML `tasks/036-batch-state-approval-endpoint.poml`; must items a–l in `tasks/036-BLOCKED.md`). Owner: "Yes 036c". |
-| **Status** | in-progress. Reviews done: 2 adversarial passes (fixed), ebilling-r1 OK (048276d7aa), uac-r2 APPROVED with conditions: K-a/K-b/K-d done in 93c1fe0818 (scoped check sent), K-c pinned in 042/045 (a4ba42be13). WAITING: uac-r2 scoped OK. Then close 036 (POML, TASK-INDEX, delete 036-BLOCKED.md). |
-| **Agent results** | Build clean; filtered suites 7499/0 (6 skipped); ArchTests 3148 with two count pins updated (`RouteAuthorizationGuardTests` admin mechanisms 6→7; `DecisionRecordContextImmutabilityTests`); seeding proofs groups A–F (38 failures as expected); no vulnerable packages; publish size NOT measured (no script). Write-up: `notes/task-036c-approve.md`. Deploy-guide §7.6. |
-| **Decisions by the agent (for review)** | The DR is written BEFORE the Approved transition (the store reads it for item (l)); the Approved repeat only for the same approver; the report is read at `{batchId}/reports/validation.json` (StagingPaths, task 019), not summary.json (034 POML amended); task 040 must reuse `PolicyHashOf`. |
-| **Owner questions (pending)** | (f) who creates batches / owns the batch row: A = approver team (recommended, built in 048) or B = migration identity. (j) no role grants Read on `sprk_storedfile`, so approvers can't open the report: role change on DEV + export. (b) no approver role is designated yet; only "Spaarke Office Add In User" writes processingjob and must not become it. ONE role decision covers b+j+pass-1 finding 3: an approver role with Read on sprk_importbatch, sprk_storedfile and sprk_processingjob, and NO Create/Write/Delete/Assign on processingjob; then DEV + export (owner OK). |
-| **Next Action** | Step 9.5: (1) adversarial-reviewer pass 1 (opus) on the 036c diff with the POML + spec paths; fix F-class; (2) pass 2 (auth = two passes); (3) adr-check; (4) send uac-r2 the commit (seventh admin mechanism `AddImportBatchAuthorizationFilter`, DR-before-transition order, four-eyes) and ebilling-r1 (stored file copy); (5) ask the owner (f), (j), (b). Then Step 10: POML/TASK-INDEX (036 row), delete 036-BLOCKED.md after review, Step 11. Doc drift: `RouteAuthorizationGuardTests.cs:29` says "four admin mechanisms" (pre-existing). |
+| **Task** | Between tasks. 036 DONE 2026-12-09 (036a, 036b + round 2, 036c approve route); split and rulings in `notes/036-split-and-rulings.md`, approve write-up in `notes/task-036c-approve.md`. |
+| **Status** | none in progress. |
+| **036c reviews** | Two adversarial passes (all F fixed: 2c009a64a6, e34615009c); ebilling-r1 OK incl. the eBilling download route refusing ImportReport (048276d7aa); uac-r2 APPROVED, conditions K-a/K-b/K-d done (93c1fe0818, scoped OK), K-c pinned in 042/045 (a4ba42be13). Publish size +0.12 MB. |
+| **Owner questions (036c)** | (f) who creates/owns import batches: approver team (recommended, built in 048) or migration identity. Approver role (covers items b, j and the Read prerequisite): Read on sprk_importbatch, sprk_storedfile, sprk_processingjob; NO Write on sprk_importbatch or processingjob, NO Create on sprk_decisionrecord; created on DEV + exported (owner OK). Guide §7.6 lists it. Config: `BatchApproverTeamId` is REQUIRED (by id). |
+| **Next Action** | Next startable task: **040** (`ImportTriggerPolicy` contract; must reuse or replace `ImportBatchStateMachine.PolicyHashOf`, never add a second hash). Other open tasks wait on 040, owner answers or live steps. Report file: task 034 writes `{batchId}/reports/validation.json` (034 POML amended). |
 ### Verification after the merge (5c25417088)
 - ArchTests 3147/3147.
 - Affected unit tests 6440/6442. The 2 failures, in DataverseEntitySchemaTests (ModifiedByPersonId), are on master too; PR #3962 (quality-alert triage) fixes them.

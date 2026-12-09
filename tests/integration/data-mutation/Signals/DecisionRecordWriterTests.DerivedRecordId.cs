@@ -112,7 +112,7 @@ public sealed partial class DecisionRecordWriterTests
     {
         // EB-D-251 (owner option B): the gate and billing entries keep random record ids and stay off this set. This pins the production default
         // to exactly these entries, so another entry cannot be switched on without changing this test and the owner decision it cites.
-        // spaarke-data-onboarding-r1 task 036c adds the import batch approval (036-BLOCKED.md, uac-r2 2026-12-08: "the D-17/D-139 pattern").
+        // spaarke-data-onboarding-r1 task 036c adds the import batch approval (notes/036-split-and-rulings.md, uac-r2 2026-12-08: "the D-17/D-139 pattern").
         // Known limit: derivable record id, see uac-r2 thread.
         DecisionRecordWriter.DerivedRecordIdEntriesByDefault.Should().BeEquivalentTo(
             new[] { KeyedEntry.ConditionCleared, KeyedEntry.RecordProcedure, KeyedEntry.ImportBatch });

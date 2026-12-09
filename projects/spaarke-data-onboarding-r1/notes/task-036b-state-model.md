@@ -1,6 +1,6 @@
 # Task 036b: batch state model (2026-12-08)
 
-Part 036b of task 036 (split table in `tasks/036-BLOCKED.md`). Scope: `Spaarke.Dataverse/Onboarding/` state types, the store, stage runs, `ProcessingJobType` 8, the unit tests, and a DI extension. No BFF registration (036c wires it). Nothing live was touched.
+Part 036b of task 036 (split table in `notes/036-split-and-rulings.md`). Scope: `Spaarke.Dataverse/Onboarding/` state types, the store, stage runs, `ProcessingJobType` 8, the unit tests, and a DI extension. No BFF registration (036c wires it). Nothing live was touched.
 
 ## What was built
 
@@ -136,7 +136,7 @@ Decisions to confirm (all pinned by tests):
 - **Failed is a dead end except for a load.** Failed -> Loading (while the approval holds) is the only move out of Failed. A batch that failed before approval, or whose approval no longer holds, cannot move again until task 062 adds Failed -> RolledBack.
 - **The D-ON-23 columns do not exist yet.** The store and the stage-run creator read and write columns that exist only after the task 011 amendment and its DEV apply: `sprk_triggerpolicy`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`, `sprk_baselinepasscompletedon`, `sprk_baselinedcount` and `sprk_willraisecount`. Every store read names them, so against today's DEV schema each read fails. The tests use no live Dataverse. **Merge gate (D-242): no master merge until that schema is live on DEV and exported to the solution.**
 - **The policy request is never written through the store.** Task 048's route writes `sprk_triggerpolicyrequest` in its own update, with no status move. No POML assigns it to a move.
-- **The approval link is written with Approved** (see the 036c must list in `tasks/036-BLOCKED.md`).
+- **The approval link is written with Approved** (see the 036c must list in `notes/036-split-and-rulings.md`).
 
 ## Questions for peers (put to them by the main session)
 
