@@ -4,7 +4,7 @@
     <title>Indexing failures retried; catch-up sweep job</title>
     <phase>4 D6</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; creates a scheduled job (.cs) and changes the post-upload indexing path</rigor-reason>
     <model-tier>sonnet</model-tier>

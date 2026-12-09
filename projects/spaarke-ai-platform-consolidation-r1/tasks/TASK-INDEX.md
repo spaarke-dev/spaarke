@@ -28,7 +28,7 @@
 | 040 | Similar documents callable as the caller | 4 D6 | ✅ [done] | none | Group B |
 | 041 | Party names on the files index | 4 D6 | ✅ [done] | none | Group B |
 | 042 | Records index fills organizations and people | 4 D6 | 🔄 [wip] | 012 | Group C |
-| 043 | Indexing failures retried; catch-up sweep job | 4 D6 | 🔄 [wip] | none | Group C |
+| 043 | Indexing failures retried; catch-up sweep job | 4 D6 | ✅ [done] | none | Group C |
 | 044 | Deploy Phase 4; enable RecordSync and catch-up in dev | 4 D6 | 🔲 [open] | 040, 041, 042, 043 | — (deploy, uac-r2) |
 | 050 | Converge document search on one component | 5 Pairs | 🔲 [open] | 021 | Group D (serial) |
 | 051 | Converge record lookup on one component | 5 Pairs | 🔲 [open] | 021, 050 | Group D (serial) |
