@@ -44,3 +44,6 @@ Access OK for all four steps in order (access side only, not the owner's go). It
 
 **Write 2, 22:01Z: DONE.** 12 drafts written, 11 tables published (no other pending changes), read-back 13/13 PASS (PCF + 12 forms, host in the planned section). Rollback if needed: `-Remove -Apply`.
 Pre-write-3 check (uac-r2 condition): live `sprk_wizard_commands` and `sprk_/scripts/secure_child_ribbon.js` still equal the repo at 4f2530b9b6^ (LF-normalised, byte-equal); the upload delta is task 061 only.
+| 22:10Z | "Go, upload them" | Web resources: sprk_wizard_commands (Deploy-WizardCommandsJs.ps1), sprk_/scripts/secure_child_ribbon.js (Deploy-WebResourceInline.ps1, type 3) |
+
+**Write 3, 22:10Z: DONE.** Both uploaded and published (secure_child display name kept: "Secure-record child New commands"; no ribbon import). Read-back: published content == repo HEAD and == unpublished draft for both; both carry the `__sprkInAppWizardOpener` hand-off.
