@@ -377,4 +377,203 @@ describe('useRegardingPoll', () => {
     });
     expect(authenticatedFetch).not.toHaveBeenCalled();
   });
+
+  // -------------------------------------------------------------------------
+  // bff-performance-r1 task 034 (FR-04, R3): backoff, resets, focus/paused pause
+  // -------------------------------------------------------------------------
+
+  describe('backoff and pause', () => {
+    /** A by-regarding snapshot with the given message ids in one thread. */
+    function snapshot(messageIds: string[]) {
+      return {
+        entityType: 'sprk_matter',
+        recordId: 'r1',
+        threadCount: 1,
+        messageCount: messageIds.length,
+        threads: [
+          {
+            threadId: 't1',
+            name: 'Thread',
+            count: messageIds.length,
+            messages: messageIds.map(messageId => ({
+              messageId,
+              body: 'b',
+              bodyFormat: 100000000,
+              communicationType: 100000000,
+              from: 'a@b.c',
+              subject: null,
+              to: [],
+              direction: null,
+              sentBy: null,
+              sentByName: null,
+              sentAt: '2026-12-01T10:00:00Z',
+              createdOn: '2026-12-01T10:00:00Z',
+              inReplyTo: null,
+              privilege: 100000000,
+              isInternalOnly: false,
+              isPrivate: false,
+              attachments: [],
+            })),
+          },
+        ],
+      };
+    }
+
+    function setupMutable(initialIds: string[], overrides: Partial<UseRegardingPollOptions> = {}) {
+      const state = { ids: initialIds };
+      const authenticatedFetch = jest.fn(async () => jsonResponse(snapshot(state.ids)));
+      const hook = renderHook(
+        (props: { paused?: boolean }) =>
+          useRegardingPoll({
+            entityType: 'sprk_matter',
+            id: 'r1',
+            authenticatedFetch: authenticatedFetch as unknown as UseRegardingPollOptions['authenticatedFetch'],
+            onLoading: jest.fn(),
+            onGroups: jest.fn(),
+            onError: jest.fn(),
+            ...overrides,
+            paused: props.paused,
+          }),
+        { initialProps: { paused: undefined as boolean | undefined } }
+      );
+      return { ...hook, authenticatedFetch, state };
+    }
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    /** Mount, then run the 3 unchanged polls that trigger the backoff. */
+    async function backOff(ids: string[] = ['m1']) {
+      const ctx = setupMutable(ids);
+      await advance(0); // baseline poll
+      await advance(15000); // polls at 5s, 10s, 15s: all unchanged
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(4);
+      ctx.authenticatedFetch.mockClear();
+      return ctx;
+    }
+
+    function fire(target: Window | Document, type: string) {
+      act(() => {
+        target.dispatchEvent(new Event(type));
+      });
+    }
+
+    afterEach(() => {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    });
+
+    it('polls at 5s while changing, then backs off to ~30s after 3 unchanged polls', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      await advance(29999);
+      expect(authenticatedFetch).not.toHaveBeenCalled(); // not 5s, 10s ... any earlier tick
+      await advance(1);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // the 30s poll
+    });
+
+    it('a changed list resets the interval to 5s', async () => {
+      const { authenticatedFetch, state } = await backOff();
+
+      state.ids = ['m1', 'm2'];
+      await advance(30000); // the backed-off poll sees the change
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2); // back on the 5s cadence
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('regaining window focus polls at once and resets to 5s', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      fire(window, 'focus');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // immediate
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2); // 5s cadence again, not 30s
+    });
+
+    it('regaining visibility polls at once and resets to 5s', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      fire(document, 'visibilitychange');
+      await advance(60000);
+      expect(authenticatedFetch).not.toHaveBeenCalled(); // hidden: still no polls
+
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      fire(document, 'visibilitychange');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('a user action while backed off polls at once and resets to 5s; while not backed off it does nothing', async () => {
+      const ctx = setupMutable(['m1']);
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ctx.result.current.notifyUserAction(); // 5s cadence already: no extra poll
+      });
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(15000); // 3 unchanged polls -> backed off
+      ctx.authenticatedFetch.mockClear();
+
+      act(() => {
+        ctx.result.current.notifyUserAction();
+      });
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1); // immediate
+      await advance(5000);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(2); // 5s cadence
+    });
+
+    it('makes no poll while the page lacks focus (a dialog in another frame), and polls at once when focus returns', async () => {
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      fire(window, 'blur');
+      await advance(90000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+
+      fire(window, 'focus');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('makes no poll while `paused` is true, and polls at once when it turns false', async () => {
+      const { authenticatedFetch, rerender } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      rerender({ paused: true });
+      await advance(90000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+
+      rerender({ paused: false });
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('makes no poll while hidden even when backed off (unchanged behaviour)', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      await advance(120000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -4,7 +4,7 @@
     <title>Back off the by-regarding poll and pause it under a modal</title>
     <phase>3 Wizard Finish</phase>
     <gate>after 021 (thread stays inline)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies a shared .ts hook used by every record timeline</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -117,4 +117,8 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-09. Hook backs off 5 s to 30 s after 3 unchanged polls; resets (with an immediate poll) on change, focus, visibility, paused-off or a timeline user action while backed off; no poll while hidden, unfocused or paused. NFR-07 amended. Details, decisions and the open live dialog check: projects/bff-performance-r1/notes/task-034-notes.md.
+    rework: none task 034
+  </notes>
 </task>
