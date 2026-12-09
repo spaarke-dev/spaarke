@@ -1008,3 +1008,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - 142/0 locally.
   - Needs one independent adversarial pass before merge.
   - Live on dev only via a later candidate.
+- **bff-performance task 032 (5a8391c808), 2026-12-09: OK.**
+  - Up to 3 concurrent wizard document chains under one parent need no serialising.
+  - Each post-create step (I-1, I-16, sharee mirror) writes only its own new row. The owner decision resolves the one org team, never creates it. The membership event is fire-and-forget. Upload resolves a container and never provisions one.
+  - The cap of 3 is fine. Advised: cap `/analyze` too (cost, not access).
+- **#3980 filed:** RecordContainerResolver faults on secure tables without `sprk_containerid` (IP tables; 255 dev faults since 2026-12-08 17:05Z). Same cause as #3955.
+  - Proposed: the registry answers "owns a container".
+  - Fixing it is an owner decision.
+- **#3979 hardening (3248d9af26):** an empty or partial column answer is a failure. 143/0.
+- **mcp-r2** asks for #3976 (master ≥ 7173d90ac9) in candidate 70. That needs the owner's go in this session.
