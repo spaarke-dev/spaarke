@@ -276,43 +276,57 @@ public sealed class MessageAttachmentMaterializer
                 correlationId: request.CorrelationId));
         }
 
-        // ── Governed sprk_document (message → doc lookup: sprk_document.sprk_relatedcommunication) ──
-        // Mirrors the email inbound attachment shape; storage schema is unchanged.
-        var document = new DataverseEntity("sprk_document")
+        // #3924: the upload and the two creates are one unit. When anything after the upload fails, undo what this
+        // call already stored before the failure propagates, so a file reported as not stored really is not stored
+        // and a resend does not leave a second copy beside an orphaned first one.
+        Guid? documentId = null;
+        Guid attachmentId;
+        try
         {
-            ["sprk_documentname"] = TruncateTo(request.FileName, 200),
-            ["sprk_filename"] = request.FileName, // AI analyzer reads this for file-type detection
-            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", request.CommunicationId),
-            ["sprk_graphitemid"] = fileHandle.Id,
-            [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
-            ["sprk_graphdriveid"] = driveId,
-        };
-        owner.ApplyTo(document); // task 146
-        CommunicationService.StageEmbeddedAttachmentNarrowing(document, request.OwnAccessPermission); // r4 task 005 FR-09 (c)
-        var documentId = await _genericEntityService.CreateAsync(document, cancellationToken);
+            // ── Governed sprk_document (message → doc lookup: sprk_document.sprk_relatedcommunication) ──
+            // Mirrors the email inbound attachment shape; storage schema is unchanged.
+            var document = new DataverseEntity("sprk_document")
+            {
+                ["sprk_documentname"] = TruncateTo(request.FileName, 200),
+                ["sprk_filename"] = request.FileName, // AI analyzer reads this for file-type detection
+                ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", request.CommunicationId),
+                ["sprk_graphitemid"] = fileHandle.Id,
+                [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
+                ["sprk_graphdriveid"] = driveId,
+            };
+            owner.ApplyTo(document); // task 146
+            CommunicationService.StageEmbeddedAttachmentNarrowing(document, request.OwnAccessPermission); // r4 task 005 FR-09 (c)
 
-        // ── sprk_communicationattachment intersection (pre-existing schema; links message → doc) ──
-        var attachment = new DataverseEntity("sprk_communicationattachment")
+            documentId = await _genericEntityService.CreateAsync(document, cancellationToken);
+
+            // ── sprk_communicationattachment intersection (pre-existing schema; links message → doc) ──
+            var attachment = new DataverseEntity("sprk_communicationattachment")
+            {
+                ["sprk_name"] = TruncateTo(request.FileName, 200),
+                ["sprk_communication"] = new EntityReference("sprk_communication", request.CommunicationId),
+                ["sprk_attachmenttype"] = new OptionSetValue(AttachmentTypeFile), // File
+                ["sprk_document"] = new EntityReference("sprk_document", documentId.Value),
+                ["sprk_graphitemid"] = fileHandle.Id,
+                ["sprk_graphdriveid"] = driveId,
+            };
+            owner.ApplyTo(attachment); // task 146
+            attachmentId = await _genericEntityService.CreateAsync(attachment, cancellationToken);
+        }
+        catch (Exception ex)
         {
-            ["sprk_name"] = TruncateTo(request.FileName, 200),
-            ["sprk_communication"] = new EntityReference("sprk_communication", request.CommunicationId),
-            ["sprk_attachmenttype"] = new OptionSetValue(AttachmentTypeFile), // File
-            ["sprk_document"] = new EntityReference("sprk_document", documentId),
-            ["sprk_graphitemid"] = fileHandle.Id,
-            ["sprk_graphdriveid"] = driveId,
-        };
-        owner.ApplyTo(attachment); // task 146
-        var attachmentId = await _genericEntityService.CreateAsync(attachment, cancellationToken);
+            await CompensateAsync(driveId, fileHandle.Id, documentId, request, ex);
+            throw;
+        }
 
         _logger.LogInformation(
             "Materialized message attachment '{FileName}' | CommunicationId: {CommunicationId}, DocumentId: " +
             "{DocumentId}, CommunicationAttachmentId: {AttachmentId}, GraphItemId: {GraphItemId}, CorrelationId: {CorrelationId}",
-            request.FileName, request.CommunicationId, documentId, attachmentId, fileHandle.Id, request.CorrelationId);
+            request.FileName, request.CommunicationId, documentId.Value, attachmentId, fileHandle.Id, request.CorrelationId);
 
         // The reference the ACS message carries — SPE is the store; the binary is NEVER placed on the ACS message.
         var reference = new MessageAttachmentReference
         {
-            DocumentId = documentId,
+            DocumentId = documentId.Value,
             CommunicationAttachmentId = attachmentId,
             GraphItemId = fileHandle.Id,
             GraphDriveId = driveId,
@@ -321,6 +335,100 @@ public sealed class MessageAttachmentMaterializer
             SizeBytes = fileHandle.Size ?? effectiveSize,
         };
         return MaterializeAttachmentResult.Ok(reference);
+    }
+
+    /// <summary>
+    /// #3924: undoes what <see cref="MaterializeAsync"/> stored before a create failed, row first and bytes second.
+    /// Runs with <see cref="CancellationToken.None"/> so a cancelled request still cleans up. Best-effort: a compensation
+    /// failure is logged and never replaces the original exception, which the caller reports as not stored.
+    /// </summary>
+    /// <remarks>
+    /// The bytes are deleted only when no row points at them any more: the document was never created, or its delete
+    /// succeeded. If the row delete fails, the row and its bytes are kept together, logged as an error naming both, so
+    /// what is left is a whole document rather than a row pointing at nothing. Nothing here was shared yet: sharing runs
+    /// after every attachment is stored (<c>OwnDirectAfterContentAsync</c>), so deleting the row leaves no share behind.
+    /// <para>A document create that throws may still have committed (a lost response or timeout is wrapped like any
+    /// other failure), so with no id in hand the row is looked up by the item this call uploaded before the bytes go;
+    /// a lookup that fails keeps the bytes. Known limit: <c>UploadSmallAsync</c> replaces an item at the same path, so
+    /// the item id could belong to an earlier upload only if two uploads shared a path. The caller makes every name
+    /// unique within a send and every send has a new communication id, so no path repeats.</para>
+    /// </remarks>
+    private async Task CompensateAsync(
+        string driveId,
+        string itemId,
+        Guid? documentId,
+        MaterializeAttachmentRequest request,
+        Exception failure)
+    {
+        if (documentId is null)
+        {
+            try
+            {
+                documentId = await FindCreatedDocumentAsync(itemId, request.CommunicationId);
+            }
+            catch (Exception lookupFailure)
+            {
+                _logger.LogError(lookupFailure,
+                    "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}) and it "
+                    + "could not be confirmed that no sprk_document was created; SPE item {GraphItemId} in drive {DriveId} "
+                    + "is kept for manual cleanup. CorrelationId: {CorrelationId}",
+                    request.FileName, request.CommunicationId, failure.GetType().Name, itemId, driveId, request.CorrelationId);
+                return;
+            }
+        }
+
+        if (documentId is { } createdDocumentId)
+        {
+            try
+            {
+                await _genericEntityService.DeleteAsync("sprk_document", createdDocumentId, CancellationToken.None);
+            }
+            catch (Exception deleteFailure)
+            {
+                _logger.LogError(deleteFailure,
+                    "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}) and its "
+                    + "sprk_document {DocumentId} could not be deleted; the row and its SPE item {GraphItemId} in drive "
+                    + "{DriveId} are kept together for manual cleanup. CorrelationId: {CorrelationId}",
+                    request.FileName, request.CommunicationId, failure.GetType().Name, createdDocumentId, itemId, driveId,
+                    request.CorrelationId);
+                return;
+            }
+        }
+
+        try
+        {
+            await _speFileStore.DeleteFileAsync(driveId, itemId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogError(deleteFailure,
+                "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}); its row was "
+                + "removed but SPE item {GraphItemId} in drive {DriveId} could not be deleted and is left without a row. "
+                + "CorrelationId: {CorrelationId}",
+                request.FileName, request.CommunicationId, failure.GetType().Name, itemId, driveId, request.CorrelationId);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Message attachment '{FileName}' for communication {CommunicationId} failed ({FailureType}); what was stored "
+            + "was removed (document {DocumentId}, SPE item {GraphItemId}). CorrelationId: {CorrelationId}",
+            request.FileName, request.CommunicationId, failure.GetType().Name, documentId, itemId, request.CorrelationId);
+    }
+
+    /// <summary>The <c>sprk_document</c> this call may have created before its create reported a failure: the row of
+    /// this message that points at the item this call uploaded, or <see langword="null"/> when there is none.</summary>
+    private async Task<Guid?> FindCreatedDocumentAsync(string itemId, Guid communicationId)
+    {
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression("sprk_document")
+        {
+            ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet("sprk_documentid"),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition("sprk_graphitemid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, itemId);
+        query.Criteria.AddCondition("sprk_relatedcommunication", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, communicationId);
+
+        var found = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
+        return found.Entities.Count > 0 ? found.Entities[0].Id : null;
     }
 
     /// <summary>

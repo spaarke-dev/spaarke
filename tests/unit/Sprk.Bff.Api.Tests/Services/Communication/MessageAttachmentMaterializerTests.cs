@@ -43,10 +43,10 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// </summary>
 public class MessageAttachmentMaterializerTests
 {
-    private const string DriveId = "b!drive-id-000";
+    internal const string DriveId = "b!drive-id-000";
     private static readonly Guid CommunicationId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
-    private static MaterializeAttachmentRequest ValidRequest(
+    internal static MaterializeAttachmentRequest ValidRequest(
         string fileName = "brief.pdf",
         string contentType = "application/pdf",
         Stream? content = null) =>
@@ -59,7 +59,7 @@ public class MessageAttachmentMaterializerTests
             CorrelationId = "corr-070",
         };
 
-    private static FileHandleDto UploadedHandle(string id = "spe-item-abc", long size = 15) =>
+    internal static FileHandleDto UploadedHandle(string id = "spe-item-abc", long size = 15) =>
         new(
             Id: id,
             Name: "brief.pdf",
@@ -71,7 +71,7 @@ public class MessageAttachmentMaterializerTests
             IsFolder: false,
             WebUrl: null);
 
-    private static MessageAttachmentMaterializer CreateSut(
+    internal static MessageAttachmentMaterializer CreateSut(
         Mock<ISpeFileOperations> spe,
         Mock<IGenericEntityService> generic,
         string? archiveContainerId = DriveId,
