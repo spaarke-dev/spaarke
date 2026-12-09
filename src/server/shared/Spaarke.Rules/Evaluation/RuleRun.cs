@@ -90,7 +90,13 @@ internal sealed class RuleRun
         Rule = rule;
         GoverningDate = governingDate;
         Facts = facts;
-        Reference = new PlanRuleReference { RuleKey = rule.Document.RuleKey, Version = rule.Document.Version, ContentHash = rule.ContentHash };
+        Reference = new PlanRuleReference
+        {
+            RuleKey = rule.Document.RuleKey,
+            Version = rule.Document.Version,
+            ContentHash = rule.ContentHash,
+            Assurance = rule.Document.Assurance, // every intent names its rule's tier: the not-verified warning (task 213)
+        };
     }
 
     internal EvaluationContext Context { get; }

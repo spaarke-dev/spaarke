@@ -235,13 +235,17 @@ internal static class IntentText
         {
             lines.Add("Assurance: " + AssuranceText.NotVerified + " (no outcome was decided, so no rule version is named)");
         }
+        else
+        {
+            lines.Add(Warning(plan, assuranceOf));
+        }
 
         lines.Add(string.Empty);
         lines.Add(plan.Intents.Count == 0 ? "Outcomes: none" : "Outcomes (" + ExplanationFormat.Number(plan.Intents.Count) + "), in the order they are applied:");
         for (var i = 0; i < plan.Intents.Count; i++)
         {
             var intent = plan.Intents[i];
-            var explanation = Render(intent, assuranceOf(intent.Trace.Rule), plan.Release);
+            var explanation = Render(intent, TierOf(intent.Trace.Rule, assuranceOf), plan.Release);
             lines.Add(ExplanationFormat.Number(i + 1) + ". " + Kind(intent.Kind) + " (member " + intent.MemberKey + ")", 1);
             lines.AddAll(explanation.Split('\n'), 2);
         }
@@ -257,6 +261,38 @@ internal static class IntentText
         }
 
         return lines.Join();
+    }
+
+    // The tier the plan carries on the rule reference wins (the evaluator stamps it from the rule version, task 213); the caller's
+    // lookup is used for a plan written before that.
+    private static ContentAssurance? TierOf(PlanRuleReference rule, Func<PlanRuleReference, ContentAssurance?> assuranceOf) =>
+        rule.Assurance ?? assuranceOf(rule);
+
+    /// <summary>
+    /// The plan-level warning (owner direction 2026-12-09, task 213): every outcome comes from a rule that is not counsel-verified, so
+    /// the header says so before any outcome is read, naming each rule version once, in the order the intents name them, with its tier.
+    /// A rule with no known tier is refused (the same refusal the intent block gives).
+    /// </summary>
+    private static string Warning(OutcomePlan plan, Func<PlanRuleReference, ContentAssurance?> assuranceOf)
+    {
+        var named = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var intent in plan.Intents)
+        {
+            var rule = intent.Trace.Rule;
+            var stamp = rule.RuleKey + " version " + ExplanationFormat.Number(rule.Version);
+            if (!seen.Add(stamp))
+            {
+                continue;
+            }
+
+            var tier = TierOf(rule, assuranceOf) ?? throw new ExplanationException("No assurance tier is known for rule " + stamp + "; refusing to explain it without one (it is never shown as verified).");
+            _ = AssuranceText.For(tier); // refuses a value that is not one of the three draft tiers
+            named.Add(stamp + " (" + ContentEnumNames.ToSchemaName(tier) + ")");
+        }
+
+        return "Warning: " + AssuranceText.NotVerified + ". Every outcome below comes from a draft rule that counsel has not reviewed: "
+            + string.Join(", ", named) + ".";
     }
 
     private static string Kind(IntentKind kind) => kind switch

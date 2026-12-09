@@ -58,7 +58,7 @@ internal static class NextStepFinder
                 continue;
             }
 
-            var reference = new PlanRuleReference { RuleKey = rule.Document.RuleKey, Version = rule.Document.Version, ContentHash = rule.ContentHash };
+            var reference = new PlanRuleReference { RuleKey = rule.Document.RuleKey, Version = rule.Document.Version, ContentHash = rule.ContentHash, Assurance = rule.Document.Assurance };
             switch (rule.Document.RuleType)
             {
                 case RuleType.DeadlineFamily:

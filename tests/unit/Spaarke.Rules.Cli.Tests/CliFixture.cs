@@ -68,7 +68,8 @@ internal sealed class TempContent : IDisposable
     /// </summary>
     internal static TempContent Seed()
     {
-        var root = Path.Combine(Path.GetTempPath(), "rules-cli-tests-" + Guid.NewGuid().ToString("N"));
+        var content = Empty();
+        var root = content.Root;
         Directory.CreateDirectory(Path.Combine(root, "catalog"));
         File.Copy(Path.Combine(RepoContent.Root, "catalog", "GENERIC.json"), Path.Combine(root, "catalog", "GENERIC.json"));
         foreach (var folder in new[] { "calendars", Path.Combine("golden", "date-edge-cases"), Path.Combine("golden", "facts") })
@@ -76,6 +77,14 @@ internal sealed class TempContent : IDisposable
             CopyFolder(Path.Combine(RepoContent.Root, folder), Path.Combine(root, folder));
         }
 
+        return content;
+    }
+
+    /// <summary>A new, empty temp folder (task 213 uses it as a drafts folder).</summary>
+    internal static TempContent Empty()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rules-cli-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
         return new TempContent(root);
     }
 

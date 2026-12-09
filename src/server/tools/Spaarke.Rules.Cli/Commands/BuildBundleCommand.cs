@@ -7,12 +7,14 @@ namespace Spaarke.Rules.Cli.Commands;
 
 /// <summary>
 /// <c>build-bundle [content-folder] --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder]
-/// [--engine-version v] [--record-build-time] [--updatable-field path]...</c> (task 201, FR-10, FR-13): validates the release
+/// [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]...</c> (task 201, FR-10, FR-13): validates the release
 /// exactly as <c>validate</c> does (the same <see cref="ContentTree.Load"/> and <see cref="ValidateCommand.Check"/>, at the Publish
 /// stage), and only when there is no error packs it into <c>bundle.json</c> (one canonical JSON document) and <c>manifest.json</c>
 /// (release id, label, hashes, versions, calendars with their provisional days, assurance counts) in the output folder, which defaults
 /// to <c>releases/{version-label}</c> under the content folder. A release with an error builds nothing and exits 1: no file is
 /// written, an earlier bundle in the output folder is left as it was.
+/// <c>--allow-uncited-drafts</c> (task 213) turns RV026 on a migrated or Helios draft into a warning (<see cref="UncitedDraftPolicy"/>);
+/// nothing else is relaxed.
 /// </summary>
 /// <remarks>
 /// The same content and options give the same two files byte for byte. The manifest holds no time unless
@@ -33,7 +35,7 @@ internal static class BuildBundleCommand
         "--release-id", "--version-label", "--effective-date", "--out", "--engine-version", "--updatable-field",
     };
 
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--record-build-time" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--record-build-time", UncitedDraftPolicy.Flag };
 
     public static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr) =>
         Run(args, stdout, stderr, TimeProvider.System);
@@ -63,7 +65,8 @@ internal static class BuildBundleCommand
 
         var tree = ContentTree.Load(folder);
         var findings = new List<CliFinding>(tree.Findings);
-        findings.AddRange(ValidateCommand.Check(tree, RuleValidationStage.Publish, arguments.Values("--updatable-field")));
+        var validation = ValidateCommand.Check(tree, RuleValidationStage.Publish, arguments.Values("--updatable-field"));
+        findings.AddRange(arguments.Has(UncitedDraftPolicy.Flag) ? UncitedDraftPolicy.Apply(validation, tree) : validation);
 
         BundleResult? built = null;
         if (!findings.Any(f => f.Severity == ContentSeverity.Error))

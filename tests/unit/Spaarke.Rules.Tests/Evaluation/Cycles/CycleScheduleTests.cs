@@ -744,9 +744,16 @@ public sealed class CycleScheduleTests
         // Pinned before R4c-7: the hash of the canonical plan of an eligible start (changes only if the example rule or the plan model does).
         var hash = PlanJson.Hash(plan);
         Assert.True(string.Equals(EligiblePlanHash, hash, StringComparison.Ordinal), "The eligible plan's hash moved: " + hash);
+
+        // Task 213 added the rule's tier to each rule reference, additively: without those values the plan is byte for byte the one
+        // pinned before task 213.
+        var before213 = System.Text.RegularExpressions.Regex.Replace(json, "\"assurance\":\"[a-z-]+\",", string.Empty);
+        Assert.Equal(EligiblePlanHashBefore213, Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(System.Text.Encoding.UTF8.GetBytes(before213)));
     }
 
-    private const string EligiblePlanHash = "sha256:9e35541865125756c8eb6ca8917f7e94d278a7d3b76e859e99e52b439b3dd2a9";
+    private const string EligiblePlanHash = "sha256:d12f970642b4aae3c3efeb8c2a82ba553739e721c02cab446b6ccf80d76682ff";
+
+    private const string EligiblePlanHashBefore213 = "sha256:9e35541865125756c8eb6ca8917f7e94d278a7d3b76e859e99e52b439b3dd2a9";
 
     [Fact(DisplayName = "P11: terms due before grant are payable together at grant + the due offset (toGrantDate)")]
     public void P11_AccumulatedAtGrant()

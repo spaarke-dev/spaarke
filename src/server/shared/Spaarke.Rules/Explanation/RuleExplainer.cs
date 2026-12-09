@@ -64,6 +64,14 @@ public static class RuleExplainer
     public static string ExplainPlan(OutcomePlan plan, Func<PlanRuleReference, ContentAssurance?> assuranceOf) =>
         IntentText.RenderPlan(plan, assuranceOf);
 
+    /// <summary>
+    /// A whole outcome plan explained from the plan alone: each intent's tier is the one the evaluator stamped on its rule reference
+    /// (<see cref="PlanRuleReference.Assurance"/>, task 213). The header carries the not-verified warning naming every rule version.
+    /// </summary>
+    /// <param name="plan">The plan.</param>
+    /// <exception cref="ExplanationException">An intent's rule reference carries no tier (a plan written before task 213): use the overload with a lookup.</exception>
+    public static string ExplainPlan(OutcomePlan plan) => IntentText.RenderPlan(plan, static _ => null);
+
     /// <summary>One date-formula step as one sentence (one template per operator), for example <c>Add 3 months to the anchor date</c>.</summary>
     public static string ExplainStep(RuleStep step) => StepText.Step(step);
 

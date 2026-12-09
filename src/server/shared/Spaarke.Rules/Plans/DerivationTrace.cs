@@ -19,6 +19,13 @@ public sealed record PlanRuleReference
 
     /// <summary>The content hash of that version (<c>sha256:</c> and 64 lowercase hex digits).</summary>
     public required string ContentHash { get; init; }
+
+    /// <summary>
+    /// The assurance tier of that version (<c>migrated-draft</c>, <c>helios-draft</c>, <c>authored-draft</c>): the warning an intent
+    /// carries that the rule behind it is not counsel-verified (owner direction 2026-12-09, task 213). The evaluator always sets it;
+    /// absent only in a plan written before task 213. It is not part of the intent id (<see cref="IntentId"/>), so adding it changes no id.
+    /// </summary>
+    public ContentAssurance? Assurance { get; init; }
 }
 
 /// <summary>

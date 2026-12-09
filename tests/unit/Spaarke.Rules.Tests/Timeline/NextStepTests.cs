@@ -43,6 +43,7 @@ public sealed class NextStepTests
             Assert.Equal("US-PAT-OA-NONFINAL", step.Rule.RuleKey);
             Assert.Equal(1, step.Rule.Version);
             Assert.StartsWith("sha256:", step.Rule.ContentHash, StringComparison.Ordinal);
+            Assert.Equal(NonFinal().Document.Assurance, step.Rule.Assurance); // task 213: the tier travels
         });
 
         // Closing the Task as not applicable starts nothing and is not a branch of the right's life; a miss is the sweep's, not a choice.
