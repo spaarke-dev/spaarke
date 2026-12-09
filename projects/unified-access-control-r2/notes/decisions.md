@@ -1130,3 +1130,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - BEFORE notices sent.
   - **Expected in gate reads until candidate 71 is live:** 400 `INTAKE_IDEMPOTENCY_KEY_REQUIRED` on POST /api/intake/requests. The #4008 Console bundle auto-publishes on merge, ahead of its BFF half; intake-r1 confirmed this.
   - #4008 and #4004 ride candidate 71; tell intake-r1 when 71 is LIVE.
+- **2026-12-09: IP task 030 C1 (a9e19e7341..625d8f9d35): accepted.**
+  - External withholding and the storage refusal for M+F and M+IP-right documents are approved.
+  - The CoreAncestor family stamp source on the document is approved.
+  - The two new `RecordFamilyEdgesGuardTests` document edges are approved by uac-r2. Compose copying IP links is OK.
+  - Deploy order: `Set-IpRegardingSchema` before a C1 BFF (DEF-16).
+  - **Open before master:** search. `DocumentIndexParentResolver` drops the IP links, so an M+F document must not be returned to a caller with Read on M only. Either it is filtered by its secure stamp, or it is held back from the index until 031/032; a test is required.
+- **2026-12-09: playbook run tables, a role privilege gap (pre-existing; details in private notes).** uac-r2 owns the fix: remove the end-user grants, add a guard, and a removal script. Being implemented in C:/wtrun on fix/playbook-run-app-only-read. Specialist task 021's storage must not deploy to an environment before the role change is live there.
