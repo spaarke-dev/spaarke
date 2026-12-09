@@ -433,7 +433,16 @@ function Edit-Forms($State) {
         Invoke-Dv -Path "systemforms($($f.Spec.Id))" -Method PATCH -Body @{ formxml = $f.NewXml } | Out-Null
         $edited++; Write-Host "  EDITED   $($f.Spec.Table) '$($f.Spec.Name)'" -ForegroundColor Green
         $back = Read-Dv "systemforms($($f.Spec.Id))/Microsoft.Dynamics.CRM.RetrieveUnpublished()?`$select=formxml"
-        if (-not [string]::IsNullOrWhiteSpace($back.formxml)) { $f | Add-Member -NotePropertyName WrittenXml -NotePropertyValue $back.formxml -Force }
+        if (-not [string]::IsNullOrWhiteSpace($back.formxml)) {
+            # The read-back becomes the pre-publish baseline, so it must be THIS run's edit (as written, or re-serialised by Dataverse):
+            # a save by someone else between the PATCH and this read would otherwise be published unchecked.
+            $ours = ((ConvertTo-CanonicalXml $back.formxml) -ceq (ConvertTo-CanonicalXml $f.NewXml)) -or
+                ((Test-Placed $back.formxml $f.Spec) -and (Test-OnlyOwnedPartsChanged $f.OldXml $back.formxml $f.Spec))
+            if (-not $ours) {
+                throw "Refusing to publish: form '$($f.Spec.Name)' ($($f.Spec.Id)) read back after the edit is not this run's edit (someone saved it meanwhile). Nothing was published; check the form and re-run."
+            }
+            $f | Add-Member -NotePropertyName WrittenXml -NotePropertyValue $back.formxml -Force
+        }
     }
     return $edited
 }

@@ -89,7 +89,11 @@ BeforeAll {
         $d = $script:Dev
         if ($Method -ne 'GET') {
             $d.Writes.Add("$Method $Path")
-            if ($Path -match '^systemforms\((?<id>[^)]+)\)$') { $d.Pending[$Matches.id] = $Body.formxml }
+            if ($Path -match '^systemforms\((?<id>[^)]+)\)$') {
+                $d.Pending[$Matches.id] = $Body.formxml
+                # A save by someone else (or a re-serialisation) between this PATCH and the script's read-back.
+                if ($d.AfterPatch) { $d.Pending[$Matches.id] = & $d.AfterPatch $Matches.id $Body.formxml }
+            }
             return $null
         }
         $d.Gets.Add($Path)
@@ -454,6 +458,21 @@ Describe '-Apply (T4)' {
         $e.Message | Should -Match 'appeared'
         $script:Dev.Published.Count | Should -Be 0
         Get-ErrorTrailer | Should -Match 're-run to continue'
+    }
+
+    It 'stops before the publish when someone saves a target form between this run''s PATCH and its read-back (PR #3983 review)' {
+        $script:Dev.AfterPatch = { param($id, $written) $written -replace 'sprk_other', 'sprk_someoneelse' }
+        $e = Get-Refusal { Invoke-Run $true | Out-Null }
+        $e | Should -Not -BeOfType ([EscalationException])
+        $e.Message | Should -Match 'not this run''s edit'
+        $script:Dev.Published.Count | Should -Be 0
+        Get-ErrorTrailer | Should -Match 're-run to continue'
+    }
+
+    It 'publishes when the read-back is this run''s edit re-serialised by Dataverse (must-not-fire for the read-back check)' {
+        $script:Dev.AfterPatch = { param($id, $written) $written -replace '<section name="tab_billing_section_financials" id="sec1"', '<section id="sec1" name="tab_billing_section_financials"' }
+        Invoke-Run $true | Out-Null
+        $script:Dev.Published.Count | Should -Be 1
     }
 
     It 'refuses -Apply on a host that is not dev before anything is initialised, read or written' {
