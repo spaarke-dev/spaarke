@@ -121,7 +121,8 @@ public sealed class OfficeEmailSaveFilingAtCreateTests
     public async Task ASecureXTheCallerCannotRead_NothingIsCreated_AndNoCreatorPersonIsWritten()
     {
         using var host = EmailFilingSaveHost.ResolvedToX();
-        host.World.EmailFiling.SetCallerRights(EmailFilingSaveHost.X, null); // the question was not answered
+        // A real "no": the rights hold neither Read nor Append To (task 155e F4: an unanswered question is a retryable OFFICE_014).
+        host.World.EmailFiling.SetCallerRights(EmailFilingSaveHost.X, DataverseAccessRightsMapper.FromAccessRightsString("WriteAccess"));
 
         var refused = await host.SaveAsync();
 
