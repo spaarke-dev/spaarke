@@ -44,6 +44,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 507">Scope: deploying DOCKET-INTERPRET (owner OK per live change). Create the Action row first (Deploy-ActionMirrors.ps1 only updates existing rows), run -DryRun, then add the Binding row (projects/spaarke-rules-engine-r1/notes/jps/docket-interpret-binding-row-pending-seed.json) to sprk_playbookconsumer-rows.json together with the ConsumerTypes.DocketInterpret constant in the same change, or RoutingConsumerTypeHealthCheck reports Unhealthy at /healthz.</constraint>
     <constraint source="project">Scope: ask for the owner's yes for each part separately: the Content Understanding resource, the JPS rows, the BFF deploy request and each flag. One yes covers one part. Scope: all parts.</constraint>
     <constraint source="project">Scope: feature flags are deployed off and turned on one at a time in the order extraction, interpreter, detector. Scope: flag configuration.</constraint>
   </constraints>
