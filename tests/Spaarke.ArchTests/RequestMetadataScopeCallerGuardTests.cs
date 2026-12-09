@@ -42,7 +42,7 @@ public class RequestMetadataScopeCallerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = ScopeCalls(File.ReadAllText(file));
+            var calls = ScopeCalls(SourceScan.ReadText(file));
             if (calls == 0)
                 continue;
 

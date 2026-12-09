@@ -113,7 +113,7 @@ public class MetaSchemaEvaluationGuardTests
         => SourceScan.ServerSourceFiles()
             .Select(f => (Full: f, Relative: Path.GetRelativePath(SourceScan.RepoRoot, f).Replace('\\', '/')))
             .Where(f => f.Relative.StartsWith(BffRoot, StringComparison.Ordinal))
-            .SelectMany(f => ScanText(f.Relative, File.ReadAllText(f.Full)))
+            .SelectMany(f => ScanText(f.Relative, SourceScan.ReadText(f.Full)))
             .ToList();
 
     private static List<string> ScanText(string relativeFile, string rawText)
