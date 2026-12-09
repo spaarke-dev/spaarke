@@ -1420,3 +1420,19 @@ When a communication is re-filed, its email documents follow it. The caller's Re
 Task 158 part 3f, under uac-r2's ruling of 2026-12-07, makes an email communication with parents in more than one business unit owned by its primary record's unit (the pair). `RecordFamilyReader` does not read the pair, so the family view still lists the email under its lineage-first parent. Failure: an email whose primary is a project in unit 2, and which also holds a matter in unit 1, shows under the matter while it is owned in unit 2. This is display only; every family row is still read-checked.
 
 **Entry-points**: `RecordFamilyReader` (field-mapping-r1, #3862 open on the same file); `RecordOwnershipResolver.SubjectColumnOf` (the rule to reuse).
+
+## ISS-048 — Office save: the pick path's container is not checked against a secure owner
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-09 (uac-r2 gate review of PR #3987, task 155; their 194b R4-2) |
+| **Source** | uac-r2 gate review of PR #3987 |
+| **GitHub Issue** | [#3988](https://github.com/spaarke-dev/spaarke/issues/3988) |
+
+On the Office email save's pick path (an unconfirmed communication or a new capture, owner decision D3), the document's owner can be secure through the communication's or the record's ancestry, while the storage container is resolved from the picked record alone. Nothing checks the container against a secure owner. Failure: a secure-owned email document can be stored in a non-secure (business-unit) container, and SPE cannot move it back. Task 155 closes the same gap for a confirmed (Filed) communication (part 155f, C2). uac-r2 asked for this pre-existing case to be filed rather than fixed in #3987.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs` (the pick path's `ResolveContainerAsync` call, beside the 155 F2 path); `RecordContainerResolver.ResolveForRecordAsync` (secure-aware).
+**Suggested fix**: resolve the pick path's container through `ResolveForRecordAsync("sprk_communication", C)` when a communication is linked, and refuse before any write when the owner is secure and the container is not. Coordinate with uac-r2.
+**Estimated effort**: about half a day with tests. **Blockers**: #3987 merges first (same file).
