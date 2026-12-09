@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="data-onboarding-r1 040">Do not feed imported Actions to rules.evaluate until the trigger-policy gate (task 415 hand-off from data-onboarding 040) is built.</constraint>
     <constraint source="task 305">Recalculation writes through EngineEventWriter and must wait for 404&apos;s guard: the default guard writes over an empty value.</constraint>
     <constraint source="task 210">Register an IReleaseImportedHandler to learn a release was applied (same seam as 301).</constraint>
     <constraint source="task 303">Scope: change sets. Use sprk_rulesimulation.sprk_kind = Recalculation (100000004) for recalculation change sets (working decision Q-303-1).</constraint>
