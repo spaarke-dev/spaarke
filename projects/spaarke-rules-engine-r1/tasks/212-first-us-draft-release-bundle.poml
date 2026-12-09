@@ -4,7 +4,7 @@
     <title>First US draft release bundle (2027.Q1-draft)</title>
     <phase>1 Phase 1 build</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Builds and records a release from reviewed content; no new code (task-create Step 3.5.5).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -105,6 +105,8 @@
   </acceptance-criteria>
 
   <notes>The deployed import of this release is task 702.</notes>
+  <notes>2026-12-09 completed (build side): releases/2027.Q1-draft built with build-bundle (id docketing/us/2027.Q1-draft, no effective date, no build time); 62 artifacts (46 rules: 29 migrated-draft, 17 authored-draft; 0 verified), bundle sha256:de3fe6e3f8be714a83ec6f78dce9686c02430d68bbeb88e999e374ed61b4ac97, 371,499 bytes, identical across three builds; validate 0/0, analyze (publish, with validator, IP filing types) 0 errors and 7 accepted warnings, golden 244 cases 0 failed, Cli.Tests 145 passed. The task text says every rule is migrated-draft; 17 are authored-draft (release notes say so). Steps 5 (PR and task 202 CI) and 6 (TASK-INDEX and drift check) were not run: the dispatch forbids commit, push and index edits, so the main session does them; the PR must also re-confirm that golden/US/TM and any core change leave the bundle hash unchanged (the bundle holds no golden or code). Gaps, warnings and open owner questions are in RELEASE-NOTES.md.
+rework: none task 212</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

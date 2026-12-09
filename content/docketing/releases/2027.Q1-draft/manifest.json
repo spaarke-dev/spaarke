@@ -1,0 +1,681 @@
+{
+  "manifestFormat": "1.0",
+  "releaseId": "docketing/us/2027.Q1-draft",
+  "versionLabel": "2027.Q1-draft",
+  "schemaVersion": "1.0",
+  "engineVersion": "1.0.0",
+  "dateLibraryVersion": "NodaTime 3.3.7",
+  "tzdbVersion": "2026f",
+  "bundleHash": "sha256:de3fe6e3f8be714a83ec6f78dce9686c02430d68bbeb88e999e374ed61b4ac97",
+  "bundleBytes": 371499,
+  "assuranceCounts": {
+    "authored-draft": 31,
+    "helios-draft": 0,
+    "migrated-draft": 31,
+    "verified": 0
+  },
+  "calendars": [
+    {
+      "calendarId": "EPO",
+      "office": "EP",
+      "kind": "union",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2028-12-31",
+      "provisionalDays": [
+        "2028-01-06",
+        "2028-03-08",
+        "2028-04-14",
+        "2028-04-17",
+        "2028-04-27",
+        "2028-05-01",
+        "2028-05-05",
+        "2028-05-25",
+        "2028-06-05",
+        "2028-06-15",
+        "2028-08-15",
+        "2028-10-03",
+        "2028-11-01",
+        "2028-12-25",
+        "2028-12-26"
+      ]
+    },
+    {
+      "calendarId": "EPO-BERLIN",
+      "office": "EP",
+      "kind": "office",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2028-12-31",
+      "provisionalDays": [
+        "2028-03-08",
+        "2028-04-14",
+        "2028-04-17",
+        "2028-05-01",
+        "2028-05-25",
+        "2028-06-05",
+        "2028-10-03",
+        "2028-12-25",
+        "2028-12-26"
+      ]
+    },
+    {
+      "calendarId": "EPO-MUNICH",
+      "office": "EP",
+      "kind": "office",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2028-12-31",
+      "provisionalDays": [
+        "2028-01-06",
+        "2028-04-14",
+        "2028-04-17",
+        "2028-05-01",
+        "2028-05-25",
+        "2028-06-05",
+        "2028-06-15",
+        "2028-08-15",
+        "2028-10-03",
+        "2028-11-01",
+        "2028-12-25",
+        "2028-12-26"
+      ]
+    },
+    {
+      "calendarId": "EPO-THEHAGUE",
+      "office": "EP",
+      "kind": "office",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2028-12-31",
+      "provisionalDays": [
+        "2028-04-14",
+        "2028-04-17",
+        "2028-04-27",
+        "2028-05-05",
+        "2028-05-25",
+        "2028-06-05",
+        "2028-12-25",
+        "2028-12-26"
+      ]
+    },
+    {
+      "calendarId": "USPTO",
+      "office": "US",
+      "kind": "office",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2037-12-31",
+      "provisionalDays": [
+        "2027-01-01",
+        "2027-01-18",
+        "2027-02-15",
+        "2027-05-31",
+        "2027-06-18",
+        "2027-07-05",
+        "2027-09-06",
+        "2027-10-11",
+        "2027-11-11",
+        "2027-11-25",
+        "2027-12-24",
+        "2027-12-31",
+        "2028-01-17",
+        "2028-02-21",
+        "2028-05-29",
+        "2028-06-19",
+        "2028-07-04",
+        "2028-09-04",
+        "2028-10-09",
+        "2028-11-10",
+        "2028-11-23",
+        "2028-12-25",
+        "2029-01-01",
+        "2029-01-15",
+        "2029-02-19",
+        "2029-05-28",
+        "2029-06-19",
+        "2029-07-04",
+        "2029-09-03",
+        "2029-10-08",
+        "2029-11-12",
+        "2029-11-22",
+        "2029-12-25",
+        "2030-01-01",
+        "2030-01-21",
+        "2030-02-18",
+        "2030-05-27",
+        "2030-06-19",
+        "2030-07-04",
+        "2030-09-02",
+        "2030-10-14",
+        "2030-11-11",
+        "2030-11-28",
+        "2030-12-25",
+        "2031-01-01",
+        "2031-01-20",
+        "2031-02-17",
+        "2031-05-26",
+        "2031-06-19",
+        "2031-07-04",
+        "2031-09-01",
+        "2031-10-13",
+        "2031-11-11",
+        "2031-11-27",
+        "2031-12-25",
+        "2032-01-01",
+        "2032-01-19",
+        "2032-02-16",
+        "2032-05-31",
+        "2032-06-18",
+        "2032-07-05",
+        "2032-09-06",
+        "2032-10-11",
+        "2032-11-11",
+        "2032-11-25",
+        "2032-12-24",
+        "2032-12-31",
+        "2033-01-17",
+        "2033-01-20",
+        "2033-02-21",
+        "2033-05-30",
+        "2033-06-20",
+        "2033-07-04",
+        "2033-09-05",
+        "2033-10-10",
+        "2033-11-11",
+        "2033-11-24",
+        "2033-12-26",
+        "2034-01-02",
+        "2034-01-16",
+        "2034-02-20",
+        "2034-05-29",
+        "2034-06-19",
+        "2034-07-04",
+        "2034-09-04",
+        "2034-10-09",
+        "2034-11-10",
+        "2034-11-23",
+        "2034-12-25",
+        "2035-01-01",
+        "2035-01-15",
+        "2035-02-19",
+        "2035-05-28",
+        "2035-06-19",
+        "2035-07-04",
+        "2035-09-03",
+        "2035-10-08",
+        "2035-11-12",
+        "2035-11-22",
+        "2035-12-25",
+        "2036-01-01",
+        "2036-01-21",
+        "2036-02-18",
+        "2036-05-26",
+        "2036-06-19",
+        "2036-07-04",
+        "2036-09-01",
+        "2036-10-13",
+        "2036-11-11",
+        "2036-11-27",
+        "2036-12-25",
+        "2037-01-01",
+        "2037-01-19",
+        "2037-01-20",
+        "2037-02-16",
+        "2037-05-25",
+        "2037-06-19",
+        "2037-07-03",
+        "2037-09-07",
+        "2037-10-12",
+        "2037-11-11",
+        "2037-11-26",
+        "2037-12-25"
+      ]
+    },
+    {
+      "calendarId": "WIPO",
+      "office": "WO",
+      "kind": "office",
+      "calendarVersion": "2026.1",
+      "coverageFrom": "2015-01-01",
+      "coverageTo": "2028-12-31",
+      "provisionalDays": ["2027-03-26", "2027-03-29", "2028-04-14", "2028-04-17"]
+    }
+  ],
+  "artifacts": [
+    {
+      "kind": "calendar",
+      "path": "calendars/EPO-offices/EPO-BERLIN.json",
+      "hash": "sha256:3099c80414692261cfdc1c7c8e330728f3002a21ca4a5148a8aa9ef4c7322410",
+      "bytes": 25280,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "calendar",
+      "path": "calendars/EPO-offices/EPO-MUNICH.json",
+      "hash": "sha256:30ff01f655e8a02807288352ec0ae17c559d37ae0fc005968080cadf624d30a8",
+      "bytes": 29362,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "calendar",
+      "path": "calendars/EPO-offices/EPO-THEHAGUE.json",
+      "hash": "sha256:f4a2cc8a0c88fb0f9e063654e75c44f41d1fa49464dccb41905736f0681fc0bc",
+      "bytes": 25175,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "calendar",
+      "path": "calendars/EPO.json",
+      "hash": "sha256:d4ea1fad15840b29ca4615f2585ea438f56938efa95f151f03338f0a062a28f5",
+      "bytes": 2123,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "calendar",
+      "path": "calendars/USPTO.json",
+      "hash": "sha256:31ac786b4cb968cc3e927b53589247cc8ec6df7168a2004cdbedbfbc6190f56a",
+      "bytes": 53539,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "calendar",
+      "path": "calendars/WIPO.json",
+      "hash": "sha256:b705ee78f76d0810a2f21af0c03fe0d4d0f8c6bc8c8567edb299382985d7320b",
+      "bytes": 19149,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "catalog",
+      "path": "catalog/GENERIC.json",
+      "hash": "sha256:baf6ac51a400bf27b8ff1d371590273645deae90530ca5153cd60be7706afd4b",
+      "bytes": 1328,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "catalog",
+      "path": "catalog/US-DES.json",
+      "hash": "sha256:145cf29974422ed7032efc4d92bb5df37bca0c3c8ef1214d567ff2e953dc260c",
+      "bytes": 2209,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "catalog",
+      "path": "catalog/US-PAT-MAINT.json",
+      "hash": "sha256:2ee45c961d8b50ecddf912cdff52376b70b2e2c9ae4de43a5e6248c8a1dc4326",
+      "bytes": 2006,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "catalog",
+      "path": "catalog/US-PAT.json",
+      "hash": "sha256:511a713dad11250f412de3706ec9e6414fb022a6607d7ca7954b1d4fd1d54f11",
+      "bytes": 9566,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "catalog",
+      "path": "catalog/US-TM.json",
+      "hash": "sha256:9a14e4ca35597311bf6f1acbdb92a37e73460aa9418d2038a2bcb0c747fcec0d",
+      "bytes": 8037,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "parameters",
+      "path": "parameters/US-DES.json",
+      "hash": "sha256:a5f653f2f2faaff4d6399f68d830dae51fc3a056433371ffe8c96a0513ddef35",
+      "bytes": 1298,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "parameters",
+      "path": "parameters/US-PAT-MAINT.json",
+      "hash": "sha256:add73da7fdba574874bba9dda92d34d5ab825970ff8179b4e4fa22e79aec55cf",
+      "bytes": 4451,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "parameters",
+      "path": "parameters/US-TM.json",
+      "hash": "sha256:020c5cc2e727b70cf3c0a242100ebb51af83b4bab51962fde641c906e45cd67b",
+      "bytes": 1927,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/DES/US-DES-CPA.json",
+      "hash": "sha256:4ca409be6c1dea7218cba134a09df09160e3c55a4ed5f1e1154a00f6fa69830f",
+      "bytes": 3925,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/DES/US-DES-HAGUE-IDS.json",
+      "hash": "sha256:2294ce1c118015e54e3448a562734dc4dd0637f05095f5eb54d825fefc153701",
+      "bytes": 2360,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/DES/US-DES-HAGUE-REFUSAL.json",
+      "hash": "sha256:164df01559cf45b6f169d135cef5e45528e6e0dad5ba2d8e56425d774c1e314a",
+      "bytes": 2586,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/DES/US-DES-TERM-14Y.json",
+      "hash": "sha256:b910bc6536b8b1622372ca2088064859d9283f9fb4b4450dffc6dfaac4ffe6db",
+      "bytes": 2236,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/DES/US-DES-TERM.json",
+      "hash": "sha256:f91df1defc40522e0da9ea24989063e17c6d1662ace61e3654a58e8518cfa244",
+      "bytes": 2655,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-DISCOUNTED-NEXT.json",
+      "hash": "sha256:2c2474c47e1ac48372b22927766bf34587da5c005a270e1607d574f38837f98f",
+      "bytes": 3779,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-DISCOUNTED.json",
+      "hash": "sha256:23ddc23d713228189ce0288fbe18e35d344cd51e1faf70466c16892e5af633ad",
+      "bytes": 3526,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-NEXT.json",
+      "hash": "sha256:2f4332676e4e6815b30663c4a2de6821ca7d297e96b468aaf381b90dbaa76997",
+      "bytes": 3385,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-DISCOUNTED-NEXT.json",
+      "hash": "sha256:538ecb9a89ac2c23395584195aed98e25d5ef568421a499a21e296f21502603a",
+      "bytes": 4068,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-DISCOUNTED.json",
+      "hash": "sha256:bbe8b19b69944a17379c259726d056ff36db472339a3dc82a249a1db0d1ac5b9",
+      "bytes": 3807,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE-NEXT.json",
+      "hash": "sha256:4629a334134f57330960035d2f217c7d2f71baa94dcfa803d9b5788d9863b0fd",
+      "bytes": 3674,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE-REISSUE.json",
+      "hash": "sha256:3d1ce85819dd4925a7721f78ebc932da53b5e1ab91c087e84e70f559a5c8d68d",
+      "bytes": 3424,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT-MAINT/US-PAT-MAINT-FEE.json",
+      "hash": "sha256:6532ea71fdffd84220758e8d49f59a1b6248955c6124d4f0fc65122fa1503cd9",
+      "bytes": 3143,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-371-FORMALITIES.json",
+      "hash": "sha256:177de33796d3cc9b00e97e6d8392a8d4c19bc2e9b2726e19cdcffa2d06d67835",
+      "bytes": 3235,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-ABANDONMENT-PETITION.json",
+      "hash": "sha256:1d450816f465a205dc1e1b871a8cb52fd403373f1af6d632a6ef534672ee46c3",
+      "bytes": 2626,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-APPEAL-BRIEF.json",
+      "hash": "sha256:f625f7cb10091b416b823590d4a025d2073c19dd43e38d90ea5811ba89e0dec7",
+      "bytes": 4141,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-APPEAL-NOTICE.json",
+      "hash": "sha256:c3cef1c2076314ef7dbaeabec723b1f26290cb648d061beae7c3828a16d3f8cc",
+      "bytes": 4057,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-APPEAL-REPLY-BRIEF.json",
+      "hash": "sha256:af01f583de400dbe9758122bc6e2911dacd926e0301bde236bc33b54c52194c1",
+      "bytes": 2309,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-BENEFIT-CLAIM-PARENT.json",
+      "hash": "sha256:09a240295a2179253f6974182adb8c9ebd4563da975f1bd0538b95eedc1bc96e",
+      "bytes": 2978,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-IDS-FILING.json",
+      "hash": "sha256:73998d24b6dcae358dea2164d69059db27dd5f210373a8d1e53c61dc3726534e",
+      "bytes": 1880,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-IDS-NATIONAL-STAGE.json",
+      "hash": "sha256:2edbf693c97d6a43d721505e8c7083b606b6a989145db2ef3265a0d81b8facf8",
+      "bytes": 1835,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-ISSUE-FEE.json",
+      "hash": "sha256:f8c921419150b132ca533a5bcf901029b787eceb602363a679765ab1299d08c4",
+      "bytes": 1536,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-MISSING-PARTS.json",
+      "hash": "sha256:98ff584bdc7d4f88e647614f41a3f5a801ff6eab875e6d368af330e1f368e507",
+      "bytes": 4277,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-OA-FINAL.json",
+      "hash": "sha256:8973e6a987b027ea89aa1c0b9abdd4c1e50c809e499ff3c45814f596f9925e40",
+      "bytes": 3472,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-OA-NONFINAL.json",
+      "hash": "sha256:9c54aed243edcc7dcecb10c9b9a45ccd6a9a6d5bd31411009f62e593db238ce0",
+      "bytes": 2585,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-OATH-BEFORE-ISSUE-FEE.json",
+      "hash": "sha256:9aead963c17caca5257e9096036ba94e1ea5102f2af3c3a670b2cb7ea49378fb",
+      "bytes": 2667,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-PCT-30M.json",
+      "hash": "sha256:7cdfef449df9946cb9a1712dea863c87e497d4087f5839e36dbbe45d1c221436",
+      "bytes": 2012,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-PRIORITY-CLAIM.json",
+      "hash": "sha256:4a6aa81f71ee672550c183f1d7c286e8672fe61985b1ceadbdbe3a0b840c45b7",
+      "bytes": 2380,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-PROV-12M.json",
+      "hash": "sha256:eb29309efaf4c100aad8cdebf515910369cc2e319610175a8bfe41551773da9a",
+      "bytes": 2233,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-QUAYLE.json",
+      "hash": "sha256:fc9eb6725f700eabc7e806447178471ed65406d26b32393e2066a17055e7b012",
+      "bytes": 3807,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-RCE.json",
+      "hash": "sha256:8432a344d774d44a3c6bd40abfbc4f85df63e832ec5b1ae94e65f8be9c81ae64",
+      "bytes": 3236,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/PAT/US-PAT-RESTRICTION.json",
+      "hash": "sha256:05e4ac5b2729c6ffe7b5093bb50c4dc520e4662ed711863c444d3940525d79a9",
+      "bytes": 3963,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-MADRID-TRANSFORMATION.json",
+      "hash": "sha256:e059b2d5e26b81db3e51a491c84561629b7349de028ae159d075c61f1097f6a7",
+      "bytes": 2287,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-OA-FINAL-MADRID.json",
+      "hash": "sha256:76d8d5bb3557b54f021e3e3961e920ad89e71c0f07cc978451441c658c64b426",
+      "bytes": 2275,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-OA-FINAL.json",
+      "hash": "sha256:befa1fc9406b5efa21d4191a99a14d2af8d948bab022053ff8ebe50f220aba9c",
+      "bytes": 2928,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-OA-RESPONSE-MADRID.json",
+      "hash": "sha256:9eeb185e765982e21460ef7e1f7158795c7cb56c4c005173583b77e511acd228",
+      "bytes": 2213,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-OA-RESPONSE.json",
+      "hash": "sha256:bc3b2521b3bc4e44216a9c01661fa4bd3f459dd9207a4b2a51e5af95e368e038",
+      "bytes": 2879,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-OPPOSITION-PERIOD.json",
+      "hash": "sha256:09fc29224d9756d9dcfde7efb2c1fff41b338136c151eba9bb910cf8bb1fdf54",
+      "bytes": 2189,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-RENEWAL-NEXT.json",
+      "hash": "sha256:44126165770cc28b0c392294a54b2ccc44839d867d04c65150b4ced9b9b4c65f",
+      "bytes": 3250,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-RENEWAL.json",
+      "hash": "sha256:0237ab7258d82e18037ec670ca802346a04994e8055f3895eb59f256bf5fcc3d",
+      "bytes": 3791,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-REVIVAL-PETITION.json",
+      "hash": "sha256:48ae6e2a3beecfd3dd26541930ff36d0b42462a8f65e5ade7e12eb0aba9261e1",
+      "bytes": 2305,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-S71-SIXTH-YEAR.json",
+      "hash": "sha256:012a2f69a0ecf29d631e47fd00cf920bb3cf71ca46b31ba2b5a7328fe8b47a41",
+      "bytes": 3125,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-S71-TEN-YEAR-NEXT.json",
+      "hash": "sha256:696f4ef2680f74d91ae76da4c96e6e3226ed7f19ced412404d4708d125ca62bb",
+      "bytes": 2723,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-S71-TEN-YEAR.json",
+      "hash": "sha256:87d1e3d2aac395e56cfa2c870c0b75ef0f5e39a12124918e2e83c784681df09f",
+      "bytes": 3309,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-S8-SIXTH-YEAR.json",
+      "hash": "sha256:861c8774d455b98d28725c1d9a08281510533f2970a41acaa97fea2bad122d91",
+      "bytes": 4476,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "rule",
+      "path": "rules/US/TM/US-TM-SOU.json",
+      "hash": "sha256:9a81a6dcac2caa8a4d26658a6b1598dbfcc4a8e6cb7626a4761d32ae2a8f530e",
+      "bytes": 4230,
+      "assurance": "migrated-draft"
+    },
+    {
+      "kind": "signalMap",
+      "path": "signal-map/US-PAT.json",
+      "hash": "sha256:4f15e3e24c909bd508896dcbc440781897373c89ccd89eab876ec4e1104a169c",
+      "bytes": 28301,
+      "assurance": "authored-draft"
+    },
+    {
+      "kind": "signalMap",
+      "path": "signal-map/US-TM.json",
+      "hash": "sha256:11e6edf0c22fd24966d222c3389212b1d78ff3970beae5e863c0b38c20fbd706",
+      "bytes": 8272,
+      "assurance": "authored-draft"
+    }
+  ]
+}
