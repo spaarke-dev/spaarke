@@ -30,7 +30,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private static readonly Guid IpFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000e2");
     private static readonly Guid IpMissingFilingType = Guid.Parse("a0210000-0000-4000-8000-0000000000e3");
     private static readonly Guid IpExistingFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000e4");
-    private const long Patent = 100000000;
+    private const long Patent = 659490000; // the real sprk_iptype Patent: task 024 maps the type to its number letter (P)
 
     /// <summary>Task 030: a created row the ownership world must then see (a one-member family the right is owned through).</summary>
     private Action<string, Guid, Dictionary<string, object?>>? _afterCreate;
@@ -42,6 +42,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// filing type reads as <c>UP</c>; a filing type that does not exist reads 404 as the caller and app-only.</summary>
     private void IpWorld()
     {
+        IpNumberWorld();
         foreach (var privilege in new[]
                  {
                      "prvCreatesprk_ipright", "prvAppendsprk_ipright", "prvCreatesprk_ipfamily", "prvAppendsprk_ipfamily",
@@ -56,6 +57,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _world.WithRecord(IpFamilyInvariant.FamilyTable, IpExistingFamily, Directory.ChildBu, isSecure: false, owningTeam: Directory.ChildTeam);
         _afterCreate = (table, id, fields) =>
         {
+            KeepNumberedRow(table, id, fields);
             if (table != IpFamilyInvariant.FamilyTable)
                 return;
             var owner = Text(fields, "ownerid@odata.bind");
@@ -181,8 +183,14 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         QueryExpression? asked = null;
         _readBack
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Callback((QueryExpression q, CancellationToken _) => asked = q)
-            .ReturnsAsync(new EntityCollection([new Entity(IpFamilyInvariant.RightTable, Guid.NewGuid())]));
+            .Callback((QueryExpression q, CancellationToken _) =>
+            {
+                if (!IsNumberQuery(q))
+                    asked = q; // the identity probe, not the number allocator's reads (task 024)
+            })
+            .Returns((QueryExpression q, CancellationToken ct) => IsNumberQuery(q)
+                ? _numbers.QueryAsync(q, ct)
+                : Task.FromResult(new EntityCollection([new Entity(IpFamilyInvariant.RightTable, Guid.NewGuid())])));
 
         var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "EP 23 123 456.7"), AsCaller(), CancellationToken.None);
 
@@ -204,7 +212,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             .ThrowsAsync(NumberTaken());
         _readBack
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection());
+            .Returns((QueryExpression q, CancellationToken ct) => IsNumberQuery(q) ? _numbers.QueryAsync(q, ct) : Task.FromResult(new EntityCollection()));
 
         var create = () => Service().CreateAsync(RightRequest(IpFilingType, "17/123,456"), AsCaller(), CancellationToken.None);
 

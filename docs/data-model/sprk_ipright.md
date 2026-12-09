@@ -75,7 +75,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | INPADOC Family Id | `sprk_inpadocfamilyid` | Text (50) | Matching only |
 | Identity Number (Normalised) | `sprk_identitynumbernorm` | Text (100) | BFF: the normalised application number, else the normalised international number; null when neither exists |
 | Identity Discriminator | `sprk_identitydiscriminator` | Text (20) | BFF; never null (see above) |
-| Reference Number | `sprk_referencenumber` | Text (100) | BFF; the firm's docket number (design 5.7); never changes automatically |
+| Reference Number | `sprk_referencenumber` | Text (100) | BFF; the firm's docket number (design 5.7): `{family number}-{office ST.3 code}{seq:2}{filing type suffix}`, the sequence per family and office; assigned in the create write; never changes automatically (a filing type or family change keeps it); an import keeps its legacy number |
 | Reference Number (Normalised) | `sprk_referencenumbernorm` | Text (100) | BFF; **alternate key** |
 | Reference Number Alias | `sprk_referencenumberalias` | Text (500) | BFF; earlier numbers after an audited renumber |
 

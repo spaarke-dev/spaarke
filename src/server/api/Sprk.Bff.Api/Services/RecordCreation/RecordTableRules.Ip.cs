@@ -49,7 +49,8 @@ internal static partial class RecordTableRules
     /// </summary>
     private static IEnumerable<RecordTableRule> IpTableRules()
     {
-        // The reference number trio (design 5.7): assigned in the create write by the allocator seam (task 024), never by a caller.
+        // The reference number trio (design 5.7): assigned in the create write by the allocator (task 024), never changed by a caller.
+        // A right's trio is writer-only; a family's number may be typed at create (see the family entry).
         string[] referenceNumber = ["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"];
 
         // Task 030 (uac-r2 conditions §3a): the family is a secure ROOT (SecureChildLineage.NonGrantRoots). Its secure flag and
@@ -61,9 +62,11 @@ internal static partial class RecordTableRules
             Table = "sprk_ipfamily",
             Kind = RecordTableKind.Root,
             TableServerOwnedColumns = Columns([.. SecureRootAccessColumns]),
-            WriterOnlyColumns = Columns(referenceNumber),
+            // Task 024 (FR-15): a user may type the family's number when creating it (it must be unique: the key refuses a held
+            // one), so the display number is fixed after create instead of writer-only; its key copy and the alias stay the server's.
+            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn]),
             MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns]),
-            FixedAfterCreateColumns = Columns(IpIdentity.IpTypeColumn),
+            FixedAfterCreateColumns = Columns([IpIdentity.IpTypeColumn, IpReferenceNumberAllocator.NumberColumn]),
             PreWriteRules = [IpReferenceNumberAllocator.Rule],
         };
 
