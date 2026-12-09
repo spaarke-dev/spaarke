@@ -1,16 +1,16 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-09 (task 005 code complete, both reviews done; waiting on uac-r2)
+> **Last Updated**: 2026-12-09 (005 done and gated PASS by uac-r2; opening the PR)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **005 CODE COMPLETE, waiting on uac-r2** (HEAD `3c690f6fd2`, pushed). Built: rules (a)+(b)+(c), resolver split (`ResolvePreparedRowWithFixedFallbackAsync` / `ResolvePreparedContainerAsync`), 422 `ATTACHMENT_SOURCE_PROTECTED`. Master merged (`93e13a9d9c`; the code page moved onto the shared vite factory, one `@spaarke/auth` verified). Two opus review passes done; fixed: pass-1 F3 ×2 (Bcc, stale guard), pass-2 F1 (attachment-only body named a Restricted file). Tests: 4992 pass (Communication / resolver / uac-r2 / archive / narrowing), ArchTests 3131; publish +0.02 MB; no HIGH CVE (task-005-notes §12–§14). **Open with uac-r2** (written to the shared notes folder `messaging-r4-task005-question-2026-12-09.md`; cross-session messages are held because the permission modes differ): (1) `CommunicationHidden` counts as Restricted-for-copy? (A recommended, flips one must-not-fire test); (2) Limited copies kept Limited?; (3) K7 allow-list per type OK?; plus its gate of the diff. **word-add-in-r1** notice (create-block one value + #3924) undelivered; text in `notes/handoffs/word-add-in-r1-notice-2026-12-08.md`. Done: 001–004, 010–013, 020, 021 (10/18; 005 not marked done until uac-r2 signs off). **Merge gates for the 002–005 PR: #3880 on master; word-add-in-r1's answer; uac-r2 gate + its two decisions.** |
-| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; pushed; no PR yet |
+| **Active task** | **Opening the PR** for everything done on the branch (001–005, 010–013, 020, 021; plus #3924). Branch HEAD `f99191840a` (master `9ad51dddfe` merged; 12491 tests pass). uac-r2 scoped re-check **PASS** at `db1c3459ae`; PR line: `UAC-r2 review: uac-r2, 2026-12-09 (task 005 gate; scoped re-check of fixes)`. Owner decisions 2026-12-09: the PR no longer waits for #3880 (the Attach button stays off through the `messageAttachments` flag in `GET /api/config` until #3880 is live), and r4 owns #3924 (fixed, 6f115e2d96). word-add-in-r1 has agreed to rebase #3880 onto the `OwnAccessPermission` line. **In flight:** publish-size measurement, run in the background from worktrees `C:\r4m6` (master 9ad51dddfe) and `C:\r4b6` (branch f99191840a), plus the CVE check. Overlap: #3999 `services/index.ts`, #3973 `DocumentAccessPermissionWriterGuardTests.cs` (small). |
+| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; pushed; PR being opened |
 | **Portfolio** | Project Issue #3887, Board #2 (Tasks Completed kept in sync by hand), Epic #431 |
-| **Next action** | On uac-r2's answer: apply decision 1 (and 2 if yes) in `IsRestrictedForCopy` / rule (c) with tests + a scoped re-check, then mark 005 done (TASK-INDEX `✅ [done]`, POML status). When #3880 merges: merge master, re-run the 4 rule-(c) tests (review K2), open the 002–005 PR (Placement Justification, publish size, see-not-fixes refs). Then 022. |
+| **Next action** | Read the publish result (task output, or re-run: publish both worktrees `-c Release -r linux-x64 --self-contained false`, `Compress-Archive`). Open the PR (Placement Justification, publish size, uac-r2 line, closes #3881 and #3924, see #3880 / #3885; it also closes the email-attachment name gap). Read the Tier 1 ArchTests and the Tier 2 shard annotations. Remove `C:\r4m6` / `C:\r4b6` with `scripts/worktree/Remove-WorktreeSafe.ps1`. Ask the owner for the merge go. Then 022. |
 
 ## Inputs for task 004 (do not re-derive)
 
