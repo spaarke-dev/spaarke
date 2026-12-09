@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="008" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Phase 0 verification and PR</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>after 001-007 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Verification and PR assembly; no new code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Runs builds/tests and assembles evidence; no design judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Opens the single Phase 0 PR from the project branch; needs every Phase 0 task done</parallel-reason>
+    <deps>001, 002, 003, 004, 005, 006, 007</deps>
+    <tags>testing, ci-cd</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Verify Phase 0 as a whole and open the Phase 0 PR from the project branch, landing the building blocks, guards, budget, template and the host-start ledger on master.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release engineer for the Spaarke test infrastructure.</role>
+  <goal>One open PR (claude/test-host-sharing-bfdc65 to master) with all Phase 0 work and the ledger, green builds and arch tests, and its evidence in the body.</goal>
+
+  <context>
+    <background>spec Dependencies: the ledger (commit cdce5ab5dd) lands on master with the building blocks. FR-16 asks for a Phase 0 PR.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/bff-test-host-sharing-r1/notes/conversion-procedure.md</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">prerequisite</dependency>
+      <dependency task="002" status="pending">prerequisite</dependency>
+      <dependency task="003" status="pending">prerequisite</dependency>
+      <dependency task="004" status="pending">prerequisite</dependency>
+      <dependency task="005" status="pending">prerequisite</dependency>
+      <dependency task="006" status="pending">prerequisite</dependency>
+      <dependency task="007" status="pending">prerequisite</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">No test other than the new control/guard tests is added or changed by Phase 0; the PR states this.</constraint>
+    <constraint source="project">Before opening, merge current origin/master into the project branch (no rebase, no stash) and re-run the checks; run conflict-check over the PR's files.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Merge origin/master into the project branch; resolve only this project's files; escalate any other conflict.</step>
+    <step order="2">dotnet build tests/unit/Sprk.Bff.Api.Tests/; dotnet test tests/Spaarke.ArchTests/; dotnet test the SharedHost and ReverseOrder control tests; run the Pester tests for Compare-TestHostBudget.</step>
+    <step order="3">Run conflict-check over the PR file list; normalise CRLF and run dotnet format --verify-no-changes on changed .cs files.</step>
+    <step order="4">Open the PR: summary per task (001-007), control/guard evidence, the ledger note (opt-in, does nothing unless SPRK_TEST_HOST_LEDGER is set), the Path C Stopwatch note, attribution line. Do not merge.</step>
+    <step order="5">Record the PR number in current-task.md and the shared note.</step>
+    <step order="6">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If CI reports a failure in a test this project did not touch, check master's last run for the same failure before acting; if it is pre-existing, file it via /project-defer-issue-tracking and say so in the PR rather than fixing unrelated code here.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">PR on GitHub (claude/test-host-sharing-bfdc65 to master)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The PR is open with every Phase 0 file and the ledger; build, Spaarke.ArchTests, control tests and Pester tests pass locally and in CI (shard verdicts read, not only gh pr checks).</criterion>
+    <criterion testable="true">Negative: the diff contains no src/** change and no change to an existing test other than InMemoryTenantCache's extension.</criterion>
+    <criterion testable="true">The PR body lists each FR covered (FR-01, 02, 03, 08, 10, 11, 12, 13, 16) with where its controls are.</criterion>
+  </acceptance-criteria>
+
+  <notes>Phase 1 (010) starts only after this PR is merged.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="005" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Host budget file and nightly comparison</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>after 001-004 complete (serial wave; CI workflow change)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates tests/unit/Sprk.Bff.Api.Tests/host-budget.json under tests/** and changes a CI workflow</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified data file, comparison script and one workflow step with an existing ledger format</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches .github/workflows/nightly-health.yml (CI hot path shared with other active projects; conflict-check first) and creates host-budget.json (serial-only file)</parallel-reason>
+    <deps>001, 002, 003, 004</deps>
+    <tags>testing, ci-cd</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create host-budget.json with today's per-class BFF host counts, a comparison script that fails when a class exceeds its budget, and a nightly step that collects the ledger from the existing coverage run and runs the comparison (FR-13).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions workflows, PowerShell or Python scripting and the TestHostStartLedger output format.</role>
+  <goal>The budget file, the comparison script with its must-fire/must-not-fire tests, and the nightly ledger collection + comparison step exist; PR CI is unchanged.</goal>
+
+  <context>
+    <background>FR-13, design sections 4.7 and 6.2. The ledger (TestHostStartLedger.cs) writes tab-separated start lines: start, host id, utc, kind, build ms, test class, test method. Default budget for a class not listed: at most 1 bff host. Ratchet: a class may go down, never up; only phase close-out tasks lower rows. Conversion tasks never edit this file.</background>
+    <relevant-files>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/host-budget.json</file>
+      <file role="new">scripts/quality/Compare-TestHostBudget.ps1</file>
+      <file role="new">tests/scripts/Compare-TestHostBudget.Tests.ps1</file>
+      <file role="modify">.github/workflows/nightly-health.yml</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs</file>
+      <file role="canonical-reference">tests/scripts/Master-Ci-Verdict.Tests.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">building blocks</dependency>
+      <dependency task="004" status="pending">ratchet (no shared file; ordering only)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">host-budget.json lists every class with more than one bff host in a fresh full ledger run of this branch (baseline notes/baseline-2026-12-09.md as the cross-check), with its count, and a reason field; classes not listed default to at most 1.</constraint>
+    <constraint source="project">The comparison fails (non-zero exit, named classes) when any class exceeds its budget; a class under budget is reported as 'can be lowered' information, not a failure.</constraint>
+    <constraint source="project">The nightly ledger is collected from the existing coverage run by setting SPRK_TEST_HOST_LEDGER to a per-job path; no extra test run, no change to ci-tier2-advisory.yml (PR CI cost unchanged).</constraint>
+    <constraint source="project">Any change to nightly-health.yml leaves the shard filters, matrices and EXPECTED_SHARDS unchanged; TestShardFilterSyncGuardTests stays green.</constraint>
+    <constraint source="project">Run conflict-check for nightly-health.yml before editing; if an open PR edits the same job, STOP and coordinate.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/baseline-2026-12-09.md</file>
+      <file>tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="shard sync procedure" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">All three matrices (PR, flake-hunt, coverage) and EXPECTED_SHARDS change in one PR.</pattern>
+      <pattern name="Pester test for a CI script" location="tests/scripts/Master-Ci-Verdict.Tests.ps1">Script tests live in tests/scripts and run in ci-standalone-checks.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run conflict-check for .github/workflows/nightly-health.yml; record the result in task notes.</step>
+    <step order="2">Run the full Sprk.Bff.Api.Tests suite once with SPRK_TEST_HOST_LEDGER set (scratch path) and count bff hosts per class; cross-check against notes/baseline-2026-12-09.md and explain any difference in task notes.</step>
+    <step order="3">Write host-budget.json (schema: version, default max, classes: [{ class, maxHosts, reason }]) with every class over 1 host; reason 'baseline 2026-12-09, converted in task NNN' using the TASK-INDEX owner.</step>
+    <step order="4">Write Compare-TestHostBudget.ps1 (inputs: ledger file(s), budget file; output: table and exit code) and its Pester tests: over-budget class fails (must-fire), within-budget passes (must-not-fire), unlisted class with 2 hosts fails, class under budget reports 'can be lowered'.</step>
+    <step order="5">Add to nightly-health.yml: SPRK_TEST_HOST_LEDGER on the coverage-shard test step, upload the ledger artifacts, and one comparison step/job after the shards that downloads them and runs the script; ensure the Pester file is picked up where tests/scripts tests already run, or run it in the same nightly job.</step>
+    <step order="6">Run TestShardFilterSyncGuardTests and the Pester tests locally; validate the workflow YAML (actionlint if available).</step>
+    <step order="7">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If collecting the ledger from the coverage run would change coverage numbers or job duration materially (more than a few percent), STOP and escalate with the measurement instead of adding a separate run.</trigger>
+    <trigger>If wiring the Pester test into CI needs a change to ci-standalone-checks.yml, STOP and ask (another workflow file, another conflict-check) rather than adding it silently.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Reuse scan row 8 (notes/reuse-scan.md): Glob tests/**/*{baseline,budget}*.json found only tests/integration/contract/Api/Signals/Baselines/plan.200.create-budget.json (a payload budget, unrelated); no host-count comparison script under scripts/. CAPABILITY-INDEX: no row.</existing>
+    <extension>No: nothing counts hosts per class today; the existing ledger is reused as the data source.</extension>
+    <cost-of-doing-nothing>No measured hold on host counts: a class that goes back to a host per test is seen only as a slower shard weeks later (FR-13 acceptance 'a class over budget fails the nightly step' cannot be met).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/host-budget.json</output>
+    <output type="code">scripts/quality/Compare-TestHostBudget.ps1</output>
+    <output type="test">tests/scripts/Compare-TestHostBudget.Tests.ps1</output>
+    <output type="code">.github/workflows/nightly-health.yml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-fire: given a ledger where a class exceeds its budget (or an unlisted class has 2 hosts), the script exits non-zero naming the class (Pester).</criterion>
+    <criterion testable="true">Must-not-fire: given a ledger within budget, the script exits 0; a class under budget is reported as 'can be lowered' without failing (Pester).</criterion>
+    <criterion testable="true">host-budget.json lists every class with more than one bff host in the fresh ledger run, each with count and reason; differences from the 2026-12-09 baseline are explained in task notes.</criterion>
+    <criterion testable="true">nightly-health.yml sets SPRK_TEST_HOST_LEDGER on the coverage run, uploads the ledgers and runs the comparison; shard filters, matrices and EXPECTED_SHARDS are unchanged and TestShardFilterSyncGuardTests passes.</criterion>
+    <criterion testable="true">Negative: ci-tier2-advisory.yml and ci-tier1-blocking.yml are unchanged (PR CI cost unchanged); no src/** change.</criterion>
+    <criterion testable="true">Test scope: the comparison behaviours named above (over budget, unlisted over default, within budget, under budget); nothing beyond without a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>The full ledger run takes ~1 h on the shared desktop; start it early. The first nightly run after merge is the real check; record its link in 008's PR or the Phase 1 close-out.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

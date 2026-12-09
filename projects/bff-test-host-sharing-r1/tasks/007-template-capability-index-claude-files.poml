@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="007" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Template and capability index in .claude files</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>after 006 completes; MAIN SESSION ONLY</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation in .claude/ with explicit constraints; no code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mirror of task 006's text plus index rows; mechanical documentation</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>001, 002, 006</deps>
+    <tags>testing</tags>
+    <estimated-effort>1 hour</estimated-effort>
+  </metadata>
+
+  <prompt>Mirror the FR-16 template change into .claude/constraints/testing.md (its per-test factory example), and add the SharedHost building blocks and the leak-check runner to .claude/patterns/CAPABILITY-INDEX.md and .claude/patterns/testing/integration-tests.md.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Maintainer of Spaarke AI procedure files (.claude/).</role>
+  <goal>The constraint file's example matches tests/CLAUDE.md; the capability index and integration-test pattern point at the SharedHost building blocks.</goal>
+
+  <context>
+    <background>FR-16 and task-create Step 3.5.6 (a task adding a canonical component updates its CAPABILITY-INDEX row in the same PR). Sub-agents cannot write .claude/ (root CLAUDE.md section 3).</background>
+    <relevant-files>
+      <file role="modify">.claude/constraints/testing.md</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file role="modify">.claude/patterns/testing/integration-tests.md</file>
+      <file role="canonical-reference">tests/CLAUDE.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="006" status="pending">final template text</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the example around line 178 of .claude/constraints/testing.md changes (and its Last Reviewed stamp); no MUST/MUST NOT rule text changes.</constraint>
+    <constraint source="project">CAPABILITY-INDEX rows follow the file's existing column format; one row for SharedHostFixture/SharedHostTest/Slot, one for Invoke-TestLeakCheck.ps1.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Replace the per-test factory example in .claude/constraints/testing.md with the template from tests/CLAUDE.md (task 006); update its Last Reviewed line.</step>
+    <step order="2">Add the CAPABILITY-INDEX rows and a pointer paragraph in .claude/patterns/testing/integration-tests.md.</step>
+    <step order="3">Run pwsh scripts/quality/Test-InstructionPaths.ps1 if present to check the new paths resolve.</step>
+    <step order="4">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="5">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the constraint file's rule text (not just the example) would need to change, STOP and propose it to the owner instead.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">grep, path checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">.claude/constraints/testing.md</output>
+    <output type="docs">.claude/patterns/CAPABILITY-INDEX.md</output>
+    <output type="docs">.claude/patterns/testing/integration-tests.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">.claude/constraints/testing.md no longer shows 'using var factory = new TestWebApplicationFactory()'; its example matches tests/CLAUDE.md.</criterion>
+    <criterion testable="true">CAPABILITY-INDEX has rows for the SharedHost building blocks and the leak-check runner with correct paths; integration-tests.md points at them.</criterion>
+    <criterion testable="true">Negative: no MUST/MUST NOT rule text in .claude/constraints/testing.md changes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Run in the main session (sub-agents get 'Edit denied on .claude/').</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>
