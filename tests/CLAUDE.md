@@ -68,28 +68,70 @@ A planned test that fits no KEEP path is the wrong shape: re-scope it, or escala
 
 ## Authoring Template — Integration-First (PREFERRED)
 
+**One host per class; per-test state through the fixture's reset.** A `WebApplicationFactory<Program>` builds a whole BFF host. Build it once per test class (an `IClassFixture`), register everything a test can vary once, and let the fixture reset it before each test. Never build a factory (`new XFactory()`) or call `WithWebHostBuilder` inside a test.
+
+The fixture (once per class) implements `ISharedHostFixture` and holds a `SharedHostFixture`:
+
 ```csharp
-[Fact]
-public async Task CreateDocument_WithValidInput_ReturnsCreatedAndPersists()
+public sealed class DocumentsFactory : WebApplicationFactory<Program>, ISharedHostFixture
 {
-    // Arrange — a WebApplicationFactory<Program> fixture; test tenant; FakeTimeProvider
-    using var factory = new TestWebApplicationFactory();
-    var client = factory.CreateClient();
-    var request = new CreateDocumentRequestBuilder().Build();
+    public DocumentsFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        // Reset actions run before every test: a Moq double gets Reset() and its class defaults back.
+        SharedHost.Register(() => { Entities.Reset(); ApplyDefaults(Entities); });
+        // A slot is unset before every test; calling it while unset throws SlotNotSetException.
+        Callers = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+    }
 
-    // Act
-    var response = await client.PostAsJsonAsync("/api/documents", request);
+    public SharedHostFixture SharedHost { get; }
+    public Mock<IGenericEntityService> Entities { get; } = new();
+    public Slot<ICallerSystemUserResolver> Callers { get; }
 
-    // Assert — behaviour (HTTP contract + persistence side effect)
-    response.StatusCode.Should().Be(HttpStatusCode.Created);
-    var created = await response.Content.ReadFromJsonAsync<Document>();
-    created!.Id.Should().NotBeNullOrEmpty();
-    var persisted = await factory.GetRepository().GetByIdAsync(created.Id);
-    persisted!.Name.Should().Be(request.Name);
+    protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(Entities.Object);
+            services.AddSingleton(Callers.Proxy);   // registered once; forwards to the current test's double
+        });
 }
 ```
 
-`TestWebApplicationFactory` and `GetRepository()` are placeholders. KEEP-path tests compile into `Sprk.Bff.Api.Tests`, so use its fixtures: `CustomWebAppFactory` (`tests/unit/Sprk.Bff.Api.Tests/CustomWebAppFactory.cs`) or the per-area `WebApplicationFactory<Program>` subclasses in that project (e.g. `WorkspaceTestFixture`); copy the nearest one. Fixtures in `tests/integration/Spe.Integration.Tests` are a separate assembly and cannot be referenced from KEEP-path tests.
+The test class derives from `SharedHostTest<TFixture>`, which resets the fixture in its constructor (`BeginTest()`) and ends the test in `Dispose`:
+
+```csharp
+public sealed class CreateDocumentContractTests
+    : SharedHostTest<DocumentsFactory>, IClassFixture<DocumentsFactory>
+{
+    public CreateDocumentContractTests(DocumentsFactory fixture) : base(fixture) { }
+
+    [Fact]
+    public async Task CreateDocument_WithValidInput_ReturnsCreatedAndPersists()
+    {
+        // Arrange — the fixture is already reset; set only what this test needs; FakeTimeProvider
+        Fixture.Callers.Set(new FixedCallerResolver());
+        var client = Fixture.CreateClient();
+        var request = new CreateDocumentRequestBuilder().Build();
+
+        // Act
+        var response = await client.PostAsJsonAsync("/api/documents", request);
+
+        // Assert — behaviour (HTTP contract + persistence side effect)
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = await response.Content.ReadFromJsonAsync<Document>();
+        created!.Id.Should().NotBeNullOrEmpty();
+        var persisted = await Fixture.GetRepository().GetByIdAsync(created.Id);
+        persisted!.Name.Should().Be(request.Name);
+    }
+}
+```
+
+`ApplyDefaults`, `FixedCallerResolver` and `GetRepository()` are placeholders. The `SharedHost` types are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/`. KEEP-path tests compile into `Sprk.Bff.Api.Tests`, so use its fixtures: `CustomWebAppFactory` (`tests/unit/Sprk.Bff.Api.Tests/CustomWebAppFactory.cs`) or the per-area `WebApplicationFactory<Program>` subclasses in that project (e.g. `WorkspaceTestFixture`); copy the nearest one. `CommunicationRecordAuthorizationHost` (`tests/integration/contract/Api/Communication/`) shows a fixture with many doubles and one `Reset()`. Fixtures in `tests/integration/Spe.Integration.Tests` are a separate assembly and cannot be referenced from KEEP-path tests.
+
+- **Per-test state.** A double a test swaps is a `Slot<T>` (`CreateSlot<T>()`, then `slot.Set(...)` in the test). Anything else a test writes (mocks, `InMemoryTenantCache`, an in-memory world, idempotency marks) is registered with `Register(...)`, e.g. `Register(cache.Clear)`. Per-test identity comes from a header the test auth handler reads (pattern: `X-Test-Role` in `AdminJobsIntegrationFixture`) or from a slot. Create test ids (`Guid.NewGuid()`) inside the test.
+- **A different configuration is a different fixture**, not `WithWebHostBuilder` in a test. `WithWebHostBuilder` in a test method is ratcheted (`tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs`): known sites are listed, a new one fails `Spaarke.ArchTests`.
+- **Keeps its own host.** A test whose assertion is about start-up itself (option validation failing the start, `ValidateOnBuild`, a missing setting refusing to boot, hosting-startup behaviour) builds a host per test, with a one-line comment: `// Keeps its own host: <reason>`.
+- **Prove no state leaks.** `pwsh scripts/quality/Invoke-TestLeakCheck.ps1 -Class <Namespace.ClassName>` runs the class normally, in reversed order (`SPRK_TEST_ORDER=reverse`) and each test alone; the verdict must be `IDENTICAL`. Run it for every class you convert to a shared host or whose fixture reset you change.
 
 ## Authoring Template — Unit (DOMAIN LOGIC ONLY)
 
