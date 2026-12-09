@@ -13,6 +13,10 @@
 # check: owner approved 2026-10-10 adding "Client lint (type-aware ratchet)" to the master ruleset once
 # the CI shadow window has closed.
 #
+# It also runs the orphaned-test guard (#3927): a test file under src/ that no Jest/Vitest config selects fails
+# the check. That guard has its own path filter (`tests`) and needs no install, so a PR that adds a test outside
+# the linted packages is still checked.
+#
 # Config, runner, controls: scripts/quality/client-lint/. Docs: docs/procedures/testing-and-code-quality.md.
 
 name: Client lint
@@ -21,7 +25,7 @@ on:
   # Every PR, no `paths:` filter: this is meant to be a required check, and a path-filtered workflow
   # never reports on an unrelated PR, which would leave that PR waiting on it forever. The job always
   # runs; its `Decide whether to lint` step skips the lint steps when no client-lint path changed, and the check
-  # then reports success. Keep the filter list below and the push `paths:` list identical.
+  # then reports success. Keep the push `paths:` list identical to the `client` and `tests` filters below combined.
   pull_request:
   merge_group:   # if a merge queue is enabled, a required check must also report on the queue's commit
   push:
@@ -44,6 +48,13 @@ on:
       - 'src/client/code-pages/PlaybookBuilder/**'
       - 'scripts/quality/client-lint/**'
       - '.github/workflows/client-lint.yml'
+      # the `tests` filter below (orphaned-test guard, #3927)
+      - 'src/**/*.test.ts'
+      - 'src/**/*.test.tsx'
+      - 'src/**/*.spec.ts'
+      - 'src/**/*.spec.tsx'
+      - 'src/**/jest.config.*'
+      - 'src/**/vitest.config.*'
   workflow_dispatch:
 
 permissions:
@@ -86,6 +97,17 @@ jobs:
               - 'src/client/code-pages/PlaybookBuilder/**'
               - 'scripts/quality/client-lint/**'
               - '.github/workflows/client-lint.yml'
+            # Orphaned-test guard (#3927): any test file or runner config anywhere under src/, so a test
+            # added under a folder the lint does not cover (a PCF, office-addins, ...) is still checked.
+            tests:
+              - 'src/**/*.test.ts'
+              - 'src/**/*.test.tsx'
+              - 'src/**/*.spec.ts'
+              - 'src/**/*.spec.tsx'
+              - 'src/**/jest.config.*'
+              - 'src/**/vitest.config.*'
+              - 'scripts/quality/client-lint/**'
+              - '.github/workflows/client-lint.yml'
 
       - name: Decide whether to lint
         id: gate
@@ -94,26 +116,39 @@ jobs:
         # A PR over 3,000 files is linted regardless, because `pulls.listFiles` (what paths-filter reads
         # on a PR) stops at 3,000 files, so a client file beyond the cap would be invisible (as ci-router).
         shell: bash
+        # `orphans` gates the orphaned-test guard the same way, on the `tests` filter; when the lint runs,
+        # its whole-repo `check` runs the guard itself.
         run: |
           client='${{ steps.filter.outputs.client }}'
+          tests='${{ steps.filter.outputs.tests }}'
           changed_files='${{ github.event.pull_request.changed_files }}'
           if [[ "${{ github.event_name }}" == "pull_request" && "$client" == "false" && "${changed_files:-0}" -le 3000 ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No client-lint path changed; lint skipped and the check passes."
+            echo "::notice::No client-lint path changed; lint skipped."
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "${{ github.event_name }}" == "pull_request" && "$tests" == "false" && "${changed_files:-0}" -le 3000 ]]; then
+            echo "orphans=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "orphans=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout
         # After the gate: on a PR, paths-filter reads the file list from the API and needs no checkout.
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' || steps.gate.outputs.orphans == 'true'
         uses: actions/checkout@v6
 
       - name: Setup Node.js
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' || steps.gate.outputs.orphans == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Orphaned tests (test files no Jest/Vitest config selects)
+        # Only when the lint is skipped: the Ratchet step's whole-repo `check` runs the same guard. Needs no install.
+        if: steps.gate.outputs.run != 'true' && steps.gate.outputs.orphans == 'true'
+        run: node scripts/quality/client-lint/client-lint.mjs orphans
 
       - name: Cache npm
         if: steps.gate.outputs.run == 'true'

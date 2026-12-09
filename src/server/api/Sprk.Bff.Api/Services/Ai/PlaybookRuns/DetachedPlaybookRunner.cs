@@ -70,6 +70,11 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// regarding the record) on the run's own path, at the start and at the end; a run ended by the cap or a shutdown is recorded
 /// cancelled.</item>
 /// </list>
+/// <para><b>Cancel (task 013, FR-04).</b> <see cref="CancelAsCallerAsync"/> checks the starter by <see cref="ReadAsCallerAsync"/>'s rule and
+/// records the stop in the shared cache, so a cancel taken on any instance reaches the run. Row 1a: the engine reads it before each batch
+/// of nodes (no new loop or timer here); its RunCancelled then ends the run <see cref="CancelledReasonCode"/>. Row 1b: read after the coded
+/// workflow and before the save. Either way the step in flight finishes, its result is dropped, and the run's slot is released when it
+/// ends.</para>
 /// </remarks>
 internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 {
@@ -93,6 +98,18 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
     /// <summary>The caller already has <see cref="PlaybookRunLimits.MaxConcurrentRunsPerCaller"/> runs running here. Nothing ran.</summary>
     internal const string RunLimitReasonCode = PlaybookRunReasonCodes.RunLimit;
+
+    /// <summary>FR-04 (task 013): the run's starter cancelled it; it stopped between steps.</summary>
+    internal const string CancelledReasonCode = PlaybookRunReasonCodes.Cancelled;
+
+    /// <summary>Task 013: the outcome codes a cancel logs (with the run id and the run's phase only, ADR-015).</summary>
+    internal const string CancelRequestedOutcome = "playbook_run_cancel_requested";
+
+    internal const string CancelNotRunningOutcome = "playbook_run_cancel_not_running";
+
+    internal const string CancelNotFoundOutcome = "playbook_run_cancel_not_found";
+
+    internal const string CancelUnavailableOutcome = "playbook_run_cancel_unavailable";
 
     /// <summary>Task 037d: a start that did not start deleted the empty analysis it created (as the caller).</summary>
     internal const string EmptyAnalysisDeletedOutcome = "playbook_run_empty_analysis_deleted";
@@ -557,7 +574,10 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
         // The run is in the table before this start's reservation is released (the dedupe and the cap both rely on it).
         var run = new DetachedRun(
-            Guid.NewGuid(), Guid.Empty, callerOid, _time.GetUtcNow(), analysisId: null, documentIds: [], new RunSubject(subject, hostEntity));
+            Guid.NewGuid(), Guid.Empty, callerOid, _time.GetUtcNow(), analysisId: null, documentIds: [], new RunSubject(subject, hostEntity))
+        {
+            TenantId = tenantId,
+        };
         _runs[run.RunId] = run;
 
         var launch = new Launch(null, http.User, bearer, http.TraceIdentifier, callerOid, _time, _lifetime.ApplicationStopping);
@@ -631,6 +651,15 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                         },
                         token)
                     .ConfigureAwait(false);
+
+                // FR-04 (task 013): between the step and the save, the starter's cancel (recorded from any instance) drops the result:
+                // nothing is saved, and the run ends Cancelled (the finally records it).
+                if (await PlaybookRunRecordStore.IsCancelRequestedAsync(detached, run.RunId, _logger).ConfigureAwait(false))
+                {
+                    run.EndBinding(PlaybookRunPhase.Cancelled, CancelledReasonCode, _time.GetUtcNow());
+                    return;
+                }
+
                 var output = SessionDispatchOrchestrator.SerializeWorkflowResult(result, workflowClass);
 
                 string? saveFailure = null;
@@ -826,6 +855,56 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Task 013 (FR-04, #3658). The owner rule is <see cref="ReadAsCallerAsync"/>'s, unchanged (ADR-008: the run the request names is
+    /// checked before anything is written; another caller's run and an unknown id are the same <c>null</c>). The stop is recorded in shared
+    /// state only (<see cref="PlaybookRunRecordStore.RequestCancelAsync"/>), even for a run in this process's table, so one path serves every
+    /// instance: the run's own execution path reads it between steps. Logs carry the outcome code, run id, phase and correlation id only.
+    /// </remarks>
+    public async Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+
+        var run = await ReadAsCallerAsync(http, runId, cancellationToken).ConfigureAwait(false);
+        if (run is null)
+        {
+            _logger.LogInformation("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, CorrelationId: {CorrelationId}",
+                CancelNotFoundOutcome, runId, http.TraceIdentifier);
+            return null;
+        }
+
+        if (run.Phase != PlaybookRunPhase.Running)
+        {
+            _logger.LogInformation("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, Phase: {Phase}, CorrelationId: {CorrelationId}",
+                CancelNotRunningOutcome, runId, run.Phase.ToString(), http.TraceIdentifier);
+            return new PlaybookRunCancelResult(false, run);
+        }
+
+        // The run reads its stop under its OWN principal's tenant. When this instance holds the run, that tenant is known: a run that
+        // carries none, or another tenant than the caller's, would never see the stop, so the cancel is a fault, not "Cancelled".
+        // (A run held by another instance is read from its durable status, which has no tenant: see the task 013 notes, Known limits.)
+        if (_runs.TryGetValue(runId, out var live)
+            && !string.Equals(live.TenantId, TenantResolution.ResolveTenantId(http.User), StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, Phase: {Phase}, CorrelationId: {CorrelationId}",
+                CancelUnavailableOutcome, runId, run.Phase.ToString(), http.TraceIdentifier);
+            throw new InvalidOperationException($"{CancelUnavailableOutcome}: the stop of run {runId:D} cannot reach the run's tenant.");
+        }
+
+        if (!await PlaybookRunRecordStore.RequestCancelAsync(http, runId, cancellationToken).ConfigureAwait(false))
+        {
+            // No tenant claim or no cache: the stop cannot reach the run. A fault, not "not running" (the host answers "could not cancel").
+            _logger.LogWarning("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, Phase: {Phase}, CorrelationId: {CorrelationId}",
+                CancelUnavailableOutcome, runId, run.Phase.ToString(), http.TraceIdentifier);
+            throw new InvalidOperationException($"{CancelUnavailableOutcome}: the stop of run {runId:D} could not be recorded.");
+        }
+
+        _logger.LogInformation("Playbook run cancel - Outcome: {Outcome}, RunId: {RunId}, Phase: {Phase}, CorrelationId: {CorrelationId}",
+            CancelRequestedOutcome, runId, run.Phase.ToString(), http.TraceIdentifier);
+        return new PlaybookRunCancelResult(true, run);
+    }
+
+    /// <inheritdoc />
     public async Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -999,6 +1078,12 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     var (phase, reason) = launch.CancellationReason();
                     run?.End(phase, reason, _time.GetUtcNow(), overrideCancelled: true);
                 }
+                else if (run is { Phase: PlaybookRunPhase.Cancelled, ReasonCode: null })
+                {
+                    // FR-04 (task 013): a RunCancelled our token did not cause is the starter's cancel, which the engine read between
+                    // steps from the shared stop (CancelAsCallerAsync, on this instance or another).
+                    run.End(PlaybookRunPhase.Cancelled, CancelledReasonCode, _time.GetUtcNow(), overrideCancelled: true);
+                }
                 else
                 {
                     // A stream that ended with no terminal event is not a completed run.
@@ -1048,7 +1133,10 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     private DetachedRun Register(PlaybookStreamEvent first, Launch launch)
     {
         var run = new DetachedRun(
-            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request!.AnalysisId, launch.Request.DocumentIds);
+            first.RunId, first.PlaybookId, launch.CallerOid, _time.GetUtcNow(), launch.Request!.AnalysisId, launch.Request.DocumentIds)
+        {
+            TenantId = TenantResolution.ResolveTenantId(launch.User),
+        };
         _runs[run.RunId] = run;
         return run;
     }
@@ -1232,6 +1320,12 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
         public string StartedByOid { get; }
 
+        /// <summary>
+        /// Task 013: the tenant of the principal the run acts as (null when it carries none). The run reads its starter's stop under this
+        /// tenant, so a cancel recorded under another tenant (or for a run with none) would never reach it.
+        /// </summary>
+        public string? TenantId { get; init; }
+
         public DateTimeOffset StartedAt { get; }
 
         public PlaybookRunPhase Phase { get; private set; } = PlaybookRunPhase.Running;
@@ -1329,7 +1423,9 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     : _nodeCount > 0 ? Math.Min(99, (_completed + _failed + _skipped) * 100 / _nodeCount) : null;
                 return new PlaybookRunView(
                     RunId, PlaybookId, Phase, progress, _completed, _failed, _skipped, ReasonCode, StartedAt, _completedAt, FromDurableRecord: false,
-                    FailureCategory: Phase == PlaybookRunPhase.Failed || (Phase == PlaybookRunPhase.Cancelled && ReasonCode is not null)
+                    // Task 013: a cancel the starter asked for is not a failure, so it has no category.
+                    FailureCategory: Phase == PlaybookRunPhase.Failed
+                                     || (Phase == PlaybookRunPhase.Cancelled && ReasonCode is not null and not CancelledReasonCode)
                         ? PlaybookFailureCategories.FromCode(_failureCode ?? ReasonCode)
                         : null);
             }

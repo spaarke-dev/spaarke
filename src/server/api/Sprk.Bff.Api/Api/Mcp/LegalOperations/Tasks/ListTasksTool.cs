@@ -104,8 +104,10 @@ internal sealed class ListTasksTool : McpToolDefinition
             },
             [PriorityArgument] = new JsonObject
             {
+                // No "enum" on an integer: Copilot drops a tool whose schema has one (finding F6), so the range and the labels say it.
                 ["type"] = "integer",
-                ["enum"] = new JsonArray(EventPriority.All.Select(p => (JsonNode)JsonValue.Create(p.Value)!).ToArray()),
+                ["minimum"] = EventPriority.All.Min(p => p.Value),
+                ["maximum"] = EventPriority.All.Max(p => p.Value),
                 ["description"] = "Only tasks of this priority: "
                     + string.Join(", ", EventPriority.All.Select(p => $"{p.Value} = {p.Label}")) + ".",
             },

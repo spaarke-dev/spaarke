@@ -55,7 +55,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bash scripts/quality/post-edit-lint.sh"
+            "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bash scripts/quality/post-edit-lint.sh",
+            "async": true
           }
         ]
       },

@@ -54,6 +54,7 @@ import {
 import { fetchAndAggregate, AggregationError } from '../services/DataAggregationService';
 import { parseFieldPivotConfig, fetchAndPivot } from '../services/FieldPivotService';
 import { executeClickAction, hasClickAction } from '../services/ClickActionHandler';
+import { openCreateWizard } from '../services/inAppWizardHandOff';
 import { getEffectiveDarkMode } from '../providers/ThemeProvider';
 
 // ---------------------------------------------------------------------------
@@ -379,7 +380,8 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
    * "+" button click handler — shared by both the CardChrome slot and the
    * legacy toolbar path (design.md §5.2). Resolves the target wizard Code Page
    * and opens it via `Xrm.Navigation.navigateTo` as a webresource dialog
-   * (60% × 70%, matching `sprk_wizard_commands.js`). An unregistered key shows
+   * (60% × 70%, matching `sprk_wizard_commands.js`), after offering it to the
+   * form-level wizard host first (`openCreateWizard`, task 061). An unregistered key shows
    * a toast (FR-03) instead of navigating. The Code Page owns auth (ADR-028) —
    * no MSAL/token wiring happens here.
    */
@@ -448,7 +450,9 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
     };
 
     try {
-      await xrm.Navigation.navigateTo(pageInput, navOptions);
+      // Task 061 (FR-20): the form-level wizard host opens it in SprkModal when the form carries one; otherwise (or when
+      // the host reports not-handled) the same navigateTo call as before. Nothing runs after either close, as before.
+      await openCreateWizard(page, data, () => xrm.Navigation.navigateTo(pageInput, navOptions));
     } catch (err) {
       // navigateTo rejects on user-cancel too — log at info, no error toast.
       logger.info('VisualHostRoot', 'Create wizard dialog closed/cancelled', err);
@@ -1034,7 +1038,7 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
         ))}
 
       {/* Version badge - lower left, unobtrusive (controlled by showVersion PCF prop) */}
-      {showVersion && <span className={styles.versionBadge}>v1.4.43 • 2026-12-05</span>}
+      {showVersion && <span className={styles.versionBadge}>v1.4.44 • 2026-12-08</span>}
 
       {/* Main chart area */}
       <div className={styles.chartContainer}>

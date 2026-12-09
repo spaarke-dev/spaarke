@@ -613,11 +613,11 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
     /// <summary>
     /// Task 152 (FR-43, NFR-03): after a status move, asks for the invoice's index document to be rebuilt. The change key is the row version the
     /// move replaced: the write was conditional on it, so exactly one move owns each version and two moves never share an idempotency key
-    /// (a fixed key would let Service Bus duplicate detection drop every re-index after the first). Best effort: the move is already committed,
+    /// (the key is the job's identity per change; duplicate detection is off on the job queues, JobQueueDuplicateDetectionOffGuardTests). Best effort: the move is already committed,
     /// so a failed enqueue is logged and never undoes or fails it; the next change re-indexes the invoice.
     /// </summary>
     private Task EnqueueIndexAsync(Guid invoiceId, long replacedVersion) =>
-        InvoiceIndexingJobHandler.TryEnqueueAsync(_jobs, _logger, invoiceId, $"v{replacedVersion.ToString(CultureInfo.InvariantCulture)}");
+        InvoiceChangeJobs.TryEnqueueAsync(_jobs, _logger, invoiceId, $"v{replacedVersion.ToString(CultureInfo.InvariantCulture)}");
 
     private async Task<bool> WritesReviewDetailAsync(CancellationToken ct) =>
         _entities is null ? ReviewDetailProbe.WriteColumn : await ReviewDetailProbe.IsPresentAsync(_entities, _logger, ct).ConfigureAwait(false);

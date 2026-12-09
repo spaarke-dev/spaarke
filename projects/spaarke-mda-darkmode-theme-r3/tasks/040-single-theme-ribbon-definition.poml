@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="040" project="spaarke-mda-darkmode-theme-r3">
   <metadata>
-    <title>One Theme switch ribbon definition + dry-run/-Apply/-Verify script; remove stale sources</title>
+    <title>One Theme switch definition merged per table, command-bar standard, dry-run/-Apply/-Verify script; remove stale sources</title>
     <phase>4 Theme switch reach</phase>
-    <gate>blocked: needs 002, 004</gate>
-    <status>not-started</status>
+    <gate>blocked: needs 043 (002, 004 done)</gate>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates a new deployment script and Pester test (code files), 6+ steps, and changes the shared entity-ribbon sources that other projects' commands live in</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -12,20 +12,22 @@
     <effort>xhigh</effort>
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
-    <parallel-reason>Serial after spike B (004): the definition's locations depend on spike B's verdict; runs alone in the "after 004" slot</parallel-reason>
-    <deps>002, 004</deps>
+    <parallel-reason>Serial after the ribbon review (043): its theme and command-bar sections set this task's table list, removals and fixes</parallel-reason>
+    <deps>002, 004, 043</deps>
     <tags>ribbon, dataverse, infrastructure, testing</tags>
     <estimated-effort>4-6 hours</estimated-effort>
   </metadata>
 
-  <prompt>Author ONE source definition for the Light/Dark Theme switch on the HomepageGrid and main Form command bars of every table, plus `Set-ThemeSwitchRibbon.ps1` (dry run by default, `-Apply`, `-Verify`) that deploys it and removes the 11 per-entity `sprk.ThemeMenu.*` copies and the global `sprk.Global.ThemeMenu.*` action by merging from fresh live exports. Delete the stale theme ribbon sources. Source only: no Dataverse write in this task.</prompt>
+  <prompt>Author ONE source definition for the Light/Dark Theme switch, with a `{table}` placeholder, and a checked-in table list; plus `Set-ThemeSwitchRibbon.ps1` (dry run by default, `-Apply`, `-Verify`) that merges the definition into EACH listed table's own entity ribbon (HomepageGrid and main Form) from a fresh live export, replacing the 11 per-entity `sprk.ThemeMenu.*` copies, removes the global `sprk.Global.ThemeMenu.*` action, and applies the command-bar changes in `command-bar-standard.json` (content from task 044) in the same per-table merge, so each table is imported once. Delete the stale theme ribbon sources. Source only: no Dataverse write in this task.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse RibbonDiffXml (CustomAction, CommandDefinition, EnableRule, template locations), solution export/import and PowerShell with Pester.</role>
   <goal>`infrastructure/dataverse/ribbon/ThemeSwitch/` holds the one definition, `Set-ThemeSwitchRibbon.ps1`, a README and fixtures; `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1` passes over the fixtures; the stale theme ribbon sources are gone; the dry run exits 0 on the checked-in sources.</goal>
 
   <context>
-    <background>FR-18 (F1, F15, D3): today 11 hand-copied per-entity blocks plus one unsourced global flyout; newer tables lack the switch. Spike B (004) proves the `{!EntityLogicalName}` template locations; task 002 exports the ApplicationRibbon to `infrastructure/dataverse/ribbon/ApplicationRibbon/`. An unmanaged ribbon import REPLACES a table's whole ribbon customisation, and entity ribbons hold other projects' commands, so removal starts from a fresh export and drops only theme nodes.</background>
+    <background>Owner answers to the review page, 2026-12-04 (notes/decisions.md#ribbon-review-answers): the table list is the tables in a Spaarke app's navigation (decision 8); the command-bar content is task 044's. FR-18 (F1, F15, D3): today 11 hand-copied per-entity blocks plus one unsourced global flyout; newer tables lack the switch. Spike B (004) FAILED: an ApplicationRibbon template-location action never reaches the app's ribbon. Owner 2026-12-04 chose the per-table route and added a ribbon review (043) and a command-bar standard (`notes/decisions.md#ribbon-route`). The working per-table menus sit at `Mscrm.HomepageGrid.{table}.MainTab.Actions.Controls._children` and `Mscrm.Form.{table}.MainTab.Actions.Controls._children`; use those. Task 002 exports the ApplicationRibbon to `infrastructure/dataverse/ribbon/ApplicationRibbon/`. An unmanaged ribbon import REPLACES a table's whole ribbon customisation, and entity ribbons hold other projects' commands, so removal starts from a fresh export and drops only theme nodes.</background>
     <relevant-files>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/theme-switch.template.xml</file>
+      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/theme-switch.tables.json (the table list from 043; adding a table is one line)</file>
+      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json (schema and loader here; content authored by task 044 from the owner-approved review)</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/README.md</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/</file>
@@ -36,6 +38,7 @@
       <file role="canonical-reference">infrastructure/dataverse/ribbon/Test-RibbonExportCurrent.ps1 (stale-export refusal; reuse, do not copy)</file>
       <file role="canonical-reference">scripts/Import-SolutionScoped.ps1 (scoped import + publish; reuse)</file>
       <file role="canonical-reference">tests/scripts/Apply-DoLanePolicies.Tests.ps1 (Pester style for a scripts test)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review.md (task 043: table list, theme removals, command-bar fixes)</file>
       <file role="canonical-reference">src/client/webresources/js/sprk_ThemeMenu.js (the command functions the definition calls; not changed here)</file>
       <file role="modify">infrastructure/dataverse/ribbon/README.md (folder structure + Theme Menu section rewritten to point at ThemeSwitch/)</file>
       <file role="modify">infrastructure/dataverse/ribbon/MatterRibbons/Entities/sprk_Matter/RibbonDiff.xml (remove sprk.ThemeMenu.* nodes only)</file>
@@ -47,8 +50,9 @@
       <file role="modify">infrastructure/dataverse/ribbon/sprk_ThemeMenuRibbon.xml (DELETE: r1 template at a non-rendering location)</file>
     </relevant-files>
     <dependencies>
-      <dependency task="002" status="pending">ApplicationRibbon export in source, including the unsourced sprk.Global.ThemeMenu.* action</dependency>
-      <dependency task="004" status="pending">Spike B verdict: whether {!EntityLogicalName} HomepageGrid/Form locations render on every table, and the exact location ids</dependency>
+      <dependency task="002" status="complete">ApplicationRibbon export in source, including the unsourced sprk.Global.ThemeMenu.* action</dependency>
+      <dependency task="004" status="complete">Spike B verdict FAIL: template locations not usable; per-table route chosen by the owner</dependency>
+      <dependency task="043" status="pending">Ribbon review: table list, theme nodes to remove, command-bar standard fixes per table</dependency>
     </dependencies>
   </context>
 
@@ -90,9 +94,9 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Read spike B's note. Record in task notes the exact template location ids it proved and the table it was tested on.</step>
-    <step order="2">Write `theme-switch.template.xml`: one CustomAction per location (HomepageGrid and Form at the spike-B template locations), a Light/Dark flyout (no Auto) calling the existing `sprk_ThemeMenu.js` commands and enable rule, ids prefixed `sprk.ThemeSwitch.`.</step>
-    <step order="3">Write `Set-ThemeSwitchRibbon.ps1` in the Set-CreatePrivilegeRibbon.ps1 shape. Dry run: validate the template; git grep checked-in sources still holding `sprk.ThemeMenu.`; with -EnvironmentUrl list live theme nodes read-only. -Apply: before.json; fresh export of the ApplicationRibbon solution and each solution holding a per-entity copy; Test-RibbonExportCurrent refusal; merge; Import-SolutionScoped; then -Verify. -Verify (read-only) FAILS on: a per-entity `sprk.ThemeMenu.*` node, a SubGrid theme location, two switches on one table, a missing switch on HomepageGrid or Form of a checked table, or (with -BeforeList) a lost non-theme command.</step>
+    <step order="1">Read spike B's note, decisions.md#ribbon-route and 043's ribbon-review.md. Record in task notes the table list, the removals and the command-bar fixes taken from 043.</step>
+    <step order="2">Write `theme-switch.template.xml` with a `{table}` placeholder: one CustomAction per location (`Mscrm.HomepageGrid.{table}.MainTab.Actions.Controls._children`, `Mscrm.Form.{table}.MainTab.Actions.Controls._children`), a Light/Dark flyout (no Auto) calling the existing `sprk_ThemeMenu.js` commands and enable rule, ids prefixed `sprk.ThemeSwitch.{table}.`. Write `theme-switch.tables.json` and `command-bar-standard.json` from 043.</step>
+    <step order="3">Write `Set-ThemeSwitchRibbon.ps1` in the Set-CreatePrivilegeRibbon.ps1 shape. Dry run: validate the template; git grep checked-in sources still holding `sprk.ThemeMenu.`; with -EnvironmentUrl list live theme nodes read-only. -Apply: before.json; fresh export of the ApplicationRibbon solution and of each listed table's ribbon solution; per table, remove `sprk.ThemeMenu.*`/`sprk.ThemeSwitch.*` nodes, add the expanded template and that table's command-bar fixes; Test-RibbonExportCurrent refusal; merge; Import-SolutionScoped; then -Verify. -Verify (read-only) FAILS on: a per-entity `sprk.ThemeMenu.*` node, a SubGrid theme location, two switches on one table, a missing switch on HomepageGrid or Form of a listed table, a command-bar standard gap on a listed table, or (with -BeforeList) a lost non-theme command.</step>
     <step order="4">Add fixtures: a fresh-export RibbonDiff holding theme nodes plus unrelated commands (Access, CreatePrivilege, wizard), an ApplicationRibbon export holding sprk.Global.ThemeMenu.*, and the expected merged outputs.</step>
     <step order="5">Write `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1` (Pester) over the fixtures; no network.</step>
     <step order="6">Remove the stale sources: delete `ThemeMenuRibbons/` and `sprk_ThemeMenuRibbon.xml`; strip only `sprk.ThemeMenu.*` nodes from the five listed RibbonDiff/customizations files. Do NOT hand-edit `src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml`: task 041 re-exports them from dev.</step>
@@ -103,14 +107,15 @@
   </steps>
 
   <escalation>
-    <trigger>If spike B's note records a fail, or the template locations did not render on a platform table, STOP and escalate (root CLAUDE.md §6): the per-table fallback is an owner decision, not something to improvise.</trigger>
+    <trigger>If task 043 is not done, or its note leaves a table's owner decision open, STOP: do not guess the table list or a removal.</trigger>
+    <trigger>If a command-bar fix touches a button owned by another project's ribbon family, STOP and confirm with that project before merging it.</trigger>
     <trigger>If a per-entity theme copy lives in a solution the script cannot export (managed layer, unknown solution), STOP and escalate rather than skipping that table.</trigger>
     <trigger>If any step would write to Dataverse, STOP: dev writes belong to task 041 with the owner's go.</trigger>
   </escalation>
 
   <justification>
     <existing>CAPABILITY-INDEX: no theme-ribbon row. `notes/reuse-scan.md` capability 4 (verdict: copy the Set-CreatePrivilegeRibbon.ps1 shape; merge from live as AccessRibbons/Merge-AccessRibbon.ps1 does; reuse Test-RibbonExportCurrent.ps1 and Import-SolutionScoped.ps1). Today's sources: ThemeMenuRibbons/Other/Customizations.xml (per-entity blocks, wrong sprk_eventtype), sprk_ThemeMenuRibbon.xml (non-rendering location), 11 SpaarkeMaster Entities RibbonDiff copies.</existing>
-    <extension>No: Set-CreatePrivilegeRibbon.ps1 merges a display rule into existing create commands and Merge-AccessRibbon.ps1 targets three named forms; neither adds a cross-table template action or removes another family's nodes. The new script copies their shape and calls the shared helpers; it replaces 12 definitions with 1.</extension>
+    <extension>No: Set-CreatePrivilegeRibbon.ps1 merges a display rule into existing create commands and Merge-AccessRibbon.ps1 targets three named forms; neither adds one definition to many tables or removes another family's nodes. The new script copies their shape and calls the shared helpers; it replaces 12 hand copies with 1 definition and a table list.</extension>
     <cost-of-doing-nothing>Every table added since March (and every future table, plus platform tables such as contact) shows no Theme switch, and the hand-copied blocks keep the wrong sprk_eventtype name that blocked r2's deploy.</cost-of-doing-nothing>
   </justification>
 
@@ -129,10 +134,11 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Given the template, then it defines the switch at exactly two location kinds (HomepageGrid and main Form, at the spike-B template locations), offers exactly Light and Dark, and contains no SubGrid location and no "Auto".</criterion>
+    <criterion testable="true">Given the template expanded for a table, then it defines the switch at exactly two locations (that table's HomepageGrid and main Form Actions groups), offers exactly Light and Dark, and contains no SubGrid location, no leftover placeholder and no "Auto".</criterion>
     <criterion testable="true">Given a fixture export holding `sprk.ThemeMenu.*` nodes and unrelated commands, when merged, then every `sprk.ThemeMenu.*` node is gone and every unrelated CustomAction, CommandDefinition, rule and LocLabel is still present and unchanged.</criterion>
     <criterion testable="true">Given the merge runs twice on the same input, then the second output equals the first (idempotent).</criterion>
-    <criterion testable="true">Given an ApplicationRibbon fixture holding `sprk.Global.ThemeMenu.*`, when merged, then the global action is gone and the `sprk.ThemeSwitch.*` template nodes are present exactly once.</criterion>
+    <criterion testable="true">Given an ApplicationRibbon fixture holding `sprk.Global.ThemeMenu.*`, when merged, then the global action is gone and no `sprk.ThemeSwitch.*` node is added to the ApplicationRibbon. Given a table fixture, when merged, then that table's `sprk.ThemeSwitch.{table}.*` nodes are present exactly once and its fixes from `command-bar-standard.json` are applied.</criterion>
+    <criterion testable="true">Given a listed table with no ribbon customization today, when merged, then it gets the switch and its command-bar fixes and nothing else changes.</criterion>
     <criterion testable="true">Negative: given that ApplicationRibbon fixture also holding `sprk.Global.SidePaneManager.*` and `sprk.Global.SprkChat.*` (task 002 export), when merged, then both are present and unchanged. An application ribbon import replaces the whole ribbon, so a lost action is gone from every page.</criterion>
     <criterion testable="true">Negative: a fixture export missing a command the live before-list holds makes -Apply refuse and write nothing (Test-RibbonExportCurrent path), and -Verify with that before-list reports FAIL naming the lost command.</criterion>
     <criterion testable="true">Negative: a live-ribbon fixture with a per-entity `sprk.ThemeMenu.*` row, a SubGrid theme location, or two theme switches on one table makes -Verify exit non-zero naming the table and the reason.</criterion>

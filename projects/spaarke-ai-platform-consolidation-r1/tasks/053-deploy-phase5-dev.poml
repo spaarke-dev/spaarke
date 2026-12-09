@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="053" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Deploy Phase 5 to dev and verify parity</title>
+    <phase>5 Pairs</phase>
+    <gate>after 050–052; owner go via uac-r2</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and verification task (phase 5, deployment); no code is written.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment steps and smoke checks with an existing skill and a fixed procedure.</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment, ordered: runs once after 050, 051 and 052 merge, through the uac-r2 session.</parallel-reason>
+    <deps>050, 051, 052</deps>
+    <tags>deploy, azure, bff-api</tags>
+    <estimated-effort>1-2 hours plus wait for the owner's go</estimated-effort>
+  </metadata>
+
+  <prompt>Get the merged Phase 5 BFF build (050–052) deployed to dev through the uac-r2 session with the owner's go for that SHA, then verify on dev that the Assistant and Copilot return the same documents, records and briefing for the same signed-in user.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with the bff-deploy procedure and dev smoke checks.</role>
+  <goal>Dev runs the Phase 5 SHA; for each pair the Assistant tool and the Copilot MCP tool give the same answer on a fixed set of dev queries; the results are recorded in notes.</goal>
+
+  <context>
+    <background>FR-23 (Phase 5 convergence, #3664); plan §4 Phase 5 deliverables; project CLAUDE.md §5: dev only, every dev deploy goes through uac-r2 with the owner's go per SHA; no production action. Spec Success Criterion 6: each convergence pair runs on one component.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md</file>
+      <file role="canonical-reference">scripts/Deploy-BffApi.ps1</file>
+      <file role="canonical-reference">infra/dataverse/sprk_analysistool-document-discovery-row.json</file>
+      <file role="canonical-reference">infra/dataverse/sprk_analysistool-dataverse-search-data-row.json</file>
+      <file role="canonical-reference">infra/dataverse/sprk_analysistool-daily-briefing-overview-row.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="050" status="pending">Document search converged</dependency>
+      <dependency task="051" status="pending">Record lookup converged</dependency>
+      <dependency task="052" status="pending">Briefing converged</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every dev deploy and dev data change in this task. Requested through the uac-r2 session with the owner's go for the exact SHA; this session does not run `Deploy-BffApi.ps1` itself and takes no production action.</constraint>
+    <constraint source="project">Scope: credentials. The owner performs any sign-in or admin action; this session never enters credentials or handles secrets.</constraint>
+    <constraint source="ADR-015">Scope: the verification notes. Record ids, counts and outcome codes only; no document content, prompts or narrative text.</constraint>
+    <constraint source="project">Scope: the deployed build. Its BFF publish size is ≤ 60 MB (`.claude/constraints/azure-deployment.md`); record it with the SHA.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/AI-DEPLOYMENT-GUIDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 050, 051 and 052 are merged to master and CI is green on the merge SHA; record the SHA and the publish size.</step>
+    <step order="2">If 050–052 changed any `infra/dataverse/sprk_analysistool-*-row.json`, list the row changes; they deploy to dev with the same owner go.</step>
+    <step order="3">Ask the uac-r2 session to deploy that SHA to dev, stating the SHA, publish size and row changes; wait for the owner's go and uac-r2's confirmation.</step>
+    <step order="4">Smoke-check dev health (`/healthz`) and the three Copilot tools (`spaarke_search_documents`, `spaarke_find_records`, `spaarke_get_briefing`).</step>
+    <step order="5">With one test user, run the fixed query set for each pair through the Assistant and through Copilot; compare result ids, order and briefing facts.</step>
+    <step order="6">Record per pair: queries (synthetic), result counts, match yes/no, outcome codes, in notes/053-phase5-dev-verification.md.</step>
+    <step order="7">Run tests and verify all pass (CI on the deployed SHA).</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any pair gives different answers on dev, STOP, record the diff, and escalate (root CLAUDE.md §6) — no fix-forward deploy without the owner's go.</trigger>
+    <trigger>If the deploy fails or health checks fail, STOP and hand back to uac-r2 and the owner; do not retry with a different SHA.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">Check merge state and CI for the SHA</tool>
+    <tool name="terminal">Smoke checks against dev</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/053-phase5-dev-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The deployed dev SHA equals the master SHA containing 050–052, and the owner's go for that SHA is recorded.</criterion>
+    <criterion testable="true">For each of the three pairs, the Assistant and Copilot return the same result ids (or briefing facts) for the fixed query set on dev.</criterion>
+    <criterion testable="true">Negative: a call with no signed-in user fails closed on both surfaces.</criterion>
+    <criterion testable="true">The verification note records only ids, counts and outcome codes.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23, Success Criterion 6; plan §4 Phase 5; project CLAUDE.md §5. Dev-only.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -556,8 +556,7 @@ class GoldenPlanTermTests(unittest.TestCase):
             if pb["meta"]["side"] == "mutual":
                 terms[name] = mod.term_position(next(t["preferred"] for t in pb["topics"] if t["id"] == "nda.term"))
         self.assertIn(os.path.basename(declared_standard()), terms)
-        expected = {"Spaarke NDA – Mutual v1.2.md": "two (2) years after the date of each disclosure",
-                    "Spaarke NDA – Mutual v1.3.md": "two (2) years after this Agreement expires or is terminated"}
+        expected = {"Spaarke NDA – Mutual v1.3.md": "two (2) years after this Agreement expires or is terminated"}
         for name, want in expected.items():
             if name in terms:
                 self.assertEqual(terms[name], want, name)

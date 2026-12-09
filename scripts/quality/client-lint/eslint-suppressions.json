@@ -1180,11 +1180,6 @@
       "count": 1
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
     "@typescript-eslint/no-deprecated": {
       "count": 3
@@ -1559,9 +1554,6 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 1
     }

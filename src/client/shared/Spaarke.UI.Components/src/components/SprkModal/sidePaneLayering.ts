@@ -11,6 +11,16 @@ import * as React from 'react';
  */
 export type SidePaneLayering = 'off' | 'pending' | 'under' | 'dock';
 
+/**
+ * `yieldToSidePane` for modals a host does not render itself (spaarke-mda-darkmode-theme-r3 task 060, spike A Q5).
+ *
+ * The form-level wizard host (`InAppWizardHost` in the model-driven top document) opens wizards whose `SprkModal` sits
+ * deep inside each wizard. While a Dataverse lookup pane it opened for them is pending, it provides `true` here and
+ * every `SprkModal` below yields exactly as with its own `yieldToSidePane` prop (same layering, same restore). Default
+ * `false`: a tree with no provider, the Console's included, behaves as before.
+ */
+export const SidePaneYieldContext = React.createContext<boolean>(false);
+
 const POLL_MS = 50;
 /** About 1.5 s for the platform to render the pane before falling back to docking. */
 const MAX_POLLS = 30;
@@ -32,7 +42,10 @@ function pageLayerOf(el: Element): HTMLElement | null {
  * pane within ~1.5 s, the pane in the modal's own layer, or a pane layer without a numeric z-index above 1 (lowering
  * below 1 could put the modal under the form itself).
  */
-export function useSidePaneLayering(active: boolean, surfaceRef: React.RefObject<HTMLElement | null>): SidePaneLayering {
+export function useSidePaneLayering(
+  active: boolean,
+  surfaceRef: React.RefObject<HTMLElement | null>
+): SidePaneLayering {
   const [state, setState] = React.useState<SidePaneLayering>('off');
 
   React.useEffect(() => {

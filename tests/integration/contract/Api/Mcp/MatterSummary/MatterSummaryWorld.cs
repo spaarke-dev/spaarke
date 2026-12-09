@@ -122,6 +122,10 @@ internal sealed class MatterSummaryWorld
 
         public Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The matter-summary tool never reads run results.");
+
+        // Task 013 (FR-04): the facade's cancel member; the matter-summary tool never cancels.
+        public Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The matter-summary tool never cancels a run.");
     }
 
     /// <summary>The work-product envelope the persister writes (the members the read uses, plus the ones it ignores), as the column holds it.</summary>
