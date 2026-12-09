@@ -261,3 +261,10 @@ Planned: task 032.
 **Owner of the next step**: the release / deploy of the IP module (main session with the owner).
 
 **Added 2026-12-09 (uac-r2 C1):** every `sprk_document` read now selects `sprk_relatedipfamily` and `sprk_relatedipright`. Run `scripts/Set-IpRegardingSchema.ps1 -Apply` in an environment BEFORE this BFF is deployed there, or document reads fail. Dev already has the columns (task 015 `-Verify` PASS). The form library `sprk_accesspermission_inherited.js` and the TypeScript mirror `PolymorphicResolverService.ts` changed in source only; deploy them with the IP schema.
+
+## DEF-17 — Search can still reach IP-filed documents through four paths (task 031 entry conditions)
+
+**Found**: 2026-12-09, task 030 (uac-r2 search question). **GitHub Issue**: #4016. **Status**: open, an entry condition of task 031.
+
+Task 030 indexes a document linked to an IP family or right with no search parent (fail closed). Not a live leak in R1: a family is never secure yet, so a reader of the matter can read the document directly. Open paths: (1) an IP link set after indexing (no re-index; a query-time hold in RetrievalAccessTrim is uac-r2's call); (2) a document under a matter plus an event or communication under a family; (3) communication documents use the communication's parent; (4) scope=documentIds follows Dataverse Read. Also: dev index entries with an IP link keep the matter parent until re-indexed. Evidence: `notes/task-030-fix-notes.md` §"Search (uac-r2 question)".
+
