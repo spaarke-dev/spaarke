@@ -339,6 +339,14 @@ internal sealed class EmailFilingSaveHost : IDisposable
     /// </summary>
     internal bool DocumentsLackAccessRecordColumn { get; set; }
 
+    /// <summary>
+    /// Task 155f (C2): tables this world knows as real and NOT securable beyond the association map (a service request, an
+    /// organization), as production classifies them; their rows then resolve to a business-unit or the configured default
+    /// container rather than being refused as unknown. Empty by default (the world's own classification). Set before the first
+    /// request.
+    /// </summary>
+    internal HashSet<string> KnownNonSecurableTables { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>C: the existing one, or the one the capture created (set by the save).</summary>
     internal Guid CommunicationId { get; private set; }
 
@@ -432,6 +440,25 @@ internal sealed class EmailFilingSaveHost : IDisposable
                         return columns;
                     },
                     sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CoreAncestorResolver>>()));
+            }
+
+            if (KnownNonSecurableTables.Count > 0)
+            {
+                // Task 155f (C2): the world's own registry double, with these tables known (and not securable).
+                var world = World;
+                var known = KnownNonSecurableTables;
+                var securable = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
+                securable
+                    .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(() => world.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
+                securable
+                    .Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(
+                        name,
+                        isSecurable: n => world.SecureRecords.Keys.Any(k => k.Entity == n),
+                        isKnown: n => OfficeTestWebAppFactory.IsAssociationLogicalName(n) || known.Contains(n)));
+                services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
+                services.AddSingleton(securable.Object);
             }
         }));
     }
