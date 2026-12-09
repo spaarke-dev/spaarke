@@ -78,3 +78,5 @@
 - 033: delete both settings from the code regardless; demo app settings left in place (ignored keys); no tenant read.
 - 041: task 043's catch-up sweep re-indexes documents profiled after their last index (app-only paths). Written into the 043 POML.
 - #3944 merge: a go relayed by specialist-legal-agents-r1 was not taken as owner approval; asked the owner directly.
+- 021 (local 446013817e): facades ratchet notice sent to mcp-r2 and intake-r1. Deny-list = IRagService and its search types; baseline 4 handlers (task 050); Api/Mcp has 0 violations. Replies: pending.
+- mcp-r2 reply (021): no open branch adds IRagService under Api/Mcp (master has 0; their only open PR #3976 changes the list_tasks and create_task input schema). OK to land after #3944. Condition: notice before 051/052 add deny-list entries.

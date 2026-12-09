@@ -15,7 +15,7 @@
 | 015 | Deployment, wiring and architecture docs match the code | 1 Defects | 🔲 [open] | 001 | — |
 | 016 | Deploy Phase 1 to dev and verify | 1 Defects | 🔲 [open] | 010, 011, 012, 013 | — (deploy, uac-r2) |
 | 020 | Ratchet: no new node-engine caller | 2 Ratchets | ✅ [done] | none | Group A |
-| 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | 🔄 [wip] | none | Group A |
+| 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | ✅ [done] | none | Group A |
 | 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | ✅ [done] | none | Group B |
 | 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | ✅ [done] | none | Group B |
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
