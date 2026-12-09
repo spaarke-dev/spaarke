@@ -327,6 +327,12 @@ public class RecordOwnerAssignmentCensusTests
             + "the set with its one core-record lookup and record scope (RecordRuleSet.RequireOneHome), asks the row's own question "
             + "(ForChild: the core record is its one parent; the firm is no ownership parent) with the caller as RequestedBy, refuses before any "
             + "write when no team is resolved, and writes the answer with ApplyTo."),
+        // spaarke-rules-engine-r1 task 210 (FR-13): the rules release import writes the release's Official-scope manifest row.
+        new CensusEntry("ReleaseImporter.cs", "sprk_ruleset", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 210: CreateRowAsync is the one release-row create (POST /api/rules/releases, SystemAdmin). The row is an Official "
+            + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
+            + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
+            + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "
@@ -849,6 +855,14 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "VersionCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
             "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
             + "Owners team as its policy (D-197); an existing version is never re-owned."),
+        // spaarke-rules-engine-r1 task 304: the docketing settings policy is a policy row like the ontology ones (D-197, U-06 Q5).
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "PolicyBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW DK-SETTINGS sprk_policy row (Docketing domain, no core record) is "
+            + "created owned by the customer's memberless Restricted Content Owners team (InterStepState.RestrictedContentOwnerTeamId, "
+            + "re-checked before any write), as D-197 gives policy rows; an existing row is never re-owned."),
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "VersionBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW version 1 of DK-SETTINGS is created owned by the same Restricted "
+            + "Content Owners team as its policy (D-197); later versions belong to the docketing settings service (task 418)."),
 
         // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create).
         // The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
