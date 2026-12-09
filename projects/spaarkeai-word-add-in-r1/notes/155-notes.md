@@ -82,6 +82,38 @@ An Office save whose C is filed to records the caller lacks Read or AppendTo on 
   - It is otherwise omitted.
   - The pane text stays task 157's.
 
+- **uac-r2 rulings (2026-12-08/09), all adopted:**
+  - **M6.** Keep the shared access decision; do not change `CoreAncestorResolver`.
+    - A filed C's stored value equals its roots' value by rule, and the reconciler resets a value set by hand.
+    - Read-time `ExternalDocumentNarrowing` covers the window through `sprk_relatedcommunication`, which every 155 document carries in its create (tests 7c/7d must fire).
+  - **A Resolved C with an undecided plan.** The whole save is refused before any write, and the refusal names no record:
+    - `owner_refused` → OFFICE_022;
+    - read faults and `plan_fault` → OFFICE_014, retryable;
+    - `filing_conflict` and `access_undecided` → OFFICE_014, not retryable.
+  - **D3 / new capture with undecided access.** Never refused. The document is Restricted with `AccessInheritance.OwnNarrowingUntilEmailIdentified`, through the one setter `ApplyEmailCommunicationOutcome`, linked to C in the same create. The next pass releases it to the floor.
+  - **A new capture** decides at once and is never refused for access.
+
+## 7. As built (parts 155a–155d) and known limits
+
+**Design choices made during the build:**
+- **Probe entity sets.** The M5 probe resolves entity sets through `EntityAccessFilter.TryResolveEntitySet`, then `RegardingNameFields.EntitySetName`, so organization and service request resolve. The filter's lockstep map is not widened. A guard test checks that every target table of the filing map resolves.
+- **The 403 body.** The M5 refusal is the filter's own 403, extracted into `EntityAccessFilter.InsufficientRightsProblem`, naming the pick's type.
+- **Worker documents.** Attachment children and the worker's fallback create take the save's decision from `UploadFinalizationPayload.EmailFilingDecision`. That includes `PlannedOn`, C as planned, so the re-filed-meanwhile check stays real. A message from before the change behaves as before.
+- **Linkers.** After a link, both linkers stamp the C link on the archive's children (the mirror's `StampArchiveChildrenAsync`) and add "unfiled at create" entries (`AddCreateEntryAsync`). 158's 2-minute retry then files them while WritesEnabled is on; there is no new writer.
+  - A second hand-over runs after step 4.5, for a C whose status arrives there.
+  - One link may stamp children of C's other archives, writing only the C link (accepted).
+- **Census waiver.** The probe .eml and the staged decision row are never written, so they are waived in `RecordOwnerAssignmentCensusTests`.
+- **Guard false positive.** `SubmissionMarkerWriterGuardTests` now reads a named `linkedAccess:` argument as no submission flag.
+
+**Known limits:**
+- A legacy child with no source type is not a follower: it is stamped but not filed, and it is counted.
+- An archive with more than 200 children hands over the first 200; the backfill covers the rest.
+- A C found only by Message-ID (the capture failed) takes the D3 path.
+- M5 refuses any filing table that neither map resolves (fail closed); none are known today.
+- On the Filed path the pick's own association is not written; the documents take C's filing (owner Q3).
+
+**Open with the owner:** whether the standalone attachment save (task 143) follows C. Today it is hand-linked (`LinkedOnly`), so it stays on the pick with M6 access only. `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`.
+
 ## 5a. Questions as asked
 
 - **D3, an Office save when C is NOT confirmed.** Cases: C Suggested or under review on another record Z, or C left unfiled because the user may not change it, or a new capture that is not Resolved.
