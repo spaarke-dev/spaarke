@@ -4,7 +4,7 @@
     <title>DOCKET-INTERPRET JPS Action and Binding definitions</title>
     <phase>2 Auto docketing from email and documents</phase>
     <gate>Dataverse rows deployed in 710, not here</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Content definition (JPS JSON) validated by jps-validate; no BFF code or live change; the brief sets STANDARD.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -91,7 +91,9 @@
     <criterion testable="true">Negative: no Dataverse row was created or changed by this task.</criterion>
   </acceptance-criteria>
 
-  <notes>Brief section 507. Rows are deployed in task 710. Record the folder the Action was placed in.</notes>
+  <notes>Brief section 507. Rows are deployed in task 710. Record the folder the Action was placed in.
+Done: Action in infra/dataverse/actions/ (docket-interpret.action.json + .examples.json, schema in infra/dataverse/outputschemas/), Binding staged in notes/jps/docket-interpret-binding-row-pending-seed.json (not in the live mirror); 120 scripted jps-validate/acceptance checks pass and the JPS renders through PromptSchemaRenderer; runtime closed enum is input data plus a facade post-check (see notes/task-507-docket-interpret-jps-action.md); no Dataverse row touched.
+rework: none task 507</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
