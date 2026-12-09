@@ -563,3 +563,18 @@ The master merge is gated on this answer.
 - `ImportTriggerPolicy` at 7643e51dd4: final signatures as in `notes/040-trigger-policy.md`.
 - **Gate:** the row's `sprk_importbatch` lookup (task 012 landing column; no new column) → the batch's `sprk_triggerpolicy` + `sprk_triggerpolicyhash` → `ParseApproved` → if `policy.Columns.ColumnsOf(table)` is null, the row is baselined by `default`; otherwise `IsLive(table, RowFacts.Create(table, policy.Columns, …))`.
 - Batches that are not Released stay suppressed (D-240). Rows with no batch link are native and not gated.
+
+## 2026-12-09: ip-module-r1 wave 6 facts, relayed by rules-engine-r1 (for task 070)
+
+From work/spaarke-ip-module-r1; not on master yet.
+
+- **DEF-18 (#4020).** No create path can set an IP right's legacy number today. System principals are refused on IP tables, and the right number is writer-only. The allocator core (`IpReferenceNumberAllocator.PlanAsync` / `WriteAsync`) accepts a named number.
+- **Numbering (ip task 024).**
+  - A family number comes from the firm token pattern (environment variable `sprk_IpFamilyNumbering`, JSON; default `{type}{yyyy}-{seq:4}` at firm scope) or from a unique manual number.
+  - A right number is `{family}-{office}{seq:2}{suffix}`.
+  - Numbers are fixed after create. A collision returns 409 `ip_number_collision`.
+- **Links (ip task 025).**
+  - Refusals: `ip_link_type_not_applicable`, `ip_link_target_incomplete`, `ip_self_link`, `ip_second_parent`, `ip_required_link_missing`.
+  - A link's rule columns are fixed after create, and the outside number is normalised into `sprk_outsidenumbernorm`.
+  - The only delete is `DELETE /api/ip/iprightlinks/{id}`, which keeps the links a filing type requires.
+- **Our provisional answer (final at task 070):** onboarding's own BFF writer calls the allocator with the legacy number named, so the allocator stays the single owner of the number invariant (ADR-002). We do not ask for a system-principal path. A legacy number that collides is a row-level refusal in the validation report, never a renumber. Links load after both ends exist and go through ip-module's link rules.
