@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-09 (202b and 200 merged; candidate 69 deploying)
+> **Last Updated:** 2026-12-09 (checkpoint before restart: task 200 placement script written, not yet run)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -11,6 +11,23 @@
 
 ## Now — read first
 
+- **ACTIVE (checkpoint 2026-12-09, before an owner-requested restart): task 200 form placement on dev. The owner said "Yes, place it" (typed in this session, 2026-12-09).** Nothing has been written to dev for the placement yet.
+  - Worktree C:\wt200d, branch `feat/ebilling-financials-placement` from master c73bc9803d, pushed. WIP commit fd702d618d: `scripts/ebilling/Set-EbillingFinancialsSection.ps1`. It is modelled on `Remove-EbillingInvoiceExtractionFormControls.ps1` (modes: report, `-Apply`, `-Apply -WhatIf`, `-Verify`; dev only; pinned form ids; pending-collateral check on sprk_matter and sprk_project; one entity-scoped PublishXml; backups of the published formxml before the PATCH). It has not been run or tested yet.
+  - The script, per form (Matter 4fa382f2-…, bound sprk_matternumber, subgrids `subgrid_invoice,subgrid_budgets`; Project 5aa00242-…, bound sprk_projectnumber, subgrids `Subgrid_invoices,Subgrid_budgets`):
+    - replaces the nine finance field cells in `tab_billing_section_financials` with one RecordSection cell (control id `{bound}_financials`, fixed cell and control GUIDs in the script);
+    - sets the section to showlabel false and columns 1;
+    - adds the controlDescription (title FINANCIALS, layoutJson from notes/200 section 3.3, collapsible, sectionKey financials, refresh path and map, refreshOnSubgrids);
+    - removes the `Spaarke.SubgridRollup.onLoad` handlers and the `sprk_subgrid_parent_rollup.js` library (Matter only has them);
+    - refuses if anything outside those parts would change.
+  - Facts checked: the control reads values via Xrm.WebApi (useRecordFieldValues), and no form script reads the nine fields. Live forms were downloaded to the scratchpad (published 2026-12-07). Deploy-EbillingFormsViews.ps1 does not touch this section.
+  - **Next, in order:**
+    1. Add `tests/scripts/Set-EbillingFinancialsSection.Tests.ps1` (Pester 5.7.1, AST-lift pattern from `Remove-EbillingInvoiceExtractionFormControls.Tests.ps1`): transform on both shapes, idempotence, refusals, nothing changed outside the owned parts.
+    2. Run the report, then `-Apply -WhatIf`. If READY, run `-Apply` (send uac-r2 BEFORE/AFTER), then `-Verify`.
+    3. Bring the SpaarkeMaster form source (both forms, plus the `_managed` copies) in step, in the same branch.
+    4. One adversarial review.
+    5. Open the PR. Master merge needs the owner's go.
+    6. UI test, including dark mode; checklist AM; TASK-INDEX 200 ✅; POML completed.
+  - Shell note: plain `grep -r` under C:\wt200d is very slow now (node_modules installed); use the Grep tool.
 - **Task 202b DONE:** PR #3958 merged b67ce2a17a (2026-12-08 21:55Z) after uac-r2's gate approved f4e7bd4ee4; closing status Completed (owner). TASK-INDEX ✅, POML completed, checklist AN has the 202b checks, C:\wt202b removed. uac-r2 has the SHA: it is NOT in candidate 68 (4db44d0870, live ~22:02Z, gate passed) and goes in candidate 69, which needs the owner's go in uac-r2's session.
 - **Task 202 DONE:** PR #3942 merged 20dc923205, live on dev with candidate 67 (875882bc14) and kept in candidate 68. Checklist AN and AL are ready to test.
 - **Task 200: PR #3915 MERGED 2026-12-09 00:31Z (e5c2fe84e9)** after the stale-suppression prune (6f9a5911df). C:\wt200 removed. uac-r2 candidate 69 (87838be08e = 4db44d0870 + master e5c2fe84e9, LIVE on dev with gate passed, rollback 4db44d0870) carries #3958 (202b) and #3915; #3915 has no BFF code, so the control itself needs its own PCF deploy. ISS-066 #3921 (VisualHost dark mode) is unblocked.
