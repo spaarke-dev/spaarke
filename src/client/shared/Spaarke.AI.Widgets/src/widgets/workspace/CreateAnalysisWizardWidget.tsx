@@ -819,7 +819,8 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
             // lists drop a file whose upload or create failed, so position 0 of `uploadedFiles`,
             // `createdDocumentIds` and `context.uploadedFiles` are NOT the same file once any file
             // fails: every value is looked up by the file's own id (`clientFileId`) instead.
-            const documentIdByFile = docResult.documentIdByClientFileId ?? {};
+            // A file with no document has no entry, so a lookup by file id can be `undefined`.
+            const documentIdByFile: Record<string, string | undefined> = docResult.documentIdByClientFileId ?? {};
             const primaryFile = context.uploadedFiles.find(f => documentIdByFile[f.id] !== undefined);
             const primaryUpload = primaryFile
               ? uploadResult.uploadedFiles.find(u => u.clientFileId === primaryFile.id)
@@ -828,7 +829,7 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
               const firstWarn = docResult.warnings[0] ?? 'the document record could not be created';
               throw new Error(`Document upload succeeded but ${firstWarn}.`);
             }
-            documentId = documentIdByFile[primaryFile.id];
+            documentId = documentIdByFile[primaryFile.id] ?? null;
             // The SPE pointer of that same file (id = drive-item, driveId = drive), so the
             // document opens in the editable Compose surface (Phase 1).
             speDriveItemId = primaryUpload.id;

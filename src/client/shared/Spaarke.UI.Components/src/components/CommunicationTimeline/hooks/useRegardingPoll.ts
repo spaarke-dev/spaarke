@@ -111,7 +111,7 @@ function regardingSignature(result: IRegardingReadResultDto): string {
   for (const thread of result.threads) {
     parts.push(`t:${thread.threadId}:${thread.count}`);
     for (const m of thread.messages) {
-      const attachmentIds = (m.attachments ?? []).map(a => a.communicationAttachmentId).join(',');
+      const attachmentIds = m.attachments.map(a => a.communicationAttachmentId).join(',');
       parts.push(`m:${m.messageId}:${m.sentAt ?? ''}:${m.createdOn ?? ''}:${attachmentIds}`);
     }
   }
@@ -172,6 +172,10 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
     const isSuspended = (): boolean =>
       paused || (hasDocument && document.hidden) || (firstPollStarted && isUnderDialog());
 
+    // `cancelled` is set by the effect cleanup while a poll is awaited; reading it through a function keeps the type the
+    // checker's narrowing from the checks at the top of `run` (which cannot see that write) off the check after the await.
+    const isCancelled = (): boolean => cancelled;
+
     const schedule = (delayMs: number) => {
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(() => void run(), delayMs);
@@ -213,7 +217,7 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
       }
       firstPollStarted = true;
       await pollOnce();
-      if (cancelled) return;
+      if (isCancelled()) return;
       schedule(unchangedPolls >= UNCHANGED_POLLS_BEFORE_BACKOFF ? backedOffMs : pollIntervalMs);
     }
 

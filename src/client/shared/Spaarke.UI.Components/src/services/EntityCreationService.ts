@@ -269,6 +269,7 @@ function reportProgress(
   try {
     onProgress(progress);
   } catch (err) {
+    // eslint-disable-next-line no-restricted-syntax -- deliberate: a throwing consumer progress callback must not break the upload run; it is logged and the upload carries on
     console.warn('[EntityCreationService] onProgress callback threw; the upload carries on:', err);
   }
 }
@@ -626,7 +627,7 @@ export class EntityCreationService {
     const uploadAt = async (i: number): Promise<void> => {
       const file = files[i];
       // A large file uploads with no other upload in flight, so it never shares bandwidth against its timeout (F1).
-      const release = await gate.acquire((file.file?.size ?? 0) > LARGE_UPLOAD_BYTES);
+      const release = await gate.acquire(file.file.size > LARGE_UPLOAD_BYTES);
       reportProgress(onProgress, {
         current: finished,
         total: files.length,
