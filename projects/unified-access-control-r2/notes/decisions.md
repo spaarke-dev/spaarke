@@ -1195,3 +1195,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Decision Record:** the creator is added as an additive non-key field if the contract allows; otherwise filed.
   - **Known limits:** all four accepted.
   - Fix commit: uac-r2 check plus one Opus pass.
+- **2026-12-09 ~22:55Z: rules-engine 0c8d1b8223 (ExternalDataService, Q-301-1) noted.** Catalog `sprk_eventtype_ref` rows are filtered from the event-type read and never creatable (400). This narrows access, and the AppendTo 403 and incomplete-read 503 are unchanged. **Deploy precondition:** `sprk_eventtype_ref.sprk_catalogkind` must be live in the target before any build carrying it (live on DEV only, 2026-12-09). Not on master; not in candidate 71.
