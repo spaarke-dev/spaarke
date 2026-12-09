@@ -1036,3 +1036,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - C1 (F5): a decided Access Permission with no record returns AccessUndecided in DecideAccessOnlyAsync. Don't drop it (it would land Standard, i.e. wider) and don't relax the task-189 stager. Add a test.
   - C2: the F2 container resolves through C's own ancestry (ResolveForRecordAsync on the communication), or refuses a secure owner with a non-secure container; test it. The pre-existing pick-path gap (194b R4-2) gets filed as an issue.
   - Q2–Q5 accepted. Notes §7 line 140 gets corrected.
+- **PR #3987 conditions verified at head b20ecc5dcf: APPROVED.**
+  - C1 is opt-in for the Office callers only. Accepted: the 158 paths fail closed through the task-189 stager.
+  - C2: refuse when the owner is secure and the container isn't ResolvedSecure; the check sits before the job row; six-test matrix.
+  - N1: a Filed decision with no team throws before the create.
+  - The pick-path gap is #3988. Merge needs CI green (billing block) and the owner's go in their session.
