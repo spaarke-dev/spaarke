@@ -34,6 +34,10 @@ internal static class RulesReleaseFiles
 
     public static byte[] CanonicalBundle { get; } = CanonicalJson.Canonicalize(OnDiskBundle);
 
+    /// <summary>The bundle as a person would post it: the same JSON, indented (never canonical), whatever form the committed file is in.</summary>
+    public static byte[] PrettyPrintedBundle() =>
+        Encoding.UTF8.GetBytes(JsonNode.Parse(CanonicalBundle)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
     /// <summary>The canonical bundle with <paramref name="edit"/> applied to its JSON tree, canonicalised again (a different bundle: its hash is not the manifest's).</summary>
     public static byte[] Edited(Action<JsonObject> edit)
     {

@@ -53,18 +53,20 @@ public sealed class ReleaseImporterTests
         files.Select(f => f.Id).Should().BeEquivalentTo([RulesStoreRig.BundleFileId, RulesStoreRig.ManifestFileId]);
     }
 
-    [Fact(DisplayName = "Import: the stored bundle is the CANONICAL bytes (the committed file is pretty-printed); its hash is the manifest's")]
+    [Fact(DisplayName = "Import: the stored bundle is the CANONICAL bytes, not the posted (pretty-printed) bytes; its hash is the manifest's")]
     public async Task Import_StoresTheCanonicalBytes()
     {
         var rig = new RulesStoreRig();
-        RulesReleaseFiles.OnDiskBundle.Length.Should().NotBe(RulesReleaseFiles.CanonicalBundle.Length, "the control: the file on disk is not canonical");
+        var posted = RulesReleaseFiles.PrettyPrintedBundle();
+        posted.Should().NotEqual(RulesReleaseFiles.CanonicalBundle, "the control: the posted bytes are not canonical, whatever form the committed file is in");
 
-        await rig.ImportAsync();
+        (await rig.ImportAsync(posted, RulesReleaseFiles.Manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
 
         var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RulesStoreRig.RuleSetId);
         var blob = rig.Files.Gateway.Get(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(rig.Files.TenantId, parent, RulesStoreRig.BundleFileId));
         blob.Should().NotBeNull();
         blob!.Content.Should().Equal(RulesReleaseFiles.CanonicalBundle);
+        blob.Content.Should().NotEqual(posted);
         ContentHash.OfCanonicalBytes(blob.Content).Should().Be(RulesReleaseFiles.ManifestHash);
     }
 
