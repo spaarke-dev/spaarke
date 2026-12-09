@@ -1057,3 +1057,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **F3:** the IP storage refusal holds only by accident, and its test proves nothing. Ruling: an explicit 409 when a walk reaches a NonGrantRoot until 032 decides storage. It goes in RecordContainerResolver, built on #3995 and reviewed by uac-r2. 030 merges after #3995.
   - **Accepted:** the census as `kind: root`. Known limits K1 (the right's access columns are caller-writable), K2, DEF-5/6/9 are each a task 031 entry condition.
   - **Next:** a scoped check of the fix diff, then a second Opus pass, then the `UAC-r2 review:` PR line.
+- **2026-12-09 — #3995 MERGED f1c93b7fb8** (owner go in this session: "Yes, after CI"; head 476b64a093; Router + Client lint green; all 6 Tier 2 unit shards "passed on first run"). Not on dev yet: it rides candidate 70, which needs a build go and then a deploy go. Follow-up: #3979's membership sync can switch to `GetSecurableContainerOwnersAsync`.
