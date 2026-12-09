@@ -10,7 +10,8 @@
 > - Reviews done 2026-12-08 (detail in decisions.md): specialist 014-B approved; consolidation D7-2 engine-image guard approved; durable-runner guard approved, with task 040 carrying the Allowed-list condition.
 > - Done earlier today: #3926 merged f0fdc10792 (C:\wtsec removed); #3937 merged baa406cea4; #3945 (schema sides, both copies) owner go, auto-merge pinned 47fad2fb1e; owner confirmed the `IAgreementAi` new-method shape (specialist task 010 closed); task 014 + 014-A follow-up b3353071a6 approved (decisions.md). Nothing merges under Services/Intake before our Phase 1 closes.
 > - **Next intake PR TODO:** move the `Mutual v1.2` fixture strings in tests/unit/domain/Dataverse/{AnalysisCreateBuilderTests,DocumentIntakeFieldsStagingTests}.cs to v1.3 (en dash in both). Bundle it with the next real intake PR off master (no hygiene-only PRs). This work branch is ~493 commits behind master and lacks #3857, so don't make the change here.
-> - `C:\wtv13` (#3857 head, merged) can be removed via Remove-WorktreeSafe.ps1 once nothing more is run from it.
+> - Engine image publishing restored: #3981 (SARIF upload continue-on-error + run artifact) merged 2026-12-09 17:44Z (9c5d97d638); master run 48365247453 pushed the image and published the manifest. Scratch worktrees C:\wtv13 and C:\wtsarif removed (Remove-WorktreeSafe).
+> - Specialist task 020: its contract-review model call moved off our completion processor into its own job (fcfa1896d5, accepted; decisions.md).
 > - Owner items open: A1–A8 (task 029 E2E), B1–B4, C1–C4, D1–D3 (`notes/owner-action-items-2026-12-06.md`). Then close tasks 018/029 and tell consolidation-r1 Phase 1 closed. #3858 next-round.
 
 ## Quick Recovery
