@@ -45,7 +45,7 @@ Built at FULL rigor. Not committed: the session that launched this task commits.
 - **D-036c-7: new code `ONBOARDING_APPROVAL_UNAVAILABLE` (503)** for "staging not configured", "the report file was refused" and "the record could not be written". Each writes nothing more than the idempotent steps before it.
 - **D-036c-8: `DerivedRecordIdEntriesByDefault` now has three entries.** The pin test (`DerivedId_TheDefaultSwitch_IsExactlyConditionClearedProcedureAndImportBatch`) was updated with the reason.
 
-## Item (f): who owns the batch row — STOPPED, owner decision needed
+## Item (f): who owns the batch row — DECIDED 2026-12-09: option A, the approver team (D-ON-24)
 
 No code in this repo creates `sprk_importbatch` (task 048 is the create route), and the sources disagree:
 

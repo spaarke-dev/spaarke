@@ -49,6 +49,7 @@
     <constraint source="ADR-015">Scope: the batch row and logs. Ids, codes and the request JSON (no customer row data); the name is an operator label, not a customer record value.</constraint>
     <constraint source="bff-extensions">Scope: this task's PR. Placement Justification, publish-size delta, no new package.</constraint>
     <constraint source="ADR-038">Scope: tests. Module-boundary route tests with fakes; no live Dataverse.</constraint>
+    <constraint source="owner D-ON-24 (2026-12-09)">Scope: create. The approver team creates and owns import batches: the create route sets `ownerid` to the configured approver team resolved by `BatchApproverTeamId` (never by name; 036c K-a), so approvers read their batches through team ownership. Correct the `RecordOwnershipResolver` comment (~:5170) and `notes/task-036a-platform.md` that say the batch row stays with the onboarding identity; add a test that a created batch is owned by the approver team.</constraint>
   </constraints>
 
   <knowledge>
