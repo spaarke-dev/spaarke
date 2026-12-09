@@ -1315,6 +1315,37 @@ internal sealed record EmailFilingAtCreate(
     }
 
     /// <summary>
+    /// Task 155e (F3): what an attachments add (tasks 138 and 141) carries to the worker for its new children: the existing
+    /// <c>.eml</c> row's own filing, as <see cref="EmailAttachmentAddPlanner.FilingOf"/> read it with the row — its filing lookups
+    /// and its Access Permission with its record — as a <see cref="Workers.Office.Messages.EmailFilingDecisionOutcome.Pick"/> with
+    /// explicit targets (the worker applies them and runs no after-create step: nothing about C is planned here).
+    /// <see langword="null"/> when the <c>.eml</c> has no filing (the add then runs as before), or when its lookups cannot be applied
+    /// to a create (two direct columns, a wrong table): then nothing is copied, never a part of it.
+    /// </summary>
+    internal static Workers.Office.Messages.EmailFilingDecisionPayload? CopyOfEmlFiling(EmailAttachmentAddPlanner.EmlFiling? filing)
+    {
+        if (filing is null
+            || !EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, filing.Targets))
+            return null;
+
+        return new Workers.Office.Messages.EmailFilingDecisionPayload
+        {
+            Outcome = Workers.Office.Messages.EmailFilingDecisionOutcome.Pick,
+            Targets = filing.Targets
+                .Where(target => target.Value is not null)
+                .Select(target => new Workers.Office.Messages.RecordLinkPayload
+                {
+                    Column = target.Key,
+                    LogicalName = target.Value!.LogicalName,
+                    Id = target.Value.Id,
+                })
+                .ToArray(),
+            AccessPermission = filing.AccessPermission,
+            AccessRecord = filing.AccessRecord,
+        };
+    }
+
+    /// <summary>
     /// Task 155c: the decision the save carried (<see cref="ToPayload"/>), for a document the worker creates under communication
     /// <paramref name="communicationId"/>; <see langword="null"/> when none was carried (a message from before task 155c, or a save
     /// that decides none). <paramref name="plannedOn"/>: C as the save's plan read it, for a filed decision; else null. A carried
@@ -1350,6 +1381,11 @@ internal sealed record EmailFilingAtCreate(
                     new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
 
             case Workers.Office.Messages.EmailFilingDecisionOutcome.Pick:
+                // Task 155e (F3): an attachments add's Pick names the .eml's own filing lookups (CopyOfEmlFiling); a first save's
+                // names none, and its documents stay on the pick.
+                foreach (var link in carried.Targets ?? Array.Empty<Workers.Office.Messages.RecordLinkPayload>())
+                    targets[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+
                 return new EmailFilingAtCreate(
                     targets,
                     new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));

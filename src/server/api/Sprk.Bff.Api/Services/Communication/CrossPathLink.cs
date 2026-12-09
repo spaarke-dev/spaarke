@@ -88,8 +88,9 @@ public static class CrossPathLink
 
             matches = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // Task 155e: a fault is non-fatal; the caller's cancellation propagates.
             logger.LogWarning(ex,
                 "FR-C4 archive-document lookup failed (non-fatal) for message {MessageId}.", internetMessageId);
             return 0;
@@ -121,8 +122,9 @@ public static class CrossPathLink
                 linked++;
                 linkedArchiveIds?.Add(row.Id);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                // Task 155e: a fault is non-fatal; the caller's cancellation propagates.
                 logger.LogWarning(ex,
                     "FR-C4 cross-path link failed (non-fatal) for archive document {DocumentId} → communication {CommunicationId}.",
                     row.Id, communicationId);

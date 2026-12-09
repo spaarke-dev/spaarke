@@ -159,7 +159,26 @@ public class EmailAttachmentAddPlanner
         /// </summary>
         public IReadOnlyList<Workers.Office.Messages.SelectedAttachmentPayload> Picks { get; init; } =
             Array.Empty<Workers.Office.Messages.SelectedAttachmentPayload>();
+
+        /// <summary>
+        /// Task 155e (F3): the <c>.eml</c> row's own filing (<see cref="FilingOf"/>), read in this plan's one read of the row, for
+        /// the add to copy onto its new children; <see langword="null"/> when the row names no filing record.
+        /// </summary>
+        public EmlFiling? Filing { get; init; }
     }
+
+    /// <summary>
+    /// Task 155e (F3): an <c>.eml</c> row's own filing as stored: the record each filing lookup it holds names (the direct and
+    /// related columns <see cref="EmailDocumentFilingMap.OwnedColumns"/> lists), its owner team, and its Access Permission with its
+    /// record — both, or neither when the row holds a value without its record (a create stages a value only with its record).
+    /// </summary>
+    /// <param name="Targets">Lookup column → the record it names; never empty.</param>
+    /// <param name="OwningTeamId">The row's <c>ownerid</c> when it is a team; otherwise <see langword="null"/>.</param>
+    public sealed record EmlFiling(
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> Targets,
+        Guid? OwningTeamId,
+        int? AccessPermission,
+        string? AccessRecord);
 
     /// <summary>
     /// The plan for a re-save of an email whose earlier save created <paramref name="emlDocumentId"/> on
@@ -299,10 +318,12 @@ public class EmailAttachmentAddPlanner
         }
 
         // A named add (task 141) also reads the row's own message id and conversation index (its children carry them, F4) and
-        // its invoice-submission marker (F5), in the same read; the communication link is one of the filing columns.
+        // its invoice-submission marker (F5), in the same read; the communication link is one of the filing columns. Task 155e
+        // (F3): every add also reads the row's owner and Access Permission with its record, which its children copy (FilingOf).
+        var filingColumns = DocumentLinkFields.LogicalNames.Concat(EmlFilingColumns);
         var columns = requestEmail is null
-            ? DocumentLinkFields.LogicalNames.ToArray()
-            : DocumentLinkFields.LogicalNames
+            ? filingColumns.ToArray()
+            : filingColumns
                 .Append(EmailMessageIdColumn)
                 .Append(EmailConversationIndexColumn)
                 .Append(InheritedAccessPermission.SubmissionMarkerColumn)
@@ -467,6 +488,7 @@ public class EmailAttachmentAddPlanner
                             : NonEmpty(filing?.GetAttributeValue<string>(EmailConversationIndexColumn)),
                         NamedEmail = requestEmail is not null,
                         Picks = missingParts.Select(PickOf).ToList(),
+                        Filing = FilingOf(filing),
                     });
         }
         finally
@@ -1163,4 +1185,40 @@ public class EmailAttachmentAddPlanner
         emlRow?.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
 
     private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private const string OwnerColumn = "ownerid";
+
+    /// <summary>Task 155e (F3): the row's columns besides its links that <see cref="FilingOf"/> reads.</summary>
+    private static readonly string[] EmlFilingColumns =
+        [OwnerColumn, InheritedAccessPermission.Column, Sprk.Bff.Api.Services.Access.AccessInheritance.Column];
+
+    /// <summary>
+    /// Task 155e (F3): <paramref name="emlRow"/>'s own filing (<see cref="EmlFiling"/>) as this plan read it; <see langword="null"/>
+    /// when the row names no record in a filing lookup (the add then copies nothing and runs as before).
+    /// </summary>
+    internal static EmlFiling? FilingOf(Microsoft.Xrm.Sdk.Entity? emlRow)
+    {
+        if (emlRow is null)
+            return null;
+
+        var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in EmailDocumentFilingMap.OwnedColumns)
+        {
+            if (emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(column) is { } link && link.Id != Guid.Empty)
+                targets[column] = new Microsoft.Xrm.Sdk.EntityReference(link.LogicalName, link.Id);
+        }
+
+        if (targets.Count == 0)
+            return null;
+
+        var owner = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn);
+        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        var withRecord = permission is not null && record is not null;
+        return new EmlFiling(
+            targets,
+            owner is { LogicalName: "team" } && owner.Id != Guid.Empty ? owner.Id : null,
+            withRecord ? permission : null,
+            withRecord ? record : null);
+    }
 }

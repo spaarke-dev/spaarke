@@ -807,6 +807,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             EmailSaveFiling? emailSaveFiling = null;
             // Task 155b-2 (D4): the record the .eml was filed to when it is not the pick; reported on the success response.
             EmailFiledToReference? emailFiledTo = null;
+            // Task 155e (F3): an attachments add's copy of its .eml's own filing, carried to the worker for the new children; null
+            // for every other save, and for an add whose .eml has no filing or whose children are linked to no communication.
+            Workers.Office.Messages.EmailFilingDecisionPayload? copiedEmlFiling = null;
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
@@ -870,6 +873,20 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 var owner = filedOwner ?? documentOwner;
                 owningTeamId = owner.IsOwned ? owner.OwningTeamId : null;
                 createdByPersonId = owner.CreatedByPerson;
+
+                // Task 155e (F3): an attachments add (tasks 138 and 141) files its new children as their .eml is filed: the .eml
+                // row's own filing lookups, owner team and Access Permission with its record, read once with the row by the
+                // planner. No decision about C is made here (no plan, no rights probe, no after-create step). The worker carries
+                // the copy only for children linked to a communication, so it is made only then; an .eml with no filing adds as
+                // before.
+                if (attachmentAdd is not null && relatedCommunicationId is { } addCommunicationId && addCommunicationId != Guid.Empty)
+                {
+                    copiedEmlFiling = EmailFilingAtCreate.CopyOfEmlFiling(attachmentAdd.Filing);
+                    if (copiedEmlFiling is not null && attachmentAdd.Filing is { OwningTeamId: { } emlTeamId })
+                    {
+                        owningTeamId = emlTeamId;
+                    }
+                }
 
                 if (owningTeamId is null)
                 {
@@ -996,21 +1013,33 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     {
                         derivedContainerId = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
                     }
-                    catch (Exception ex) when (ex is InvalidOperationException or SdapProblemException)
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                     {
-                        // Ids only: the refusal names no record of C's filing (M5).
+                        // Only "cannot be determined" is final: the resolver's FailClosed (InvalidOperationException) or a 4xx
+                        // answer. A read fault — a 5xx answer, or any other fault (a timeout included) — is transient: the
+                        // user may retry (uac-r2's rule). Ids only: the refusal names no record of C's filing (M5).
+                        var retryable = ex switch
+                        {
+                            SdapProblemException problem => problem.StatusCode >= 500,
+                            InvalidOperationException => false,
+                            _ => true,
+                        };
                         _logger.LogWarning(ex,
                             "Email save refused: no container could be determined for record {RecordId} of communication "
-                            + "{CommunicationId}'s filing; nothing was saved.", governingRecord.Id, emailCommunicationId);
+                            + "{CommunicationId}'s filing (retryable: {Retryable}); nothing was saved.",
+                            governingRecord.Id, emailCommunicationId, retryable);
                         return new SaveResponse
                         {
                             Success = false,
                             Error = new SaveError
                             {
                                 Code = OfficeErrorCodes.DataverseError,
-                                Message = "This email is already filed in Spaarke, and where to store this item with it could not "
-                                          + "be determined, so it was not saved.",
-                                Retryable = false,
+                                Message = retryable
+                                    ? "This email is already filed in Spaarke, and where to store this item with it could not be "
+                                      + "read just now, so it was not saved. Try again."
+                                    : "This email is already filed in Spaarke, and where to store this item with it could not "
+                                      + "be determined, so it was not saved.",
+                                Retryable = retryable,
                             },
                         };
                     }
@@ -1179,7 +1208,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         cancellationToken,
                         createdByPersonId,
                         relatedCommunicationId: emailCommunicationId,
-                        attachmentsOnly: true);
+                        attachmentsOnly: true,
+                        emailFilingDecision: copiedEmlFiling);
 
                     // The job landed on the saved email (recorded above): a later re-save finds this job under the same
                     // key, with the same result as the first save's, and the pane completes on the .eml document.

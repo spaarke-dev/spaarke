@@ -245,8 +245,10 @@ public record EmailFilingDecisionPayload
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public required EmailFilingDecisionOutcome Outcome { get; init; }
 
-    /// <summary><see cref="EmailFilingDecisionOutcome.Filed"/> only: C's filing as the <c>.eml</c>'s create wrote it, one entry per
-    /// <c>sprk_document</c> lookup column (the primary in its direct column, the others in their related columns).</summary>
+    /// <summary><see cref="EmailFilingDecisionOutcome.Filed"/>: C's filing as the <c>.eml</c>'s create wrote it, one entry per
+    /// <c>sprk_document</c> lookup column (the primary in its direct column, the others in their related columns). Task 155e (F3):
+    /// also on a <see cref="EmailFilingDecisionOutcome.Pick"/> written by an attachments add — the existing <c>.eml</c> row's own
+    /// filing lookups, copied onto its new children; a first save's <see cref="EmailFilingDecisionOutcome.Pick"/> carries none.</summary>
     public IReadOnlyList<RecordLinkPayload>? Targets { get; init; }
 
     /// <summary>The decided Access Permission (<c>sprk_accesspermission</c>); null when none is written.</summary>
@@ -267,7 +269,9 @@ public enum EmailFilingDecisionOutcome
     /// <summary>C is a Resolved email: the documents take C's filing, owner and Access Permission.</summary>
     Filed,
 
-    /// <summary>Owner D3: the documents stay on the pane's pick, with the decided Access Permission.</summary>
+    /// <summary>Owner D3: the documents stay on the pane's pick, with the decided Access Permission. Task 155e (F3): an attachments
+    /// add writes it with <see cref="EmailFilingDecisionPayload.Targets"/> — the existing <c>.eml</c>'s filing lookups and its Access
+    /// Permission with its record, copied onto the new children (no plan of C, so no after-create step).</summary>
     Pick,
 
     /// <summary>Owner D3 with an Access Permission not decided: the documents stay on the pick, linked to C, provisional
