@@ -107,7 +107,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 509 | Interpreter calibration and eval gate | 2 | 🔲 [open] | 012, 508 | W11c | true | opus / high | STANDARD | ai, testing | FR-32, FR-33, NFR-08 | thresholds per U-11 |
 | 510 | Dual-path verification | 2 | 🔲 [open] | 107, 500 | W10c | true | sonnet / high | FULL | bff-api | FR-34 | startable after deps |
 | 511 | Docketing intake harness | 2 | 🔲 [open] | 409, 500 | W12a | true | sonnet / high | FULL | bff-api | FR-35 | intake-pipeline-r1 (harness only) |
-| 512 | Top-10 jurisdiction signal-map coverage (draft content) | 2 | 🔲 [open] | 203, 209 | W08b | true | sonnet / xhigh | STANDARD | migration, testing | FR-29 | startable after deps |
+| 512 | Top-10 jurisdiction signal-map coverage (draft content) | 2 | ✅ [done] | 203, 209 | W08b | true | sonnet / xhigh | STANDARD | migration, testing | FR-29 | startable after deps |
 | 513 | Intake coverage and KPI reporting | 2 | 🔲 [open] | 501, 509 | W13b | true | sonnet / high | FULL | bff-api, endpoints | FR-29, FR-33 | startable after deps |
 | 600 | Console docket review queue and three-part review card | 1 | 🔲 [open] | 501 | W13a | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-36 | `/conflict-check` (SpaarkeAi) |
 | 601 | Right and family timeline with provenance panel | 1 | 🔲 [open] | 419, 420 | W12b | true | sonnet / high | FULL | frontend, react, fluent-ui | FR-12, FR-27, FR-37 | host placement with IP 041 |

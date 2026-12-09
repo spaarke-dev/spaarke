@@ -1,0 +1,136 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "GB",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-GB-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Combined Search Report under Section 17(5)(b) and Abbreviated Examination Report under Section 18(3)",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-GB-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  COMBINED SEARCH REPORT UNDER SECTION 17(5)(B) AND ABBREVIATED EXAMINATION REPORT UNDER SECTION 18(3)  ",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-GB-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Examination Report under Section 18(3)",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-GB-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  EXAMINATION REPORT UNDER SECTION 18(3)  ",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-GB-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Abbreviated Examination Report under Section 18(3)",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-GB-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  ABBREVIATED EXAMINATION REPORT UNDER SECTION 18(3)  ",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-GB-007",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Search Report under Section 17(5)",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "search report: no GB catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-GB-008",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notification of Intention to Grant under Section 18(4)",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "intention to grant: no GB catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-GB-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Examination Report",
+        "source": "OFFICE_GB"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a bare 'examination report' title does not say which section"
+      }
+    }
+  ]
+}

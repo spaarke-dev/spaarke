@@ -1,0 +1,552 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "CN",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-CN-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "第一次审查意见通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  第一次审查意见通知书  ",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-CN-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "第二次审查意见通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  第二次审查意见通知书  ",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-CN-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "第三次审查意见通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "补正通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-007",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "办理手续补正通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-008",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "发明专利申请进入实质审查程序通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "发明专利申请公布及进入实质审查程序通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-010",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "发明专利申请进入实质审查阶段通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-011",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "复审通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REEXAMINATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-012",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "驳回决定",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-013",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "授予发明专利权通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-014",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "专利权终止通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_TERMINATION_OF_PATENT_RIGHT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-015",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "PCT/CN 503",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ISSUANCE_OF_THE_NATIONAL_APPLICATION_NOTIFICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-016",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21301",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-017",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21302",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-018",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21303",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-019",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21208",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-020",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21209",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-021",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21210",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-022",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21211",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-023",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21212",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-024",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21213",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-025",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21214",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-026",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21229",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-027",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21231",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-028",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "20411",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REEXAMINATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-029",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21215",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-030",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21307",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-031",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21308",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-032",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21501",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-033",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "21502",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-CN-034",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "专利申请受理通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "acceptance notice: no CN catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-CN-035",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "视为撤回通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "deemed withdrawal: no CN patent catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-CN-036",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "办理登记手续通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "registration formalities (allowance): no catalog Action; the grant Action is the later grant notice (G512-04)"
+      }
+    },
+    {
+      "id": "EML-CN-037",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "复审决定书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "reexamination decision: the outcome is not in the title (G512-04)"
+      }
+    },
+    {
+      "id": "EML-CN-038",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "审查意见通知书",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a bare 'office action' title does not say which one it is"
+      }
+    },
+    {
+      "id": "EML-CN-039",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "20101",
+        "source": "OFFICE_CN"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "acceptance notice code: no catalog Action (G512-04)"
+      }
+    }
+  ]
+}

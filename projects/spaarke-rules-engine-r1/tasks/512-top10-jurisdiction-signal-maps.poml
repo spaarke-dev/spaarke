@@ -4,7 +4,7 @@
     <title>Top-10 jurisdiction signal-map coverage (draft content)</title>
     <phase>2 Auto docketing from email and documents</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Draft content and fixtures validated by the CLI; no production code; the brief sets STANDARD.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -85,7 +85,7 @@
     <criterion testable="true">Negative: no US file and no file outside the ten jurisdictions was modified.</criterion>
   </acceptance-criteria>
 
-  <notes>Brief section 512. Brief marks section 11 n/a; a justification is included because files are new.</notes>
+  <notes>Brief section 512. Brief marks section 11 n/a; a justification is included because files are new. 2026-12-09 completed: 11 authored-draft signal maps (271 entries: EP 132, WO 53, CN 31, EM 33, JP 6, KR 6, GB 3, CA 2, DE 1, AU 3+1; 213 cited to a published office source, 58 unverified) in signal-map/, 9 catalog files holding 205 exact copies of 203 draft Actions (no Action invented), 339 email fixtures for the ten jurisdictions plus unreachable-notices.json, JurisdictionFixtureTests (9 tests, must-fire control); validate and analyze clean (0 errors, same 7 baseline warnings, no unknown code), golden 0 failed; gaps G512-01..10 and the owner questions (assurance label, OFFICE_{CC} source names, overlapping final-rejection Actions, first vs later report) are in notes/task-512-jurisdiction-signal-maps.md. rework: none - task 512</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
