@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-08
+> **Last Updated**: 2026-12-09
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -14,7 +14,7 @@
 | **Task** | 010 ✅ (`3c73a097f3`; intake-r1 approved the facade diff 2026-12-08). No PR: merge gate. Before any PR: full ArchTests + full Sprk.Bff.Api.Tests, and tell intake-r1 first |
 | **Step** | Verified 2026-12-08: focused tests 1093 passed, 0 failed; ArchTests 3092 passed + #1576 fix (guard 39/39); opus adversarial review fixed in scope; publish size +0.01 MB (42.17 MB); no vulnerable packages; restricted scan clean |
 | **Status** | 001, 002, 003, 010, 011 ✅; 012 🔄 (step 5 lands with 020); 013 🔄 (steps 3–5 land with 020); 014 🔄 (A ✅ approved; B ✅ local commit, reviews owed; C waits on the renderer move); 020 🔲 (now depends on 014; start-then-status) |
-| **Next Action** | 014-B committed locally (review fixes in; decisions.md 2026-12-08). Owed: store diff to mcp-r2 + consolidation-r1 and the full diff to intake-r1, before any PR. Next: task 020 (start-then-status). It carries K2 (re-check the cancel race; `ReviewIdentityService` upserts are unconditional), the run-row touch on each dispatch and completion (so the 60-min stale rule is per step; decisions.md, consolidation review; when it goes through `UpdateIfUnchangedAsync`, update that method's ArchTest 188 r4e allow-list reason to name every column written), and turns the kill switch on only with 020 (K3). ADR-052 amendment (consolidation guard `NoThirdDurableHostGuardTests`): 020 does ONE dispatch per run and builds the plan inside the completion; no completion dispatches another engine op (consolidation-r1 confirmed it passes; keep the timeout type flowing through the dispatcher seam, never a constant JobContract + run-store call in one method reachable from a job; run the guard after the rebase). consolidation-r1 approved 014-B; mcp-r2 and intake-r1 reviews pending. 014-C (`export-playbook` + python-docx) after acclerator-r1's renderer move |
+| **Next Action** | CHECKPOINT 2026-12-09 (owner restarting the PC; tree clean, branch pushed at `8e3317fb3c`, nothing running). On resume: (1) PR #3974 (Mutual v1.2 delete) MERGED 01:28Z 2026-12-09: re-baseline task 001 `tests/joined-baseline.json` once acclerator-r1 confirms (merge origin/master first). (2) PR #3944 waits for the owner's go in consolidation's session; when it merges, rebase onto it, fix the `projects/INDEX.md` conflict, run `NoThirdDurableHostGuardTests`. (3) Then task 020 (start-then-status): ONE dispatch per run, plan built inside the completion, run-row touch per dispatch and completion (update the 188 r4e allow-list reason; uac-r2 re-gates new columns), K2 cancel race, Matter-access check if a matterId is passed, kill switch on only with 020. Header hashes are plain SHA-256, no key (owner 2026-12-08, `8e3317fb3c`); #3945 side widening done (`2e5098fb36`). |
 
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done.
@@ -34,7 +34,7 @@
 | consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | 014: accepted "B, revised" 2026-12-08. Owed to them: the commit when B becomes code, for review of the map and dispatcher seams | 2026-12-08 |
 | Owner | Task 040 go GIVEN 2026-12-08; pass 1 deployed (tables, run columns, msa/dpa, position-plan Action, role Read). Left in 040: the position-plan consumer row after 041's BFF deploy, and 021–023 Action rows (new go) | 2026-12-08 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Answered 2026-12-08: schema location agreed (001), renderer moves to `core/engines/` with a CLI after their side-list PR (014). Seed fixes (FR-12) and doc-check engines (024) unscheduled; they take them to the owner | 2026-12-06 |
-| acclerator-r1 | PR (B) = #3945 (opened 2026-12-08): `review_basis.side` widened to all ten sides in both `edit-plan.schema.json` copies plus an enum-equality test; intake reviewing; merge needs the owner's go; they notify on merge. On merge: widen `ReviewBasisSides` and update the seam test | 2026-12-08 |
+| acclerator-r1 | #3945 merged and picked up (`2e5098fb36`). #3974 (Mutual v1.2 delete) merged 2026-12-09 01:28Z; they will confirm, then we re-baseline the joined ratchet | 2026-12-09 |
 
 mcp-r2 and consolidation-r1 approved the #1576 run-store condition (2026-12-08). consolidation-r1's task 013 (cancel as caller; PR #3944, open 2026-12-08, methods next to `IsSameOid`) also edits `PlaybookRunRecordStore.cs`; our 014-B complete method will too; they check overlap when it lands, and whichever PR merges second rebases.
 
