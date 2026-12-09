@@ -1041,3 +1041,5 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - C2: refuse when the owner is secure and the container isn't ResolvedSecure; the check sits before the job row; six-test matrix.
   - N1: a Filed decision with no team throws before the create.
   - The pick-path gap is #3988. Merge needs CI green (billing block) and the owner's go in their session.
+- **2026-12-09 — bff-performance task 033 (Finish steps overlap): OK.** Each create is decided on its own row, and the Document Profile writer drops access columns (DocumentProfileOutputMapper.cs:133). Secure parents fail closed server-side; Project keeps its secure hold-back.
+- **2026-12-09 — data-onboarding approver role, prvReadsprk_StoredFile: AGREED at User (Basic) depth only; NO at Local.** Local reaches every stored file in the business unit. The guard records exactly (role, privilege, Basic), and a control shows Local still fails. Suggested Basic for the importbatch and processingjob reads too.
