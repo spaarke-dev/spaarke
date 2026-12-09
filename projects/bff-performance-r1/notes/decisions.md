@@ -56,3 +56,15 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
   its own file. Task 033 goes back to uac-r2 before merge.
 - **Coordinator (from the 032 review):** 032 runs two phases (all uploads, then all document chains). Joining them into one
   per-file chain (upload → create → attach) is task 033's job; a criterion was added to 033.
+
+## 2026-12-09 — Task 021: archive-off warning and the contract test queue {#d021}
+- **Who:** owner. **Binds:** FR-01, task 021 fix round.
+- When the sending account has archiving switched off, the send response keeps "Archival skipped…" on a queued send (it is
+  accurate: nothing will be archived); null keeps meaning "queued, archive pending". FR-01's "null when queued" reads with
+  this exception.
+- The API contract test host gets a queue double, so its frozen success body records the queued shape production returns.
+- **Coordinator (from the 021 review, fixed in the same round):** a send whose attachment version could not be pinned keeps
+  its post-send work inline (the request holds the exact bytes) instead of queuing an archive that cannot succeed; the inline
+  fallback stops if the queued job already finished.
+- **Coordinator (task 033):** Create Matter's sends keep waiting for the counsel update when counsel is chosen (no UI offers
+  counsel today; the cautious order stays).
