@@ -13,7 +13,8 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>What is compared.</b> Every <c>.cs</c> file the guards enumerate (<see cref="SourceScan.ServerSourceFiles"/>
 /// and <see cref="SourceScan.TestSourceFiles"/>), read through the snapshot twice (the second read comes from memory)
-/// against a direct disk read.</para>
+/// against a direct disk read; for lines, every 20th of those files. A second read of a source file must return the
+/// kept text itself, so the snapshot is pinned as a cache, not only as a correct reader.</para>
 /// <para><b>Controls.</b> Negative: a candidate that returns one file's text changed, or one line dropped, is reported
 /// by name. Positive: the snapshot of a file outside <c>src/**</c> and <c>tests/**</c> is not kept, so a file a test
 /// writes and rewrites is read fresh each time; and a caller that changes its array of lines does not change the next
@@ -25,7 +26,13 @@ namespace Spaarke.ArchTests;
 public sealed class SourceScanSnapshotTests
 {
     private static readonly Lazy<IReadOnlyList<string>> GuardedFiles = new(() =>
-        SourceScan.ServerSourceFiles().Concat(SourceScan.TestSourceFiles()).ToList());
+        SourceScan.ServerSourceFiles().Concat(SourceScan.TestSourceFiles()).OrderBy(f => f, StringComparer.Ordinal).ToList());
+
+    /// <summary>
+    /// Every 20th guarded file, for the line comparison: <c>ReadLines</c> shares <c>ReadText</c>'s path test and differs
+    /// only in the reader, so a sample proves it without making this test hold a second copy of the whole tree as lines.
+    /// </summary>
+    private static IReadOnlyList<string> LineSample => GuardedFiles.Value.Where((_, i) => i % 20 == 0).ToList();
 
     [Fact]
     public void ReadTextAndReadLines_ForEverySourceFileTheGuardsScan_EqualTheDiskRead()
@@ -35,17 +42,25 @@ public sealed class SourceScanSnapshotTests
 
         var mismatches = TextMismatches(files, SourceScan.ReadText)
             .Concat(TextMismatches(files, SourceScan.ReadText))
-            .Concat(LineMismatches(files, SourceScan.ReadLines))
-            .Concat(LineMismatches(files, SourceScan.ReadLines))
+            .Concat(LineMismatches(LineSample, SourceScan.ReadLines))
+            .Concat(LineMismatches(LineSample, SourceScan.ReadLines))
             .ToList();
 
         Assert.True(mismatches.Count == 0, "The source snapshot differs from the disk for:\n" + string.Join("\n", mismatches.Distinct()));
     }
 
     [Fact]
+    public void ReadText_ForASourceFileReadTwice_ReturnsTheKeptTextNotASecondDiskRead()
+    {
+        var file = GuardedFiles.Value[0];
+
+        Assert.Same(SourceScan.ReadText(file), SourceScan.ReadText(file));
+    }
+
+    [Fact]
     public void Mismatches_WhenACandidateChangesOneFileOrDropsOneLine_ReportThatFile()
     {
-        var files = GuardedFiles.Value.Take(50).ToList();
+        var files = GuardedFiles.Value.Where(f => new FileInfo(f).Length > 0).Take(50).ToList();
         var (edited, shortened) = (files[3], files[7]);
 
         var text = TextMismatches(files, f => f == edited ? File.ReadAllText(f) + " " : File.ReadAllText(f));
