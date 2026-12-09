@@ -44,7 +44,7 @@ Route the name through the same validation the other handlers use, and add a tes
 | **Urgency** | soon |
 | **Filed** | 2026-12-09 |
 | **Source** | Task 021 independent review (finding 1) |
-| **GitHub Issue** | pending — to be filed by the coordinating session (task 021 ran without GitHub write access) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3986 |
 
 **Description**
 
