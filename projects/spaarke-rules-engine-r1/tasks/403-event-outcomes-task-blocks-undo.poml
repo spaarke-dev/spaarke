@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 305 fresh review">Any handler using EngineEventWriter must handle Conflict (nothing written: re-read and retry) and a row deleted between read and write (the writer currently throws InvalidOperationException).</constraint>
     <constraint source="task 402">Register the Create Task outcome handler (IOutcomeHandler via OutcomeHandlerRegistry, Services/Rules/Execution/Core) and set sprk_sourceaction on the created Task. Engine rows are created only through EngineEventCreator.CreateAsync (typed RecordCreationRequest.EngineRoute); handlers must be idempotent on the intent id.</constraint>
     <constraint source="task 305">Engine Task creates send no assignment email yet (decision U-21). Use EngineEventWriter for every stamp/final-due write.</constraint>
     <constraint source="task 401">Supply the open blocks to the evaluation (401 passes an empty set today).</constraint>
