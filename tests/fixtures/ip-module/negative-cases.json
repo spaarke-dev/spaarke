@@ -263,7 +263,7 @@
       "key": "neg-required-link-missing",
       "rule": "requiredLink",
       "fr": "FR-08",
-      "description": "Madrid IR with no MADRID-BASIC link",
+      "description": "Madrid IR with no MADRID_BASIC link",
       "input": {
         "rights": [
           {
@@ -628,7 +628,7 @@
       "key": "neg-link-type-not-applicable-tm",
       "rule": "linkTypeNotApplicable",
       "fr": "FR-05",
-      "description": "TERMINAL-DISCLAIMER link (patent only) on a trademark right",
+      "description": "TERMINAL_DISCLAIMER link (patent only) on a trademark right",
       "input": {
         "rights": [
           {
@@ -673,7 +673,7 @@
         "links": [
           {
             "key": "l1",
-            "type": "TERMINAL-DISCLAIMER",
+            "type": "TERMINAL_DISCLAIMER",
             "from": "a",
             "to": "b",
             "outside": null
@@ -687,7 +687,7 @@
       "key": "neg-link-type-not-applicable-patent",
       "rule": "linkTypeNotApplicable",
       "fr": "FR-05",
-      "description": "MADRID-BASIC link (trademark only) on a patent right",
+      "description": "MADRID_BASIC link (trademark only) on a patent right",
       "input": {
         "rights": [
           {
@@ -736,7 +736,7 @@
         "links": [
           {
             "key": "l1",
-            "type": "MADRID-BASIC",
+            "type": "MADRID_BASIC",
             "from": "a",
             "to": "b",
             "outside": null

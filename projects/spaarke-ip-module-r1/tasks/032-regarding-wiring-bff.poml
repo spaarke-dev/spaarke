@@ -94,6 +94,7 @@
     <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Owner 2026-12-08 (notes/decisions.md, DEF-2): DocumentLinkFields gains sprk_relatedipfamily and sprk_relatedipright (with DocumentLinkFieldMap, RecordContainerResolver and the intake store reading them), and the regarding wiring covers sprk_todo, sprk_memo and sprk_analysis wherever those tables appear in RegardingLookupMap or the resolver; test that a document, a To Do, a memo and an analysis each appear in the right's lists.</criterion>
+    <criterion testable="true">Storage (uac-r2, 2026-12-09; design 10.2; DEF-14): IP documents are stored without adding sprk_containerid to an IP table unless unified-access-control-r2 has agreed it first (an access-model change). If an IP table gains sprk_containerid or sprk_issecure, the deploy steps evict Redis key sdap:dv:dv-securable-entities:v3 after the schema import. Requires uac-r2 PR #3995 (#3980) on the branch, so container lookups skip the IP tables.</criterion>
   </acceptance-criteria>
 
   <execution>

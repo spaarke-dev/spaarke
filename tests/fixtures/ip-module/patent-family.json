@@ -218,7 +218,7 @@
     },
     {
       "key": "lnk-ns-benefit-prov",
-      "type": "PROV-BENEFIT",
+      "type": "US_PROVISIONAL_BENEFIT",
       "from": "pat-us-ns",
       "to": "pat-us-prov",
       "outside": null,
@@ -226,7 +226,7 @@
     },
     {
       "key": "lnk-con-td-ns",
-      "type": "TERMINAL-DISCLAIMER",
+      "type": "TERMINAL_DISCLAIMER",
       "from": "pat-us-con",
       "to": "pat-us-ns",
       "outside": null,

@@ -23,18 +23,18 @@
 | 017 | Seed link types, stages and closed reasons (FR-05, FR-06, NFR-08) | 1 | ✅ [done] | 010, 013 | W5 |
 | 020 | One shared office-number normaliser with unit tests (FR-10) | 1 | ✅ [done] | 001 | W2 |
 | 021 | IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10) | 1 | ✅ [done] (on branch; merges after 030) | 012, 020 | W4 |
-| 022 | Classification validation on create and update (FR-08) | 1 | 🔲 [open] | 021, 016, 002 | W5 |
+| 022 | Classification validation on create and update (FR-08) | 1 | ✅ [done] | 021, 016, 002 | W5 |
 | 023 | Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14) | 1 | 🔲 [open] | 021, 017 | W6 |
 | 024 | Reference-number allocator for families and rights (FR-15, NFR-01) | 1 | 🔲 [open] | 021 | W5 |
 | 025 | Link rules: one parent, many links, outside targets, type applicability (FR-05, FR-11) | 1 | 🔲 [open] | 021, 017 | W6 |
-| 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | 🔲 [open] | 021, 014 | W5 |
+| 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | ✅ [done] | 021, 014 | W5 |
 | 027 | IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27) | 1 | 🔲 [open] | 024, 016 | W6 |
 | 028 | IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25) | 1 | 🔲 [open] | 022, 026 | W7 |
-| 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | 🔲 [open] | 021, 015 | W5 |
+| 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | 🟡 [merged; atomic create waits on owner (DEF-11), access-column FLS on 046 (DEF-12); uac-r2 review pending] | 021, 015 | W5 |
 | 031 | Ethical walls on the family, external grants, per-child revocation (FR-16) | 1 | 🔲 [open] | 030 | W7 |
 | 032 | Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17) | 1 | 🔲 [open] | 015, 030 | W7 |
 | 033 | Inbound office-mail rung: office + normalised number to a right (FR-18) | 1 | 🔲 [open] | 032, 020 | W8 |
-| 034 | Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23) | 1 | 🔲 [open] | 021 | W5 |
+| 034 | Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23) | 1 | ✅ [done] | 021 | W5 |
 | 035 | Inherited vs local fields and family propagation with Confirm (FR-13, FR-20) | 1 | 🔲 [open] | 034 | W7 |
 | 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | 🔲 [open] | 022, 024, 025, 026, 035 | W8 |
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |

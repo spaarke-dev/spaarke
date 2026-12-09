@@ -451,7 +451,7 @@ public class IpKeyFieldChangeTests
     [Fact]
     public async Task ApplyAsync_ARequiredLinkIsReadFromTheStoredLinks_AMissingOneRefusesTheChange()
     {
-        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID-BASIC");
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID_BASIC");
         _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
 
         Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
@@ -460,7 +460,7 @@ public class IpKeyFieldChangeTests
 
         _caller.Rows["sprk_iprightlinks"]["value"] = new[]
         {
-            new Dictionary<string, object?> { ["sprk_LinkTypeId"] = new Dictionary<string, object?> { ["sprk_code"] = "MADRID-BASIC" } },
+            new Dictionary<string, object?> { ["sprk_LinkTypeId"] = new Dictionary<string, object?> { ["sprk_code"] = "MADRID_BASIC" } },
         };
         (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
     }

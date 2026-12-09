@@ -1,20 +1,9 @@
 {
   "fixture": "trademark-madrid",
-  "serves": [
-    "FR-01(e)",
-    "FR-08",
-    "FR-11",
-    "FR-12"
-  ],
+  "serves": ["FR-01(e)", "FR-08", "FR-11", "FR-12"],
   "description": "Design 5.5.4 trademark worked example: US application (per-class basis 1(a) and 1(b)), Madrid IR with basic-mark link, EM, CN and JP designations, US transformation.",
   "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
-  "offices": [
-    "US",
-    "WO",
-    "EM",
-    "CN",
-    "JP"
-  ],
+  "offices": ["US", "WO", "EM", "CN", "JP"],
   "families": [
     {
       "key": "fam-tm",
@@ -235,7 +224,7 @@
   "links": [
     {
       "key": "lnk-ir-basic-us",
-      "type": "MADRID-BASIC",
+      "type": "MADRID_BASIC",
       "from": "tm-wo-ir",
       "to": "tm-us-app",
       "outside": null,
@@ -251,7 +240,7 @@
     },
     {
       "key": "lnk-trans-source-ir",
-      "type": "TM-TRANSFORM-SOURCE",
+      "type": "TM_TRANSFORM_SOURCE",
       "from": "tm-us-trans",
       "to": "tm-wo-ir",
       "outside": null,

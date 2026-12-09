@@ -1,16 +1,9 @@
 {
   "fixture": "single-class-office",
-  "serves": [
-    "FR-12",
-    "FR-19",
-    "FR-08"
-  ],
+  "serves": ["FR-12", "FR-19", "FR-08"],
   "description": "Single-class offices (design 5.5.6): a filing in classes 9 and 42 at an office flagged one class per application is two rights joined by a filed-together link. Same for a two-design instruction at a one-design office. XT and XU are test-only offices because which real offices are limited is Counsel reference data.",
   "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
-  "offices": [
-    "XT",
-    "XU"
-  ],
+  "offices": ["XT", "XU"],
   "testOffices": [
     {
       "code": "XT",
@@ -164,7 +157,7 @@
   "links": [
     {
       "key": "lnk-xt-together",
-      "type": "FILED-TOGETHER",
+      "type": "FILED_TOGETHER",
       "from": "tm-xt-c42",
       "to": "tm-xt-c09",
       "outside": null,
@@ -172,7 +165,7 @@
     },
     {
       "key": "lnk-xu-together",
-      "type": "FILED-TOGETHER",
+      "type": "FILED_TOGETHER",
       "from": "dsg-xu-d2",
       "to": "dsg-xu-d1",
       "outside": null,

@@ -242,7 +242,7 @@ public class IpClassificationRulesTests
         IpClassificationRules.Evaluate(InputFor("WO-TM-IR", "WO", Trademark))!.Code.Should().Be(IpErrorCodes.RequiredLinkMissing);
         IpClassificationRules.Evaluate(InputFor("WO-TM-IR", "WO", Trademark, links: ["PRIORITY"]))!.Code
             .Should().Be(IpErrorCodes.RequiredLinkMissing, "a link of another type is not the required one");
-        IpClassificationRules.Evaluate(InputFor("WO-TM-IR", "WO", Trademark, links: ["madrid-basic"])).Should().BeNull();
+        IpClassificationRules.Evaluate(InputFor("WO-TM-IR", "WO", Trademark, links: ["madrid_basic"])).Should().BeNull();
     }
 
     [Fact]
@@ -374,7 +374,7 @@ public class IpClassificationRulesTests
         var madrid = scene.Right("WO-TM-IR", "WO", Trademark, stage: scene.Stage(planned: false));
         (await IpClassificationRules.CheckAsync(madrid, scene.Reader, CancellationToken.None)).Refusal!.Code
             .Should().Be(IpErrorCodes.RequiredLinkMissing);
-        (await IpClassificationRules.CheckAsync(madrid with { LinkTypeCodes = ["MADRID-BASIC"] }, scene.Reader, CancellationToken.None))
+        (await IpClassificationRules.CheckAsync(madrid with { LinkTypeCodes = ["MADRID_BASIC"] }, scene.Reader, CancellationToken.None))
             .Refusal.Should().BeNull();
     }
 

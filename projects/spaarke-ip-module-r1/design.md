@@ -629,6 +629,9 @@ Only the next period is a row (§9.3), so an instruction about future periods ca
 - **Exceptions are per record, not a second anchor.** A foreign associate who should see only the CN right gets an external grant on that right (`sprk_externalrecordaccess`). A right withheld from part of a team uses the existing per-child revocation (`sprk_noaccessentry`).
 - **Ethical walls are set on the family**, which is where conflicts are checked. Phase 0 confirms with `unified-access-control-r2` that the family can join the ethical-wall roots (project, matter, work assignment today).
 - Families and rights join the existing mechanisms: `sprk_issecure`, `sprk_accesspermission`, `sprk_securitybu`, assigned and external access, and the **ethical wall** (`sprk_noaccessentry`), enforced today on project, matter and work assignment `[Code]`.
+- **No document containers on IP tables (uac-r2, 2026-12-09).** `sprk_ipfamily` and `sprk_ipright` carry `sprk_issecure` but no `sprk_containerid`. The BFF's container lookups skip them once uac-r2's PR #3995 (#3980) lands; until then those lookups fault. Where IP documents are stored is task 032 (DEF-14).
+  - Giving IP records their own secure containers is an **access-model change**: agree it with `unified-access-control-r2` first.
+  - If an IP table ever gains `sprk_containerid` or `sprk_issecure`, the deploy step evicts the Redis key `sdap:dv:dv-securable-entities:v3` after the schema import. Otherwise the BFF keeps the old table list for up to 6 hours, and a secure container on the new table reads as unowned.
 
 ### 10.3 Matters
 

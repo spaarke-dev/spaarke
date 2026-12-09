@@ -8,7 +8,18 @@
 | DEF-2 | Regarding lookups for IP family and right on `sprk_document` (and `sprk_todo`): convention and scope decision needed (task 015) | none: decided and done the same day | Resolved 2026-12-08 (owner decision; BFF part in task 032) |
 | DEF-3 | IP User and IP Administrator roles not created; inventor profile has no members (task 014) | none: decided and done the same day | Resolved 2026-12-08 (owner decision, `notes/decisions.md`); roles, team and members created in dev |
 | DEF-4 | ArchTest `ReferenceSeedColumnsExistTests` (ISS-039) fails on the branch: the IP reference seed has no SpaarkeMaster entity folder until task 046 (found by task 021) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046, before the branch merges |
-| DEF-5 | Test fixtures under `tests/fixtures/ip-module/` still use the hyphen link-code placeholders (`MADRID-BASIC`, `TM-TRANSFORM-SOURCE`, `TM-CONVERSION-SOURCE`, `REREG-SOURCE`, `PROV-BENEFIT`); the seed and the fact contract use `MADRID_BASIC` etc. (found by task 017) | to file (main session) | OPEN: owner of the fixtures (task 002 / rules engine fixtures), before task 065 and the rules-engine fixture sync |
+| DEF-5 | Test fixtures used hyphen link-code placeholders; the seed and the fact contract use `MADRID_BASIC` etc. (found by task 017) | none: fixed the same day | Resolved 2026-12-09 (wave-5 merge) |
+| DEF-6 | Party rows: inventor order on create and updates to existing inventor/ownership rows skip the rules (task 026) | none: planned in task 035 | PLANNED: task 035 (owner E1 pattern) |
+| DEF-7 | Ownership shares that add up to more than 100 are not refused (task 026) | [#3960](https://github.com/spaarke-dev/spaarke/issues/3960) | OPEN: owner decides the period semantics |
+| DEF-8 | Classification not re-checked when a right's stage, parent, facts or links change after create (task 022) | [#3961](https://github.com/spaarke-dev/spaarke/issues/3961) | PLANNED: tasks 023, 025, 037 |
+| DEF-9 | `sprk_purposekey` must reach every environment before the BFF build that reads it (task 034) | [#3964](https://github.com/spaarke-dev/spaarke/issues/3964) | OPEN: task 046 |
+| DEF-10 | Two `RecordTableRulesTests` pinned lists lacked the IP tables (tasks 034, 022) | none: fixed the same day | Resolved (task 030; checked at the wave-5 merge) |
+| DEF-11 | Atomic family + right create (E2) not built; needs a decision on deciding a right over a family not yet created (task 030) | to file | OPEN: owner decision; option (c) compensation stands meanwhile |
+| DEF-12 | Field security on the family's and right's access columns not applied in dev (task 030) | to file | OPEN: task 046, then a uac-r2-agreed lock-script extension; before task 031 |
+| DEF-13 | Core User linking ratchet and AccessPermissionTablesGuard fail until the IP tables are in SpaarkeMaster (task 030) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046 (same cause as DEF-4) |
+| DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | PLANNED: task 032 |
+| DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
+| DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
 
@@ -86,3 +97,163 @@
 **Failure scenario if dropped**: a test that replays those fixtures through the write path (tasks 025, 065) expects a required link `MADRID-BASIC` that no link-type row has, so the negative case "`WO-TM-IR` without `MADRID-BASIC`" and the positive Madrid and patent-family cases fail or pass for the wrong reason.
 
 **Owner of the next step**: whoever owns the fixtures (task 002; the rules engine fixture sync); replace the four hyphen codes and `PROV-BENEFIT` with `US_PROVISIONAL_BENEFIT`.
+
+**Fixed at the wave-5 merge (2026-12-09)**: every hyphen code in `tests/fixtures/ip-module/` and the two IP test files now uses contract style (`MADRID_BASIC`, `TM_TRANSFORM_SOURCE`, `TM_CONVERSION_SOURCE`, `REREG_SOURCE`, `US_PROVISIONAL_BENEFIT`, `TERMINAL_DISCLAIMER`, `FILED_TOGETHER`). No GitHub issue: fixed the same day.
+
+## DEF-6 — Party rows: a duplicate inventor order is not caught on a single create, and generic updates skip the party rules (found by task 026)
+
+**Found**: 2026-12-08, task 026. **GitHub Issue**: none (the owner asked for no issues in wave 5; main session to file).
+
+**What is missing**:
+1. **Order on a single row.** `IpPartyRules.CheckInventorOrders` decides inventor-order uniqueness over a list of links. A one-row create cannot run it: the seam's reader (`RecordLookup`) reads one record by id, not a query, so the row cannot see its siblings. A caller that creates a link through the child-records route with an order another link of the same right already holds is therefore admitted.
+2. **Updates.** The create path is the only caller of `IpPartyRules.Rule`. A generic update of an existing party row (`sprk_sortorder`, `sprk_todate`, `sprk_fromdate`, `sprk_sharepercent`, `sprk_familyid`, `sprk_rightid`) has no per-table hook (task 021, E1), and none of those columns is fixed after create, so a to-date before the from-date, a second target, or a duplicate order can be written by an update.
+
+**Failure scenario if dropped**: two inventors with the same order on one right (the filing prints them in an ambiguous order), an ownership period that ends before it starts (the "current owners" read then misreads it), or a row moved onto both a right and a family (a right then reads the row twice).
+
+**Status: Planned in task 035.** Decision (main session, following the owner's E1 pattern, 2026-12-08): option (b) plus (a) in task 035: fix `sprk_familyid` / `sprk_rightid` after create on the three party tables, add a typed party change operation, and add a sibling reader for the order rule on create. Not implemented in task 026.
+
+**Options considered (owner)**: (a) a sibling reader on the seam (`IpRuleRow.Check` or `PreWriteRow`) so the create runs the set rule on the right's stored links plus the new row; (b) fix `sprk_familyid` and `sprk_rightid` after create on the three party tables and add a typed party change operation like `IpKeyFieldChange`, which runs `IpPartyRules.CheckAsync` and `CheckInventorOrders` on the row as it will be; (c) both. The wizard, import and propagation callers (tasks 035, 036, onboarding) already call the set rule on their own lists. Recommended: (b) in task 035 or 030, (a) with it.
+
+## DEF-7 — Ownership shares that add up to more than 100 are not refused (found by task 026)
+
+**Found**: 2026-12-08, task 026. **GitHub Issue**: none (see DEF-6).
+
+`IpErrorCodes.ShareOutOfRange` says "or shares that exceed 100 together". Task 026 enforces 0 to 100 per row only. A sum rule needs a period model first: which rows count together (same right or family and role, current rows only, or rows whose periods overlap), and how a scheduled transfer (from-date in the future next to a current row) is treated. The fact contract defines current as "to-date empty or on/after as-of" and does not look at the from-date.
+
+**Failure scenario if dropped**: two current owners at 70% each are accepted; nothing downstream reads the sum today (the fact read returns each row's share), so the effect is a wrong displayed total.
+
+**Owner of the next step**: the owner, on the sum's period semantics; then task 035's propagation or a typed party change.
+
+**Filed 2026-12-08**: [#3960](https://github.com/spaarke-dev/spaarke/issues/3960). Owner decides the period semantics of the share sum.
+
+## DEF-8 — Classification is not checked when a right's parent, stage, facts or links change after create (found by task 022)
+
+**Found**: 2026-12-08, task 022. **GitHub Issue**: none yet (the brief for task 022 says no GitHub issues; the main session files it).
+
+**What is covered**: `IpClassificationRules` runs on a right's create and on the typed key-field change (office, IP type, filing type, numbers, family), because those two paths run the right's cores (`IpRightChecks.All`). An office, IP type or filing type change is refused when the combination is invalid; a key change on a right whose filing type needs a fact or link also re-checks them.
+
+**What is not covered**: the columns the classification READS but that are not key fields have no per-table pre-write hook on update (owner decision E1, option A3): the procedural parent (`sprk_parentrightid`), the stage (`sprk_stageid`), the fact columns (`sprk_entitysize`, `sprk_markform`, `sprk_kindofmark`, `sprk_register`) and the right's links. A generic update can therefore:
+- move a Planned right to a Pending stage without the required facts or links (the Planned exemption ends, but nothing checks the move);
+- change a right's parent to a right of a filing type its rule does not allow, or clear a required parent;
+- clear a required fact, or delete a required link, on a Pending right;
+- change a PARENT right's filing type or office through the typed key-field change: the rights that name it as their parent are not re-checked (task 022 re-checks the right being changed, not its children), so a child can be left under a parent its rule no longer allows (a different filing type, or, with the same-office flag, a different office). A fix is a children read in the key-field change (rights by `_sprk_parentrightid_value`) running `Evaluate` on each, refusing the change with the first child's code.
+
+**Failure scenario**: a Madrid IR (`WO-TM-IR`) is created Planned, then set to Pending with no `MADRID-BASIC` link; or a continuation's parent is changed to a provisional. The right is saved, the rules engine reads a right its own rules call invalid (FR-08).
+
+**Proposed fix (needs the owner)**: either (a) task 023's stage change becomes a typed writer-only operation that calls `IpClassificationRules.CheckAsync` on the row as it will be (`IpKeyFieldChange` already loads the stage, parent, facts and links, so the row is built the same way), and the parent joins the key-field change; or (b) a generic update hook, which E1 rejected. Option (a) is small once task 023 decides how the stage moves. The wizard commit (task 037) creates a right whose filing type needs a link as Planned, then links it; it should call `IpClassificationRules.Evaluate` with its planned links before it moves the member to Pending.
+
+**Owner of the next step**: task 023 (stage change) and the owner's decision on the parent.
+
+**Filed and planned 2026-12-08**: [#3961](https://github.com/spaarke-dev/spaarke/issues/3961). Decided following the owner's E1 pattern (lock + typed change; no generic update hook): task 023 (typed stage change runs the classification; parent and fact columns join the key-field set; children re-checked on a parent's key change), task 025 (a required link cannot be deleted), task 037 (the wizard leaves Planned only through 023). The Planned-right question is answered by 023's stage change.
+
+## DEF-9 — the purpose-key column has no enforced deploy order (found by task 034's review)
+
+**Found**: 2026-12-08, task 034 (adversarial review, F2). **GitHub Issue**: to be filed by the main session. The id is DEF-7 because task 026 took DEF-6 on the work branch.
+
+**What is true**: task 034's pair reads filter `sprk_purposekey eq null`, and the purpose read selects the column. The owner chose deployment option (a): the column ships to each environment before or with the BFF build that reads it, with no fallback code. The column exists only in dev (`scripts/Set-FieldMappingPurposeSchema.ps1 -Apply`). It reaches SpaarkeMaster source, and so provisioning and `Import-SpaarkeMasterPackage.ps1`, only in task 046.
+
+**Failure scenario if dropped**: this BFF build reaches an environment without the column (master deployed to the ACME demo or a new customer before task 046's sync ships, or a deploy that skips the solution import). Every profile read there returns 400, so every create in that environment, non-IP included, maps nothing and shows the "configuration could not be read" warning.
+
+**What holds it today**: the branch cannot merge before task 046 (DEF-4 fails the ArchTests until then).
+
+**Owner of the next step**: task 046 adds `sprk_purposekey` to `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_FieldMappingProfile/Entity.xml` (and may then move the key into `FieldMappingColumns.ProfileSelect`, so `FieldMappingSelectColumnsTests` pins it). The release that first carries this BFF imports SpaarkeMaster first, or runs `Set-FieldMappingPurposeSchema.ps1 -Verify` per environment.
+
+**Filed 2026-12-08**: [#3964](https://github.com/spaarke-dev/spaarke/issues/3964); criterion added to task 046.
+
+## DEF-10 — `RecordTableRulesTests` pin table lists without the IP tables (found by task 034)
+
+**Found**: 2026-12-08, task 034 (touched-area test run). **GitHub Issue**: to be filed by the main session.
+
+**What fails** (`tests/unit/domain/Dataverse/RecordCreation/RecordTableRulesTests.cs`), on `cabb367b11` and so on the work branch; task 034 changes no table rule:
+- `MappingProtectedColumns_AreDeclaredOnlyOnTheTablesThatNeedThem` (line 223) expects 12 tables; `RecordTableRules.All` now also declares `sprk_ipfamily` and `sprk_ipright`.
+- `FixedAfterCreateColumns_NoOtherTable_DeclaresAny` (line 755) expects only `sprk_signal` and `sprk_decisionrecord`; the IP family, right and four IP reference tables now declare some too.
+
+Task 021 (`33f6d7fb81`) added those declarations to `RecordTableRules.cs` and left these two tests unchanged.
+
+**Why task 034 did not fix it**: the file is outside the task's surface, and tasks 026 and 030 change the same table rules in parallel. The expected lists should be updated once, after they merge, with each new entry checked against its task's intent (a pinned list is a guard, so it should not simply be widened to match).
+
+**Failure scenario if dropped**: the BFF unit tests stay red on the branch and it cannot merge. Widening the list without review lets a table gain a protected or fixed-after-create column unnoticed.
+
+**Also reported by task 022** (same two tests). **Fixed by task 030 (2026-12-08)**: both pinned lists now name the IP tables, each with a comment citing the task that added it (021 key fields and reference tables, 030 the family stamp and family lookups); checked at the wave-5 merge. No GitHub issue: fixed the same day.
+
+## DEF-11 — Atomic family + right create (E2) not built: needs a decision on how the right is decided over a family that does not exist yet
+
+**Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session. **Escalation** (root CLAUDE.md §6: security-sensitive, a contract change to a uac-r2 component).
+
+**What the AC asks**: a family-less right create runs as one `ExecuteTransaction` (family and right CreateRequests, each with its own `RecordOwnershipResolver` decision), replacing task 021's create-then-compensate.
+
+**Why it was not built in 030**: every check of the right's create runs BEFORE its write and reads its family: the caller's AppendTo on the family (`CallerWriteAuthorization.CheckCallerMayCreateAsync`), the owner decision (`RecordOwnershipResolver` reads the parent's owner, unit and secure state), the pre-write rules (`IpRightChecks`) and the family stamp plan. In one transaction the family does not exist when those run. Making them run against a planned family means one of:
+- (a) a "planned parent" overlay in `RecordOwnershipContext` / `RecordOwnershipResolver` (the family's decided owner, unit and secure state stand in for a read), plus a matching overlay in the caller checks (AppendTo on a row this request creates). A contract change to uac-r2's resolver and to the caller-check fail-closed path; needs uac-r2 review.
+- (b) split `RecordCreationService.CreateAsync` into decide and write halves, decide the family, decide the right with its owner derived from the family's decision (I-6: a child of an ordinary parent takes the parent's unit team; a new family is never secure), then send both CreateRequests in one `IGenericEntityService.ExecuteTransactionAsync`. Cheaper, but the right's owner is then not a resolver decision, which the AC names.
+- (c) keep task 021's compensation (as now): the right's create runs after the family exists, every check reads real rows, and a refused or faulted right deletes the family (app-only; restrict-delete stops a delete under a landed right). Gap: a crash between the two creates leaves an empty one-member family.
+
+**Recommendation**: (a), designed with uac-r2, as a follow-up before any IP write path is user-reachable on DEV. Until then (c) stands: tested in `RecordCreationServiceIpRightSeamTests` (refusal, identity duplicate, fault, family fault, failed delete).
+
+**Failure scenario if dropped**: a BFF crash or timeout between the family create and the right create leaves an empty family the user never asked for (no data exposure: the family is owned by the caller's unit team, never secure).
+
+**Owner of the next step**: owner decision on (a)/(b)/(c); with (a), uac-r2 review of the resolver change. Also note: the POML says "do not edit RecordCreationService.cs (task 024)", which any of (a)/(b) contradicts; task 024 waits for 030, so whichever task builds E2 must own that file.
+
+Owner decision pending (asked 2026-12-09). Until then option (c) stands.
+
+## DEF-12 — Field security on the family's and the right's access columns not applied in dev
+
+**Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
+
+**What was asked**: field-secure `sprk_issecure`, `sprk_accesspermission` and `sprk_securitybu` on `sprk_ipfamily` and `sprk_ipright` "as on sprk_matter".
+
+**What dev shows (read-only check, 2026-12-08)**: on `sprk_matter`, `sprk_issecure` and `sprk_accesspermission` are secured; `sprk_securitybu` is NOT. On `sprk_ipfamily` and `sprk_ipright` none of the three is secured.
+
+**Why no write was made**:
+- `sprk_accesspermission` is locked by `scripts/Set-AccessMarkerFieldSecurity.ps1` (engine `Set-DocumentPointerFieldSecurity.ps1 -Target AccessMarkerColumns`), whose precondition (p6) requires each table to be a root component of SpaarkeMaster. The IP tables join SpaarkeMaster in task 046, so `-Apply` refuses until then (and must: a lock that does not travel with the solution is lost on the next import).
+- `sprk_issecure` is locked by `scripts/Set-SecureFlagFieldSecurity.ps1`, whose table list is pinned three ways (`SecureFlagFieldSecurityScriptAgreementTests`: the lock script, `Set-RecordCreatorPersonSchema.ps1`'s tables and `SecureFlagFieldSecurityAssertion.Tables`), and to `SecurableEntityRegistry.FlagIsNotASecurityInput` (every locked non-root table must be one whose flag the registry ignores: the right would be, the family would not). Adding the IP tables changes uac-r2's lock, assertion and registry together: a uac-r2-agreed change, not one to make from this branch.
+- `sprk_securitybu` is not secured on matter, so "as on matter" leaves it open; securing it on IP tables only would differ from every other root.
+
+**What protects the columns meanwhile (BFF side)**: the family's create refuses all three (`RecordTableRules.Ip.cs`, `TableServerOwnedColumns = SecureRootAccessColumns`), Repair never maps them (`AccessColumnsNeverMapped`), and a root's generic update refuses them (`ParentLineage.SecureRootColumns`). The gap is a direct Dataverse write by a user with Write on a family. That is fail-closed for exposure: a flag set true on a family that is not isolated refuses creates under it; a flag set false does not move an isolated family's owner.
+
+**Failure scenario if dropped**: once task 031 lets a family be made secure, a user with Write on the family could change its flag or Access Permission outside the BFF's typed writer.
+
+**Owner of the next step**: task 046 (SpaarkeMaster), then a uac-r2-agreed extension of both lock scripts, their pins and the standing assertion, then `-Apply` / `-Verify` in dev (owner-approved step). Must land before task 031 ships.
+
+## DEF-13 — Two ArchTests fail until the IP tables are in SpaarkeMaster
+
+**Found**: 2026-12-08, task 030 (full ArchTests run). **GitHub Issue**: to be filed by the main session.
+
+**What fails**: (1) the Core User linking ratchet: `sprk_ipfamilies` is not in `config/core-user-wizard-linking-role.json` (the role XML in SpaarkeMaster carries no IP table); (2) task 022b's `AccessPermissionTablesGuard`: SpaarkeMaster does not define `sprk_accesspermission` on `sprk_ipfamily`. Both follow from the family becoming a core record; neither can be satisfied without the IP tables' solution source. DEF-4's `ReferenceSeedColumnsExistTests` failure has the same cause.
+
+**Failure scenario if dropped**: the branch cannot merge (ArchTests are required), or the guards get exemptions that hide a real core-record gap.
+
+**Owner of the next step**: task 046, before the IP branch merges to master.
+
+Same cause as DEF-4; tracked under [#3954](https://github.com/spaarke-dev/spaarke/issues/3954).
+
+## DEF-14 — Storage under a family or right; documents regarding a right
+
+**Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
+
+**What**: the family has no `sprk_containerid`, so the record-storage walk (`RecordContainerResolver`) finds no container for a family or right and refuses (fail closed). Documents regarding a right need `DocumentLinkFields` entries (see DEF-2's option (a)). Both are task 032's. Task 030's AC "a document filed on a right inherits the family's access" is therefore not demonstrable yet; events, to-dos, memos, analyses and communications are (IpFamilyStampTests).
+
+**Failure scenario if dropped**: a user cannot upload a filing or certificate under a right.
+
+**Owner of the next step**: task 032.
+
+Planned: task 032.
+
+## DEF-15 — A right's own family copy is not re-derived outside the BFF; sprk_familyid not form-locked
+
+**Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
+
+**What**: `CoreAncestorRestamper.RestampChildAsync` and the reconciliation job re-stamp a row from its SOURCE (one hop), but a right's, an inventor link's and an ownership row's own `sprk_regardingipfamily` is a CoreCopy of its `sprk_familyid`, planned only at create (`PlanStampOfRowAsync`) and by the BFF's typed key-field change. A `sprk_familyid` written outside the BFF (a model-driven form, a flow, an import) leaves the stamp on the old family until something else rewrites it. The form does not lock `sprk_familyid` yet.
+
+**Failure scenario if dropped**: a right moved to another family on a form keeps the old family's stamp, so rows on it are reached through the old family's access.
+
+**Owner of the next step**: the task that ships the IP forms (lock `sprk_familyid` on the right's form, as the regarding-filing columns are locked), and a reconciliation pass that re-derives CoreCopy columns (uac-r2 agreement).
+
+## DEF-16 — Deploy steps for the family as a core record
+
+**Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
+
+**What**: (1) `config/regarding-filing-columns.json` gains `sprk_regardingipfamily` (rootColumns): re-run `Lock-CoreAncestorStampColumnsOnForms.ps1` / `Add-RegardingFilingPickerToForms.ps1` and rebuild and redeploy SpaarkeGridCustomizer. (2) **Merge and deploy gate (adversarial review pass 1, F1)**: the IP schema (tasks 012/014/015: the IP tables AND the IP lookups on event, communication, to-do, memo and analysis) must be in an environment BEFORE this BFF build runs there. From task 030 the family is in `SecureChildLineage.Roots` and the IP lookups are lineage and stamp columns, so on an environment without them `SecureChildReconciliationJob` (root listing, ordinary sweep, changed-rows listing), `ExternalTeamShareSynchronizer` and the stamp job query a table or column that does not exist, and a listing that cannot complete decides nothing: the secure-child sweep stops for matters, projects and work assignments too. DEV has the schema. So the IP branch must not reach master (and so any other environment) until SpaarkeMaster carries the IP schema (task 046) and the release imports the solution before the BFF. (3) **Merge order (adversarial pass 2, K2)**: task 026 (party rows refuse naming both a family and a right) must reach master with or before 030. Until then an inventor-link or ownership row naming both keeps its fixed-after-create `sprk_familyid` when its right moves family, and from then on its stamp plan refuses (two families) and the owner and storage resolvers see two family parents. (4) Owner action: `scripts/Set-SecureRecordOwnerRolePrivileges.ps1 -Apply` then `-Verify`, so the Secure Record Owner role holds the IP tables' privileges before any family is made secure (task 031). (5) Web resource `sprk_accesspermission_inherited` (PARENT_LOOKUPS gains the IP regarding lookups on communication, event, to-do): redeploy with the SpaarkeMaster solution, or the form leaves Access Permission editable on a row filed under an IP family or right while the server reconciles it.
+
+**Failure scenario if dropped**: the stamp column is editable on forms; a BFF on an environment without the IP schema faults on restamps naming IP lookups; a secure family's owner team cannot read its rows.
+
+**Owner of the next step**: the release / deploy of the IP module (main session with the owner).
