@@ -485,6 +485,14 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     public RecordOwnershipResolverDouble Ownership { get; } = new();
 
     /// <summary>
+    /// Task 155b-1: what this host answers to the reads of an email's create-time filing decision (C as an app-only read sees it,
+    /// the access walk's parents, the caller's rights per record). The defaults are today's world; a test seeds through it before its
+    /// first request. A host built over an <see cref="OfficeVersionSaveWorld"/> holds that world's instance
+    /// (<see cref="OfficeVersionSaveWorld.EmailFiling"/>), so one seed reaches every read.
+    /// </summary>
+    public OfficeEmailFilingFacts EmailFiling { get; protected set; } = new();
+
+    /// <summary>
     /// Task 151: the registry double's answer to "is this a real entity?" — true for the LOGICAL name of an
     /// association type, false for its friendly alias or anything else. That is the shape of the real registry's
     /// answer (built from metadata logical names), restricted to the entities an Office save can name. Reuses the
@@ -678,8 +686,34 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) =>
                     new Microsoft.Xrm.Sdk.Entity(entity, id));
+            // Task 155b-1: the app-only read of C the email save's create-time filing decision makes
+            // (EmailDocumentFilingMirror.CurrentColumns): the default unfiled email, or the one a test seeded.
+            dataverseServiceMock
+                .Setup(d => d.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
+                    id == Guid.Empty ? null! : EmailFiling.CommunicationRow(id));
+            // Task 155b-1: the access walk's parent reads (id IN (…) per table, Standard unless seeded). Any other query keeps
+            // the loose mock's answer.
+            dataverseServiceMock
+                .Setup(d => d.RetrieveMultipleAsync(
+                    It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => OfficeEmailFilingFacts.IsParentQuery(q)),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression q, CancellationToken _) =>
+                    EmailFiling.AnswerParentQuery(q, EmailFiling.CommunicationRow)!);
             services.RemoveAll<IDataverseService>();
             services.AddSingleton(dataverseServiceMock.Object);
+
+            // Task 155b-1: the column probe CoreAncestorResolver uses, in memory. The production registration opens a real
+            // MetadataService scope, which this host cannot answer, so every read the create-time filing decision makes through the
+            // resolver (the new document's Access Permission) failed closed. The probe is the one the secure-child and
+            // email-document-filing tests already use (a table's lineage lookups, its core roots, the Access Permission column, and
+            // the document's own-narrowing record), so the host answers as a deployed environment does. A host that is about
+            // stamping (the To Do hosts) replaces this registration with its own, after this one.
+            services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
+            services.AddSingleton(sp => new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
+                sp.GetRequiredService<IGenericEntityService>(),
+                Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.ColumnProbe(),
+                sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>>()));
 
             // task 016 (§F.2): RecordContainerResolver.ResolveForRecordAsync consults this FIRST — an entity
             // absent from the securable set resolves "non-secure, no own container" (since task 155 after reading
@@ -813,6 +847,17 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
                 probe.Setup(p => p.CallerHoldsPrivilegeAsync(
                         It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(true);
+                // Task 155b-1: the caller's rights per record, through OfficeEmailFilingFacts.SetCallerRights. Nothing set: the
+                // same read/write/append-to the probe above answered for every record, so no existing test changes. A record set
+                // to null is "unknown" (the batch answers null for it; the single read answers None, as the real probe does).
+                probe.Setup(p => p.GetCallerRightsAsync(
+                        It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((string? _, string _, Guid recordId, CancellationToken _) =>
+                        EmailFiling.CallerRightsOf(recordId) ?? AccessRights.None);
+                probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
+                        It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
+                        (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray());
                 return probe.Object;
             });
         });
@@ -1363,6 +1408,14 @@ public sealed class OfficeVersionSaveWorld
     public HashSet<Guid> FaultingCommunicationReads { get; } = new();
 
     /// <summary>
+    /// Task 155b-1: what this world answers to the reads of an email's create-time filing decision — C as an app-only read sees it
+    /// (<c>EmailDocumentFilingMirror.CurrentColumns</c>), the access walk's parent reads and the caller's rights per record. A
+    /// host built over this world answers through it (<see cref="OfficeVersionSaveTestWebAppFactory"/>). Nothing seeded: C is an unfiled
+    /// email with no association status, every parent is Standard, the caller holds every right.
+    /// </summary>
+    public OfficeEmailFilingFacts EmailFiling { get; } = new();
+
+    /// <summary>
     /// SECURE records by LOGICAL name + id → the record's own SPE container (task 080 review, F1). Empty by default,
     /// which keeps every other test's registry answer "nothing is securable", exactly as before. When populated, the
     /// factory's <see cref="ISecurableEntityRegistry"/> double reports those LOGICAL names securable — and only the
@@ -1478,22 +1531,35 @@ public sealed class OfficeVersionSaveWorld
             }
         }
 
-        // Task 143 (fix B): a communication whose read faults.
-        if (entity == "sprk_communication" && FaultingCommunicationReads.Contains(id))
-            throw new InvalidOperationException("Test: Dataverse could not read the sprk_communication.");
-
-        // Task 141 review: a communication registered by Message-ID, read back with that Message-ID. Task 143 (fix B): with
-        // the record it is filed to, when a test files it (CommunicationFiling).
-        if (entity == "sprk_communication"
-            && CommunicationsByMessageId.FirstOrDefault(c => c.Value == id) is { Key: { } internetMessageId })
-        {
-            var communication = new Microsoft.Xrm.Sdk.Entity("sprk_communication", id) { ["sprk_internetmessageid"] = internetMessageId };
-            if (CommunicationFiling.TryGetValue(id, out var filed))
-                communication[filed.Column] = filed.Record;
-            return communication;
-        }
+        if (entity == "sprk_communication")
+            return CommunicationRow(id);
 
         return null;
+    }
+
+    /// <summary>
+    /// A communication as an app-only read answers it. Task 143 (fix B): a communication whose read faults throws. Task 141 review:
+    /// one registered by Message-ID is read back with that Message-ID, and task 143 (fix B) with the record it is filed to when a test
+    /// files it (<see cref="CommunicationFiling"/>). Task 155b-1: the row itself is <see cref="EmailFiling"/>'s — the seeded C, else
+    /// the default (an unfiled email with no association status), so the create-time filing decision can read any C the save names.
+    /// </summary>
+    internal Microsoft.Xrm.Sdk.Entity? CommunicationRow(Guid id)
+    {
+        if (FaultingCommunicationReads.Contains(id))
+            throw new InvalidOperationException("Test: Dataverse could not read the sprk_communication.");
+
+        if (id == Guid.Empty)
+            return null;
+
+        var communication = EmailFiling.CommunicationRow(id);
+        if (CommunicationsByMessageId.FirstOrDefault(c => c.Value == id) is { Key: { } internetMessageId })
+        {
+            communication["sprk_internetmessageid"] = internetMessageId;
+            if (CommunicationFiling.TryGetValue(id, out var filed))
+                communication[filed.Column] = filed.Record;
+        }
+
+        return communication;
     }
 
     internal string CreateDocument(CreateDocumentRequest request)
@@ -1907,7 +1973,10 @@ public sealed class OfficeVersionSaveWorld
         if (string.Equals(query.EntityName, "businessunit", StringComparison.Ordinal))
             return BusinessUnits(query);
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
-            return result;
+        {
+            // Task 155b-1: the access walk's parent read answers (Standard unless seeded); any other query answers empty, as before.
+            return EmailFiling.AnswerParentQuery(query, communicationId => CommunicationRow(communicationId)!) ?? result;
+        }
 
         var conditions = query.Criteria.Conditions;
 
@@ -2278,6 +2347,8 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
     public OfficeVersionSaveTestWebAppFactory(OfficeVersionSaveWorld world)
     {
         _world = world;
+        // Task 155b-1: the world's facts answer the filing decision's reads and the caller-rights probe (the base host's own are unused).
+        EmailFiling = world.EmailFiling;
     }
 
     /// <summary>
