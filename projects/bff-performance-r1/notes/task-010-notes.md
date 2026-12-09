@@ -314,3 +314,9 @@ Production code: `src/server/api/Sprk.Bff.Api/Services/Communication/Communicati
   only. When the cache is null, these calls read exactly as before.
 - **No new surface.** No new cache, builder or hand-over. The `RequestOwnerLookupCacheCallerGuardTests` counts are unchanged.
 - **Item 2 changes no code.** Enrichment-created tasks keep reading without the cache (known limit 6).
+
+**uac-r2 on the follow-up diff (429b00b421 / d892eaae16), 2026-12-09: OK.** Six call sites passing
+`request.OwnerConfigurationReads`; null stays null; nothing new added; if the inline tail outlives the request, the cache is
+the object it already holds (found answers only). Both known limits accepted (enrichment-created tasks uncached rather than a
+Dataverse type on the AI facade; replies into existing threads uncached). The real-resolver comparison replaces the old
+harness test. Task 010 cleared by the access gate.
