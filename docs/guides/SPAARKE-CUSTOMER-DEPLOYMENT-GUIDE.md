@@ -1860,14 +1860,19 @@ must grant:
 | Table | Privilege | Why |
 |---|---|---|
 | `sprk_importbatch` | **Read**, at a depth that reaches the batches they approve (User/Business Unit if the approver team owns the batch rows, deeper otherwise; the batch row's owner is open item (f), task 048) | The approval asks the caller's own Read on the batch first. Without it every approval answers **404 `ONBOARDING_BATCH_NOT_FOUND`**, the same answer as a missing batch, and writes nothing. The BFF log then says the 404 came from the caller's Read probe (ids only). |
-| `sprk_storedfile` | **Read** (Business Unit is enough: the approver team owns the report file) | To open the approved validation report through Dataverse. |
+| `sprk_storedfile` | **Read** at User (Basic) depth: the approver team owns the report file, and User depth reads rows an owner team the user belongs to owns. **Not** Business Unit (Local): that reads every stored file anyone in the unit owns, including other features' files (uac-r2 agreed Basic and refused Local, 2026-12-09) | To open the approved validation report through Dataverse. |
 | `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
 | `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
 | `sprk_importbatch` | **No** Write | The batch's status and approval columns are written by the BFF only (one conditional update per move). An approver who could write the row could link an approval, or set the approved values, without the BFF's checks. |
 | `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash and validation cycle (uac-r2 gate K-b); a person who could create records could still author one. |
 
-No role in the SpaarkeMaster solution grants Read on `sprk_importbatch` or `sprk_storedfile` today. Adding one is a role
-change: owner approval, made on DEV, then exported into the solution.
+The SpaarkeMaster role **Spaarke Onboarding Approver** (id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, owner OK 2026-12-09) grants exactly
+the three Read rows above at **User (Basic)** depth and nothing else; it ships with the solution and is an add-on to the holder's normal
+Spaarke user role. Assign it to the approver team configured as `BatchApproverTeamId`. Basic is enough because the approver team owns
+the batches and their stage runs (D-ON-24) and the report file: User depth reads rows the user, or an owner team the user belongs to,
+owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it would expose other features' stored-file metadata in the
+unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
+role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment.
 
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors

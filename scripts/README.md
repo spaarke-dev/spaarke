@@ -116,6 +116,26 @@ pwsh scripts/onboarding/Deploy-OnboardingMigrationRole.ps1                      
 pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id>   # dry run
 ```
 
+### `onboarding/Deploy-OnboardingApproverRole.ps1` (module `OnboardingApproverRole.psm1`, reuses `OnboardingMigrationRole.psm1`)
+**Purpose:** Creates the read-only "Spaarke Onboarding Approver" security role (spaarke-data-onboarding-r1 task 036c, owner decision D-ON-24) for the onboarding batch approver team.
+- Exactly three privileges: Read at Basic (User) on `sprk_importbatch`, `sprk_processingjob` and `sprk_storedfile` (`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` section 7.6 "Approver-role prerequisites"). Basic because the approver team owns the batches, their stage runs and the report (D-ON-24); uac-r2 agreed Basic and refused Local on `sprk_storedfile` (2026-12-09). No Create, Write, Append, AppendTo, Assign, Delete or Share, nothing on `sprk_decisionrecord`, no bypass or override privilege; it adds to the holder's normal Spaarke user role.
+- Fixed role id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, created in the root business unit. Assign it to the configured approver team (`BatchApproverTeamId`); teams may hold it, holders are reported for information only.
+- Unlike the migration role it IS a product component: `-Apply` adds it to `SpaarkeMaster` (`AddSolutionComponent`, type 20) and `-Verify` reports a gap when it is not there.
+- Never lowers or removes a privilege: a privilege held deeper than planned, or outside the plan, stops `-Apply` (exit 2) and is a `-Verify` gap. The one exception is the opt-in `-NarrowFromLocal` (only with `-Apply`; refused otherwise): the role's first apply held the three Reads at Local, and with the switch each planned privilege held at Local (only those, only at Local) is removed (`RemovePrivilegeRole`, read back) and re-added at Basic; Deep, Global or anything outside the plan still stops the run before any removal. Exit codes: 0 done / no drift, 1 error or drift, 2 refusal.
+
+**Usage:** 🟡 Dry run by default (read-only). `-Apply` is an owner-OK step; outside DEV it also needs `-Environment <host label>`.
+```powershell
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1             # dry run
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Apply      # owner OK first
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Apply -NarrowFromLocal   # owner OK first; lowers the first apply's Local Reads to Basic
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify     # read-only; exit 1 names every gap
+```
+**Lifecycle:** 🟡 Active while data onboarding is rolled out; the role then ships with `SpaarkeMaster`
+**Dependencies:** Azure CLI (`az login`), Dataverse connection; the onboarding batch schema (task 011) and the Stored File change applied first
+**Owner:** spaarke-data-onboarding-r1
+**Last Used:** 2026-12-09, `-Apply` against `spaarkedev1` (owner OK): role created with the fixed id, the three Read privileges at Local, added to SpaarkeMaster, 7 business-unit copies hold the plan; `-Verify` PASS. Exported into `src/dataverse/solutions/SpaarkeMaster/Roles/` (D-242). 2026-12-09 first apply was at Local; narrowed to Basic per uac-r2 (the narrowing run itself is recorded by the session that runs it).
+**Tests:** `tests/scripts/OnboardingApproverRole.Tests.ps1` (Pester 3.4, no network)
+
 ### `Setup-InsightsEngineSchema.ps1`
 **Purpose:** Idempotent setup for Insights Engine Dataverse schema + lookup-target dispatch rows. Creates `sprk_executoractiontype` (Whole Number) on `sprk_analysisactiontype` if missing, backfills existing rows to 0 (AiAnalysis), and seeds the 7 Insights ActionType lookup rows (60 - Agent Service, 70 - Grounding Verify, 80 - Live Fact Resolver, 90 - Index Retrieve, 100 - Evidence Sufficiency, 110 - Decline to Find, 120 - Return Insight Artifact).
 **Usage:** 🟢 Active - Run on a new Dataverse environment after `git pull` to bring it up to Wave B baseline

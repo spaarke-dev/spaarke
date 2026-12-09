@@ -583,6 +583,11 @@ public class FeatureRolePrivilegeGuardTests
         // ebilling-r1 DEF-059: held by the BFF application identity only, never by people. Not AppUsers on purpose: AppUsers leaves a
         // role out of the person-role set, and so out of the writer-only must-not-hold rules, which must keep binding this role (the
         // server writer alone creates Decision Records). Its whole privilege set is pinned by ExactPrivilegeSets.
+        // spaarke-data-onboarding-r1 036c, owner D-ON-24 (2026-12-09): held by the configured batch approver team.
+        new("Spaarke Onboarding Approver", RoleKind.AddOn, [], [],
+            NoBffFeature + "the batch approve route admits a caller by approver-team membership (ImportBatchAuthorizationFilter) and then asks "
+            + "only the caller's own Read on the batch (OnboardingApprovalService); every write is app-only. The role adds Read at Basic (User; uac-r2 agreed Basic on the stored file, 2026-12-09) on "
+            + "the import batch, its stage runs and its stored report, and no write (scripts/onboarding/Deploy-OnboardingApproverRole.ps1)."),
         new(DecisionRecordReader, RoleKind.AddOn, [], [],
             NoBffFeature + "the BFF reads Decision Records app-only as its own application identity (counted spend, firm findings), "
             + "not as a caller; this role gives that identity the one read, and ExactPrivilegeSets pins it."),
