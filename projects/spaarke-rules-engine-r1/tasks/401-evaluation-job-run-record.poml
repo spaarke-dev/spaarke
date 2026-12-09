@@ -4,7 +4,7 @@
     <title>Evaluation job and run record</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 106, 210 and 400</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and job (new IJobHandler and a run record write); implements an ADR-004 job contract.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -137,7 +137,7 @@
     <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
   </acceptance-criteria>
 
-  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 401. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 401. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope. Done: see projects/spaarke-rules-engine-r1/notes/task-401-evaluation-job.md (decisions, review, hand-offs; DEV needs sprk_jobtype option 8 first). rework: none task 401</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

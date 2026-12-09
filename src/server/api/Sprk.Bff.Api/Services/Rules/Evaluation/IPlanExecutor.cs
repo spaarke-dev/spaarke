@@ -1,0 +1,59 @@
+using Spaarke.Rules.Plans;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+
+/// <summary>
+/// The seam between the evaluation job and the executor (spaarke-rules-engine-r1 task 401, FR-17). The job evaluates an Action into an
+/// <see cref="OutcomePlan"/>, records the run, and hands the plan to this interface; <see cref="NullPlanExecutor"/> answers "not
+/// executed" until task 402 registers the real executor (its registration replaces the null one: <c>RulesModule.Executor.cs</c> adds
+/// <c>IPlanExecutor</c> after this area's <c>TryAdd</c>, and the last registration is the one resolved).
+/// </summary>
+/// <remarks>
+/// <para><b>Called again for the same run.</b> A retried job evaluates again and calls the executor again with the same run id. The
+/// executor must be safe for that (402's atomic claims: a plan applied twice creates nothing twice). The job never calls it twice for one
+/// delivery.</para>
+/// <para><b>A fault is a result or an exception.</b> The job turns an exception into a failed delivery that is retried (the run record
+/// keeps its plan and says the execution failed); the executor's own partial state is the executor's (402).</para>
+/// </remarks>
+public interface IPlanExecutor
+{
+    /// <summary>Applies <paramref name="request"/>'s plan, or says it did not.</summary>
+    Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct);
+}
+
+/// <summary>What the executor is given. Ids, the release stamp and the plan; nothing the plan does not already hold.</summary>
+/// <param name="RunId">The run record's id (the run key of every stamp the executor writes: design 7.3).</param>
+/// <param name="ActionEventId">The source Action's <c>sprk_event</c> row.</param>
+/// <param name="RightId">The right the Action is about.</param>
+/// <param name="FamilyId">The family the Action names, when it names one.</param>
+/// <param name="ReleaseId">The release the plan was evaluated under (stamped on every outcome).</param>
+/// <param name="SettingsVersion">The version of the docketing settings the run evaluated under.</param>
+/// <param name="CorrelationId">The job's correlation id (ADR-004), for the executor's own logs and writes.</param>
+/// <param name="Plan">The evaluator's plan, with its diagnostics.</param>
+public sealed record PlanExecutionRequest(
+    Guid RunId,
+    Guid ActionEventId,
+    Guid RightId,
+    Guid? FamilyId,
+    string ReleaseId,
+    string SettingsVersion,
+    string CorrelationId,
+    OutcomePlan Plan);
+
+/// <summary>How an execution ended. Closed.</summary>
+public enum PlanExecutionState
+{
+    /// <summary>Nothing was applied: no executor is registered (<see cref="NullPlanExecutor"/>). The plan stands in the run record.</summary>
+    NotExecuted,
+
+    /// <summary>The plan's intents were applied or held as the executor's gates decided; the executor keeps its own partial state.</summary>
+    Executed,
+
+    /// <summary>The executor could not finish; the job retries the delivery.</summary>
+    Failed,
+}
+
+/// <summary>The outcome of one execution.</summary>
+/// <param name="State">How it ended.</param>
+/// <param name="Code">A stable code (<c>rules.exec.none</c>), never text built from rule, fact or document content (ADR-015). Null when there is nothing to say.</param>
+public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null);

@@ -1,0 +1,229 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Spaarke.Rules.Plans;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+
+/// <summary>How a run stands. Written to <c>sprk_result</c> as text; <c>sprk_status</c> carries the coarse pipeline status.</summary>
+public enum RulesRunStatus
+{
+    /// <summary>The run row exists and a delivery is working on it (or a delivery failed and will be retried).</summary>
+    InProgress,
+
+    /// <summary>The Action was evaluated and the plan recorded, with nothing for a person to look at.</summary>
+    Completed,
+
+    /// <summary>The run finished and recorded what it could; its diagnostics say what it could not decide (a missing fact, a conflict, a content defect, facts that could not be read) or what to know (a warning).</summary>
+    CompletedWithDiagnostics,
+
+    /// <summary>The run could not evaluate or execute; <see cref="RulesRunState.ErrorCode"/> says why.</summary>
+    Failed,
+}
+
+/// <summary>What a diagnostic asks of a person. Closed.</summary>
+public enum RunDiagnosticSeverity
+{
+    /// <summary>Something was not decided or is not as it should be: review it.</summary>
+    Review,
+
+    /// <summary>Information only: never a review item, never blocking (review R4c-7).</summary>
+    Info,
+}
+
+/// <summary>One diagnostic of a run, in the compact form the run record keeps beside the plan: ids, codes and fact names only, no message text.</summary>
+/// <param name="Kind">A <see cref="PlanDiagnosticKind"/> name, or a run-level kind (<c>FactsUnavailable</c>).</param>
+/// <param name="Severity">What it asks of a person.</param>
+/// <param name="RuleKey">The rule concerned, when one is.</param>
+/// <param name="MemberKey">The member concerned, when one is.</param>
+/// <param name="MissingFacts">The missing fact names, when the kind is a missing fact.</param>
+/// <param name="ActionTypeCode">A not-started diagnostic's start Action type code.</param>
+/// <param name="StageCode">A not-started diagnostic's right stage.</param>
+/// <param name="StartStageCodes">A not-started diagnostic's start stages.</param>
+public sealed record RunDiagnostic(
+    string Kind,
+    RunDiagnosticSeverity Severity,
+    string? RuleKey = null,
+    string? MemberKey = null,
+    IReadOnlyList<string>? MissingFacts = null,
+    string? ActionTypeCode = null,
+    string? StageCode = null,
+    IReadOnlyList<string>? StartStageCodes = null);
+
+/// <summary>What the executor did with the plan (<see cref="PlanExecutionResult"/>), as the run records it.</summary>
+/// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent.</param>
+/// <param name="Code">The executor's stable code, when it gave one.</param>
+public sealed record RunExecution(string State, string? Code = null);
+
+/// <summary>
+/// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
+/// plan's canonical JSON and its <c>sha256:</c> hash are on the run record). Ids, codes, dates, fact names and the plan: never rule
+/// text, fact values beyond what the plan's own trace carries, or document text (ADR-015).
+/// </summary>
+/// <remarks>
+/// <para><b>One run is about one right.</b> Its row is owned through the owner resolver over the source Action (uac-r2 absent-record
+/// rule 2), so the plan is as walled as the Action is. It stores no total over other rights (rule 1: counts are computed per reader at
+/// read time); the diagnostic and intent counts are those of this run's own plan and are not stored: read them from the plan.</para>
+/// <para><b>Size.</b> The column holds 50,000 characters. A plan that does not fit is left out (<see cref="PlanStored"/> false) and the hash
+/// and the compact diagnostics stay, so a run is never lost for being large; the executor still received the whole plan.</para>
+/// </remarks>
+public sealed class RulesRunState
+{
+    /// <summary>The schema of this document.</summary>
+    public const string SchemaId = "rules-run/1";
+
+    /// <summary>The characters <c>sprk_result</c> holds.</summary>
+    public const int MaxLength = 50_000;
+
+    /// <summary>The most diagnostics a run keeps in its compact list (the plan, when stored, keeps all of its own).</summary>
+    public const int MaxDiagnostics = 100;
+
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    /// <summary>The schema id.</summary>
+    public string Schema { get; init; } = SchemaId;
+
+    /// <summary>How the run stands.</summary>
+    public RulesRunStatus Status { get; set; }
+
+    /// <summary>The run id (the row's primary key).</summary>
+    public Guid RunId { get; init; }
+
+    /// <summary>The source Action's <c>sprk_event</c> row.</summary>
+    public Guid ActionEventId { get; init; }
+
+    /// <summary>The right the Action is about.</summary>
+    public Guid RightId { get; init; }
+
+    /// <summary>The family the Action names, when it names one.</summary>
+    public Guid? FamilyId { get; init; }
+
+    /// <summary>The pass key (what distinguishes this evaluation of the Action from another).</summary>
+    public string PassKey { get; init; } = string.Empty;
+
+    /// <summary>The Action type code, when the Action row was read.</summary>
+    public string? ActionTypeCode { get; set; }
+
+    /// <summary>The run's as-of date, <c>yyyy-MM-dd</c>. Fixed at the first delivery so a retry evaluates as the first delivery did.</summary>
+    public string? AsOf { get; init; }
+
+    /// <summary>The instant the run began, ISO 8601 UTC; also the calendar lookup's known-at instant. Fixed at the first delivery.</summary>
+    public string? EvaluatedAt { get; init; }
+
+    /// <summary>The release the rules came from.</summary>
+    public string? ReleaseId { get; set; }
+
+    /// <summary>The applied release's content hash.</summary>
+    public string? ReleaseContentHash { get; set; }
+
+    /// <summary>The version of the docketing settings the run evaluated under.</summary>
+    public string? SettingsVersion { get; set; }
+
+    /// <summary>The engine version that produced the plan.</summary>
+    public string? EngineVersion { get; set; }
+
+    /// <summary>Where the facts came from (<c>Fixture</c>, <c>Ip</c>).</summary>
+    public string? FactSource { get; set; }
+
+    /// <summary>The fact contract version of the source document.</summary>
+    public string? FactContractVersion { get; set; }
+
+    /// <summary>The facts the source reported null with the meaning "unknown" (names only).</summary>
+    public IReadOnlyList<string>? UnknownFacts { get; set; }
+
+    /// <summary>The plan's <c>sha256:</c> hash (<see cref="PlanJson.Hash"/>), when the run produced a plan.</summary>
+    public string? PlanHash { get; set; }
+
+    /// <summary>True when <see cref="Plan"/> is in this document.</summary>
+    public bool PlanStored { get; set; }
+
+    /// <summary>The plan's canonical JSON (<see cref="PlanJson.Canonical"/>), embedded as JSON.</summary>
+    public JsonElement? Plan { get; set; }
+
+    /// <summary>The compact diagnostics of the run: the plan's, then the run's own.</summary>
+    public IReadOnlyList<RunDiagnostic>? Diagnostics { get; set; }
+
+    /// <summary>True when the plan or the run had more diagnostics than <see cref="MaxDiagnostics"/>.</summary>
+    public bool DiagnosticsTruncated { get; set; }
+
+    /// <summary>What the executor did with the plan.</summary>
+    public RunExecution? Execution { get; set; }
+
+    /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
+    public string? ErrorCode { get; set; }
+
+    /// <summary>
+    /// Clears what a delivery computes (facts, release, plan, diagnostics, execution, error), keeping the run's identity, as-of and instant.
+    /// A delivery that takes a stored run up works from here, so nothing an earlier delivery stored can be mistaken for this one's result.
+    /// </summary>
+    public void ResetForAttempt()
+    {
+        ReleaseId = null;
+        ReleaseContentHash = null;
+        SettingsVersion = null;
+        EngineVersion = null;
+        FactSource = null;
+        FactContractVersion = null;
+        UnknownFacts = null;
+        PlanHash = null;
+        PlanStored = false;
+        Plan = null;
+        Diagnostics = null;
+        DiagnosticsTruncated = false;
+        Execution = null;
+        ErrorCode = null;
+    }
+
+    /// <summary>The JSON stored in <c>sprk_result</c>. Drops the plan, then trims diagnostics, until it fits <see cref="MaxLength"/>.</summary>
+    public string Serialize()
+    {
+        var json = JsonSerializer.Serialize(this, Options);
+        if (json.Length <= MaxLength)
+        {
+            return json;
+        }
+
+        PlanStored = false;
+        Plan = null;
+        json = JsonSerializer.Serialize(this, Options);
+        while (json.Length > MaxLength && Diagnostics is { Count: > 1 } diagnostics)
+        {
+            Diagnostics = diagnostics.Take(diagnostics.Count / 2).ToList();
+            DiagnosticsTruncated = true;
+            json = JsonSerializer.Serialize(this, Options);
+        }
+
+        return json;
+    }
+
+    /// <summary>Reads a stored document; null when the text is empty or is not a rules run (never throws).</summary>
+    public static RulesRunState? TryParse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var state = JsonSerializer.Deserialize<RulesRunState>(json, Options);
+            return state is not null && string.Equals(state.Schema, SchemaId, StringComparison.Ordinal) ? state : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>An as-of date as the state stores it.</summary>
+    internal static string FormatDate(NodaTime.LocalDate date) =>
+        date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>An instant as the state stores it.</summary>
+    internal static string FormatInstant(NodaTime.Instant instant) =>
+        instant.ToString("uuuu'-'MM'-'dd'T'HH':'mm':'ss'Z'", CultureInfo.InvariantCulture);
+}

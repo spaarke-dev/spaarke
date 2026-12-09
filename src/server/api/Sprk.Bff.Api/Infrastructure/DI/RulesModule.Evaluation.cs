@@ -1,7 +1,43 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Facts;
+
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
-// The Evaluation area of the docketing rules engine (spaarke-rules-engine-r1 task 210 skeleton). Empty on purpose: the task that owns this
-// area implements `static partial void AddEvaluation(IServiceCollection services)` here, in this file only (ADR-010).
+// The Evaluation area of the docketing rules engine (spaarke-rules-engine-r1 task 401, FR-17): the rules.evaluate job (ADR-004
+// IJobHandler), the run record, the executor seam with its null implementation, and the fact resolver of task 400 (registered here, as
+// task 400 handed off). Registered unconditionally: no endpoint maps conditionally on it (bff-extensions.md section F.1, ADR-032).
+//
+// Lifetimes: the handler is scoped like the other IJobHandlers (ServiceBusJobProcessor builds every handler per message), and takes only the
+// service provider, so a dependency that cannot be built in an environment (the fact selector outside Development and Testing, with
+// IP task 061 not merged) fails the rules job, never the other job types. The fixture reader is a singleton (it loads its folder once);
+// the IP adapter, the selector and the run recorder are scoped.
+//
+// FACT SOURCE. The fixture reader serves only Development and Testing, and the selector built with Rules:Facts:IpAdapterEnabled=false
+// refuses to be built anywhere else. A deployed environment therefore needs Rules:Facts:IpAdapterEnabled=true with a real IIpFactSource
+// (IP task 061) before rules.evaluate can read a right; until then the job ends a run Failed (rules.facts.not_configured) and the other
+// job types are untouched. Rules:Facts:FixtureDirectory is set in every Development/Testing configuration that evaluates (content/ is
+// not in the publish).
+//
+// EXECUTOR. NullPlanExecutor is added with TryAdd; task 402's RulesModule.Executor.cs adds its IPlanExecutor afterwards (AddExecutor runs
+// after AddEvaluation) and the last registration is the one resolved.
 public static partial class RulesModule
 {
+    static partial void AddEvaluation(IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+
+        // The fact resolver (task 400). BindConfiguration reads Rules:Facts when the options are first used.
+        services.AddOptions<FactResolverOptions>().BindConfiguration(FactResolverOptions.SectionName);
+        services.TryAddSingleton<IIpFactSource, UnavailableIpFactSource>();
+        services.AddSingleton<FixtureFactResolver>();
+        services.AddScoped<IpFactResolver>();
+        services.AddScoped<IFactResolver, FactResolverSelector>();
+
+        // The run record, the executor seam and the job.
+        services.AddScoped<RunRecorder>();
+        services.TryAddScoped<IPlanExecutor, NullPlanExecutor>();
+        services.AddScoped<IJobHandler, EvaluateActionJobHandler>();
+    }
 }
