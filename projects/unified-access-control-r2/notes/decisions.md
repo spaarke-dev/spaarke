@@ -1115,3 +1115,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - They upload `sprk_secure_child_ribbon.js` 1.2.0 as a web resource only, with no ribbon re-import. The 061 hand-off passes the same page and data as navigateTo, and creates still go through the BFF.
   - Smoke check requested: the secure-parent child New gives a secure record owned by Secure Record Owners; a non-secure parent gives a normal create.
 - **2026-12-09: #4009 (#3933, head cd7c264ae4): OK from the access side.** The scoped diff check matches the accepted design; CI was pending at the time. It rides the next dev candidate after merge.
+  - **403 fix fe1113de5a: accepted. F4, F3 and K are closed.**
+    - The outcome allowlist (Ordinal) holds name, type code, description, base date and final due date.
+    - `sprk_sourceaction` is writer-only provenance with the same Action as the regarding link; no access reader uses it.
+    - **Deploy precondition:** `sprk_sourceaction` must be live in the target environment (task 700) before any build carrying this code deploys.
+    - Q-403-2 (filing under the Task) comes back to uac-r2 first.
