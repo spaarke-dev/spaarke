@@ -1,16 +1,22 @@
 """Word copy (four-column contract-review playbook shape): the checker passes on what the renderer
-writes, and fires on a fifth column, an edited cell, a missing row and a heading-layout file."""
+writes, and fires on a fifth column, an edited cell, a missing row and a heading-layout file. The command line
+writes and checks the same copy, and exits 2 on bad input and 3 when the check fails."""
+import contextlib
+import io
+import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.path.dirname(HERE)
-ROOT = os.path.dirname(BUILD)
-sys.path[:0] = [BUILD, os.path.join(ROOT, "core", "engines")]
+ENGINES = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(ENGINES))  # src/accelerators
+# The build makes the topic catalogue and resolves the declared standard (as test_playbook_model_language does).
+sys.path[:0] = [ENGINES, os.path.join(ROOT, "build")]
 import docx  # noqa: E402
 import build_accelerator  # noqa: E402
 import playbook_parse  # noqa: E402
@@ -181,6 +187,111 @@ class WordTableTests(unittest.TestCase):
             before_topics = f.read().split("\n## topic:", 1)[0]
         last_line = [ln.strip() for ln in before_topics.splitlines() if ln.strip()][-1]
         self.assertTrue(self.pb["intro"].endswith(last_line), last_line)
+
+
+class CommandLineTests(unittest.TestCase):
+    """render_word_playbook.py PLAYBOOK.json CATALOGUE.json --out OUT.docx [...]: exit 0 ok, 2 bad input, 3 check failed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.cat = build_accelerator.generate_topic_files(os.path.join(ROOT, "practices", "nda"), cls.tmp)
+        sides = {t["id"]: set(t["sides"]) for t in cls.cat["topics"] if t.get("status") != "retired"}
+        with open(BASELINE, encoding="utf-8") as f:
+            cls.pb = playbook_parse.parse(f.read(), sides)
+        cls.pb_path = cls.write("playbook.json", cls.pb)
+        cls.cat_path = os.path.join(cls.tmp, "topics.json")  # written by generate_topic_files, as the CLI expects
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    @classmethod
+    def write(cls, name, value):
+        path = os.path.join(cls.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(value, f, ensure_ascii=False)
+        return path
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = rw.main(list(args))
+            except SystemExit as ex:  # argparse usage errors
+                code = ex.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_writes_and_checks_the_same_copy_as_the_api(self):
+        preface = [["h", "How to use this playbook"], ["bullet", "Read each row."], ["para", "Then decide."]]
+        pre_path = self.write("preface.json", preface)
+        for placement in rw.TOPIC_ID_PLACEMENTS:
+            with self.subTest(placement=placement):
+                out = os.path.join(self.tmp, f"cli-{placement}.docx")
+                code, stdout, err = self.run_cli(self.pb_path, self.cat_path, "--out", out, "--topic-ids", placement,
+                                                 "--preface", pre_path, "--check")
+                self.assertEqual(code, 0, err)
+                report = json.loads(stdout)
+                self.assertEqual(report, {"out": out, "rows": len(rw.table_rows(self.pb, self.cat, placement)),
+                                          "checked": True})
+                self.assertEqual(rw.check_table(out, self.pb, self.cat, placement, [tuple(p) for p in preface]), [])
+
+    def test_topic_ids_default_to_none(self):
+        out = os.path.join(self.tmp, "cli-default.docx")
+        code, _, err = self.run_cli(self.pb_path, self.cat_path, "--out", out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(rw.check_table(out, self.pb, self.cat, "none"), [])
+        self.assertNotEqual(rw.check_table(out, self.pb, self.cat, "topic"), [])
+
+    def test_bad_input_exits_2(self):
+        out = os.path.join(self.tmp, "cli-bad.docx")
+        not_json = os.path.join(self.tmp, "not.json")
+        with open(not_json, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        cases = {
+            "missing playbook": [os.path.join(self.tmp, "absent.json"), self.cat_path, "--out", out],
+            "playbook not JSON": [not_json, self.cat_path, "--out", out],
+            "catalogue without topics": [self.pb_path, self.write("empty-cat.json", {}), "--out", out],
+            "preface not a list": [self.pb_path, self.cat_path, "--out", out,
+                                   "--preface", self.write("pre-dict.json", {"h": "x"})],
+            "preface unknown kind": [self.pb_path, self.cat_path, "--out", out,
+                                     "--preface", self.write("pre-kind.json", [["heading1", "x"]])],
+            "preface not pairs": [self.pb_path, self.cat_path, "--out", out,
+                                  "--preface", self.write("pre-pair.json", [["h"]])],
+            "unknown --topic-ids": [self.pb_path, self.cat_path, "--out", out, "--topic-ids", "column"],
+            "no --out": [self.pb_path, self.cat_path],
+        }
+        for name, args in cases.items():
+            with self.subTest(case=name):
+                code, stdout, _ = self.run_cli(*args)
+                self.assertEqual(code, 2)
+                self.assertEqual(stdout, "")
+                self.assertFalse(os.path.exists(out))
+
+    def test_a_failed_check_exits_3_and_leaves_no_file(self):
+        """Must fire: the renderer writes a copy the check refuses (ids placed in the Topic column, checked as
+        'none'), so --check reports it and deletes the file."""
+        real = rw.render_table
+        out = os.path.join(self.tmp, "cli-fails.docx")
+        with mock.patch.object(rw, "render_table",
+                               lambda pb, cat, path, topic_ids="none", preface=None: real(pb, cat, path, "topic", preface)):
+            code, stdout, err = self.run_cli(self.pb_path, self.cat_path, "--out", out, "--check")
+        self.assertEqual(code, 3)
+        self.assertEqual(stdout, "")
+        self.assertEqual(json.loads(err)["error"], "check failed")
+        self.assertTrue(json.loads(err)["problems"])
+        self.assertFalse(os.path.exists(out))
+
+    def test_without_check_the_file_is_not_re_read(self):
+        """Must not fire: the same faulty render without --check exits 0 and keeps the file."""
+        real = rw.render_table
+        out = os.path.join(self.tmp, "cli-unchecked.docx")
+        with mock.patch.object(rw, "render_table",
+                               lambda pb, cat, path, topic_ids="none", preface=None: real(pb, cat, path, "topic", preface)):
+            code, stdout, err = self.run_cli(self.pb_path, self.cat_path, "--out", out)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(json.loads(stdout)["checked"])
+        self.assertTrue(os.path.isfile(out))
 
 
 if __name__ == "__main__":
