@@ -4,7 +4,7 @@
     <title>`ImportTriggerPolicy` shared contract: RowFacts, LiveDecision, validator, presets, hash</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable (contract shape agreed with rules-engine-r1, 2026-12-08)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# contract in `Spaarke.Dataverse` with a validator and a hash that three hosts (BFF, onboarding job, rules-engine docket build) depend on.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -118,6 +118,18 @@
   </acceptance-criteria>
 
   <notes>IP-right facts the docket build needs (rules-engine-r1): codes IP type, office (jurisdiction), filing-type code (`sprk_ipfilingtype_ref` code), lifecycle status; dates filing, earliest priority, registration or grant, expiry, next renewal due if the import carries it. Engine-only facts (renewal.*, parentChain) are NOT policy facts. Those columns are declared by task 070's IP descriptors (note added there), not here. Seeding proof requested: the unknown-key refusal (a silently ignored key would baseline or release rows on a misspelt column).</notes>
+
+  <completion-notes>Completed 2026-12-09 at 7643e51dd4. Six contract files plus 76 domain tests. `ImportBatchStateMachine.PolicyHashOf` delegates to `ImportTriggerPolicy.HashOfCanonicalJson`, the single hash definition. `ParseApproved` was added for the three consumers.
+
+Seeding proof: ignoring unknown keys fails 3 tests.
+
+Review: one adversarial pass (opus). Fixed: two F1 (lone surrogate, ordinal table lookup), one F4 (partial preset defaults), and K2/K3/K4. K1 recorded. The re-check covered the scoped fix diff and the 700 affected tests.
+
+Checks: ArchTests 3149/3149. BFF build -warnaserror clean. No package and no DI registration. Placement and publish-size delta: notes/040-trigger-policy.md.
+
+Signatures and the consumer gate went to rules-engine-r1. The gate uses task 012's `sprk_importbatch` lookup; no new column. No out-of-scope defects were filed.
+
+rework: fix-round-1 task 040</completion-notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -96,6 +96,22 @@ The file was then restored from a byte copy. The unseeded run passes 68/68, and 
 
 **Re-check:** the scoped fix diff, plus the affected suites (trigger policy, state machine, approval).
 
+## Placement and publish size (BFF hygiene §10)
+
+**Placement:** `Spaarke.Dataverse`, because three hosts share the contract: the onboarding job, the BFF and the rules engine's docket build. It is a pure library with no DI registration and no new package, and has no BFF surface.
+
+Publish size was measured 2026-12-09 with the same method as 036c. `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/` ran from two fresh worktrees: `C:\tmp\bffm` on master and `C:\tmp\bffb` on the branch. Each output was zipped with `Compress-Archive -CompressionLevel Optimal`; both worktrees were removed afterwards.
+
+| Side | Commit | Zip size | Files |
+|---|---|---|---|
+| Master | `origin/master` @ `7ec565ee5d` | 44,272,101 bytes (42.22 MB) | 186 |
+| Branch | `7643e51dd4` | 44,412,986 bytes (42.36 MB) | 186 |
+
+- **Delta: +0.14 MB (+140,885 bytes).** It covers the whole branch, which carries 60 commits not on master, while master carries 181 not on the branch.
+- 036c's own run measured +0.12 MB, so 040 adds about +0.02 MB.
+- Far below the +5 MB escalation; 42.36 MB is below the 55 MB review threshold.
+- `dotnet build -warnaserror` of the BFF is clean.
+
 ## Test scope
 
 The criteria's cases, plus one negative per null and determinism rule. Beyond them:

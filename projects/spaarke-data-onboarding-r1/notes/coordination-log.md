@@ -557,3 +557,9 @@ The master merge is gated on this answer.
 
 - rules-engine-r1 writes `sprk_processingjob` rows with `sprk_jobtype` = 9 (Rules evaluation); our 8 (Onboarding stage) is live on DEV. We never take 9.
 - Their evaluation job has no import trigger-policy gate; `sprk_event` has no import-batch link. When 040 lands we tell them the column/link and the call to gate on (040 constraint added).
+
+## 2026-12-09 — task 040 landed; signatures and gate sent to rules-engine-r1
+
+- `ImportTriggerPolicy` at 7643e51dd4: final signatures as in `notes/040-trigger-policy.md`.
+- **Gate:** the row's `sprk_importbatch` lookup (task 012 landing column; no new column) → the batch's `sprk_triggerpolicy` + `sprk_triggerpolicyhash` → `ParseApproved` → if `policy.Columns.ColumnsOf(table)` is null, the row is baselined by `default`; otherwise `IsLive(table, RowFacts.Create(table, policy.Columns, …))`.
+- Batches that are not Released stay suppressed (D-240). Rows with no batch link are native and not gated.
