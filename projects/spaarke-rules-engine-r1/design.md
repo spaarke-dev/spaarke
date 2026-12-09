@@ -130,7 +130,7 @@ Research open question 15 warns that the date-formula language is docketing-shap
 
 What that means for storage:
 - **Outcomes are not rows.** A rule's tiers, outcomes, reminders and sources live **inside its rule document**, and shared treaty rules with national exceptions avoid per-jurisdiction copies. The library is therefore ~4,000–6,000 rule documents, roughly 10–20 MB of canonical JSON.
-- **Dataverse could hold that** (~10,000–20,000 rows per environment with versions and authority documents; `sprk_rulebody` takes 100,000 characters). The Signals and billing readers filter by domain inside the Dataverse query (`RuleDomains.AddOntologyPolicyAllowlist`), so docketing rows would never be loaded by them `[Code]`.
+- **Dataverse could hold that** (~10,000–20,000 rows per environment with versions and authority documents; `sprk_rulebody` takes 100,000 characters). The Signals and billing readers filter by domain inside the Dataverse query (Signals and Ontology readers with `RuleDomains.AddOntologyPolicyAllowlist`, billing readers with `RuleDomains.AddBillingFilter`) and re-check each row, so docketing rows would never be loaded by them `[Code]` (proved by task 302's isolation tests).
 - **But storing the official library as rows in every customer environment is the wrong shape:**
   1. **Two sources of truth.** The library is authored and tested in the content repository; a row copy in every environment, refreshed every release, can drift, and the import must be exact for every customer.
   2. **Ill-fitting required columns.** `sprk_policy.sprk_lane`, `sprk_policy.sprk_subjecttype` and `sprk_policyversion.sprk_proposedaction` are required ontology columns `[Code]`; thousands of docketing rows would carry filler values.

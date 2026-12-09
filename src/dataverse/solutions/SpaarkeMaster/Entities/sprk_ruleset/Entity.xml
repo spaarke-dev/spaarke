@@ -974,6 +974,11 @@
                   <label description="Firm record" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000004" IsHidden="0">
+                <labels>
+                  <label description="Official" languagecode="1033" />
+                </labels>
+              </option>
             </options>
           </optionset>
           <displaynames>

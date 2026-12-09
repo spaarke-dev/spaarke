@@ -280,7 +280,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
     [Theory]
     [InlineData(100000000, "100000000 (Billing)")]
-    [InlineData(100000002, "100000002 (Docketing, reserved)")]
+    [InlineData(100000002, "100000002 (Docketing)")]
     [InlineData(7, "7 (not a known sprk_policydomain value)")]
     [InlineData("100000001", "\"100000001\" (a JSON String")]
     public async Task ExistingRowOfAnotherRuleDomain_FailsBeforeAnyWrite_NamingTheCodeAndTheDomain(object domain, string expectedDomain)

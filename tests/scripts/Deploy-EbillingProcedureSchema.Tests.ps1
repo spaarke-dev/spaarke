@@ -639,4 +639,30 @@ Describe 'the script text' {
     }
 }
 
+# spaarke-rules-engine-r1 task 302 (ebilling-r1 review 10.3): sprk_scope Official 100000004 is ACCEPTED here, never inserted or required.
+Describe 'the accepted scope option Official (rules engine)' {
+    $fn = $script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ScopeOptionsIntact' }, $true) | Select-Object -First 1
+    Invoke-Expression $fn.Extent.Text
+    $ScopeKnown = [System.Collections.Generic.SortedDictionary[int, string]]::new(); $ScopeKnown.Add(100000000, 'Client default'); $ScopeKnown.Add(100000001, 'Firm')
+    $ScopeNew = [System.Collections.Generic.SortedDictionary[int, string]]::new(); $ScopeNew.Add(100000002, 'Record'); $ScopeNew.Add(100000003, 'Firm record')
+    function Start-Sleep { }
+    function Write-Report { }
+    function Get-ScopeOptions { return @(100000000..100000003 | ForEach-Object { [pscustomobject]@{ Value = $_; Label = "L$_" } }) }
+
+    It 'declares Official 100000004 as accepted and lets the pre-flight and the verify allow it' {
+        $text = Get-Content -LiteralPath $script:ScriptPath -Raw
+        $text -match '\$ScopeAccepted\.Add\(100000004, ''Official''\)' | Should Be $true
+        $text -match '@\(\$ScopeKnown\.Keys\) \+ @\(\$ScopeNew\.Keys\) \+ @\(\$ScopeAccepted\.Keys\)' | Should Be $true
+        $text -match '\$allowed = @\(\$want\) \+ @\(\$ScopeAccepted\.Keys' | Should Be $true
+    }
+    It 'securing sprk_scope must keep Official when the pre-flight found it (must fire)' {
+        $script:ScopeAcceptedPresent = @(100000004)
+        { Assert-ScopeOptionsIntact } | Should Throw 'lost option value(s) 100000004'
+    }
+    It 'does not require Official when the pre-flight did not find it (must not fire)' {
+        $script:ScopeAcceptedPresent = @()
+        { Assert-ScopeOptionsIntact } | Should Not Throw
+    }
+}
+
 Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
