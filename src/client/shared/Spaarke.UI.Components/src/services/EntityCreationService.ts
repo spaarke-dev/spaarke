@@ -160,11 +160,11 @@ export interface ISendEmailResult {
 /**
  * Progress callback for multi-file uploads.
  *
- * Files upload concurrently (at most 3 at once, bff-performance-r1 FR-03), so events for
+ * Files upload concurrently (at most 3 at once, a large file alone; bff-performance-r1 FR-03), so events for
  * different files interleave. `current` is therefore a COUNT, not a position: the number of files finished (uploaded or
- * failed) out of `total` when the event fires. It never decreases. An `'uploading'` event reports the count finished
- * before that file started (it can be 0); a `'complete'` or `'failed'` event includes the file it names. No event fires
- * for an empty file list.
+ * failed) out of `total` when the event fires. It never decreases. An `'uploading'` event fires when that file's upload
+ * starts and reports the count finished before it (it can be 0); a `'complete'` or `'failed'` event includes the file
+ * it names. No event fires for an empty file list. A callback that throws is logged and ignored.
  */
 export interface IUploadProgress {
   /** Files finished (uploaded or failed) out of `total` when this event fired; never decreases. */
@@ -196,6 +196,77 @@ export type AuthenticatedFetchFn = ResponseFetchFn;
  * the previous one, so Finish time grew by the whole chain per file.
  */
 const FILE_CHAIN_CONCURRENCY = 3;
+
+/**
+ * A file bigger than this uploads with NO other upload in flight (bff-performance-r1 task 032 review, F1).
+ *
+ * Each upload has its own fixed timeout (5 minutes, `SdapApiClient`), and uploads in flight together share the user's
+ * upstream bandwidth, so a file sharing with two others can take up to 3× as long as it would alone. Below this size
+ * three files sharing still finish inside the timeout on any link of about 0.84 Mbit/s or better (3 × 10 MiB in 300 s);
+ * above it a file runs alone, so it gets the whole link, exactly as it did before uploads overlapped. 10 MiB is also
+ * the file picker's default limit (`FileUploadZone`), so today's wizard files keep the full overlap and only a caller
+ * that raises that limit gets the alone rule. Reasoning: `projects/bff-performance-r1/notes/task-032-notes.md`.
+ */
+const LARGE_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** Most Document Profile (`/analyze`) requests in flight at once; each only queues a job for an existing document. */
+const ANALYZE_CONCURRENCY = 3;
+
+/**
+ * Admits uploads in the order they ask: any number of ordinary ones together (the caller's lanes cap how many), or one
+ * "alone" upload with nothing else in flight. An alone upload waits for the uploads in flight to finish, and while it
+ * waits or runs nothing queued behind it starts, so it cannot be starved by a stream of small files.
+ *
+ * `acquire` resolves with the function that releases the slot; call it exactly once, when that upload has finished.
+ */
+function createUploadGate(): { acquire: (alone: boolean) => Promise<() => void> } {
+  let running = 0;
+  let aloneRunning = false;
+  const queue: Array<{ alone: boolean; admit: () => void }> = [];
+
+  const pump = (): void => {
+    while (queue.length > 0 && !aloneRunning) {
+      const head = queue[0];
+      if (head.alone && running > 0) return;
+      queue.shift();
+      running++;
+      aloneRunning = head.alone;
+      head.admit();
+    }
+  };
+
+  return {
+    acquire: alone =>
+      new Promise<() => void>(resolve => {
+        queue.push({
+          alone,
+          admit: () =>
+            resolve(() => {
+              running--;
+              aloneRunning = false;
+              pump();
+            }),
+        });
+        pump();
+      }),
+  };
+}
+
+/**
+ * Call a consumer's progress callback without letting it break the upload run: a throwing callback would otherwise
+ * reject one lane while the other uploads carry on unawaited (task 032 review, K4). The throw is logged and ignored.
+ */
+function reportProgress(
+  onProgress: ((progress: IUploadProgress) => void) | undefined,
+  progress: IUploadProgress
+): void {
+  if (!onProgress) return;
+  try {
+    onProgress(progress);
+  } catch (err) {
+    console.warn('[EntityCreationService] onProgress callback threw; the upload carries on:', err);
+  }
+}
 
 /**
  * Run `worker` over `items` with at most `limit` running at once and return the results in INPUT order, whatever order
@@ -422,9 +493,10 @@ export class EntityCreationService {
    * collection, or DriveItem→ISpeFileMetadata mapping. Divergence between two copies of one upload
    * path is a failure this project has already paid for more than once.
    *
-   * Uploads run concurrently, at most {@link FILE_CHAIN_CONCURRENCY} at once (bff-performance-r1 FR-03).
-   * `uploadedFiles` and `errors` are in the order the files were passed in, whatever order the uploads
-   * finish in; a failed file is in `errors` at its own position among the failures.
+   * Uploads run concurrently, at most {@link FILE_CHAIN_CONCURRENCY} at once (bff-performance-r1 FR-03); a file
+   * bigger than {@link LARGE_UPLOAD_BYTES} uploads with no other upload in flight. `uploadedFiles` and `errors` are
+   * in the order the files were passed in, whatever order the uploads finish in; a failed file is in `errors` at its
+   * own position among the failures. A progress callback that throws is logged and ignored.
    */
   private async _uploadEach(
     files: IUploadedFile[],
@@ -444,10 +516,13 @@ export class EntityCreationService {
     // One slot per input file, filled as uploads finish, read back in input order (bff-performance-r1 FR-03).
     const slots = new Array<{ uploaded: ISpeFileMetadata } | { error: string }>(files.length);
     let finished = 0;
+    const gate = createUploadGate();
 
     const uploadAt = async (i: number): Promise<void> => {
       const file = files[i];
-      onProgress?.({
+      // A large file uploads with no other upload in flight, so it never shares bandwidth against its timeout (F1).
+      const release = await gate.acquire((file.file?.size ?? 0) > LARGE_UPLOAD_BYTES);
+      reportProgress(onProgress, {
         current: finished,
         total: files.length,
         currentFileName: file.name,
@@ -479,11 +554,13 @@ export class EntityCreationService {
         };
       } catch (err) {
         slot = { error: err instanceof Error ? err.message : 'Upload failed' };
+      } finally {
+        release();
       }
 
       slots[i] = slot;
       finished++;
-      onProgress?.({
+      reportProgress(onProgress, {
         current: finished,
         total: files.length,
         currentFileName: file.name,
@@ -770,23 +847,22 @@ export class EntityCreationService {
    * for each document. Failures are non-fatal (added as warnings).
    */
   private async _triggerDocumentAnalysis(documentIds: string[], _warnings: string[]): Promise<void> {
-    // All at once (bff-performance-r1 FR-03): each request only queues a job, and every document already exists.
-    await Promise.all(
-      documentIds.map(async docId => {
-        try {
-          const response = await this._authenticatedFetch(`${this._bffBaseUrl}/api/documents/${docId}/analyze`, {
-            method: 'POST',
-          });
-          if (response.ok) {
-            console.info(`[EntityCreationService] Document analysis queued for ${docId}`);
-          } else {
-            console.warn(`[EntityCreationService] Failed to queue analysis for ${docId}: HTTP ${response.status}`);
-          }
-        } catch (err) {
-          console.warn(`[EntityCreationService] Could not queue analysis for ${docId}:`, err);
+    // Overlapped, at most ANALYZE_CONCURRENCY at once (bff-performance-r1 FR-03): each request only queues a job, and
+    // every document already exists.
+    await mapInInputOrder(documentIds, ANALYZE_CONCURRENCY, async docId => {
+      try {
+        const response = await this._authenticatedFetch(`${this._bffBaseUrl}/api/documents/${docId}/analyze`, {
+          method: 'POST',
+        });
+        if (response.ok) {
+          console.info(`[EntityCreationService] Document analysis queued for ${docId}`);
+        } else {
+          console.warn(`[EntityCreationService] Failed to queue analysis for ${docId}: HTTP ${response.status}`);
         }
-      })
-    );
+      } catch (err) {
+        console.warn(`[EntityCreationService] Could not queue analysis for ${docId}:`, err);
+      }
+    });
   }
 
   /**

@@ -232,6 +232,63 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     expect((await run).uploadedFiles.map(f => f.clientFileId)).toEqual(['f-scan.pdf', 'f-other.pdf', 'f-second']);
   });
 
+  it('a large file uploads with no other upload in flight, and the results keep input order', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const names = ['a.pdf', 'big1.pdf', 'b.pdf', 'c.pdf', 'big2.pdf', 'd.pdf'];
+    const large = new Set(['big1.pdf', 'big2.pdf']);
+    const files = names.map(name => {
+      const f = wizardFile(name);
+      // 50 MB, well above the alone threshold; the bytes are never read by the fetch double.
+      if (large.has(name)) Object.defineProperty(f.file, 'size', { value: 50 * 1024 * 1024 });
+      return f;
+    });
+
+    const run = service.uploadFilesToSpe('sprk_matter', 'm-1', files);
+    const inFlightWhileLarge: string[][] = [];
+    let maxSmallTogether = 0;
+    const largeStarted: string[] = [];
+    for (let guard = 0; guard < 200; guard++) {
+      await settle();
+      if (ctl.pending.length === 0) break;
+      const inFlight = ctl.pending.map(p => decodeURIComponent(p.url.split('/').pop()!));
+      // Requests are only removed by this loop, so every combination that was ever in flight is seen here.
+      if (inFlight.some(n => large.has(n))) {
+        inFlightWhileLarge.push(inFlight);
+        inFlight.filter(n => large.has(n) && !largeStarted.includes(n)).forEach(n => largeStarted.push(n));
+      } else maxSmallTogether = Math.max(maxSmallTogether, inFlight.length);
+      const next = ctl.pending.pop()!;
+      next.answer(uploadAnswer(decodeURIComponent(next.url.split('/').pop()!)));
+    }
+    const result = await run;
+
+    expect(largeStarted.sort()).toEqual(['big1.pdf', 'big2.pdf']);
+    expect(inFlightWhileLarge.every(inFlight => inFlight.length === 1)).toBe(true);
+    expect(maxSmallTogether).toBeGreaterThan(1); // the small files still overlap
+    expect(result.uploadedFiles.map(f => f.name)).toEqual(names);
+  });
+
+  it('a progress callback that throws is logged and every upload still finishes', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const onProgress = jest.fn(() => {
+      throw new Error('consumer bug');
+    });
+
+    const run = service.uploadFilesToSpe('sprk_matter', 'm-1', ['a.pdf', 'b.pdf', 'c.pdf'].map(wizardFile), onProgress);
+    await answerAllNewestFirst(ctl);
+    const result = await run;
+
+    expect(result.uploadedFiles.map(f => f.name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
+    expect(result.errors).toEqual([]);
+    expect(ctl.pending).toHaveLength(0);
+    expect(onProgress).toHaveBeenCalledTimes(6); // uploading + complete for each file
+    expect(console.warn).toHaveBeenCalledWith(
+      '[EntityCreationService] onProgress callback threw; the upload carries on:',
+      expect.any(Error)
+    );
+  });
+
   it('document chains overlap, keep input order, and a failed create keeps its warning text and place', async () => {
     const ctl = controllableFetch();
     const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
@@ -308,34 +365,79 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     expect(result.createdDocumentIds).toEqual(['doc-1', 'doc-2', 'doc-3', 'doc-4', 'doc-5', 'doc-6']);
   });
 
-  it('sends the /analyze requests together, only after every document exists', async () => {
+  it('sends the /analyze requests overlapped, at most 3 at once, only after every document exists', async () => {
     const ctl = controllableFetch();
     const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const names = ['a', 'b', 'c', 'd', 'e'];
 
     const run = service.createDocumentRecords(
       'sprk_matters',
       'm-1',
       'sprk_Matter',
-      ['a.pdf', 'b.pdf', 'c.pdf'].map(speFile)
+      names.map(n => speFile(`${n}.pdf`))
     );
-    await settle();
-    for (const name of ['a', 'b', 'c']) takeCreate(ctl, `${name}.pdf`).answer(response(201, { id: `doc-${name}` }));
-    await settle();
-    ctl.take(isAttachOf('doc-a')).answer(response(200, {}));
-    ctl.take(isAttachOf('doc-b')).answer(response(200, {}));
-    await settle();
-    expect(ctl.started.some(isAnalyze)).toBe(false); // doc-c is not attached yet
+    // Run every chain except e's attach.
+    for (let guard = 0; guard < 200; guard++) {
+      await settle();
+      const next = ctl.pending.find(p => !isAttachOf('doc-e')(p.url));
+      if (!next) break;
+      ctl.pending.splice(ctl.pending.indexOf(next), 1);
+      if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else {
+        next.answer(response(200, {}));
+      }
+    }
+    expect(ctl.started.some(isAnalyze)).toBe(false); // doc-e is not attached yet
 
-    ctl.take(isAttachOf('doc-c')).answer(response(200, {}));
+    ctl.take(isAttachOf('doc-e')).answer(response(200, {}));
     await settle();
-    // All three are pending at the same time: none waited for another to answer.
+    // Three are pending at the same time (none waited for another), and no more than three.
     expect(ctl.pending.filter(p => isAnalyze(p.url)).map(p => p.url)).toEqual([
       `${BFF}/api/documents/doc-a/analyze`,
       `${BFF}/api/documents/doc-b/analyze`,
       `${BFF}/api/documents/doc-c/analyze`,
     ]);
-    await answerAllNewestFirst(ctl);
+    let maxAnalyze = 0;
+    for (let guard = 0; guard < 50 && ctl.pending.length > 0; guard++) {
+      maxAnalyze = Math.max(maxAnalyze, ctl.pending.filter(p => isAnalyze(p.url)).length);
+      ctl.pending.shift()!.answer(response(200, {}));
+      await settle();
+    }
     await run;
+
+    expect(maxAnalyze).toBe(3);
+    expect(ctl.started.filter(isAnalyze)).toHaveLength(5);
+  });
+
+  it('a failed /analyze request is logged and does not stop the others', async () => {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+
+    const run = service.createDocumentRecords('sprk_matters', 'm-1', 'sprk_Matter', ['a.pdf', 'b.pdf'].map(speFile));
+    for (let guard = 0; guard < 200; guard++) {
+      await settle();
+      const next = ctl.pending.shift();
+      if (!next) break;
+      if (isDocumentCreate(next.url)) {
+        const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
+        next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
+      } else if (next.url.endsWith('/doc-a/analyze')) {
+        next.fail(new Error('queue down'));
+      } else {
+        next.answer(response(200, {}));
+      }
+    }
+    const result = await run;
+
+    expect(ctl.started.filter(isAnalyze)).toHaveLength(2);
+    expect(result.createdDocumentIds).toEqual(['doc-a', 'doc-b']);
+    expect(result.warnings).toEqual([]);
+    expect(console.warn).toHaveBeenCalledWith(
+      '[EntityCreationService] Could not queue analysis for doc-a:',
+      expect.any(Error)
+    );
   });
 
   it('Analysis wizard flow: the first file chosen stays the primary document when it finishes last', async () => {
