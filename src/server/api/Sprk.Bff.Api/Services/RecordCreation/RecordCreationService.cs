@@ -1127,7 +1127,7 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)> PlanStampBeforeOwnerAsync(
         string table, DataverseWriteItemMapper.MappedItem item, string noun, CancellationToken ct)
     {
-        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
+        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsCreateStamped(table))
             return (null, null);
 
         try
@@ -1210,7 +1210,7 @@ internal sealed partial class RecordCreationService
     {
         // A document is stamped after the create only (#2169); its Access Permission is decided IN the create (task 022b).
         var document = InheritedAccessPermission.RecordsOwnNarrowing(table);
-        var stampsI1 = !document && CoreAncestorResolver.IsStampedChildEntity(table);
+        var stampsI1 = !document && CoreAncestorResolver.IsCreateStamped(table); // task 030: + a core copy (an IP right's family)
         var takesI16 = InheritedAccessPermission.AppliesTo(table);
         if (!stampsI1 && !takesI16)
             return (null, RecordCreationStepState.Skipped, "the table carries no I-1 stamp and no inherited Access Permission");

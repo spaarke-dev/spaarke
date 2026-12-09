@@ -44,10 +44,52 @@ public partial class ChildRecordContainerResolutionTests
             // Ontology task 144 (uac-r2 option A): stamped outside the access taxonomy — the storage resolver never reads one
             // (pinned by StampFreshness_ExemptionIsPinned below and by StampedOutsideAccessTaxonomyGuardTests).
             if (CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(table)) continue;
-            foreach (var source in sources) data.Add(table, source.Intermediate);
+            foreach (var source in sources)
+            {
+                // spaarke-ip-module-r1 task 030: a source whose root is the IP family (a right, or a row of an IP table) is not
+                // a matter topology; until task 032 decides IP storage (DEF-8) it refuses, pinned by IpFamilyRooted_FailsClosed.
+                if (IsIpFamilyRooted(table, source.Intermediate)) continue;
+                data.Add(table, source.Intermediate);
+            }
         }
 
         return data;
+    }
+
+    /// <summary>Task 030: a stamp source rooted at the IP family (DEF-8: no container until task 032).</summary>
+    /// <summary>The tables whose rows hang off an IP family (task 030); an explicit set, so a future sprk_ip* table is not
+    /// skipped by name alone.</summary>
+    private static readonly HashSet<string> IpFamilyTables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+    };
+
+    private static bool IsIpFamilyRooted(string child, string intermediate) =>
+        IpFamilyTables.Contains(intermediate) || IpFamilyTables.Contains(child);
+
+    /// <summary>Every (child, intermediate) the theory leaves out because its root is the IP family.</summary>
+    public static TheoryData<string, string> EveryIpFamilyRootedSource()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var (table, sources) in CoreAncestorResolver.StampSourceColumns)
+            foreach (var source in sources.Where(s => IsIpFamilyRooted(table, s.Intermediate)))
+                data.Add(table, source.Intermediate);
+        return data;
+    }
+
+    [Theory(DisplayName = "Task 030 (DEF-8): a child filed under an IP right resolves NO container — refused, fail closed, until task 032 decides IP storage")]
+    [MemberData(nameof(EveryIpFamilyRootedSource))]
+    public async Task IpFamilyRooted_FailsClosed(string child, string intermediate)
+    {
+        var world = new World()
+            .WithRow(child, ChildId, [(SourceColumnOf(child, intermediate), intermediate, IntermediateId)])
+            .WithRow(intermediate, IntermediateId, [])
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var act = () => world.Resolver().ResolveForRecordAsync(child, ChildId);
+
+        await act.Should().ThrowAsync<SdapProblemException>("no shared container may be in scope while the IP storage is undecided");
+        world.Reads("businessunit").Should().Be(0);
     }
 
     [Fact(DisplayName = "Task 144: the StampFreshness theory leaves out only the pinned exemption (Signal, Decision Record), which the storage resolver has no links for")]
@@ -67,6 +109,11 @@ public partial class ChildRecordContainerResolutionTests
         // StampSourceColumns must be added here AND to the theory, or be exempted by name.
         covered.Should().BeEquivalentTo(["sprk_todo", "sprk_event", "sprk_communication", "sprk_memo"],
             "every stamped table except sprk_analysis and the pinned exemption is covered by the theory");
+
+        // Task 030: the IP family-rooted sources are left out by name and pinned instead by IpFamilyRooted_FailsClosed.
+        EveryIpFamilyRootedSource().Select(row => (string)row[0]).Distinct().Should().BeEquivalentTo(
+            ["sprk_todo", "sprk_event", "sprk_communication", "sprk_memo", "sprk_analysis",
+             "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership"]);
     }
 
     /// <summary>The column on an intermediate that names its matter (typed on invoice / budget / document).</summary>

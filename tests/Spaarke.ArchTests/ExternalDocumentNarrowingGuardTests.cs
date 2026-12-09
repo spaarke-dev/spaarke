@@ -1829,6 +1829,21 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson"] =
             "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not " +
             "an external-visibility map.",
+        // spaarke-ip-module-r1 task 030: the IP data tables are Never (SecureChildLineage) until task 031 decides their
+        // external visibility, so every registry that names them is found here. None of these is an external-visibility map.
+        ["Sprk.Bff.Api.Api.ChildRecordEndpoints"] =
+            "Task 030: the create route's table census (CreateTables) names the IP tables it creates; a route census, not an " +
+            "external-visibility map.",
+        ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver"] =
+            "Task 030: the storage resolver's ancestor links (ChildAncestorLinks, the ADR-034 lockstep) name the IP tables; a " +
+            "storage walk, not an external-visibility map.",
+        ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] =
+            "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an " +
+            "external-visibility map.",
+        ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] =
+            "Task 030: the ownership parents and secure-only lookups name the IP right; ownership, not an external-visibility map.",
+        ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange"] =
+            "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map.",
     };
 
     [Fact(DisplayName = "uac-r2 191b: no type but the lineage registry lists the communication-content (Never) tables, except the listed other-purpose lists")]

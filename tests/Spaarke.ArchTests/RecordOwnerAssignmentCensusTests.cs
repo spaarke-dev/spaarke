@@ -63,6 +63,9 @@ public class RecordOwnerAssignmentCensusTests
         // ebilling-r1 task 086 (procedure model 5.2): an invoice's Stored File is its invoice's child (a leaf; SecureChildLineage). The
         // table also holds Procedure-source and export files, which name no invoice; every create of the table is censused.
         "sprk_storedfile",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family's children with a write path (task 021), each
+        // created through RecordCreationService (Routed below). The family itself is a root (SecureChildLineage.NonGrantRoots).
+        "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
     };
 
     private enum Disposition
@@ -427,6 +430,11 @@ public class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
+        new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
+            "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
+            + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
+            + "caller's PATCH runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
             "An EntityReference onto a parent of a child table is a reparent."),
@@ -3099,13 +3107,6 @@ public class RecordOwnerAssignmentCensusTests
     /// are <see cref="UnscannedWriters"/>; so is the update tool, whose re-file the r1 census never saw (verifier item 2).</remarks>
     private static readonly IReadOnlyDictionary<string, string> RunAsUserWritesThatFileNothing = new Dictionary<string, string>
     {
-        ["IpKeyFieldChange.cs"] = "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the typed key-field change PATCHes, as the caller "
-                                  + "and version-conditional, an IP right's office, filing type and family lookups (and text and choice "
-                                  + "key fields). In R1 before task 030 no IP table is in the ownership lineage (RecordTableRules.Ip.cs: "
-                                  + "every IP table a Child with no lineage parent; SecureChildLineage names none), so none of these "
-                                  + "lookups files the row. KNOWN LIMIT owned by task 030: once the family is a secure root, a family "
-                                  + "move re-files the right and this entry moves to UnscannedWriters with the owner re-derivation "
-                                  + "(merge-order rule: this path does not reach master before task 030).",
         ["ProjectMatterFiling.cs"] = "uac-r2 task 195: the chat update tool's other columns of a project, PATCHed as the caller after "
                                      + "the regarding pair is stripped from the body. They are the general update tool's columns, governed "
                                      + "by the caller's own Dataverse rights (Assign included), as on any update. The pair, a project's only "

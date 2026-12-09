@@ -7,7 +7,9 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -42,6 +44,7 @@ public class IpKeyFieldChangeTests
             ["sprk_applicationnumber"] = null,
             ["sprk_internationalnumber"] = null,
             ["_sprk_familyid_value"] = Family.ToString("D"),
+            ["_owningteam_value"] = OldFamilyTeam.ToString("D"),
             ["versionnumber"] = Version,
         };
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = new Dictionary<string, object?> { ["sprk_identitydiscriminator"] = "UP" };
@@ -77,15 +80,199 @@ public class IpKeyFieldChangeTests
         written.RootElement.TryGetProperty("sprk_OfficeId@odata.bind", out _).Should().BeFalse("only the fields the change names, and the derived ones");
     }
 
-    [Fact]
-    public async Task ApplyAsync_MovingARightToAnotherFamily_BindsTheFamily()
-    {
-        var other = Guid.Parse("a0210000-0000-4000-8000-0000000000d9");
+    // ── Task 030: a family move moves the right's access ────────────────────────────────────────────────────────────
 
-        (await Change(new { sprk_familyid = other.ToString("D") })).Should().BeOfType<NoContent>();
+    private static readonly Guid OtherFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000d9");
+    private static readonly Guid Caller = Guid.Parse("a0300000-0000-4000-8000-0000000000ca");
+    private static readonly Guid OtherFamilyTeam = Guid.Parse("a0300000-0000-4000-8000-0000000000f2");
+    private static readonly Guid OldFamilyTeam = Guid.Parse("a0300000-0000-4000-8000-0000000000f3");
+
+    /// <summary>Every query the after-re-file step made (its Dataverse is empty): the proof it ran, and on what.</summary>
+    private readonly List<Microsoft.Xrm.Sdk.Query.QueryExpression> _afterRefileQueries = [];
+
+    /// <summary>The ids each after-re-file query asked about.</summary>
+    private IEnumerable<object> AfterRefileIds() =>
+        _afterRefileQueries.SelectMany(q => q.Criteria.Conditions.Concat(q.Criteria.Filters.SelectMany(f => f.Conditions)))
+            .SelectMany(c => c.Values);
+
+    private static readonly Guid EventUnderTheRight = Guid.Parse("a0300000-0000-4000-8000-0000000000e1");
+
+    /// <summary>
+    /// The stamp world the move's restamper reads: the right as the write leaves it (in <see cref="OtherFamily"/>) and an event
+    /// filed under it still carrying the old family's stamp — so a restamp that runs patches the event, and one that does not
+    /// leaves it alone.
+    /// </summary>
+    private readonly StampWorld _stamps = MovedRightWorld();
+
+    private static StampWorld MovedRightWorld()
+    {
+        var world = new StampWorld()
+            .WithColumn("sprk_ipright", "sprk_familyid").WithColumn("sprk_ipright", IpFamilyInvariant.StampColumn)
+            .WithColumn("sprk_event", "sprk_regardingipright").WithColumn("sprk_event", IpFamilyInvariant.StampColumn);
+        return world
+            .Row("sprk_ipright", RightId, [("sprk_familyid", "sprk_ipfamily", OtherFamily), (IpFamilyInvariant.StampColumn, "sprk_ipfamily", OtherFamily)])
+            .Row("sprk_event", EventUnderTheRight, [("sprk_regardingipright", "sprk_ipright", RightId), (IpFamilyInvariant.StampColumn, "sprk_ipfamily", Family)]);
+    }
+
+    /// <summary>The event's stamp writes the move's restamp made.</summary>
+    private IEnumerable<Guid> EventRestamps() =>
+        _stamps.PatchesTo("sprk_event", EventUnderTheRight)
+            .Select(p => p.Fields.TryGetValue(IpFamilyInvariant.StampColumn, out var v) && v is EntityReference r ? r.Id : Guid.Empty);
+
+    /// <summary>A real after-re-file step over an empty Dataverse: it runs and never throws (its own tests are the reconciler's).</summary>
+    private Sprk.Bff.Api.Services.Access.SecureChildReconciler Children()
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => _afterRefileQueries.Add(query))
+            .ReturnsAsync(new EntityCollection());
+        var synchronizer = new Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer(entities.Object,
+            new Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable(),
+            Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.NobodyWalled(), configuration,
+            NullLogger<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>.Instance);
+        return new Sprk.Bff.Api.Services.Access.SecureChildReconciler(entities.Object, new Mock<IRecordOwnershipResolver>().Object,
+            synchronizer, null!, configuration, NullLogger<Sprk.Bff.Api.Services.Access.SecureChildReconciler>.Instance,
+            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+    }
+
+    /// <summary>
+    /// A family move over a reparent mock. <paramref name="runsTheWrite"/>: whether it runs the caller's write (as an owner it
+    /// decided does; a refusal decided BEFORE the write never does). <paramref name="after"/>: what it throws after the write.
+    /// </summary>
+    private (IpKeyFieldChange.FamilyMove Move, List<RecordReparent> Reparents) FamilyMove(
+        RecordOwnerResolution resolution, bool runsTheWrite = true, Exception? after = null)
+    {
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
+        var reparents = new List<RecordReparent>();
+        var ownership = new Mock<IRecordOwnershipResolver>(MockBehavior.Strict);
+        ownership
+            .Setup(o => o.ReparentAsync(It.IsAny<RecordReparent>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (RecordReparent request, Func<CancellationToken, Task> apply, CancellationToken token) =>
+            {
+                reparents.Add(request);
+                if (runsTheWrite)
+                    await apply(token);
+                if (after is not null)
+                    throw after;
+                return resolution;
+            });
+        return (new IpKeyFieldChange.FamilyMove(ownership.Object, _stamps.Restamper, Children(), null), reparents);
+    }
+
+    private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move) =>
+        IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
+            NullLogger.Instance, "trace-030", CancellationToken.None, move);
+
+    [Fact]
+    public async Task ApplyAsync_MovingARightToAnotherFamily_WritesTheFamilyAndItsStampOnce_InsideTheReparent_AndRestampsItsRows()
+    {
+        var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+
+        (await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move)).Should().BeOfType<NoContent>();
+
+        var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
+        version.Should().Be(Version, "the move is conditional on the version read, as every key-field change");
+        using var written = JsonDocument.Parse(json);
+        written.RootElement.GetProperty("sprk_FamilyId@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({OtherFamily:D})");
+        written.RootElement.GetProperty("sprk_RegardingIPFamily@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({OtherFamily:D})",
+            "the family stamp moves in the same write as the family (ADR-034; FR-09)");
+
+        var reparent = reparents.Should().ContainSingle("the owner follows the new family through the ONE reparent").Subject;
+        reparent.EntityLogicalName.Should().Be("sprk_ipright");
+        reparent.RecordId.Should().Be(RightId);
+        reparent.CallerSystemUserId.Should().Be(Caller);
+        reparent.SecureExitCaller.Should().NotBeNull("a move out of a secure family asks the caller's F3 limit");
+        reparent.ParentChanges.Keys.Should().BeEquivalentTo([IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.StampColumn]);
+        reparent.ParentChanges.Values.Should().AllSatisfy(r => r!.Id.Should().Be(OtherFamily));
+        EventRestamps().Should().Equal([OtherFamily], "the event filed under the right follows its new family in one hop");
+        AfterRefileIds().Should().Contain(RightId, "the ONE after-re-file step (#2091) runs on the moved right");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveTheOwnerDecisionRefusesBeforeTheWrite_IsRefused_WritesNothing_AndRestampsNothing()
+    {
+        var (move, _) = FamilyMove(RecordOwnerResolution.Refused("secure_owner_team_unavailable", "no secure owner team"),
+            runsTheWrite: false);
+
+        var result = await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().NotBe(StatusCodes.Status500InternalServerError).And.BeGreaterThanOrEqualTo(400);
+        problem.ProblemDetails.Extensions["reasonCode"].Should().Be("secure_owner_team_unavailable", "the resolver's own reason");
+        _caller.Patches.Should().BeEmpty("the owner decision refused before the write");
+        EventRestamps().Should().BeEmpty("nothing moved, so nothing under the right is re-stamped");
+        AfterRefileIds().Should().NotContain(RightId, "nothing was re-filed");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveWhoseOwnerCannotBeSettledAfterTheWrite_Is409_AndStillRestampsTheRowsUnderIt()
+    {
+        // The resolver documents that the filing can stay written when the owner cannot be settled: the rows under the right
+        // must not keep the old family's stamp.
+        var (move, _) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam),
+            after: new RecordOwnerUnsettledException("sprk_ipright", RightId, "Test: the owner kept changing."));
+
+        var result = await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        problem.ProblemDetails.Extensions["reasonCode"].Should().Be(RecordOwnerUnsettledException.ReasonCode);
+        _caller.Patches.Should().ContainSingle();
+        EventRestamps().Should().Equal([OtherFamily]);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AFaultAfterTheMovesWrite_Propagates_AndStillRestampsTheRowsUnderIt()
+    {
+        var (move, _) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam), after: new TimeoutException("Test: the owner read timed out."));
+
+        var act = () => ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
+
+        await act.Should().ThrowAsync<TimeoutException>();
+        EventRestamps().Should().Equal([OtherFamily]);
+    }
+    [Fact]
+    public async Task ApplyAsync_AMoveToAFamilyTheCallerCannotAppendTo_IsTheUniformNotFound_BeforeTheOwnerDecision()
+    {
+        // Pass 2 (F1): a hidden family and a missing one answer alike, and the app-only owner decision never reads it.
+        var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+        _caller.NoAppendTo.Add(OtherFamily);
+
+        Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move), StatusCodes.Status404NotFound,
+            IpErrorCodes.RecordNotFound);
+        reparents.Should().BeEmpty();
+        _caller.Patches.Should().BeEmpty();
+        EventRestamps().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveWithoutTheReparentAndRestamper_FailsClosed_AndWritesNothing()
+    {
+        Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, null), StatusCodes.Status500InternalServerError,
+            IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty("a moved right must never keep its old family's owner and stamps");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_NamingTheFamilyTheRightHolds_IsNoMove_AndNeedsNoReparent()
+    {
+        (await ChangeWith(new { sprk_familyid = Family.ToString("D") }, null)).Should().BeOfType<NoContent>();
 
         using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
-        written.RootElement.GetProperty("sprk_FamilyId@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({other:D})");
+        written.RootElement.TryGetProperty("sprk_RegardingIPFamily@odata.bind", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveWhoseWriteAnswers412_IsAConflict_AndNoOwnerIsDecidedAfterIt()
+    {
+        var (move, _) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+        _caller.PatchStatus = StatusCodes.Status412PreconditionFailed;
+        _caller.OnPatch = () => _caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"] = Version + 1;
+
+        Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move), StatusCodes.Status409Conflict,
+            IpErrorCodes.ChangeConflict);
+        EventRestamps().Should().BeEmpty("a 412 wrote nothing, so nothing under the right is re-stamped");
     }
 
     [Fact]
@@ -189,6 +376,9 @@ public class IpKeyFieldChangeTests
         };
 
         public Dictionary<string, Dictionary<string, object?>> Rows { get; } = new();
+
+        /// <summary>Records the caller may not append to (RetrievePrincipalAccess answers read only).</summary>
+        public HashSet<Guid> NoAppendTo { get; } = new();
         public HashSet<string> Denied { get; } = new();
         public HashSet<string> Missing { get; } = new();
         public List<string> Faulted { get; } = new();
@@ -204,6 +394,16 @@ public class IpKeyFieldChangeTests
             {
                 var table = relativePath["EntityDefinitions(LogicalName='".Length..relativePath.IndexOf('\'', "EntityDefinitions(LogicalName='".Length)];
                 return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table] })));
+            }
+
+            if (relativePath.Contains("RetrievePrincipalAccess", StringComparison.Ordinal))
+            {
+                var target = Uri.UnescapeDataString(relativePath[(relativePath.IndexOf("@p1=", StringComparison.Ordinal) + 4)..]);
+                var hidden = NoAppendTo.Any(id => target.Contains(id.ToString("D"), StringComparison.OrdinalIgnoreCase));
+                return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    AccessRights = hidden ? "ReadAccess" : "ReadAccess, WriteAccess, AppendAccess, AppendToAccess",
+                })));
             }
 
             var row = relativePath.Split('?')[0];

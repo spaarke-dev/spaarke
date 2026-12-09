@@ -473,20 +473,23 @@ public sealed partial class SecureChildOwnershipAiToolTests
     };
 
     /// <summary>
-    /// KNOWN LIMIT owned by spaarke-ip-module-r1 task 030 (merge-order rule: no IP write path reaches master or the dev BFF
-    /// before it). The IP data tables are on the route from task 021, but none is filed under a matter: the family is the IP
-    /// module's own core record, and its secure-root wiring (SecureChildLineage, the secure owner role, CoreAncestorLookups, the
-    /// family as a Root) is task 030's, which adds their secure/ordinary/refusal cases and removes this list. Until then their
-    /// create cases are RecordCreationServiceIpRightSeamTests' (tests/integration/seam/RecordCreation).
+    /// spaarke-ip-module-r1 task 030: the IP tables are on the route but never filed under a matter. The family is the IP
+    /// module's own secure ROOT (SecureChildLineage.NonGrantRoots) and the rest are filed under it or under a right, so their
+    /// secure / ordinary / refusal create cases are over a family, not a matter: RecordCreationServiceIpRightSeamTests
+    /// (tests/integration/seam/RecordCreation, "Task 030 census": a right under a secure family, an ordinary family, and one
+    /// the caller cannot append to) through the same service, and IpFamilyStampTests (the owner of a right, and of an inventor
+    /// link or ownership row through its right alone). KNOWN LIMIT: a right link's owner has no case of its own (it follows its
+    /// from-right like the other rows on a right); the family is an unfiled root (owned by the caller's unit team, the root
+    /// rule) and an inventor is a party row with no parent.
     /// </summary>
-    private static readonly string[] IpTablesAwaitingTask030Census =
+    private static readonly string[] IpTablesCensusedOverTheirFamily =
         ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"];
 
     [Fact]
     public void TheCensusTheory_CoversEveryCreateTable()
     {
-        // The exemption names only tables the route really creates (a stale entry fails here, not silently).
-        ChildRecordEndpoints.CreateTables.Should().Contain(IpTablesAwaitingTask030Census);
+        // The list names only tables the route really creates (a stale entry fails here, not silently).
+        ChildRecordEndpoints.CreateTables.Should().Contain(IpTablesCensusedOverTheirFamily);
 
         // Ontology task 046: a work assignment is a ROOT on this route — under a secure matter it is created INTO isolation
         // (not owned by the named team as a child), so its secure/ordinary/refusal cases are its own
@@ -494,7 +497,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         CensusCreateTablesUnderAMatter.Select(row => (string)row[0]).Should()
             // Field-mapping task 020: a top root (a parent that inherits from nothing: sprk_matter) is not a secure child; its cases are ChildRecordMatterProjectCreateSeamTests'.
             .BeEquivalentTo(ChildRecordEndpoints.CreateTables.Where(t => !SecureRootInheritance.Inherits(t) && !SecureRootInheritance.IsParent(t))
-                    .Except(IpTablesAwaitingTask030Census, StringComparer.OrdinalIgnoreCase),
+                    .Except(IpTablesCensusedOverTheirFamily, StringComparer.OrdinalIgnoreCase),
                 "a table added to the route gets its secure/ordinary/refusal cases");
     }
 

@@ -486,7 +486,7 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             // Task 187: the event's other parents, whose LIVE roots the rule takes in.
             + ",_sprk_regardingagreement_value,_sprk_regardinganalysis_value,_sprk_regardingbudget_value"
             + ",_sprk_regardingcommunication_value,_sprk_regardingevent_value,_sprk_regardinginvoice_value"
-            + ",_sprk_regardingreportcard_value"
+            + ",_sprk_regardingipright_value,_sprk_regardingreportcard_value"
             // ebilling-r1 task 130-0b F3b fix round 1: the one filing edge the invoice ancestor walk follows that is not selected
             // above (InvoiceLinks.ParentValueColumnsOf).
             + ",_sprk_regardingservicerequest_value"

@@ -139,8 +139,8 @@ param(
 
     [switch]$WhatIf,
 
-    [ValidateSet('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo')]
-    [string[]]$Entities = @('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo'),
+    [ValidateSet('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')]
+    [string[]]$Entities = @('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership'),
 
     [int]$PageSize = 2000,
 
@@ -159,15 +159,17 @@ $IsDryRun = (-not $Apply.IsPresent) -or $WhatIf.IsPresent
 
 # ── Taxonomy (MUST mirror CoreAncestorResolver.cs / PolymorphicResolverService.ts — pinned by tests on
 #    both sides; if either drifts from this, this script's answer stops matching the live evaluator) ─────
-$CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_servicerequest')
+# spaarke-ip-module-r1 task 030: the IP family is a core record, and the right and the rows on it are children.
+$CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_servicerequest', 'sprk_ipfamily')
 # sprk_memo joined the CHILD set in unified-access-control-r2 task 147 (pinned by CoreAncestorResolverTests.
 # Taxonomy_MatchesTheStampBackfillScript, so this line cannot drift from the resolvers again).
-$ChildEntities = @('sprk_invoice', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo', 'sprk_analysis', 'sprk_memo')
+$ChildEntities = @('sprk_invoice', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')
 $AncestorLookupToEntity = [ordered]@{
     'sprk_regardingproject'        = 'sprk_project'
     'sprk_regardingmatter'         = 'sprk_matter'
     'sprk_regardingworkassignment' = 'sprk_workassignment'
     'sprk_regardingservicerequest' = 'sprk_servicerequest'
+    'sprk_regardingipfamily'       = 'sprk_ipfamily'
 }
 
 # Escalation thresholds — mirrors this task's own <escalation><trigger> verbatim.

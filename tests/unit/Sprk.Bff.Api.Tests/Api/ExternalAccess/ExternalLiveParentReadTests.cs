@@ -319,7 +319,11 @@ public sealed class ExternalLiveParentReadTests : IClassFixture<ExternalRootEven
         // The first MaxLiveParentReads / 8 to-dos fit the bound exactly; the one after them does not.
         _fixture.Principal = Holding(matters: new[] { M });
         Data.AddOpenRoot(ExternalGrantRootType.Matter, O);
-        var lookups = ExternalMultiRootRule.LiveParentLookupsOf("sprk_todo");
+        // spaarke-ip-module-r1 task 030: a to-do also names an IP right, which no matter can hold (it hangs off an IP family,
+        // never a grant root), so the bound is exercised with the eight lookups that CAN be filed under ordinary O.
+        var all = ExternalMultiRootRule.LiveParentLookupsOf("sprk_todo");
+        all.Should().HaveCount(9).And.Contain(("sprk_regardingipright", "sprk_ipright"));
+        var lookups = all.Where(l => l.Item2 != "sprk_ipright").ToList();
         lookups.Should().HaveCount(8);
         var fitting = ExternalMultiRootRule.MaxLiveParentReads / lookups.Count;
         var ids = new List<string>();

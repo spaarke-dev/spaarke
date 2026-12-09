@@ -69,6 +69,26 @@ internal static class ExternalGrantRoot
     };
 
     /// <summary>
+    /// The grant root type whose table is <paramref name="logicalName"/> (<see cref="LogicalNameFor"/> reversed). False for any
+    /// other table — a secure root that is no grant root (<c>SecureChildLineage.NonGrantRoots</c>: the IP family, task 030)
+    /// included — so a caller fails closed instead of mistyping or throwing.
+    /// </summary>
+    public static bool TryTypeOf(string? logicalName, out ExternalGrantRootType type)
+    {
+        foreach (var candidate in Enum.GetValues<ExternalGrantRootType>())
+        {
+            if (string.Equals(LogicalNameFor(candidate), logicalName?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                type = candidate;
+                return true;
+            }
+        }
+
+        type = default;
+        return false;
+    }
+
+    /// <summary>
     /// The column holding a root's DISPLAY name (task 181). Not the table's primary-name column on project and matter,
     /// which is the number (<c>sprk_projectnumber</c> / <c>sprk_matternumber</c>); verified live by task 100.
     /// </summary>

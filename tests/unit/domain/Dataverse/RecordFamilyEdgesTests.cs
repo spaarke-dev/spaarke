@@ -165,6 +165,12 @@ public class RecordFamilyEdgesTests
 
     // #2513: the number columns are checked against the solution source, so a table that has a record number cannot be left
     // out of the family view, and a mapped column cannot name a column the table does not have.
+    /// <summary>spaarke-ip-module-r1 task 030 (DEF-7): the IP tables live in spaarkedev1 but reach SpaarkeMaster only with task 046.</summary>
+    private static readonly HashSet<string> AwaitingSpaarkeMaster = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_ipfamily", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink",
+    };
+
     [Fact]
     public void RecordNumberColumnOf_EveryFamilyTable_AgreesWithItsEntityXml()
     {
@@ -180,6 +186,14 @@ public class RecordFamilyEdgesTests
         {
             var folder = Directory.EnumerateDirectories(entities).FirstOrDefault(d =>
                 string.Equals(Path.GetFileName(d), table, StringComparison.OrdinalIgnoreCase));
+            if (AwaitingSpaarkeMaster.Contains(table))
+            {
+                // Ratchet: once task 046 ships the table, its folder exists and the exemption must go.
+                if (folder is not null)
+                    problems.Add($"{table}: now in SpaarkeMaster; remove it from AwaitingSpaarkeMaster");
+                continue;
+            }
+
             if (folder is null)
             {
                 problems.Add($"{table}: no Entity.xml folder");

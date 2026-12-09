@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Api.Ip;
@@ -50,9 +52,18 @@ public static class IpEndpoints
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] IRecordOwnershipResolver ownership,
+        [FromServices] CoreAncestorRestamper restamper,
+        [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct);
+        // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
+        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct,
+            new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)));
+
+    /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a family move.</summary>
+    private static Guid? CallerObjectId(HttpContext httpContext) =>
+        Guid.TryParse(CallerResolution.ResolveObjectId(httpContext.User), out var oid) && oid != Guid.Empty ? oid : null;
 }
 

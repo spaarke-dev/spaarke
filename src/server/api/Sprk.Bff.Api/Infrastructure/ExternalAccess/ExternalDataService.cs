@@ -3291,8 +3291,16 @@ public class ExternalDataService
                 continue;
             }
 
-            resolved[parent] = answer.Tops
-                .Where(t => Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(t.Table))
+            var roots = answer.Tops.Where(t => Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(t.Table)).ToList();
+            if (roots.Any(t => !ExternalGrantRoot.TryTypeOf(t.Table, out _)))
+            {
+                // spaarke-ip-module-r1 task 030: a parent under a secure root no grant can name (the IP family) is never an
+                // external caller's: held as undetermined, so every row filed under it is withheld (fail closed).
+                undetermined++;
+                continue;
+            }
+
+            resolved[parent] = roots
                 .Select(t => (RootTypeOf(t.Table), t.Id))
                 .Distinct()
                 .ToList();
@@ -3308,8 +3316,9 @@ public class ExternalDataService
         return new LiveParentRootsRead(resolved, faulted);
 
         static ExternalGrantRootType RootTypeOf(string table) =>
-            Enum.GetValues<ExternalGrantRootType>()
-                .First(t => string.Equals(ExternalGrantRoot.LogicalNameFor(t), table, StringComparison.OrdinalIgnoreCase));
+            ExternalGrantRoot.TryTypeOf(table, out var type)
+                ? type
+                : throw new InvalidOperationException($"'{table}' is no external grant root (filtered above).");
     }
 
     /// <summary>Task 187: the answer of <see cref="CheckLiveParentsAsync"/>.</summary>

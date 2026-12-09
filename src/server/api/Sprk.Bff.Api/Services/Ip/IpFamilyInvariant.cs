@@ -39,6 +39,12 @@ internal static class IpFamilyInvariant
     /// <summary>The right's family navigation property (schema-cased; <c>scripts/Set-IpRecordSchema.ps1</c>).</summary>
     internal const string FamilyNavigationProperty = "sprk_FamilyId";
 
+    /// <summary>Task 030: the family stamp (ADR-034; <c>CoreAncestorResolver.CoreAncestorLookups</c>), always equal to the family.</summary>
+    internal const string StampColumn = "sprk_regardingipfamily";
+
+    /// <summary>Task 030: the stamp's navigation property on a right (schema-cased; <c>scripts/Set-IpRecordSchema.ps1</c>).</summary>
+    internal const string StampNavigationProperty = "sprk_RegardingIPFamily";
+
     /// <summary>The columns a one-member family copies from its right: the title and the IP type.</summary>
     private static readonly string[] CopiedColumns = ["sprk_name", "sprk_iptype"];
 

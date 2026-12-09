@@ -12,7 +12,8 @@
     "sprk_regardingproject",
     "sprk_regardingmatter",
     "sprk_regardingworkassignment",
-    "sprk_regardingservicerequest"
+    "sprk_regardingservicerequest",
+    "sprk_regardingipfamily"
   ],
   "recordTypeColumn": "sprk_regardingrecordtype",
   "pairTextColumns": [

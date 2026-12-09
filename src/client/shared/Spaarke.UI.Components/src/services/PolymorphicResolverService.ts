@@ -882,6 +882,7 @@ export const CORE_RECORD_ENTITIES: ReadonlyArray<string> = [
   'sprk_matter',
   'sprk_workassignment',
   'sprk_servicerequest',
+  'sprk_ipfamily',
 ] as const;
 
 /**
@@ -915,6 +916,10 @@ export const CHILD_RECORD_ENTITIES: ReadonlyArray<string> = [
   'sprk_todo',
   'sprk_analysis',
   'sprk_memo',
+  'sprk_ipright',
+  'sprk_iprightlink',
+  'sprk_ipinventorlink',
+  'sprk_ipownership',
 ] as const;
 
 /** True when `entityLogicalName` is a CORE record (direct grants required). */
@@ -959,6 +964,7 @@ export const CORE_ANCESTOR_LOOKUPS: ReadonlyArray<{
     entitySet: 'sprk_servicerequests',
     lookupAttribute: 'sprk_regardingservicerequest',
   },
+  { entityType: 'sprk_ipfamily', entitySet: 'sprk_ipfamilies', lookupAttribute: 'sprk_regardingipfamily' },
 ] as const;
 
 /** One row of {@link INTERMEDIATE_ROOT_COLUMNS}. */
@@ -998,6 +1004,10 @@ export interface IIntermediateRootColumn {
  *   and every link to a non-root are excluded, as on the server.
  * - `sprk_agreement`, `sprk_reportcard` — `sprk_regardingmatter` /
  *   `sprk_regardingproject`.
+ * - spaarke-ip-module-r1 task 030: the IP family is a CORE record
+ *   (`sprk_regardingipfamily` on the five activity tables above), and the
+ *   right, its links, inventor links and ownership rows are intermediates whose
+ *   root is the family (`sprk_familyid` and the family stamp).
  *
  * This table is what is READ on the intermediate. What is WRITTEN on the child
  * is always the {@link CORE_ANCESTOR_LOOKUPS} column of the row's `rootEntity`,
@@ -1016,22 +1026,27 @@ export const INTERMEDIATE_ROOT_COLUMNS: ReadonlyArray<IIntermediateRootColumn> =
   { intermediate: 'sprk_communication', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_communication', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_communication', column: 'sprk_regardingservicerequest', rootEntity: 'sprk_servicerequest' },
+  { intermediate: 'sprk_communication', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_event', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_event', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_event', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_event', column: 'sprk_regardingservicerequest', rootEntity: 'sprk_servicerequest' },
+  { intermediate: 'sprk_event', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_todo', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_todo', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_todo', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_todo', column: 'sprk_regardingservicerequest', rootEntity: 'sprk_servicerequest' },
+  { intermediate: 'sprk_todo', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_analysis', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_analysis', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_analysis', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_analysis', column: 'sprk_regardingservicerequest', rootEntity: 'sprk_servicerequest' },
+  { intermediate: 'sprk_analysis', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_memo', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_memo', column: 'sprk_regardingmatter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_memo', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
   { intermediate: 'sprk_memo', column: 'sprk_regardingservicerequest', rootEntity: 'sprk_servicerequest' },
+  { intermediate: 'sprk_memo', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_invoice', column: 'sprk_project', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_invoice', column: 'sprk_matter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_invoice', column: 'sprk_regardingworkassignment', rootEntity: 'sprk_workassignment' },
@@ -1050,6 +1065,13 @@ export const INTERMEDIATE_ROOT_COLUMNS: ReadonlyArray<IIntermediateRootColumn> =
   { intermediate: 'sprk_reportcard', column: 'sprk_regardingproject', rootEntity: 'sprk_project' },
   { intermediate: 'sprk_budget', column: 'sprk_matter', rootEntity: 'sprk_matter' },
   { intermediate: 'sprk_budget', column: 'sprk_project', rootEntity: 'sprk_project' },
+  { intermediate: 'sprk_ipright', column: 'sprk_familyid', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipright', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_iprightlink', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipinventorlink', column: 'sprk_familyid', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipinventorlink', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipownership', column: 'sprk_familyid', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipownership', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
 ];
 
 /**

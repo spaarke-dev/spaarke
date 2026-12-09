@@ -185,6 +185,17 @@ public class WriterBuilderOwnershipParityTests
         "sprk_todo", "sprk_event", "sprk_memo", "sprk_analysis", "sprk_communication",
     };
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030: the IP tables stamped with their family (<c>sprk_regardingipfamily</c>). They are never
+    /// filed under an invoice or a matter, and their pre-write rules refuse the system principal this theory creates as, so the
+    /// invoice worlds do not apply; their family stamp and owner are pinned in <c>IpFamilyStampTests</c>. The right itself is not
+    /// here: its stamp is a copy of its own family lookup (<c>CoreAncestorResolver.CoreCopyColumns</c>), not a stamp source.
+    /// </summary>
+    private static readonly string[] IpFamilyStampedTables =
+    [
+        "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink",
+    ];
+
     [Fact(DisplayName = "042b parity: the theory covers every RecordTableRules table the service creates that carries the I-1 stamp")]
     public void TheParityTheory_CoversEveryStampedRegistryTable()
     {
@@ -192,7 +203,8 @@ public class WriterBuilderOwnershipParityTests
             .Where(CoreAncestorResolver.IsStampedChildEntity)
             .Order(StringComparer.Ordinal);
 
-        registered.Should().Equal(StampedRegistryTables.Select(t => (string)t[0]).Order(StringComparer.Ordinal));
+        registered.Should().Equal(StampedRegistryTables.Select(t => (string)t[0]).Concat(IpFamilyStampedTables)
+            .Order(StringComparer.Ordinal));
     }
 
     [Theory(DisplayName = "042b parity (secure world): a row filed under a team-owned invoice of a Secure matter is owned by the Secure team at create, as the reconciler owns the written row")]

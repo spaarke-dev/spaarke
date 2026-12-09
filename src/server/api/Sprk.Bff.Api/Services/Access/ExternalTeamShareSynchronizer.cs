@@ -277,6 +277,8 @@ public sealed class ExternalTeamShareSynchronizer
     internal static readonly IReadOnlySet<string> NeverSharedTables = new HashSet<string>(
         // The communication-content tables come from the lineage registry's markers (task 191b: one list, never restated).
         SecureChildLineage.NeverExternalTables.Where(t => SecureChildLineage.IsRoot(t) || SecureChildLineage.IsChild(t))
+            // spaarke-ip-module-r1 task 030: a root no external grant can name (the IP family) is never shared either.
+            .Concat(SecureChildLineage.NonGrantRoots)
             .Concat(
             [
                 "sprk_procedureassignment", "sprk_storedfile", "sprk_ruleset", "sprk_policy", "sprk_policyversion",

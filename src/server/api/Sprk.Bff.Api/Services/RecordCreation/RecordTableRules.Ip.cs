@@ -11,10 +11,10 @@ namespace Sprk.Bff.Api.Services.RecordCreation;
 /// <para><b>Built by a method, not a field.</b> The order in which static fields of a partial class are initialised across its
 /// files is not defined, so <see cref="All"/> calls <see cref="IpTableRules"/> rather than reading a field of this file. Every
 /// value it uses is a constant or a field of another class (each rule seam initialises on first use).</para>
-/// <para><b>Children, not roots (task 021).</b> The family is the IP module's core record (D-IP-05, FR-16), but a root entry
-/// turns on the secure-root behaviour (the secure-root columns, the isolated-root completion) that task 030 wires with
-/// unified-access-control-r2. Until then every IP table is a child here; task 030 changes the family's kind with its census
-/// and secure lists (merge-order rule: no IP write path reaches master or the dev BFF before task 030).</para>
+/// <para><b>The family is a root (task 030).</b> The family is the IP module's core record (D-IP-05, FR-16) and a secure root
+/// (<c>SecureChildLineage.NonGrantRoots</c>, uac-r2 conditions §3a); every other IP table is a child, and the right, its links,
+/// inventor links and ownership rows carry the family stamp (<c>CoreAncestorResolver</c>). A family is always created ordinary:
+/// walls are task 031's.</para>
 /// <para><b>Edits (owner 2026-12-08, E1).</b> The key fields of a right — office, IP type, filing type, the application,
 /// international and identity numbers, and the family — are <see cref="RecordTableRule.FixedAfterCreateColumns"/>: the create
 /// takes them (the family-less create, the identity derive) and every generic update path refuses them
@@ -52,37 +52,76 @@ internal static partial class RecordTableRules
         // The reference number trio (design 5.7): assigned in the create write by the allocator seam (task 024), never by a caller.
         string[] referenceNumber = ["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"];
 
+        // Task 030 (uac-r2 conditions §3a): the family is a secure ROOT (SecureChildLineage.NonGrantRoots). Its secure flag and
+        // access columns are Spaarke's: refused in a caller's create (walls are task 031's typed writer) and never mapped; a
+        // root's kind refuses them to the generic update writers (ParentLineage.SecureRootColumns); field-secured in Dataverse
+        // like a matter's. SecureRootAccessColumns is a field of the main file declared before All, so it is set here.
         yield return new RecordTableRule
         {
             Table = "sprk_ipfamily",
-            Kind = RecordTableKind.Child,
+            Kind = RecordTableKind.Root,
+            TableServerOwnedColumns = Columns([.. SecureRootAccessColumns]),
             WriterOnlyColumns = Columns(referenceNumber),
-            MappingProtectedColumns = Columns(referenceNumber),
+            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns]),
             FixedAfterCreateColumns = Columns(IpIdentity.IpTypeColumn),
             PreWriteRules = [IpReferenceNumberAllocator.Rule],
         };
+
+        // Task 030: the family stamp (CoreAncestorResolver.CoreCopyColumns / StampSourceColumns) is the server's on every IP
+        // table that carries it: never in a caller's create, never mapped, never changed on a generic update. The create binds
+        // it (steps 6½ and 10), the restamper and the key-field change keep it equal to the family.
+        string familyStamp = IpFamilyInvariant.StampColumn;
 
         yield return new RecordTableRule
         {
             Table = "sprk_ipright",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
             // FR-14: the lifecycle is derived from the stage (task 023), never written directly.
             WriterOnlyColumns = Columns(["sprk_lifecycle", .. referenceNumber]),
-            MappingProtectedColumns = Columns(["sprk_lifecycle", .. referenceNumber, .. IpIdentity.DerivedColumns]),
+            MappingProtectedColumns = Columns(["sprk_lifecycle", familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns]),
             FixedAfterCreateColumns = Columns(
             [
                 IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
                 IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
-                IpFamilyInvariant.FamilyColumn,
+                IpFamilyInvariant.FamilyColumn, familyStamp,
             ]),
             // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the allocator.
             PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpReferenceNumberAllocator.Rule],
         };
 
-        yield return new RecordTableRule { Table = "sprk_iprightlink", Kind = RecordTableKind.Child, PreWriteRules = [IpLinkRules.Rule] };
+        yield return new RecordTableRule
+        {
+            Table = "sprk_iprightlink",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            MappingProtectedColumns = Columns(familyStamp),
+            FixedAfterCreateColumns = Columns(familyStamp),
+            PreWriteRules = [IpLinkRules.Rule],
+        };
         yield return new RecordTableRule { Table = "sprk_ipinventor", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
-        yield return new RecordTableRule { Table = "sprk_ipinventorlink", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
-        yield return new RecordTableRule { Table = "sprk_ipownership", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
+
+        // A row on the family copies the family (CoreCopyColumns); a row on a right takes its right's family (one hop). The family
+        // lookup is fixed after create: a moved row would keep the old family's stamp, since nothing is filed under the row to
+        // cascade from (a right change re-stamps through the restamper's source rule).
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipinventorlink",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            MappingProtectedColumns = Columns(familyStamp),
+            FixedAfterCreateColumns = Columns(familyStamp, IpFamilyInvariant.FamilyColumn),
+            PreWriteRules = [IpPartyRules.Rule],
+        };
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipownership",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            MappingProtectedColumns = Columns(familyStamp),
+            FixedAfterCreateColumns = Columns(familyStamp, IpFamilyInvariant.FamilyColumn),
+            PreWriteRules = [IpPartyRules.Rule],
+        };
 
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────
         // The Spaarke-maintained columns of each (docs/data-model/<table>.md). A filing type's firm columns

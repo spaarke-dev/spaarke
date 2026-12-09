@@ -78,14 +78,15 @@ public class CoreAncestorResolverTests
     {
         // Changing this set changes who can see what. It must fail a test, loudly.
         CoreAncestorResolver.CoreRecordEntities.Should().Equal(
-            "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest");
+            "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest", "sprk_ipfamily"); // IP task 030
     }
 
     [Fact]
     public void ChildRecordEntities_ArePinnedLiterally()
     {
         CoreAncestorResolver.ChildRecordEntities.Should().Equal(
-            "sprk_invoice", "sprk_communication", "sprk_document", "sprk_event", "sprk_todo", "sprk_analysis", "sprk_memo");
+            "sprk_invoice", "sprk_communication", "sprk_document", "sprk_event", "sprk_todo", "sprk_analysis", "sprk_memo",
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership"); // IP task 030
     }
 
     [Fact]

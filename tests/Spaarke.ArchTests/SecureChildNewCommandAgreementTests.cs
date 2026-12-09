@@ -204,7 +204,8 @@ public class SecureChildNewCommandAgreementTests
             "adapters", "bffChildWriteAdapter.ts"));
         var client = Quoted(Regex.Match(adapter, @"OWNERSHIP_CHILD_TABLES[^=]*=\s*new Set\(\[(?<list>[^\]]*)\]\)").Groups["list"].Value);
 
-        var roots = new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest" };
+        // The core records are the roots (spaarke-ip-module-r1 task 030 adds the IP family): a root is filed under nothing.
+        var roots = Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreRecordEntities.ToArray();
         var server = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.OwnershipParentEntities
             .Where(t => !roots.Contains(t, StringComparer.OrdinalIgnoreCase))
             .OrderBy(t => t, StringComparer.Ordinal).ToArray();
