@@ -287,7 +287,7 @@ function openForHandOff(name: string, data: string, liveness: IOpenerLiveness): 
   if (inApp === null) return Promise.resolve('not-handled');
   return inApp.then(
     opened => {
-      if (opened && opened.busy) return 'busy';
+      if (opened) return 'busy';
       // The launch ended because the host died under it (a render crash, its element removed), not because the wizard
       // closed: nothing was shown, so the caller opens it with `navigateTo`. A host that was destroyed on purpose
       // (retired) ends its launch as closed.
@@ -651,7 +651,7 @@ export async function navigateToWebResourceSurfaceAsync(params: NavigateToParams
   if (inApp !== null) {
     const opened = await inApp;
     // Another in-app wizard is open: nothing opened. Say so (callers must not report "opened").
-    if (opened && opened.busy) return { launched: false, busy: true };
+    if (opened) return { launched: false, busy: true };
     return { launched: true };
   }
   const nav = resolveXrmNavigation();

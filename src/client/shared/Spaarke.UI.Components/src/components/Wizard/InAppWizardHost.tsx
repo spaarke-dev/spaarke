@@ -179,6 +179,8 @@ const NO_PRELINK: ILaunchPrelink = { initialAssociation: undefined, lockAssociat
  */
 function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
   const params = parseDataParams(`?data=${encodeURIComponent(data)}`);
+  // parseDataParams types every key as present; a launch without a record name has none.
+  const recordName = (params.recordName as string | undefined) ?? '';
   switch (name) {
     case 'sprk_createeventwizard':
     case 'sprk_createreportcardwizard':
@@ -189,7 +191,7 @@ function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
       const record = normalizeRecordRef(params.entityType, params.entityId);
       if (!record) return NO_PRELINK;
       return {
-        initialAssociation: { entityType: record.entityType, recordId: record.id, recordName: params.recordName ?? '' },
+        initialAssociation: { entityType: record.entityType, recordId: record.id, recordName },
         lockAssociation: true,
       };
     }
@@ -205,7 +207,7 @@ function launchPrelink(name: InAppWizardName, data: string): ILaunchPrelink {
       if (!record) return NO_PRELINK;
       return {
         ...NO_PRELINK,
-        initialRegarding: { entityType: record.entityType, recordId: record.id, recordName: params.recordName ?? '' },
+        initialRegarding: { entityType: record.entityType, recordId: record.id, recordName },
       };
     }
     default:
