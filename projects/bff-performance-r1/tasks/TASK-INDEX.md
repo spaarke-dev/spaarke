@@ -12,11 +12,11 @@
 | 005 | Spike: Document Intelligence Retry-After | 0 | ✅ [done] | none | Group A | sonnet / high |
 | 010 | Widen RecordOwnerLookupCache to the send and its job run | 1 | 🔲 [open] | 003, 021 | Group C | opus / high |
 | 011 | Route chat tool metadata reads through CallerMetadataReadMemo | 1 | 🔄 [wip] | none | Group A | opus / high |
-| 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | 🔄 [wip] | 005 | Group B | sonnet / high |
+| 012 | Hold one Document Intelligence client; poll loop only if the spike says so | 1 | ✅ [done] | 005 | Group B | sonnet / high |
 | 020 | Post-send job parity for interactive sends | 2 | 🔄 [wip] | none | Group A | opus / high |
 | 021 | Defer the post-send tail for interactive sends | 2 | 🔲 [open] | 020 | Group B | opus / high |
 | 030 | Attach endpoint enqueues app-only indexing; failure bell | 3 | 🔄 [wip] | none | Group A | opus / high |
-| 031 | Create wizards stop calling index-file | 3 | 🔲 [open] | 030 | Group B | sonnet / high |
+| 031 | Create wizards (and Document Upload wizard) stop calling index-file | 3 | 🔄 [wip] | 030 | Group B | sonnet / high |
 | 032 | Order-preserving concurrent file chains in EntityCreationService | 3 | 🔲 [open] | 031 | Group C | opus / high |
 | 033 | Overlap steps in every Create wizard Finish sequence | 3 | 🔲 [open] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | 🔲 [open] | 021 | Group C | sonnet / high |

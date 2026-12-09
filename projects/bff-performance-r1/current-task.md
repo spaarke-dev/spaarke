@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 1 (coordinator) — 001, 002, 005, 011 running as parallel agents, each in its own worktree branch; 020 and 030 queued (4-agent cap) |
-| **Step** | Agents running; started 2026-12-08 (3-week timebox starts here) |
-| **Status** | in-progress |
-| **Next Action** | When an agent finishes: launch 020, then 030 (same parallel-run brief). Then review each agent's branch (adversarial review for 011/020/030), merge the branches into work/bff-performance-r1, build the BFF + run scoped tests, mark tasks done in TASK-INDEX.md, push. 001 holds if candidate 66 is not confirmed live on dev; the with-attachments Finish run needs the owner. |
+| **Task** | Waves 1–2 (coordinator). Agents run in their own worktree branches; their commits are cherry-picked onto work/bff-performance-r1 |
+| **Step** | Running: fix-020 (pin sent attachment versions, copy step cancellation, old-payload test), fix-030 (parent not cleared, enqueue timeout + bell, deleted-row bell, budget baseline +1 job), 031 (wizards + Document Upload wizard drop index-file). Waiting: uac-r2 review of 011 (requested 2026-12-08). |
+| **Status** | in-progress (timebox started 2026-12-08) |
+| **Next Action** | On each finish: cherry-pick, mark done in TASK-INDEX. Then 021 (after fix-020 merged), 034 (after 021), 010 (after 021 + 003), 032 (after 031). Still owed: an independent review of 012 and 003/002 (test-only, lower priority); a uac-r2 review of 011; file the grid-overview metadata-name issue via /project-defer-issue-tracking; merge origin/master (≥123 commits, one known conflict at `ArchiveExistingAsync` from PR #3907 — keep master's form, add the two attachment args). 001 waits on the owner's two Create Matter Finish runs (baseline-2026-12.md §5). |
 
 ### Files Modified This Session
 *None*
