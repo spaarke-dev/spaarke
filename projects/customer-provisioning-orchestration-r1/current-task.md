@@ -28,6 +28,7 @@
 
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA.
+- **rules-engine hold (#3971):** no master build containing #3971 goes to ACME (or any stamp) until it has imported the SpaarkeMaster version rules-engine-r1 sends (sprk_eventtype_ref.sprk_catalogkind, sprk_event engine columns, sprk_storedfile.sprk_ruleset + sprk_rulesimulation, sprk_rulesimulation table, sprk_jobtype option 9). Option 9 is not covered by the edge-column probe.
 - `Ebilling__StoredFileReconcileEnabled` is never true. Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots. Never apply the intake policies on ACME. No Readers profile on the Ontology Writer or External Collaborators unit's default team.
 - L2 never writes `ExternalAccess__FlaggedOfficeEdit__Enabled` or `EmailDocumentFilingAlignment__WritesEnabled`; a person sets each with the owner's go.
 - Public-text rule: never describe a security mechanism in a PR, commit or issue.
