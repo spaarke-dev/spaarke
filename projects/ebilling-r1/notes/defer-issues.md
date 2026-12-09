@@ -3279,3 +3279,34 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 **Estimated effort**: 1–3 hours once decided. **Blockers**: owner decision; the job's owner agrees. **Related**: D-41, D-33, D-78.
 
 ---
+
+### ISS-069 — SpaarkeMaster publish check misses a form that names a custom control the package lacks
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-09 |
+| **Source** | Task 200 adversarial review of PR #3983 (finding F1): the branch's SpaarkeMaster form source named `sprk_Spaarke.Records.RecordSection`, which `SpaarkeMaster/Controls/` does not contain; no check in the publish workflow flagged it |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3985 |
+
+**Description**
+
+`Find-MissingWebResourceReferences` (run by `publish-dataverse-solutions-manifest.yml`) refuses a package whose forms, ribbons, sitemap or app modules point at a `sprk_` web resource the package lacks. That import failure is documented in its own synopsis (SpaarkeMaster 1.3.1.0-1.3.2.0). Custom controls have the same failure mode and no check: a form whose `controlDescription` carries `customControl name="sprk_..."` for a control that is not under `SpaarkeMaster/Controls/` imports into dev (where the control exists) but fails in any environment without it. Task 200 hit it: the branch's form source edit was reverted, and its Pester suite now guards that one control. The general case is still open.
+
+**Entry-points**
+
+- `scripts/solution-authoring/SpaarkePackageScope.psm1:342` (`Find-MissingWebResourceReferences`, the model to copy)
+- `.github/workflows/publish-dataverse-solutions-manifest.yml:113` (where the check runs)
+- `src/dataverse/solutions/SpaarkeMaster/Controls/` (packaged control names: folder names)
+- `tests/scripts/Set-EbillingFinancialsSection.Tests.ps1` T6 (the narrow guard task 200 added)
+
+**Suggested fix**
+
+Add `Find-MissingCustomControlReferences` beside the web-resource check: collect `customControl/@name` values with the `sprk_` prefix from `Entities/**/FormXml/**`, compare them case-insensitively with the folder names under `Controls/`, and fail the same way. Include must-fire and must-not-fire Pester controls.
+
+**Estimated effort**: 2-3 hours with tests
+**Blockers**: none
+**Related**: PR #3983, task 200, task 153 (the SpaarkeMaster sync that will bring RecordSection and the placed forms together)
+
+---

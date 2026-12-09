@@ -198,7 +198,7 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 
 ## Dev form placement (2026-12-09, owner's go: "Yes, place it")
 
-- Script `scripts/ebilling/Set-EbillingFinancialsSection.ps1` (PR #3983, branch `feat/ebilling-financials-placement`). Modes: report, `-Apply`, `-Apply -WhatIf`, `-Verify`, `-UpdateSource`. Pester 5.7.1 suite of 33 tests; ArchTest `ScriptMetadataStrongConsistencyGuardTests` passes.
+- Script `scripts/ebilling/Set-EbillingFinancialsSection.ps1` (PR #3983, branch `feat/ebilling-financials-placement`). Modes: report, `-Apply`, `-Apply -WhatIf`, `-Verify`. Pester 5.7.1 suite of 40 tests; ArchTest `ScriptMetadataStrongConsistencyGuardTests` passes.
 - Report and `-WhatIf` before the write: READY. No pending (unpublished) items on `sprk_matter` or `sprk_project`.
 - `-Apply` changed the following on Matter main form `4fa382f2-…` and Project main form `5aa00242-…`:
   - section `tab_billing_section_financials` now holds only the RecordSection control (control id `{number}_financials`, bound to `sprk_matternumber` / `sprk_projectnumber`), with showlabel false and columns 1;
@@ -207,6 +207,7 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 - `-Apply` then ran one entity-scoped PublishXml (both tables) and a read-back verify, which passed.
 - The published formxml was backed up before the PATCH, to a local session folder. The pre-change source on master also serves as the rollback shape.
 - uac-r2 was sent BEFORE and AFTER notices.
-- SpaarkeMaster form source (both forms and their `_managed` copies) carries the same change through `-UpdateSource`. Only the `<form>` element changed; a second run changes nothing.
+- **Review fixes, re-applied on dev the same day** (uac-r2 notices before and after; `-Verify` passes). The placed cell now uses classid `{F9A8A302-…}` like every other custom-control cell on these forms (it was `{4273EDBD-…}`, the text control). The script also refuses a removed field with a form-level event, a missing `controlDescriptions`, and the control outside the section. A resume tolerates a re-serialised pending text.
+- **SpaarkeMaster source is NOT changed (review F1).** A form naming `sprk_Spaarke.Records.RecordSection` would fail to import anywhere the control is missing, and `SpaarkeMaster/Controls/` does not contain it yet. Obligation for task 153: the SpaarkeMaster sync from dev (assemble + export; the package-scope rule already takes unmanaged `sprk_` custom controls) must bring the control and both placed forms in the same change. The Pester T6 guard fails if the forms name the control without it. The general CI gap is ISS-069 (#3985).
 - The built-in browser could not sign in, so there was no visual check here. The owner UI test (checklist AM, including dark mode) is open.
 - Known limit (uac-r2 question, 2026-12-09): none of the nine finance columns is field-secured on sprk_matter or sprk_project (dev and source). If one ever is, the control (Web API, signed-in user) gets null for it and shows the cell empty / "No timeline", not the platform's masked value. No value leaks, but "no access" looks like "no data". Revisit only if the columns are secured.

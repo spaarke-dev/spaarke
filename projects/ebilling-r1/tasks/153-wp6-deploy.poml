@@ -107,6 +107,7 @@
     <criterion testable="true">An accepted invoice was searchable by firm, core record and UTBMS code within 5 minutes (measured time recorded); the export file and rejected submissions are absent from search.</criterion>
     <criterion testable="true">151's components and the export page navigation entry are in SpaarkeMaster source; pac pack succeeds; Import-SolutionScoped -PlanOnly lists them; no real import ran.</criterion>
     <criterion testable="true">151's ui-tests pass in dev, including dark mode; evidence recorded in notes/153-wp6-deploy.md.</criterion>
+    <criterion testable="true">Added 2026-12-09 by task 200 (review F1): SpaarkeMaster carries the RecordSection control (Controls/sprk_Spaarke.Records.RecordSection) and the Matter and Project main forms with the Financials section placement IN THE SAME CHANGE, taken from dev by the assemble + export procedure. A change with the forms but without the control fails (import breaks where the control is missing; tests/scripts/Set-EbillingFinancialsSection.Tests.ps1 T6). See notes/200-record-section-pcf.md "Dev form placement".</criterion>
   </acceptance-criteria>
 
   <notes>Shared dev environment: coordinate timing with other projects deploying spaarke-bff-dev and the shared search service. Record the deployed BFF package size for the cumulative NFR-12 view.</notes>
