@@ -1228,3 +1228,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - (3) Tasks 210, 213, 401 and the synthetic IP portfolio (6abc01dab9) haven't had an access review; ranges requested.
     - (4) App settings are the owner's to set; they restart the BFF.
   - Dev BFF Dataverse calls go to spaarkedev1 (App Insights dependency targets); no Key Vault read.
+- **2026-12-09 ~23:45Z: rules-engine unreviewed pieces (210, 213, 401, synthetic 6abc01dab9, 1c20f6b0b2) access-reviewed (one Opus pass). OK for dev in candidate 73, with one latent fix-now item.**
+  - **F1 (latent, must be fixed before anything enqueues `rules.evaluate`):** run rows (sprk_processingjob type 9) are owned by the Action's team. "Spaarke Office Add In User" holds C/R/W/D/Share at Basic on sprk_processingjob, so a team member can pre-create, edit (asOf, runId) or delete a run, and the job trusts that stored state.
+    - Fix: take identity fields from the payload; refuse rows not created by the app user, and treat a row modified by anyone else as tampered.
+    - Longer term: no end-user write on run rows.
+    - `CompletionActionEnqueuer` isn't called yet.
+  - **K:** run-row TraceFacts are readable by the Action's team (with walled rights, via Share). Ownership is fixed at create.
+  - **K:** 213 changes plan JSON and hashes via the shared core.
+  - **Clean:** SystemAdmin policy (Admin or SystemAdmin role required), the StoredFile purpose refusal (trusted read, before rights), ReleaseImporter paths and caps, the synthetic URL gate (fails closed; empty list or missing URL refuses).
+  - **Cross-project:** Office Add In User's Write and Delete on sprk_processingjob also undermines data-onboarding 048 four-eyes (K3).
