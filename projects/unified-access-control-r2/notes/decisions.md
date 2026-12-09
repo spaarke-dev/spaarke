@@ -1114,3 +1114,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-09: theme-r3 task 065 (form-level wizard host on dev): access OK for steps 1–4.**
   - They upload `sprk_secure_child_ribbon.js` 1.2.0 as a web resource only, with no ribbon re-import. The 061 hand-off passes the same page and data as navigateTo, and creates still go through the BFF.
   - Smoke check requested: the secure-parent child New gives a secure record owned by Secure Record Owners; a non-secure parent gives a normal create.
+- **2026-12-09: #4009 (#3933, head cd7c264ae4): OK from the access side.** The scoped diff check matches the accepted design; CI was pending at the time. It rides the next dev candidate after merge.
